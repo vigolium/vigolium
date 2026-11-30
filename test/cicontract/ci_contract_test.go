@@ -95,16 +95,23 @@ func TestCIWorkflow_HeavyJobsAreDispatchOnly(t *testing.T) {
 	}
 }
 
-func TestMakefile_ReleaseRunsUnitTests(t *testing.T) {
+// Both release targets must run the unit suite first: `release` ships the
+// nightly artifacts and `public-release` the stable ones.
+func TestMakefile_ReleaseTargetsRunUnitTests(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repoRoot(t), "Makefile"))
 	if err != nil {
 		t.Fatalf("read Makefile: %v", err)
 	}
-	m := regexp.MustCompile(`(?m)^release:(.*)$`).FindSubmatch(data)
-	if m == nil {
-		t.Fatal("Makefile has no release: target")
-	}
-	if !slices.Contains(strings.Fields(string(m[1])), "test-unit") {
-		t.Errorf("release must depend on test-unit, prerequisites: %s", m[1])
+	for _, target := range []string{"release", "public-release"} {
+		t.Run(target, func(t *testing.T) {
+			re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(target) + `:(.*)$`)
+			m := re.FindSubmatch(data)
+			if m == nil {
+				t.Fatalf("Makefile has no %s: target", target)
+			}
+			if !slices.Contains(strings.Fields(string(m[1])), "test-unit") {
+				t.Errorf("%s must depend on test-unit, prerequisites: %s", target, m[1])
+			}
+		})
 	}
 }

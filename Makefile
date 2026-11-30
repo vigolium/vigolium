@@ -1455,7 +1455,8 @@ public:
 	@echo "\033[31m[!] Use 'make public-release' for public release uploads.\033[0m"
 	@exit 1
 
-public-release: prepare-public-scripts audit-npm-verify ensure-jstangle-dist
+# Like `release`, the unit suite runs first: a red tree never ships.
+public-release: test-unit prepare-public-scripts audit-npm-verify ensure-jstangle-dist
 	@echo "$(PREFIX) Building public artifacts for: $(PUBLIC_TARGETS)"
 	@rm -rf $(PUBLIC_DIST_DIR)
 	@mkdir -p $(PUBLIC_DIST_DIR)
