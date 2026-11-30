@@ -687,7 +687,8 @@ func (r *Requester) WithBaseline(rr *httpmsg.HttpRequestResponse) *Requester {
 // received was the server throttling (429, or 503 with Retry-After) after the
 // transparent retries; Abandoned — a request refused because the call had
 // timed out; Refused — a request the gate refused (quarantine, offline,
-// method policy) before sending.
+// method policy) before sending; BudgetRefused — a request the request budget
+// refused before sending.
 type CallStats struct {
 	Throttled atomic.Int64
 	Abandoned atomic.Int64
@@ -696,6 +697,11 @@ type CallStats struct {
 	// (DNS, refused, timeout, TLS, reset, unresponsive host). The executor
 	// settles run-once host probes on it.
 	TransportErrors atomic.Int64
+	// BudgetRefused counts requests of this call the request budget refused
+	// (--max-requests-per-host, or a phase's share of --max-requests) before
+	// sending. Kept apart from Refused: a budget refusal must not release
+	// run-once host claims, it only makes the call's negative inconclusive.
+	BudgetRefused atomic.Int64
 }
 
 // noteCallError counts a transient send failure on this requester's stats.
@@ -1550,6 +1556,9 @@ func (r *Requester) executeDirectly(ctx context.Context, input *httpmsg.HttpRequ
 			// catastrophic-backtracking or sleep payload.
 			if errors.Is(err, hosterrors.ErrUnresponsiveHost) {
 				r.noteStat(func(c *CallStats) { c.Refused.Add(1) })
+			}
+			if errors.Is(err, egress.ErrBudgetExhausted) {
+				r.noteStat(func(c *CallStats) { c.BudgetRefused.Add(1) })
 			}
 			return nil, elapsed, err
 		}

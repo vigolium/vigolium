@@ -126,6 +126,11 @@ func TestRequestBudget_PerHostIsALimit(t *testing.T) {
 	if !errors.As(errs[0], &be) || be.Kind != egress.BudgetHost {
 		t.Fatalf("refusal = %v, want a host BudgetError", errs[0])
 	}
+	// WithContext clones share the root requester's stats, so both refused
+	// sends are counted there.
+	if got := infra.httpRequester.CallStats().BudgetRefused.Load(); got != 2 {
+		t.Fatalf("CallStats.BudgetRefused = %d, want 2 (the refused sends)", got)
+	}
 	if ctx.Err() != nil {
 		t.Fatal("a per-host limit cancelled the scan")
 	}
