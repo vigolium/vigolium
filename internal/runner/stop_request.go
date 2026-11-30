@@ -95,10 +95,18 @@ func (h *Heartbeat) pollStopRequest(dbReq *StopRequest) {
 // removeStopSentinel deletes the sentinel once the scan has finished, so a
 // later run that reuses the uuid (a resumed scan) does not stop at once.
 func (h *Heartbeat) removeStopSentinel() {
-	if h.cfg.SessionsDir == "" || h.cfg.ScanUUID == "" {
+	clearStopSentinel(h.cfg.SessionsDir, h.cfg.ScanUUID)
+}
+
+// clearStopSentinel removes the stop sentinel for scanUUID under sessionsDir
+// (a no-op when either is empty or the file is absent). A resumed scan reuses
+// its uuid, so a sentinel that outlived the earlier run would stop the resume
+// at its first heartbeat.
+func clearStopSentinel(sessionsDir, scanUUID string) {
+	if sessionsDir == "" || scanUUID == "" {
 		return
 	}
-	_ = os.Remove(SessionStopPath(h.cfg.SessionsDir, h.cfg.ScanUUID))
+	_ = os.Remove(SessionStopPath(sessionsDir, scanUUID))
 }
 
 // StopRequestedBy names who asked this run to stop ("" when nobody did).

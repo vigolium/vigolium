@@ -204,14 +204,23 @@ func mergeModuleMetrics(a, b map[string]stats.ModuleStatsSnapshot) map[string]st
 
 // resumeScanRow re-opens an existing scan row for --resume-scan: it must exist
 // in this scan's project (lookupResumeScan); its status goes back to running.
+// A stop request that ended the earlier run is cleared, on the row and as the
+// session's stop sentinel: nothing else removes it, so the resumed run's first
+// heartbeat would deliver it again and the scan would stop itself every time.
 func (r *Runner) resumeScanRow(ctx context.Context, scanUUID string) error {
 	if _, err := r.lookupResumeScan(ctx, scanUUID); err != nil {
 		return err
 	}
 	_, err := r.repository.DB().NewUpdate().Model((*database.Scan)(nil)).
 		Set("status = ?", "running").
+		Set("stop_requested_at = NULL").
+		Set("stop_requested_by = NULL").
 		Set("updated_at = CURRENT_TIMESTAMP").
 		Where("uuid = ?", scanUUID).
 		Exec(ctx)
-	return err
+	if err != nil {
+		return err
+	}
+	clearStopSentinel(sessionsDirFor(r.settings), scanUUID)
+	return nil
 }
