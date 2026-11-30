@@ -141,6 +141,20 @@ func (p *itemProgress) fail(ord int) {
 	p.mu.Unlock()
 }
 
+// notePassiveRan records that the passive stage ran on the item — unless ctx
+// has ended. Every passive call returns at once on a cancelled context
+// (runPassiveWithTimeout), so a stage that "returned" under one ran nothing,
+// and storing passive_done for it would make every later pass and resume skip
+// the passive modules on this record.
+func (p *itemProgress) notePassiveRan(ctx context.Context) {
+	if p == nil || ctx.Err() != nil {
+		return
+	}
+	p.mu.Lock()
+	p.passiveRan = true
+	p.mu.Unlock()
+}
+
 // ledgerOrdinal is moduleID's coverage ordinal, or -1 when the executor has
 // no ledger or the ledger does not track the module.
 func (e *Executor) ledgerOrdinal(moduleID string) int {

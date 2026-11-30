@@ -460,11 +460,7 @@ func (e *Executor) processItemDetached(t *itemTracker) {
 	// (coverage ledger): skip it.
 	if item.Coverage == nil || !item.Coverage.PassiveDone {
 		e.runPassiveStage(ctx, req, &filter, inScope)
-		if t.prog != nil {
-			t.prog.mu.Lock()
-			t.prog.passiveRan = true
-			t.prog.mu.Unlock()
-		}
+		t.prog.notePassiveRan(ctx)
 	}
 
 	// Body size gate — drop/skip only affects active modules

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -36,6 +37,29 @@ func TestItemProgressConcurrent(t *testing.T) {
 	if p.timedOut != 1 {
 		t.Fatalf("timedOut = %d", p.timedOut)
 	}
+}
+
+// The passive stage counts as run only under a live context: a stage that
+// returned because its context had ended ran no module, so passive_done must
+// stay unset for a later pass or a resume to run it. A nil progress (no
+// ledger) is ignored.
+func TestItemProgressNotePassiveRan(t *testing.T) {
+	live := newItemProgress(1)
+	live.notePassiveRan(context.Background())
+	if !live.passiveRan {
+		t.Fatal("a passive stage that ran under a live context was not recorded")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelled := newItemProgress(1)
+	cancelled.notePassiveRan(ctx)
+	if cancelled.passiveRan {
+		t.Fatal("a passive stage under a cancelled context was recorded as run")
+	}
+
+	var none *itemProgress
+	none.notePassiveRan(context.Background()) // must not panic
 }
 
 func TestCoverageModuleDone(t *testing.T) {
