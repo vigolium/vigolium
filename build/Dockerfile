@@ -40,28 +40,15 @@ RUN go mod download
 
 COPY . .
 
-ARG TARGETOS
-ARG TARGETARCH
-
-# Use `make build` (not raw `go build`) so the embedded archon + jstangle
-# binaries are staged before compile. Version/commit/build-time are derived
-# inside the Makefile from pkg/cli/version.go + git rev-parse.
+# Use `make build-full` (not raw `go build`) so the jstangle binaries and the
+# vigolium-audit helper are staged and embedded before compile: a container
+# should not download the audit helper on every fresh start. The builder runs
+# on the target platform, so ensure-audit's host blob is the target's.
+# Version/commit/build-time are derived inside the Makefile from
+# pkg/cli/version.go + git rev-parse.
 RUN set -e; \
-    target_os="${TARGETOS:-$(go env GOOS)}"; \
-    target_arch="${TARGETARCH:-$(go env GOARCH)}"; \
-    case "$target_arch" in \
-        amd64) audit_arch="x64" ;; \
-        arm64) audit_arch="arm64" ;; \
-        *) echo "unsupported Docker target arch for vigolium-audit: $target_arch" >&2; exit 1 ;; \
-    esac; \
-    audit_blob="platform/vigolium-audit/build/dist/vigolium-audit-${target_os}-${audit_arch}"; \
-    if [ -f "$audit_blob" ]; then \
-        bash build/scripts/stage-audit-blob.sh "$target_os" "$target_arch"; \
-    else \
-        echo "prebuilt $audit_blob not found; make build will rebuild vigolium-audit"; \
-    fi; \
     make ensure-jstangle \
-    && make build \
+    && make build-full \
     && mkdir -p /out \
     && cp bin/vigolium /out/vigolium
 

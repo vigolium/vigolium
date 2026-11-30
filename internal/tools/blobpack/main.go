@@ -10,16 +10,18 @@
 // BASE.zst exists, nothing is rewritten, so the target is cheap to call before
 // every build.
 //
-//	go run ./internal/tools/blobpack pins -name vigolium-audit -go-out FILE -asset-dir DIR os/arch=RAW...
+//	go run ./internal/tools/blobpack pins -go-out FILE -npm-dir DIR -version V os/arch=RAW...
 //
-// generates the pins_gen.go table for the opt-in `audit_external` build and
-// writes the download assets <name>_<sha12>_<os>_<arch>.zst into DIR.
+// stages one npm package per platform under DIR/<os>-<arch>/ (version
+// <V>-<os>-<arch>.g<sha12>, carrying the zstd-compressed helper) and generates
+// the committed pins_gen.go table that default builds download from.
 package main
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"go/format"
@@ -32,6 +34,7 @@ import (
 
 	"github.com/vigolium/vigolium/internal/atomicfile"
 	"github.com/vigolium/vigolium/internal/helperblob"
+	"golang.org/x/mod/semver"
 )
 
 func main() {
@@ -155,22 +158,32 @@ func describe(raw []byte, wantPlatform, marker string) (helperblob.Pin, error) {
 	return pin, nil
 }
 
+// npmName is the npm package carrying the helpers; pkg/audit/bin.NPMPackage
+// must match.
+const npmName = "@vigolium/vigolium-audit"
+
 func runPins(args []string) error {
 	fs := flag.NewFlagSet("blobpack pins", flag.ContinueOnError)
-	name := fs.String("name", "vigolium-audit", "helper name used in asset file names")
 	goOut := fs.String("go-out", "", "path of the generated Go pins file (required)")
 	pkg := fs.String("package", "bin", "package name for the generated file")
-	assetDir := fs.String("asset-dir", "", "directory to write <name>_<sha12>_<os>_<arch>.zst download assets into (required)")
+	npmDir := fs.String("npm-dir", "", "directory to stage one npm package per platform into (required)")
+	baseVersion := fs.String("version", "", "helper version the npm versions are derived from (required)")
+	license := fs.String("license", "", "LICENSE file to ship in each npm package")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *goOut == "" || *assetDir == "" || fs.NArg() == 0 {
-		return fmt.Errorf("usage: blobpack pins -go-out FILE -asset-dir DIR os/arch=RAW [os/arch=RAW]")
+	if *goOut == "" || *npmDir == "" || *baseVersion == "" || fs.NArg() == 0 {
+		return fmt.Errorf("usage: blobpack pins -go-out FILE -npm-dir DIR -version V os/arch=RAW [os/arch=RAW]")
 	}
-	if err := os.MkdirAll(*assetDir, 0o755); err != nil {
-		return err
+	var licenseData []byte
+	if *license != "" {
+		data, err := os.ReadFile(*license)
+		if err != nil {
+			return err
+		}
+		licenseData = data
 	}
-	pins := map[string]helperblob.Pin{}
+	pins := map[string]npmPin{}
 	for _, arg := range fs.Args() {
 		platform, path, ok := strings.Cut(arg, "=")
 		if !ok {
@@ -184,17 +197,28 @@ func runPins(args []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
+		goos, goarch, _ := strings.Cut(platform, "/")
+		plat := npmPlatformOf(goos, goarch)
+		version, err := npmVersion(*baseVersion, plat.tag, pin)
+		if err != nil {
+			return err
+		}
+		pins[goos+"_"+goarch] = npmPin{Pin: pin, Version: version}
+		dir := filepath.Join(*npmDir, plat.tag)
+		// The version names the bytes, so a package already staged at it is
+		// current: skip the (slow, max-level) recompression.
+		if stagedVersion(dir) == version {
+			fmt.Printf("[blobpack] npm %s@%s is current\n", npmName, version)
+			continue
+		}
 		var buf bytes.Buffer
 		if err := helperblob.Compress(&buf, bytes.NewReader(raw)); err != nil {
 			return err
 		}
-		goos, goarch, _ := strings.Cut(platform, "/")
-		asset := filepath.Join(*assetDir, fmt.Sprintf("%s_%s_%s_%s.zst", *name, pin.Short(), goos, goarch))
-		if err := writeAtomic(asset, buf.Bytes()); err != nil {
+		if err := stageNPMPackage(dir, version, plat, pin, buf.Bytes(), licenseData); err != nil {
 			return err
 		}
-		fmt.Printf("[blobpack] asset %s (%s)\n", asset, ratio(pin.Size, int64(buf.Len())))
-		pins[goos+"_"+goarch] = pin
+		fmt.Printf("[blobpack] npm %s@%s (%s)\n", npmName, version, ratio(pin.Size, int64(buf.Len())))
 	}
 	src, err := renderPins(*pkg, pins)
 	if err != nil {
@@ -207,17 +231,108 @@ func runPins(args []string) error {
 	return nil
 }
 
-// renderPins renders the generated pins table. The file registers itself in
-// init so the hand-written audit_external code compiles without it.
-func renderPins(pkg string, pins map[string]helperblob.Pin) ([]byte, error) {
+// stagedVersion is the version of a fully staged package in dir, or "".
+func stagedVersion(dir string) string {
+	if st, err := os.Stat(filepath.Join(dir, "vigolium-audit.zst")); err != nil || st.Size() == 0 {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return ""
+	}
+	var m struct{ Version string }
+	if json.Unmarshal(data, &m) != nil {
+		return ""
+	}
+	return m.Version
+}
+
+type npmPin struct {
+	helperblob.Pin
+	Version string
+}
+
+// npmPlatform names a Go platform the way the @vigolium npm packages do
+// (build/npm/build.mjs PLATFORMS): tag linux-x64, os win32, cpu x64.
+type npmPlatform struct {
+	goos, goarch, tag, os, cpu string
+}
+
+func npmPlatformOf(goos, goarch string) npmPlatform {
+	cpu := goarch
+	if cpu == "amd64" {
+		cpu = "x64"
+	}
+	os := goos
+	if os == "windows" {
+		os = "win32"
+	}
+	return npmPlatform{goos: goos, goarch: goarch, tag: goos + "-" + cpu, os: os, cpu: cpu}
+}
+
+// npmVersion is the content-addressed npm version of one platform build:
+// <base>-<tag>.g<sha12>. The sha suffix makes a version name exactly one
+// executable, so a rebuilt helper always gets a new version and npm's refusal
+// to republish a version can never strand a pin. The "g" keeps the identifier
+// alphanumeric (an all-digit identifier with a leading zero is invalid semver).
+func npmVersion(base, tag string, pin helperblob.Pin) (string, error) {
+	base, _, _ = strings.Cut(strings.TrimPrefix(base, "v"), "+")
+	v := base + "-" + tag + ".g" + pin.Short()
+	if !semver.IsValid("v" + v) {
+		return "", fmt.Errorf("npm version %q derived from %q is not valid semver", v, base)
+	}
+	return v, nil
+}
+
+// stageNPMPackage writes one platform package: package.json, the
+// zstd-compressed helper and the license. vigolium fetches the tarball straight
+// from the registry and verifies the helper against its compiled-in pin, so
+// the package needs no install scripts and no Node runtime.
+func stageNPMPackage(dir, version string, plat npmPlatform, pin helperblob.Pin, blob, license []byte) error {
+	manifest := map[string]any{
+		"name":        npmName,
+		"version":     version,
+		"description": fmt.Sprintf("Prebuilt vigolium-audit helper for %s/%s, downloaded on demand by vigolium", plat.goos, plat.goarch),
+		"license":     "MIT",
+		"homepage":    "https://vigolium.com",
+		"repository":  map[string]string{"type": "git", "url": "git+https://github.com/vigolium/vigolium-audit.git"},
+		"os":          []string{plat.os},
+		"cpu":         []string{plat.cpu},
+		"files":       []string{"vigolium-audit.zst"},
+		"vigolium":    map[string]any{"sha256": pin.SHA256, "size": pin.Size, "platform": pin.Platform, "compression": "zstd"},
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	readme := fmt.Sprintf("# %s %s\n\nThe prebuilt vigolium-audit helper for %s/%s, zstd-compressed. vigolium downloads\nthis package on first use and verifies the helper against the sha256 pinned in\nits own binary (%s). It is not meant to be installed directly.\n", npmName, version, plat.goos, plat.goarch, pin.SHA256)
+	files := map[string][]byte{
+		"package.json":       append(data, '\n'),
+		"vigolium-audit.zst": blob,
+		"README.md":          []byte(readme),
+	}
+	if license != nil {
+		files["LICENSE"] = license
+	}
+	for f, b := range files {
+		if err := writeAtomic(filepath.Join(dir, f), b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// renderPins renders the generated, committed pins table that tells default
+// builds which npm version carries each platform's helper.
+func renderPins(pkg string, pins map[string]npmPin) ([]byte, error) {
 	keys := slices.Sorted(maps.Keys(pins))
 	var b strings.Builder
-	fmt.Fprintf(&b, "// Code generated by internal/tools/blobpack; DO NOT EDIT.\n\n//go:build audit_external\n\npackage %s\n\n", pkg)
+	fmt.Fprintf(&b, "// Code generated by internal/tools/blobpack (make audit-npm-publish); DO NOT EDIT.\n\npackage %s\n\n", pkg)
 	b.WriteString("import \"github.com/vigolium/vigolium/internal/helperblob\"\n\n")
-	b.WriteString("func init() {\n\texternalPins = map[string]helperblob.Pin{\n")
+	b.WriteString("func init() {\n\tnpmPins = map[string]npmPin{\n")
 	for _, k := range keys {
 		p := pins[k]
-		fmt.Fprintf(&b, "\t\t%q: {SHA256: %q, Size: %d, Platform: %q},\n", k, p.SHA256, p.Size, p.Platform)
+		fmt.Fprintf(&b, "\t\t%q: {Pin: helperblob.Pin{SHA256: %q, Size: %d, Platform: %q}, Version: %q},\n", k, p.SHA256, p.Size, p.Platform, p.Version)
 	}
 	b.WriteString("\t}\n}\n")
 	return format.Source([]byte(b.String()))

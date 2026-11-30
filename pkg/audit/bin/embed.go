@@ -1,20 +1,17 @@
-//go:build !audit_external
+//go:build audit_embed
 
 // Package bin provides the vigolium-audit host binary to vigolium and
 // installs it into a per-user cache directory on first use.
 //
-// Default builds embed the helper. It is built from platform/vigolium-audit/
-// by `make update-audit`, then zstd-compressed by internal/tools/blobpack into
-// _bin/vigolium-audit.zst with its pin _bin/vigolium-audit.pin (sha256 and
-// size of the UNCOMPRESSED executable, see internal/helperblob). Cross-compiling
-// vigolium requires staging the matching target's blob before `go build`; the
-// release does this per target via the goreleaser pre-hook
-// build/scripts/stage-audit-blob.sh (builds run with --parallelism 1 because
-// the embed path is shared). The pin's platform guards against a
-// wrong-platform blob slipping through at runtime.
-//
-// Builds with `-tags audit_external` embed nothing and download the pinned
-// helper on first use instead (external.go).
+// Default builds download the pinned helper from npm on first use
+// (external.go, download.go). This file is the offline alternative: builds
+// with `-tags audit_embed` (`make build-full`) embed the helper. It is built
+// from platform/vigolium-audit/ by `make update-audit`, then zstd-compressed by
+// internal/tools/blobpack into _bin/vigolium-audit.zst with its pin
+// _bin/vigolium-audit.pin (sha256 and size of the UNCOMPRESSED executable, see
+// internal/helperblob). A cross-compiled audit_embed build must first stage the
+// target's blob with build/scripts/stage-audit-blob.sh <goos> <goarch>; the
+// pin's platform guards against a wrong-platform blob at runtime.
 package bin
 
 import (
@@ -60,14 +57,14 @@ func (s *embeddedSource) pin() (helperblob.Pin, error) {
 		data, err := binFS.ReadFile(embeddedPinName)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				s.err = fmt.Errorf("%w: run `make build-audit` and rebuild vigolium", ErrBinaryMissing)
+				s.err = fmt.Errorf("%w: run `make build-audit` and rebuild with `make build-full`", ErrBinaryMissing)
 				return
 			}
 			s.err = fmt.Errorf("read embedded vigolium-audit pin: %w", err)
 			return
 		}
 		if st, err := fs.Stat(binFS, embeddedBlobName); err != nil || st.Size() == 0 {
-			s.err = fmt.Errorf("%w: pin present but %s is missing; run `make build-audit` and rebuild vigolium", ErrBinaryMissing, embeddedBlobName)
+			s.err = fmt.Errorf("%w: pin present but %s is missing; run `make build-audit` and rebuild with `make build-full`", ErrBinaryMissing, embeddedBlobName)
 			return
 		}
 		s.p, s.err = helperblob.ParsePin(data)
@@ -83,7 +80,7 @@ func (*embeddedSource) open(_ context.Context, _ helperblob.Pin) (io.ReadCloser,
 	return f, nil
 }
 
-// ready: an embedded blob can always be installed once its pin parsed.
-func (*embeddedSource) ready(helperblob.Pin) bool { return true }
+// check: an embedded blob can always be installed once its pin parsed.
+func (*embeddedSource) check(helperblob.Pin) error { return nil }
 
 func (*embeddedSource) origin(helperblob.Pin) string { return "embedded" }

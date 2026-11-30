@@ -1,10 +1,9 @@
-//go:build audit_external
+//go:build !audit_embed
 
 package bin
 
-// An `audit_external` build embeds no helper. It downloads the pinned
-// vigolium-audit on first use from VIGOLIUM_AUDIT_BASE_URL (download.go),
-// verifies it against the generated pins_gen.go table and installs it into the
-// same sha-keyed cache an embedded build extracts to. Default builds keep
-// embedding: no CDN hosts the helpers yet.
-var helperSource source = downloadSource{}
+// Default builds embed no helper. vigolium-audit is downloaded on first use
+// from the npm registry (download.go): the version pinned for this platform in
+// the generated pins_gen.go, verified against its sha256 and installed into the
+// same sha-keyed cache an `audit_embed` build extracts to.
+var helperSource source = npmSource{}

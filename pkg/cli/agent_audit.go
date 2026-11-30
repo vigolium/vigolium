@@ -169,7 +169,7 @@ func registerAuditFlags(cmd *cobra.Command) {
 	f.StringVar(&auditModes, "modes", "", "Run a chain of modes back-to-back (comma-separated, e.g. deep,refresh,confirm). Overrides --mode/--intensity. Stops on the first non-complete mode. audit runs the chain natively (--modes); piolium chains via sequential runs collapsed into one row; with driver=auto/both, modes a driver can't run are skipped on that driver's leg.")
 	f.BoolVar(&auditListModes, "list-modes", false, "List the available audit modes (audit's mode graph: phases, time estimate, descriptions) and exit")
 	f.StringVar(&auditSource, "source", "", "Source to audit (required): local directory (pass --source . for the current directory), git URL, gs://<project>/<key> archive, or local .zip/.tar.gz")
-	f.BoolVarP(&auditInteractive, "interactive", "i", false, "Drop into the coding agent with the audit harness installed and drive the audit yourself (audit-only; the embedded vigolium-audit binary's -i). Skips NDJSON streaming, the AgenticScan row, and findings auto-import — results land in <source>/vigolium-results/; import them afterward with 'vigolium import'. Not valid with --driver=piolium.")
+	f.BoolVarP(&auditInteractive, "interactive", "i", false, "Drop into the coding agent with the audit harness installed and drive the audit yourself (audit-only; the vigolium-audit helper's -i). Skips NDJSON streaming, the AgenticScan row, and findings auto-import — results land in <source>/vigolium-results/; import them afterward with 'vigolium import'. Not valid with --driver=piolium.")
 	f.BoolVar(&auditNoStream, "no-stream", false, "Don't echo agent output to the console (still written to {session}/<driver>/runtime.log)")
 	f.BoolVar(&auditShowThinking, "show-thinking", false, "Render the agent's internal thinking blocks (audit NDJSON 'thinking' events) in the live stream. Off by default — thinking is verbose and produces many lines per phase.")
 	f.BoolVar(&auditUploadResults, "upload-results", false, "Upload session bundle to cloud storage after completion (requires storage config)")
@@ -368,9 +368,9 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 		if err := requireInteractiveTTY("audit --interactive", "vigolium audit --source <path> (headless, without -i)"); err != nil {
 			return err
 		}
-		if !bin.Available() {
-			//vigolium:not-usage environment: the embedded binary is missing, not a bad command line
-			return fmt.Errorf("--interactive requires the embedded vigolium-audit binary — run `make build-audit` and rebuild vigolium")
+		if err := bin.Check(); err != nil {
+			//vigolium:not-usage environment: the helper is unavailable, not a bad command line
+			return fmt.Errorf("--interactive requires the vigolium-audit helper: %w", err)
 		}
 		if len(auditDriverModes) == 0 {
 			return usageErrorf("--interactive runs the audit leg, but mode chain %q contains no audit-supported modes", agent.JoinModes(auditModeChain))
@@ -1120,18 +1120,20 @@ func collectAuditPlmFlags() []string {
 // orchestrateAuditDrivers, when piolium is actually chosen or about to
 // run — never eagerly on every audit invocation.
 //
-// Audit is the embedded vigolium-audit binary (no external CLI lookup);
+// Audit is the pinned vigolium-audit helper (no external CLI lookup);
 // availability is bin.Available(). piolium.Diagnose() is only
 // consulted when the requested driver actually requires piolium to be
 // present up front (--driver=piolium, or a both/auto run that has no
 // audit to fall back on).
 func ensureAuditDriversFeasible(driver string) error {
-	auditAvailable := bin.Available()
+	auditErr := bin.Check()
+	auditAvailable := auditErr == nil
 
 	switch driver {
 	case agent.AuditDriverAudit:
-		if !auditAvailable {
-			return fmt.Errorf("vigolium-audit binary not embedded (required for --driver=%s) — run `make build-audit` and rebuild vigolium", driver)
+		if auditErr != nil {
+			//vigolium:not-usage environment: the helper is unavailable, not a bad command line
+			return fmt.Errorf("--driver=%s: %w", driver, auditErr)
 		}
 		return nil
 

@@ -34,7 +34,7 @@ those two files:
 | Helper | Raw blob (staging input) | Embedded |
 |---|---|---|
 | jstangle | `internal/resources/deparos/jstangle/jstangle-<os>-<arch>[.exe]` | same path + `.zst` / `.pin` |
-| vigolium-audit | `platform/vigolium-audit/build/dist/vigolium-audit-<os>-<x64\|arm64>` | `pkg/audit/bin/_bin/vigolium-audit.zst` / `.pin` |
+| vigolium-audit (`audit_embed` builds only) | `platform/vigolium-audit/build/dist/vigolium-audit-<os>-<x64\|arm64>` | `pkg/audit/bin/_bin/vigolium-audit.zst` / `.pin` |
 
 - On first use the extractor decompresses into the existing cache
   (`~/.cache/jstangle/`, `<user-cache>/vigolium/vigolium-audit-<sha12>/`) and
@@ -42,8 +42,8 @@ those two files:
   expected and actual sha256, and nothing is installed. The pinned hash is the
   uncompressed hash, so cache keys are unchanged.
 - Packing is content-addressed: re-running it on an unchanged blob only
-  re-hashes it. `make build`, `make ensure-jstangle` and `make ensure-audit`
-  pack the host helper. `make pack-jstangle [JSTANGLE_TARGET=<os>-<arch>]`
+  re-hashes it. `make build` and `make ensure-jstangle` pack the host jstangle
+  helper, and `make ensure-audit` (run by `make build-full`) the host audit helper. `make pack-jstangle [JSTANGLE_TARGET=<os>-<arch>]`
   packs explicitly, and `build/scripts/stage-audit-blob.sh <goos> <goarch>`
   stages audit for one target. Both refuse a blob whose executable header is
   for another platform.
@@ -59,29 +59,44 @@ Compression ratios on darwin/arm64 were 3.05x for jstangle and 3.44x for
 vigolium-audit, which brought `bin/vigolium` from about 310 MB to about 220 MB.
 First-use decompression adds well under a second.
 
-### Opt-in lazy vigolium-audit (`-tags audit_external`)
+### vigolium-audit is downloaded from npm
 
-`make build-audit-external` builds `bin/vigolium-audit-external` with no
-vigolium-audit embedded. The binary downloads the helper on first use instead.
-Default builds keep embedding, because no CDN hosts the helpers yet.
+Default builds (`make build`, every release archive, `go install`) do not embed
+vigolium-audit. Only an audit run (`vigolium agent audit`, including
+`--list-modes`, and the audit API) downloads the helper pinned for its platform,
+into `<user-cache>/vigolium/vigolium-audit-<sha12>/`. Native scans, DAST,
+`init`, a bare `doctor --fix` and the `anthropic-claude-sdk-bridge` provider
+never download it; the bridge uses an already-downloaded helper or a
+`vigolium-audit` on PATH. This saves 35-50 MB per binary.
 
-- `make audit-external-pins` runs `stage-audit-blob.sh --pins`, which
-  generates the gitignored `pkg/audit/bin/pins_gen.go` (`os_arch` → sha256,
-  size and platform) from the dist blobs. It also writes the upload assets
-  `build/dist-helpers/vigolium-audit_<sha12>_<os>_<arch>.zst`.
-- The download URL is `$VIGOLIUM_AUDIT_BASE_URL/vigolium-audit_<sha12>_<os>_<arch>.zst`.
-  The link-time default comes from `make build-audit-external AUDIT_EXTERNAL_BASE_URL=https://…`.
-  The URL must be https, redirects to anything else are refused, and the
-  payload must hash to the pin before it is installed into the same cache
-  directory an embedded build uses.
-- `VIGOLIUM_AUDIT_BINARY=/path/to/vigolium-audit` bypasses the embedded or
-  downloaded helper in any build, which suits air-gapped hosts and local
-  development.
-- `vigolium doctor` reports the helper's source, pinned sha256, cache path and
-  whether it is installed, without downloading anything.
-  `vigolium doctor --fix --only vigolium-audit` prefetches it. When the helper
-  cannot be fetched, `Path` returns `ErrHelperUnavailable` with a remediation
-  hint.
+- Each platform build is a version of `@vigolium/vigolium-audit` on npm:
+  `<audit version>-<os>-<arch>.g<sha12>`, for example
+  `0.1.21-alpha-darwin-arm64.gad6503043dde`. The tarball carries
+  `vigolium-audit.zst`. vigolium fetches it straight from the registry, so the
+  host needs no Node, and the sha suffix means a rebuilt helper never collides
+  with a published version.
+- `pkg/audit/bin/pins_gen.go` is generated **and committed**. It maps
+  `os_arch` to the sha256, size, platform and npm version. The payload must hash
+  to that pin before it is installed. The registry is https only, and redirects
+  to anything else are refused.
+- `make audit-npm-stage` runs `stage-audit-blob.sh --npm`, which stages
+  `build/dist-npm-audit/<os>-<arch>/` from the dist blobs and rewrites
+  `pins_gen.go`. `make audit-npm-publish` (needs `NPM_TOKEN`, supports
+  `DRY_RUN=1`) also publishes the missing versions and reads each one back.
+  Commit `pins_gen.go` afterwards.
+- `make release` and `make public-release` run `make audit-npm-verify`, which
+  fails if any version `pins_gen.go` names cannot be downloaded.
+- `VIGOLIUM_AUDIT_NPM_REGISTRY=https://<mirror>` points the download at an npm
+  mirror or proxy that serves the standard tarball layout.
+  `VIGOLIUM_AUDIT_BINARY=/path/to/vigolium-audit` bypasses the helper in any
+  build.
+- `vigolium doctor` reports the helper's source, pinned sha256, download URL,
+  cache path and whether it is installed, without downloading anything.
+  A helper that has not been downloaded yet checks OK. Only
+  `vigolium doctor --fix --only vigolium-audit` downloads it ahead of time.
+- Offline builds: `make build-full` (`-tags audit_embed`) embeds the helper as
+  before, and `make build-embedded` embeds both Chromium and the helper. The
+  Docker image is built with `make build-full`.
 
 ## Build targets
 
@@ -90,9 +105,10 @@ make build              # → bin/vigolium (+ installs to $GOPATH/bin); injects 
 make build-all          # main binary, linux/darwin/windows cross-builds
 make install            # install vigolium to $GOPATH/bin
 make ensure-jstangle      # build & embed the bun-compiled jstangle binaries
-make ensure-audit       # fetch/build the embedded vigolium-audit harness
+make ensure-audit       # stage the host vigolium-audit blob for audit_embed builds
 make pack-jstangle      # zstd-pack staged jstangle blobs for go:embed (content-addressed)
-make build-audit-external  # opt-in: bin/vigolium-audit-external downloads vigolium-audit lazily
+make build-full         # embed vigolium-audit (offline); default builds download it from npm
+make audit-npm-publish  # publish vigolium-audit helpers to npm and rewrite pins_gen.go
 ```
 
 ## Test tiers

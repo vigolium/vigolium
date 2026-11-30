@@ -14,15 +14,9 @@ builds:
   - id: vigolium
     main: ./cmd/vigolium
     binary: vigolium
-    # Stage the matching vigolium-audit blob into the go:embed path before
-    # each target builds. The embed path is a single shared file, so builds
-    # MUST run sequentially — see `--parallelism 1` in the snapshot/release
-    # make targets. Without this, every cross-compiled binary embeds the host
-    # blob (e.g. a macOS arm64 audit binary shipped inside a linux/amd64
-    # build).
-    hooks:
-      pre:
-        - cmd: bash build/scripts/stage-audit-blob.sh {{ .Os }} {{ .Arch }}
+    # vigolium-audit is not embedded: release binaries download the helper
+    # pinned in pkg/audit/bin/pins_gen.go from npm on first use (`make
+    # audit-npm-verify` gates the release on those versions being published).
     env:
       - CGO_ENABLED=0
     flags:
@@ -39,8 +33,8 @@ builds:
     goarch:
       - amd64
       - arm64
-    # windows/arm64 is deliberately not shipped: the two embedded helper
-    # binaries (vigolium-audit, jstangle) are `bun build --compile` outputs and
+    # windows/arm64 is deliberately not shipped: the helper binaries
+    # (the embedded jstangle, the downloaded vigolium-audit) are `bun build --compile` outputs and
     # Bun has no bun-windows-arm64 target, so an arm64 Windows build would ship
     # with the audit driver broken and jstangle silently stubbed out. Windows on
     # ARM runs the amd64 build under emulation instead.

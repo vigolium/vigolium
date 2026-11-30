@@ -26,7 +26,7 @@ import (
 func runListModes(cmd *cobra.Command, jsonOut bool) error {
 	binPath, err := bin.Path()
 	if err != nil {
-		return fmt.Errorf("vigolium-audit binary not embedded — run `make build-audit` and rebuild vigolium: %w", err)
+		return err
 	}
 
 	if jsonOut {

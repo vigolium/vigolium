@@ -145,7 +145,7 @@ func newAnthropicCLIProvider(opts Options, model string) (provider.Provider, str
 // newClaudeSDKBridgeProvider wires the anthropic-claude-sdk-bridge provider:
 // it drives Claude Code through the Agent SDK by shelling out to the
 // `vigolium-audit bridge` sidecar (see platform/vigolium-audit/docs/bridge.md).
-// The binary auto-resolves from an explicit override, then the embedded
+// The binary auto-resolves from an explicit override, then the pinned
 // vigolium-audit blob, then PATH. Auth defaults to the ambient Claude Code
 // subscription; an explicit olium API key / OAuth token is forwarded so a
 // keyed setup keeps working.
@@ -167,8 +167,9 @@ func newClaudeSDKBridgeProvider(opts Options, model string) (provider.Provider, 
 
 // resolveBridgeBinary locates the vigolium-audit executable that hosts the
 // `bridge` subcommand. Resolution order: explicit override (a PATH name or an
-// absolute path) → the embedded vigolium-audit blob extracted to the user
-// cache → a `vigolium-audit` on PATH.
+// absolute path) → the vigolium-audit helper already in the user cache (or
+// extracted in audit_embed builds; this never downloads it — only an audit run
+// does) → a `vigolium-audit` on PATH.
 func resolveBridgeBinary(override string) (string, error) {
 	if o := strings.TrimSpace(override); o != "" {
 		resolved, err := exec.LookPath(o)
@@ -177,15 +178,13 @@ func resolveBridgeBinary(override string) (string, error) {
 		}
 		return resolved, nil
 	}
-	if auditbin.Available() {
-		if p, err := auditbin.Path(); err == nil {
-			return p, nil
-		}
+	if p, err := auditbin.LocalPath(); err == nil {
+		return p, nil
 	}
 	if p, err := exec.LookPath("vigolium-audit"); err == nil {
 		return p, nil
 	}
-	return "", fmt.Errorf("anthropic-claude-sdk-bridge: no vigolium-audit binary found (embedded blob missing and none on PATH); install vigolium-audit or set --bridge-bin")
+	return "", fmt.Errorf("anthropic-claude-sdk-bridge: no vigolium-audit binary found (helper not downloaded and none on PATH); fetch it with `vigolium doctor --fix --only vigolium-audit` or set --bridge-bin")
 }
 
 // newOpenAICompatibleProvider wires any backend that speaks the OpenAI Chat

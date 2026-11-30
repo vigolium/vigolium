@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.5.9] - 2026-11-30
+
+### Changed
+
+- vigolium-audit is no longer embedded; release binaries are 35-50 MB smaller.
+- Only `vigolium agent audit` (and the audit API) downloads the pinned helper from npm, sha256-verified and cached.
+- Native scans, DAST, `init`, bare `doctor --fix` and the claude-sdk bridge never download the helper.
+- `doctor --fix --only vigolium-audit` prefetches it; `VIGOLIUM_AUDIT_NPM_REGISTRY` sets an npm mirror; `VIGOLIUM_AUDIT_BINARY` still overrides.
+- `make build-full` (`-tags audit_embed`) builds the offline binary; `build-embedded` embeds Chromium and the helper; Docker embeds it.
+
+### Removed
+
+- `-tags audit_external`, `VIGOLIUM_AUDIT_BASE_URL`, `make audit-external-pins` and `make build-audit-external` (replaced by `make audit-npm-stage|publish|verify`).
+
 ## [v0.5.8] - 2026-11-25
 
 ### Added

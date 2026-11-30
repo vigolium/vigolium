@@ -18,7 +18,7 @@ var (
 	Description        = "High-fidelity vulnerability scanner that combines speed, modularity, and precision"
 	Author             = "@j3ssie"
 	InitialContributor = "@theblackturtle"
-	Version            = "v0.5.8"
+	Version            = "v0.5.9"
 	Commit             = ""
 	BuildTime          = ""
 )

@@ -246,8 +246,8 @@ jobs:
           jstangle-target: ${{ matrix.goos }}-${{ matrix.goarch }}
 
       # vet type-checks every package including tests; the build additionally
-      # proves the main binary links. The audit blob is not needed: `all:_bin`
-      # matches the empty embed dir and surfaces as a runtime error instead.
+      # proves the main binary links. Default builds embed no vigolium-audit:
+      # they download the npm version pinned in pkg/audit/bin/pins_gen.go.
       - name: Vet and build for ${{ matrix.goos }}/${{ matrix.goarch }}
         env:
           GOOS: ${{ matrix.goos }}

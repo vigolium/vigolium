@@ -1,4 +1,4 @@
-.PHONY: build build-prof build-embedded build-all snapshot release public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-agent test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist restage-host-audit build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs generate-metadata prepare-release-scripts release-verify release-sign release-prune cdn-sync bump-version npm-build npm-pack npm-publish
+.PHONY: build build-full build-prof build-embedded build-all snapshot release public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-agent test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs generate-metadata prepare-release-scripts release-verify release-sign release-prune cdn-sync bump-version npm-build npm-pack npm-publish
 # Phony targets defined in their own sections below (declared here so a stray
 # same-named file can never shadow them).
 .PHONY: all build-linux build-darwin build-windows deps-chrome-cft sync-platform sync-skills \
@@ -87,32 +87,34 @@ PUBLIC_VERSION=$(patsubst v%,%,$(VERSION))
 # Default target
 all: build
 
-# Build main binary and install to GOBIN
-build: ensure-audit
+# Build main binary and install to GOBIN. vigolium-audit is not embedded: the
+# binary downloads the helper pinned in pkg/audit/bin/pins_gen.go from npm on
+# the first audit run. GO_TAGS adds build tags (set per target below).
+GO_TAGS ?=
+build:
 	@if [ -z "$$(ls $(JSTANGLE_RES_DST_DIR)/ 2>/dev/null)" ]; then \
 		echo "$(PREFIX) First build on this machine — jstangle binaries not found, running 'make deps' to prepare dependencies..."; \
 		$(MAKE) deps; \
 	fi
 	@$(MAKE) --no-print-directory pack-jstangle-host
-	@echo "$(PREFIX) Building $(BINARY_NAME)..."
+	@echo "$(PREFIX) Building $(BINARY_NAME)$(if $(GO_TAGS), (tags: $(GO_TAGS)))..."
 	@mkdir -p $(BINARY_DIR)
-	$(GOBUILD) $(LDFLAGS) -o $(BINARY_DIR)/$(BINARY_NAME) ./cmd/vigolium
+	$(GOBUILD) $(LDFLAGS) $(if $(GO_TAGS),-tags "$(GO_TAGS)") -o $(BINARY_DIR)/$(BINARY_NAME) ./cmd/vigolium
 	@echo "$(PREFIX) Installing $(BINARY_NAME) to $(GOPATH_BIN)..."
 	@mkdir -p $(GOPATH_BIN)
 	@rm -f $(GOPATH_BIN)/$(BINARY_NAME)
 	@cp $(BINARY_DIR)/$(BINARY_NAME) $(GOPATH_BIN)/$(BINARY_NAME)
 	@echo "$(PREFIX) Build complete! Binary: $(BINARY_DIR)/$(BINARY_NAME) and $(GOPATH_BIN)/$(BINARY_NAME)"
 
-# Build with embedded Chromium (requires 'make deps-chrome' first)
-build-embedded: ensure-audit pack-jstangle-host
-	@echo "$(PREFIX) Building $(BINARY_NAME) with embedded Chromium..."
-	@mkdir -p $(BINARY_DIR)
-	$(GOBUILD) $(LDFLAGS) -tags=embed_chromium -o $(BINARY_DIR)/$(BINARY_NAME) ./cmd/vigolium
-	@echo "$(PREFIX) Installing $(BINARY_NAME) to $(GOPATH_BIN)..."
-	@mkdir -p $(GOPATH_BIN)
-	@rm -f $(GOPATH_BIN)/$(BINARY_NAME)
-	@cp $(BINARY_DIR)/$(BINARY_NAME) $(GOPATH_BIN)/$(BINARY_NAME)
-	@echo "$(PREFIX) Build complete! Binary: $(BINARY_DIR)/$(BINARY_NAME) and $(GOPATH_BIN)/$(BINARY_NAME)"
+# Build with vigolium-audit embedded (-tags audit_embed) for offline or
+# air-gapped hosts: nothing is downloaded on the first audit run. Adds ~35-50 MB.
+build-full: GO_TAGS=audit_embed
+build-full: ensure-audit build
+
+# Build with embedded Chromium and vigolium-audit (requires 'make deps-chrome'
+# first): the fully offline binary.
+build-embedded: GO_TAGS=embed_chromium audit_embed
+build-embedded: ensure-audit build
 
 # Build a profiling binary: `build` without -s -w, so Go symbols survive and CPU
 # profilers can attribute samples (the stripped release binary reports every frame
@@ -123,7 +125,7 @@ build-embedded: ensure-audit pack-jstangle-host
 #   make build-prof
 #   sample $$(pgrep -n -f 'vigolium-prof scan') 15 -f /tmp/scan.sample
 build-prof: VERSION_SUFFIX=-prof
-build-prof: ensure-audit pack-jstangle-host
+build-prof: pack-jstangle-host
 	@echo "$(PREFIX) Building $(BINARY_NAME)-prof (symbols retained, not installed)..."
 	@mkdir -p $(BINARY_DIR)
 	$(GOBUILD) -ldflags "$(LDFLAGS_STAMP)" -o $(BINARY_DIR)/$(BINARY_NAME)-prof ./cmd/vigolium
@@ -1070,18 +1072,18 @@ ensure-audit:
 	pinned() { [ -s "$$f.zst" ] && grep -q -F "\"platform\": \"$$host\"" "$$f.pin" 2>/dev/null; }; \
 	if ! pinned; then \
 		echo "$(PREFIX) vigolium-audit helper missing, stub or not built for $$host; staging..."; \
-		$(MAKE) --no-print-directory restage-host-audit; \
+		host_bin="$(AUDIT_DIST_DIR)/vigolium-audit-$(AUDIT_HOST_GOOS)-$$(echo $(AUDIT_HOST_GOARCH) | sed 's/amd64/x64/')"; \
+		[ -f "$$host_bin" ] && bash build/scripts/stage-audit-blob.sh $(AUDIT_HOST_GOOS) $(AUDIT_HOST_GOARCH); \
 		pinned || $(MAKE) update-audit; \
 	fi
 
 # Alias for ensure-audit used by build targets — kept short for readability.
 build-audit: update-audit
 
-# Ensure ALL cross-compile vigolium-audit blobs exist under the dist dir.
-# The release path cross-compiles every target from one tree; the goreleaser
-# per-target pre-hook (build/scripts/stage-audit-blob.sh) stages the matching
-# blob into _bin/ before each build, so all four source blobs must be present.
-# Rebuilds via update-audit only when a target is missing (cheap when warm).
+# Ensure ALL cross-compile vigolium-audit blobs exist under the dist dir: the
+# npm staging (audit-npm-stage) packages every target, and Docker stages its
+# target's blob for an audit_embed build. Rebuilds via update-audit only when a
+# target is missing (cheap when warm).
 ensure-audit-dist:
 	@missing=0; \
 	for target in $(AUDIT_BIN_TARGETS); do \
@@ -1096,41 +1098,70 @@ ensure-audit-dist:
 		echo "$(PREFIX) vigolium-audit cross-compile blobs present in $(AUDIT_DIST_DIR)"; \
 	fi
 
-# Restore the host-platform vigolium-audit blob into the shared go:embed path.
-# The per-target staging (stage-audit-blob.sh) overwrites _bin/vigolium-audit
-# with each cross target's blob, so a release leaves it on the LAST-built
-# (non-host) blob. That file is gitignored, so the drift is silent — and a
-# later `make build`/`make test` would embed the wrong-platform blob (caught
-# only at runtime by verifyBlobForHost). Release targets call this at the end
-# to leave the working tree with the host blob. No-op when the host dist blob
-# is absent (fresh tree); ensure-audit-dist guarantees it exists in the release
-# flow.
-restage-host-audit:
-	@host_bin="$(AUDIT_DIST_DIR)/vigolium-audit-$(AUDIT_HOST_GOOS)-$$(echo $(AUDIT_HOST_GOARCH) | sed 's/amd64/x64/')"; \
-	if [ -f "$$host_bin" ]; then \
-		bash build/scripts/stage-audit-blob.sh $(AUDIT_HOST_GOOS) $(AUDIT_HOST_GOARCH); \
-		echo "$(PREFIX) Restored host vigolium-audit blob ($(AUDIT_HOST_GOOS)/$(AUDIT_HOST_GOARCH)) to $(AUDIT_BIN_HOST).zst"; \
+# vigolium-audit on npm. Default builds embed no helper: they download the
+# version pinned for their platform in the committed pkg/audit/bin/pins_gen.go
+# from $(AUDIT_NPM_NAME) on first use (https, sha256-verified). Each platform
+# build is published as its own content-addressed version,
+# <audit version>-<os>-<arch>.g<sha12>, so a rebuilt helper never collides with
+# a published one.
+#
+#   make audit-npm-stage     stage $(AUDIT_NPM_DIR)/<os>-<arch>/ and rewrite pins_gen.go
+#   make audit-npm-publish   stage, publish the missing versions, read them back
+#   make audit-npm-verify    fail unless every version pins_gen.go names is on the registry
+#
+# After audit-npm-publish, commit pkg/audit/bin/pins_gen.go. release and
+# public-release run audit-npm-verify so no binary ships pinned to a helper that
+# cannot be downloaded. Auth is the same ~/.npmrc NPM_TOKEN as npm-publish.
+AUDIT_NPM_DIR=build/dist-npm-audit
+AUDIT_NPM_NAME=@vigolium/vigolium-audit
+.PHONY: audit-npm-stage audit-npm-publish audit-npm-verify
+audit-npm-stage: ensure-audit-dist
+	@bash build/scripts/stage-audit-blob.sh --npm $(AUDIT_NPM_DIR)
+
+audit-npm-publish: audit-npm-stage
+	@set -e; \
+		if [ "$(DRY_RUN)" = "1" ]; then \
+			DRY="--dry-run"; echo "$(PREFIX) DRY RUN — nothing will be published"; \
+		else \
+			DRY=""; \
+			if [ -z "$${NPM_TOKEN:-}" ]; then \
+				echo "\033[31m[!] NPM_TOKEN not set; ~/.npmrc auth will fail. Export it or use DRY_RUN=1.\033[0m"; \
+				exit 1; \
+			fi; \
+		fi; \
+		published=""; \
+		for d in $(AUDIT_NPM_DIR)/*/; do \
+			ptag=$$(basename "$$d"); \
+			pver=$$(node -p "require('./$${d}package.json').version"); \
+			if [ "$(DRY_RUN)" != "1" ] && NPM_VERIFY_TRIES=1 $(NPM_VERIFY) version $(AUDIT_NPM_NAME) "$$pver" >/dev/null 2>&1; then \
+				echo "$(PREFIX)   $(AUDIT_NPM_NAME)@$$pver already on registry — skipping"; \
+				continue; \
+			fi; \
+			echo "$(PREFIX)   publishing $(AUDIT_NPM_NAME)@$$pver"; \
+			( cd "$$d" && npm publish --access public --tag "$$ptag" $$DRY ) \
+				|| { echo "\033[31m[!] publish failed: $$ptag\033[0m"; exit 11; }; \
+			published="$$published $$pver"; \
+		done; \
+		if [ "$(DRY_RUN)" != "1" ]; then \
+			for pver in $$published; do $(NPM_VERIFY) version $(AUDIT_NPM_NAME) "$$pver" || exit 11; done; \
+		fi
+	@if ! git diff --quiet -- pkg/audit/bin/pins_gen.go; then \
+		echo "\033[33m[!] pkg/audit/bin/pins_gen.go changed — commit it so builds download the new helper.\033[0m"; \
 	fi
 
-# Opt-in lazy vigolium-audit (`-tags audit_external`): no helper is embedded;
-# the binary downloads the pinned helper on first use from
-# VIGOLIUM_AUDIT_BASE_URL (or AUDIT_EXTERNAL_BASE_URL baked in at link time),
-# https only, sha256-verified. Default builds keep embedding because no CDN
-# hosts the helpers yet. audit-external-pins writes the gitignored
-# pkg/audit/bin/pins_gen.go and the upload assets
-# $(AUDIT_EXTERNAL_ASSET_DIR)/vigolium-audit_<sha12>_<os>_<arch>.zst.
-AUDIT_EXTERNAL_ASSET_DIR=build/dist-helpers
-AUDIT_EXTERNAL_BASE_URL ?=
-.PHONY: audit-external-pins build-audit-external
-audit-external-pins: ensure-audit-dist
-	@bash build/scripts/stage-audit-blob.sh --pins $(AUDIT_EXTERNAL_ASSET_DIR)
-
-# Writes bin/vigolium-audit-external; not installed to $(GOPATH_BIN).
-build-audit-external: audit-external-pins pack-jstangle-host
-	@echo "$(PREFIX) Building $(BINARY_NAME) with -tags audit_external..."
-	@mkdir -p $(BINARY_DIR)
-	$(GOBUILD) -tags audit_external -ldflags "$(LDFLAGS_INNER) -X github.com/vigolium/vigolium/pkg/audit/bin.defaultBaseURL=$(AUDIT_EXTERNAL_BASE_URL)" -o $(BINARY_DIR)/$(BINARY_NAME)-audit-external ./cmd/vigolium
-	@echo "$(PREFIX) Binary: $(BINARY_DIR)/$(BINARY_NAME)-audit-external (upload $(AUDIT_EXTERNAL_ASSET_DIR)/*.zst to the base URL)"
+audit-npm-verify:
+	@set -e; missing=0; \
+		for pver in $$(sed -n 's/.*Version: "\([^"]*\)".*/\1/p' pkg/audit/bin/pins_gen.go); do \
+			if NPM_VERIFY_TRIES=1 $(NPM_VERIFY) version $(AUDIT_NPM_NAME) "$$pver" >/dev/null 2>&1; then \
+				echo "$(PREFIX)   ok $(AUDIT_NPM_NAME)@$$pver"; \
+			else \
+				echo "\033[31m[!] $(AUDIT_NPM_NAME)@$$pver is not on the registry\033[0m"; missing=1; \
+			fi; \
+		done; \
+		if [ "$$missing" = "1" ]; then \
+			echo "\033[31m[!] pins_gen.go pins helpers that are not on npm; run 'make audit-npm-publish' first.\033[0m"; \
+			exit 1; \
+		fi
 
 # Regenerate the native secret-detection rule catalog (pkg/secretscan/catalog.json)
 # from the pinned kingfisher rule set. Requires network + git.
@@ -1296,13 +1327,11 @@ docker-publish: ensure-audit-dist ensure-jstangle-dist docker-buildx-setup
 # GoReleaser snapshot (local build without publishing)
 GORELEASER_VERSION=$(patsubst v%,%,$(VERSION))
 
-# --parallelism 1 is REQUIRED: the per-target pre-hook stages the matching
-# vigolium-audit blob into a single shared go:embed path, so cross builds must
-# run sequentially or they race and embed the wrong-arch blob.
-snapshot: ensure-audit-dist ensure-jstangle-dist
+# Release binaries do not embed vigolium-audit; they download the npm version
+# pinned in pkg/audit/bin/pins_gen.go (see audit-npm-publish).
+snapshot: ensure-jstangle-dist
 	@echo "$(PREFIX) Building snapshot release..."
-	VIGOLIUM_VERSION=$(GORELEASER_VERSION) goreleaser --verbose release --snapshot --clean --parallelism 1
-	@$(MAKE) restage-host-audit
+	VIGOLIUM_VERSION=$(GORELEASER_VERSION) goreleaser --verbose release --snapshot --clean
 
 # Bump the single source-of-truth version in pkg/cli/version.go. npm versions
 # are immutable, so every release needs a new number here before npm-publish.
@@ -1397,10 +1426,9 @@ release-prune:
 # previous version, whose archives are still in place. Old archives are only
 # pruned after the new release is fully live. The unit suite (incl. the static
 # benchmark-definition lint) runs first: a red tree never ships.
-release: test-unit prepare-release-scripts ensure-audit-dist ensure-jstangle-dist
+release: test-unit prepare-release-scripts audit-npm-verify ensure-jstangle-dist
 	@echo "$(PREFIX) Building release..."
-	VIGOLIUM_VERSION=$(GORELEASER_VERSION) goreleaser --verbose release --snapshot --clean --parallelism 1
-	@$(MAKE) restage-host-audit
+	VIGOLIUM_VERSION=$(GORELEASER_VERSION) goreleaser --verbose release --snapshot --clean
 	@$(MAKE) generate-metadata
 	@$(MAKE) release-verify DIST=build/dist RELEASE_REQUIRE="build/scripts/nightly-install.sh build/scripts/bootstrap.sh"
 	@$(MAKE) release-sign DIST=build/dist
@@ -1422,7 +1450,7 @@ public:
 	@echo "\033[31m[!] Use 'make public-release' for public release uploads.\033[0m"
 	@exit 1
 
-public-release: prepare-public-scripts ensure-audit-dist ensure-jstangle-dist
+public-release: prepare-public-scripts audit-npm-verify ensure-jstangle-dist
 	@echo "$(PREFIX) Building public artifacts for: $(PUBLIC_TARGETS)"
 	@rm -rf $(PUBLIC_DIST_DIR)
 	@mkdir -p $(PUBLIC_DIST_DIR)
@@ -1434,7 +1462,6 @@ public-release: prepare-public-scripts ensure-audit-dist ensure-jstangle-dist
 		stage_dir="$(PUBLIC_DIST_DIR)/$${pkg_name}"; \
 		echo "$(PREFIX)   -> $${GOOS}/$${GOARCH}"; \
 		mkdir -p $${stage_dir}; \
-		bash build/scripts/stage-audit-blob.sh $${GOOS} $${GOARCH} || exit 1; \
 		GOOS=$${GOOS} GOARCH=$${GOARCH} CGO_ENABLED=0 \
 			$(GOBUILD) $(LDFLAGS) \
 			-o $${stage_dir}/$${bin_name} ./cmd/vigolium \
@@ -1448,7 +1475,6 @@ public-release: prepare-public-scripts ensure-audit-dist ensure-jstangle-dist
 		fi; \
 		rm -rf $${stage_dir}; \
 	done
-	@$(MAKE) restage-host-audit
 	@echo "$(PREFIX) Writing checksums.txt..."
 	@cd $(PUBLIC_DIST_DIR) && \
 		(command -v shasum >/dev/null 2>&1 && shasum -a 256 *.tar.gz *.zip > checksums.txt \
@@ -1743,7 +1769,8 @@ help:
 	@echo ""
 	@echo "\033[33m  BUILD & INSTALL\033[0m"
 	@echo "    make build            Build vigolium binary (no embedded Chromium)"
-	@echo "    make build-embedded   Build with embedded Chromium (requires 'make deps-chrome')"
+	@echo "    make build-full       Build with vigolium-audit embedded (offline; default builds download it from npm)"
+	@echo "    make build-embedded   Build with embedded Chromium + vigolium-audit (requires 'make deps-chrome')"
 	@echo "    make build-all        Build for all platforms (linux, darwin, windows)"
 	@echo "    make install          Install binaries to \$$GOPATH/bin"
 	@echo "    make clean            Clean build artifacts"

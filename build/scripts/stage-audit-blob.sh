@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Stage the matching vigolium-audit blob into the go:embed path before a
-# cross-compiled vigolium build.
-#
-# goreleaser invokes this as a per-target build pre-hook:
+# Stage the matching vigolium-audit blob into the go:embed path before an
+# `-tags audit_embed` vigolium build (`make ensure-audit` calls it for the host):
 #     stage-audit-blob.sh <goos> <goarch>
 #
 # The blob is zstd-compressed by internal/tools/blobpack into
@@ -10,26 +8,30 @@
 # and size of the UNCOMPRESSED executable, and its platform). The raw
 # executable is never left in _bin: `go:embed all:_bin` would embed it too.
 #
-# The embed path is SHARED by every target, so cross builds MUST run
-# sequentially (goreleaser -p 1) — parallel builds would race on it and bake
-# the wrong-arch blob into a binary. blobpack refuses a blob whose header does
-# not match <goos>/<goarch>, and the runtime refuses a pin for another
+# The embed path is shared by every target, so audit_embed cross builds must
+# stage and build one target at a time. blobpack refuses a blob whose header
+# does not match <goos>/<goarch>, and the runtime refuses a pin for another
 # platform.
 #
-#     stage-audit-blob.sh --pins <asset-dir>
+#     stage-audit-blob.sh --npm <npm-dir>
 #
-# instead generates pkg/audit/bin/pins_gen.go for the opt-in `audit_external`
-# build from every dist blob and writes the download assets
-# <asset-dir>/vigolium-audit_<sha12>_<os>_<arch>.zst to upload to the
-# VIGOLIUM_AUDIT_BASE_URL host.
+# instead stages one npm package per platform under <npm-dir>/<os>-<arch>/
+# (@vigolium/vigolium-audit@<audit version>-<os>-<arch>.g<sha12>) from every dist
+# blob and regenerates the committed pkg/audit/bin/pins_gen.go that default
+# (downloading) builds read. `make audit-npm-publish` publishes the packages.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 dist="$repo_root/platform/vigolium-audit/build/dist"
 
-if [ "${1:-}" = "--pins" ]; then
-  asset_dir="${2:?usage: stage-audit-blob.sh --pins <asset-dir>}"
-  case "$asset_dir" in /*) ;; *) asset_dir="$repo_root/$asset_dir" ;; esac
+if [ "${1:-}" = "--npm" ]; then
+  npm_dir="${2:?usage: stage-audit-blob.sh --npm <npm-dir>}"
+  case "$npm_dir" in /*) ;; *) npm_dir="$repo_root/$npm_dir" ;; esac
+  pkg_json="$repo_root/platform/vigolium-audit/package.json"
+  version="$(sed -n 's/^  "version": "\([^"]*\)",*$/\1/p' "$pkg_json" | head -1)"
+  [ -n "$version" ] || { echo "[stage-audit-blob] cannot read version from $pkg_json" >&2; exit 1; }
+  license_args=()
+  [ -f "$repo_root/platform/vigolium-audit/LICENSE" ] && license_args=(-license "$repo_root/platform/vigolium-audit/LICENSE")
   args=()
   for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
     t_os="${target%/*}"; t_arch="${target#*/}"
@@ -41,11 +43,8 @@ if [ "${1:-}" = "--pins" ]; then
     fi
     args+=("$target=$blob")
   done
-  mkdir -p "$asset_dir"
-  # Keep the generated assets out of git without touching the root .gitignore.
-  printf '*\n' > "$asset_dir/.gitignore"
-  (cd "$repo_root" && go run ./internal/tools/blobpack pins -name vigolium-audit \
-    -go-out pkg/audit/bin/pins_gen.go -asset-dir "$asset_dir" "${args[@]}")
+  (cd "$repo_root" && go run ./internal/tools/blobpack pins -go-out pkg/audit/bin/pins_gen.go \
+    -npm-dir "$npm_dir" -version "$version" ${license_args[@]+"${license_args[@]}"} "${args[@]}")
   exit 0
 fi
 

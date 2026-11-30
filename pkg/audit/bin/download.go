@@ -1,6 +1,8 @@
 package bin
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -15,93 +17,122 @@ import (
 	"github.com/vigolium/vigolium/internal/helperblob"
 )
 
-// BaseURLEnv sets the download base URL for `audit_external` builds. The URL
-// must be https and serve vigolium-audit_<sha12>_<os>_<arch>.zst, the assets
-// `make audit-external-pins` writes. Overrides the link-time default.
-const BaseURLEnv = "VIGOLIUM_AUDIT_BASE_URL"
+// NPMPackage is the npm package that carries the prebuilt vigolium-audit
+// helpers. Every platform build is one version of it,
+// `<audit version>-<os>-<arch>.g<sha12>` (see internal/tools/blobpack), so a
+// version names exactly one executable and can never be republished with
+// different bytes.
+const NPMPackage = "@vigolium/vigolium-audit"
 
-// defaultBaseURL is the download base URL compiled into an `audit_external`
-// build, set with
-//
-//	-ldflags "-X github.com/vigolium/vigolium/pkg/audit/bin.defaultBaseURL=https://…"
-//
-// It is empty by default: no CDN hosts the helpers yet, so a build without it
-// needs VIGOLIUM_AUDIT_BASE_URL (or VIGOLIUM_AUDIT_BINARY).
-var defaultBaseURL = ""
+// npmBlobEntry is the tarball member holding the zstd-compressed helper.
+// npm packs every file under a top-level "package/" directory.
+const npmBlobEntry = "package/vigolium-audit.zst"
 
-// externalPins maps "<goos>_<goarch>" to the pinned helper. It is populated
-// only by the generated pins_gen.go in `audit_external` builds.
-var externalPins map[string]helperblob.Pin
+// RegistryEnv overrides the npm registry the helper is fetched from, for a
+// mirror or a corporate proxy (Artifactory, Nexus, Verdaccio) that serves the
+// standard `<registry>/<name>/-/<file>.tgz` tarball layout. https only.
+const RegistryEnv = "VIGOLIUM_AUDIT_NPM_REGISTRY"
+
+// DefaultRegistry is the public npm registry.
+const DefaultRegistry = "https://registry.npmjs.org"
+
+// npmPin is one platform's pinned helper and the npm version that carries it.
+type npmPin struct {
+	helperblob.Pin
+	Version string
+}
+
+// npmPins maps "<goos>_<goarch>" to the pinned helper. It is populated by the
+// generated, committed pins_gen.go (`make audit-npm-publish`).
+var npmPins map[string]npmPin
 
 // httpClient fetches helpers; tests swap it for an httptest TLS client.
 var httpClient = &http.Client{Timeout: 10 * time.Minute}
 
 // unavailableHint is the remediation appended to every ErrHelperUnavailable.
-const unavailableHint = "set " + BaseURLEnv + "=https://<mirror> to a host serving the pinned helper, " +
-	"or " + BinaryEnv + "=/path/to/vigolium-audit for an offline install; " +
+const unavailableHint = "check network access to the npm registry, set " + RegistryEnv + "=https://<mirror> " +
+	"to an npm mirror, or " + BinaryEnv + "=/path/to/vigolium-audit for an offline install; " +
 	"`vigolium doctor --fix --only vigolium-audit` prefetches it once online"
 
-// downloadSource fetches the pinned helper over https (`audit_external`).
-type downloadSource struct{}
+// npmSource fetches the pinned helper from the npm registry. It is the
+// default helper source; `-tags audit_embed` builds embed the helper instead.
+type npmSource struct{}
 
-func (downloadSource) kind() string { return SourceDownload }
+func (npmSource) kind() string { return SourceDownload }
 
-func (downloadSource) pin() (helperblob.Pin, error) {
-	key := runtime.GOOS + "_" + runtime.GOARCH
-	pin, ok := externalPins[key]
-	if !ok {
-		return helperblob.Pin{}, fmt.Errorf("%w: this audit_external build pins no vigolium-audit for %s/%s (generate pkg/audit/bin/pins_gen.go with `make audit-external-pins`), or set %s",
-			ErrBinaryMissing, runtime.GOOS, runtime.GOARCH, BinaryEnv)
-	}
-	if err := pin.Validate(); err != nil {
+func (npmSource) pin() (helperblob.Pin, error) {
+	p, err := platformPin()
+	if err != nil {
 		return helperblob.Pin{}, err
 	}
-	return pin, nil
+	return p.Pin, nil
 }
 
-func (downloadSource) open(ctx context.Context, pin helperblob.Pin) (io.ReadCloser, error) {
+func (npmSource) open(ctx context.Context, pin helperblob.Pin) (io.ReadCloser, error) {
 	return download(ctx, pin)
 }
 
-func (downloadSource) ready(pin helperblob.Pin) bool {
-	_, err := downloadURL(pin)
-	return err == nil
+func (npmSource) check(helperblob.Pin) error {
+	_, err := downloadURL()
+	return err
 }
 
-func (downloadSource) origin(pin helperblob.Pin) string {
-	u, err := downloadURL(pin)
+func (npmSource) origin(helperblob.Pin) string {
+	u, err := downloadURL()
 	if err != nil {
 		return "(no download URL: " + err.Error() + ")"
 	}
 	return u
 }
 
-// assetName is the content-addressed file name of a helper download.
-func assetName(pin helperblob.Pin) string {
-	return fmt.Sprintf("vigolium-audit_%s_%s_%s.zst", pin.Short(), runtime.GOOS, runtime.GOARCH)
+// platformPin returns this platform's pin from the generated table.
+func platformPin() (npmPin, error) {
+	key := runtime.GOOS + "_" + runtime.GOARCH
+	p, ok := npmPins[key]
+	if !ok {
+		return npmPin{}, fmt.Errorf("%w: this build pins no vigolium-audit for %s/%s (regenerate pkg/audit/bin/pins_gen.go with `make audit-npm-publish`), or set %s",
+			ErrBinaryMissing, runtime.GOOS, runtime.GOARCH, BinaryEnv)
+	}
+	if err := p.Validate(); err != nil {
+		return npmPin{}, err
+	}
+	if p.Version == "" {
+		return npmPin{}, fmt.Errorf("%w: the vigolium-audit pin for %s/%s names no npm version", ErrBinaryMissing, runtime.GOOS, runtime.GOARCH)
+	}
+	return p, nil
 }
 
-// downloadURL resolves the helper URL, refusing anything but https.
-func downloadURL(pin helperblob.Pin) (string, error) {
-	base := os.Getenv(BaseURLEnv)
-	if base == "" {
-		base = defaultBaseURL
+// tarballURL is the registry path of a scoped package version's tarball:
+// <registry>/@scope/name/-/name-<version>.tgz.
+func tarballURL(registry, version string) string {
+	_, short, _ := strings.Cut(NPMPackage, "/")
+	return strings.TrimRight(registry, "/") + "/" + NPMPackage + "/-/" + short + "-" + version + ".tgz"
+}
+
+// downloadURL resolves this platform's helper tarball URL, refusing anything
+// but https.
+func downloadURL() (string, error) {
+	p, err := platformPin()
+	if err != nil {
+		return "", err
 	}
-	if base == "" {
-		return "", fmt.Errorf("%w: no download base URL configured; %s", ErrHelperUnavailable, unavailableHint)
+	registry := os.Getenv(RegistryEnv)
+	if registry == "" {
+		registry = DefaultRegistry
 	}
-	u, err := url.Parse(base)
+	u, err := url.Parse(registry)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", fmt.Errorf("%w: download base URL %q must be an https URL; %s", ErrHelperUnavailable, base, unavailableHint)
+		return "", fmt.Errorf("%w: npm registry %q must be an https URL; %s", ErrHelperUnavailable, registry, unavailableHint)
 	}
-	return strings.TrimRight(base, "/") + "/" + assetName(pin), nil
+	return tarballURL(registry, p.Version), nil
 }
 
-// download opens the compressed helper stream. The caller (helperblob.Install)
-// verifies the decompressed bytes against the pin, so the transport only has
-// to be https; redirects to anything else are refused.
+// download opens the compressed helper inside the npm tarball. The caller
+// (helperblob.Install) verifies the decompressed bytes against the pin, so the
+// registry and transport are not trusted for integrity; redirects must stay on
+// https.
 func download(ctx context.Context, pin helperblob.Pin) (io.ReadCloser, error) {
-	target, err := downloadURL(pin)
+	target, err := downloadURL()
 	if err != nil {
 		return nil, err
 	}
@@ -127,12 +158,44 @@ func download(ctx context.Context, pin helperblob.Pin) (io.ReadCloser, error) {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("%w: download %s: HTTP %d; %s", ErrHelperUnavailable, target, resp.StatusCode, unavailableHint)
 	}
-	// A compressed helper is far smaller than the executable; the slack covers
-	// zstd framing on an incompressible payload.
-	return limitedBody{Reader: io.LimitReader(resp.Body, pin.Size+1<<20), Closer: resp.Body}, nil
+	// The compressed helper is far smaller than the executable; the slack
+	// covers tar/gzip framing and the package's small metadata files.
+	body := io.LimitReader(resp.Body, pin.Size+4<<20)
+	blob, err := tarMember(body, npmBlobEntry, pin.Size+1<<20)
+	if err != nil {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("%w: %s: %w; %s", ErrHelperUnavailable, target, err, unavailableHint)
+	}
+	return readCloser{Reader: blob, Closer: resp.Body}, nil
 }
 
-type limitedBody struct {
+// tarMember positions a gzip'd tar stream at the regular file named name and
+// returns a reader over its contents, refusing a member larger than limit.
+func tarMember(r io.Reader, name string, limit int64) (io.Reader, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, fmt.Errorf("not a gzip tarball: %w", err)
+	}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return nil, fmt.Errorf("tarball has no %s", name)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read tarball: %w", err)
+		}
+		if hdr.Name != name || hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if hdr.Size > limit {
+			return nil, fmt.Errorf("%s is %d bytes, larger than the pinned helper allows", name, hdr.Size)
+		}
+		return tr, nil
+	}
+}
+
+type readCloser struct {
 	io.Reader
 	io.Closer
 }

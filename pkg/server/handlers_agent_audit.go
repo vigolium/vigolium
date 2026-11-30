@@ -355,8 +355,8 @@ func (h *Handlers) auditPlatformForReq(req *AgentAuditRequest) string {
 	return strings.TrimSpace(req.Agent)
 }
 
-// auditAvailable checks whether the embedded vigolium-audit binary was staged
-// at vigolium build time. Returns the resolved error message when the
+// auditAvailable checks whether this build can provide the vigolium-audit
+// helper (pinned for download, embedded, or overridden). Returns the resolved error message when the
 // binary is missing or the request's `agent` value is unrecognized —
 // used both to gate single-driver requests with 503 and to warn-log
 // under driver=both.
@@ -365,8 +365,8 @@ func (h *Handlers) auditAvailable(req *AgentAuditRequest) (bool, string) {
 	if !agent.IsValidAuditDriverPlatform(platform) {
 		return false, fmt.Sprintf("invalid audit platform %q: must be claude or codex", platform)
 	}
-	if !bin.Available() {
-		return false, "vigolium-audit binary not embedded — rebuild vigolium with `make build-audit`"
+	if err := bin.Check(); err != nil {
+		return false, err.Error()
 	}
 	return true, ""
 }

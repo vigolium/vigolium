@@ -13,6 +13,7 @@ import (
 	"github.com/uptrace/bun/dialect/sqlitedialect"
 	"github.com/uptrace/bun/driver/sqliteshim"
 	"github.com/vigolium/vigolium/internal/config"
+	auditbin "github.com/vigolium/vigolium/pkg/audit/bin"
 	"github.com/vigolium/vigolium/pkg/audit/stream"
 	"github.com/vigolium/vigolium/pkg/database"
 )
@@ -258,10 +259,10 @@ func TestBuildAuditAgentCommand_AuditDriverBin_Headless(t *testing.T) {
 	cfg := auditTestCfg("deep", "/tmp/source", AuditDriverInvocation{Agent: AuditDriverAgentClaude})
 	binary, args, stdinPrompt, err := buildAuditAgentCommand(PlatformAuditBin, cfg, false)
 	if err != nil {
-		t.Skipf("vigolium-audit binary not embedded (run `make build-audit`): %v", err)
+		t.Fatalf("buildAuditAgentCommand: %v", err)
 	}
-	if binary == "" {
-		t.Error("expected non-empty binary path")
+	if want := os.Getenv(auditbin.BinaryEnv); binary != want {
+		t.Errorf("binary = %q, want the %s stub %q", binary, auditbin.BinaryEnv, want)
 	}
 	if stdinPrompt != "" {
 		t.Errorf("expected empty stdinPrompt, got %q", stdinPrompt)
@@ -297,7 +298,7 @@ func TestBuildAuditAgentCommand_AuditDriverBin_StreamAndAuth(t *testing.T) {
 	cfg := auditTestCfg("lite", "/tmp/source", inv)
 	_, args, _, err := buildAuditAgentCommand(PlatformAuditBin, cfg, true)
 	if err != nil {
-		t.Skipf("vigolium-audit binary not embedded: %v", err)
+		t.Fatalf("buildAuditAgentCommand: %v", err)
 	}
 	// --json gates the streaming goroutine — must be present in stream mode.
 	foundJSON := false

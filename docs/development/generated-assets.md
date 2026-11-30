@@ -52,8 +52,8 @@ external toolchains (Bun, GoReleaser, the UI build) and are **not** verified by
 | Artifact | Path | Regenerate with |
 |---|---|---|
 | jstangle binaries (embedded per-platform as `.zst` + `.pin`) | `internal/resources/deparos/jstangle/` | `make ensure-jstangle` / `make update-jstangle` / `make pack-jstangle` |
-| vigolium-audit harness binary (embedded as `vigolium-audit.zst` + `.pin`) | `pkg/audit/bin/_bin/` | `make update-audit` / `make ensure-audit` |
-| `audit_external` pins table and download assets | `pkg/audit/bin/pins_gen.go`, `build/dist-helpers/` | `make audit-external-pins` |
+| vigolium-audit harness binary (`audit_embed` builds; embedded as `vigolium-audit.zst` + `.pin`) | `pkg/audit/bin/_bin/` | `make update-audit` / `make ensure-audit` |
+| vigolium-audit npm pins (committed) and npm packages | `pkg/audit/bin/pins_gen.go`, `build/dist-npm-audit/` | `make audit-npm-stage` / `make audit-npm-publish` |
 | Workbench UI bundle & report template | `public/ui/`, `public/static-reports/template.html` | `make update-ui` |
 | Release metadata | `build/dist/metadata.json` | `make generate-metadata` |
 

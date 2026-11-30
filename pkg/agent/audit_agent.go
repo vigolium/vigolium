@@ -1406,7 +1406,7 @@ func buildAuditAgentCommand(platform string, cfg AuditAgentConfig, stream bool) 
 	case PlatformAuditBin, "":
 		binary, err = bin.Path()
 		if err != nil {
-			return "", nil, "", fmt.Errorf("locate embedded vigolium-audit binary: %w (run `make build-audit`)", err)
+			return "", nil, "", err
 		}
 		// vigolium-audit CLI: `audit run --target <abs> (--mode <mode> |
 		// --modes a,b,c) --agent <claude|codex> [--api-key|--oauth-*]

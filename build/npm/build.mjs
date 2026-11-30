@@ -199,11 +199,11 @@ function findSourceBinary(goos, goarch) {
 
 // --- embedded audit blob verification -------------------------------------
 
-// A packaged vigolium binary carries exactly three native executables: itself,
-// the per-platform jstangle blob (build-tagged embeds in
-// internal/resources/deparos/embed_jstangle_*.go), and the vigolium-audit blob
-// staged per target by build/scripts/stage-audit-blob.sh. All three must be
-// built for the target platform; a mismatch is the v0.1.15-beta bug, where a
+// A packaged vigolium binary carries its own executable and the per-platform
+// jstangle blob (build-tagged embeds in
+// internal/resources/deparos/embed_jstangle_*.go). Release builds no longer
+// embed vigolium-audit (it is downloaded from npm), but an audit_embed build
+// would add its blob too. Every one must be built for the target platform; a mismatch is the v0.1.15-beta bug, where a
 // macOS arm64 audit binary was baked into the linux-x64 package.
 //
 // This check finds those executables structurally, by locating and validating
@@ -284,8 +284,7 @@ function verifyEmbeddedAudit(buf, p) {
         `carries ${foreign.length} executable(s) built for another platform ` +
         `[${detail}], but every embedded blob must be ${p.os}/${p.goarch}. A ` +
         `foreign vigolium-audit or jstangle blob was baked in at build time ` +
-        `(cross-compile packaging bug — check the goreleaser audit staging ` +
-        `hook in .goreleaser.yaml and the jstangle embeds in ` +
+        `(cross-compile packaging bug — check the jstangle embeds in ` +
         `internal/resources/deparos/).`,
     );
   }

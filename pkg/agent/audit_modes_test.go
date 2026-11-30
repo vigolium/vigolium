@@ -132,7 +132,7 @@ func TestBuildAuditAgentCommand_AuditDriverBin_ModesChain(t *testing.T) {
 	cfg.Modes = []string{"deep", "confirm"}
 	_, args, _, err := buildAuditAgentCommand(PlatformAuditBin, cfg, false)
 	if err != nil {
-		t.Skipf("vigolium-audit binary not embedded (run `make build-audit`): %v", err)
+		t.Fatalf("buildAuditAgentCommand: %v", err)
 	}
 	if got := flagValue(args, "--modes"); got != "deep,confirm" {
 		t.Errorf("--modes = %q, want deep,confirm (args=%v)", got, args)

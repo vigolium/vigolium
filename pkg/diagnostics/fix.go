@@ -138,8 +138,8 @@ func ResolveFixKey(name string) string {
 //  1. nuclei-templates / chromium — Native scan dependencies, surfaced first.
 //  2. bun — installed only when no npm is present (npm-equipped hosts use
 //     npm for the global installs); `--only bun` force-installs regardless.
-//  3. vigolium-audit — prefetches the pinned helper (audit_external builds
-//     only; embedded builds never report it as fixable).
+//  3. vigolium-audit — prefetches the pinned helper from npm, only when named
+//     with --only (a not-yet-downloaded helper checks OK).
 //  4. claude — Audit Path A (claude+audit).
 //  5. agent-browser — Olium-based modes (autopilot + swarm).
 //  6. pi — the runtime piolium loads into; Audit Path B.
@@ -184,19 +184,21 @@ func fixRegistry() []fixableItem {
 			Size:         "~100 MB",
 		},
 		{
-			// Only an audit_external build has anything to fix here: it
-			// downloads the pinned helper, and --fix prefetches it so the
-			// first audit run does not. Embedded builds extract at check time.
+			// Only a downloading (default) build has anything to fix here, and
+			// only on request: a helper not downloaded yet checks OK, so a bare
+			// --fix (or init) never fetches it; `--fix --only vigolium-audit`
+			// does (Refreshable). audit_embed builds extract at check time.
 			Key:    "vigolium-audit",
 			Label:  "vigolium-audit helper",
-			Source: "download the pinned helper from " + bin.BaseURLEnv + " (audit_external builds)",
+			Source: "download the pinned helper from npm (" + bin.NPMPackage + ")",
 			IsFailing: func(r *Report) bool {
 				c := r.EmbeddedBinaries["vigolium-audit"]
 				return bin.External() && c != nil && c.Status != StatusOK
 			},
-			Fix:    fixAuditHelper,
-			Method: "download",
-			Size:   "unknown",
+			Fix:         fixAuditHelper,
+			Refreshable: true,
+			Method:      "download",
+			Size:        "unknown",
 		},
 		{
 			VendorScript: true,
@@ -697,7 +699,7 @@ func fixPiolium(ctx context.Context, settings *config.Settings) error {
 }
 
 // fixAuditHelper downloads, verifies and caches the pinned vigolium-audit
-// helper of an audit_external build.
+// helper of a downloading build.
 func fixAuditHelper(ctx context.Context, _ *config.Settings) error {
 	path, err := bin.PathContext(ctx)
 	if err != nil {

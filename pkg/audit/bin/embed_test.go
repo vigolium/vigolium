@@ -1,4 +1,4 @@
-//go:build !audit_external
+//go:build audit_embed
 
 package bin
 

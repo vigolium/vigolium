@@ -107,7 +107,7 @@ The provider name identifies both the wire protocol and credential type:
 | `anthropic-api-key` | Anthropic API key via `--llm-api-key` → YAML → `$ANTHROPIC_API_KEY` |
 | `anthropic-oauth` | Bearer token from `claude setup-token` |
 | `anthropic-cli` | Local `claude` binary |
-| `anthropic-claude-sdk-bridge` | Claude Code Agent SDK through the embedded audit bridge |
+| `anthropic-claude-sdk-bridge` | Claude Code Agent SDK through the vigolium-audit bridge (the helper `agent audit` downloads, or one on PATH) |
 | `anthropic-vertex` | Claude on Vertex AI with Google credentials |
 | `google-vertex` | Gemini on Vertex AI with Google credentials |
 | `anthropic-compatible` | Custom Anthropic Messages-compatible endpoint |

@@ -261,7 +261,7 @@ vigolium config set agent.olium.model opus   # optional: opus | sonnet | a full 
 vigolium ol -p 'what model are you running'
 ```
 
-The `vigolium-audit` binary that hosts the bridge is **embedded** in vigolium — no separate install. Override it with `vigolium config set agent.olium.bridge_binary /path/to/vigolium-audit` or the per-run `--bridge-bin` flag. If you have an API key or OAuth token in `agent.olium.llm_api_key` / `oauth_token`, it's forwarded to the bridge; otherwise the ambient subscription is used.
+The `vigolium-audit` binary that hosts the bridge needs no separate install: it uses the vigolium-audit helper that `vigolium agent audit` downloads from npm on its first run (sha256-verified), or a `vigolium-audit` on PATH. The bridge never downloads it itself: fetch it with `vigolium doctor --fix --only vigolium-audit`, or use a `make build-full` build, which embeds it. Override it with `vigolium config set agent.olium.bridge_binary /path/to/vigolium-audit` or the per-run `--bridge-bin` flag. If you have an API key or OAuth token in `agent.olium.llm_api_key` / `oauth_token`, it's forwarded to the bridge; otherwise the ambient subscription is used.
 
 **When to pick this over `anthropic-cli`:** choose the bridge for a portable, self-contained run that behaves the same on any machine (CI, containers) and comes pre-wired with the vigolium scanner skill. Choose `anthropic-cli` when you want your full personal Claude Code environment — your `CLAUDE.md`, MCP servers, and installed skills — applied to the current project directory.
 

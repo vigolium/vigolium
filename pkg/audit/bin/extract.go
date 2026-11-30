@@ -20,35 +20,33 @@ import (
 const CacheDirEnv = "VIGOLIUM_AUDIT_CACHE_DIR"
 
 // BinaryEnv points vigolium at a vigolium-audit executable on disk, bypassing
-// the embedded or downloaded helper entirely. It is the air-gapped escape
-// hatch for `audit_external` builds and works in every build.
+// the downloaded or embedded helper entirely. It is the air-gapped escape
+// hatch and works in every build.
 const BinaryEnv = "VIGOLIUM_AUDIT_BINARY"
 
 // Helper source kinds reported by Status.
 const (
 	SourceOverride = "override" // VIGOLIUM_AUDIT_BINARY
-	SourceEmbedded = "embedded" // default builds
-	SourceDownload = "download" // -tags audit_external
+	SourceEmbedded = "embedded" // -tags audit_embed
+	SourceDownload = "download" // default builds (npm)
 )
 
 // ErrBinaryMissing is returned by Path when no vigolium-audit binary is
-// available to this build: nothing was embedded (the most common cause is
-// `go build` running before `make build-audit`), or an `audit_external` build
-// carries no pin for this platform. Callers should surface a hint pointing
-// users to the make target rather than printing the error verbatim.
-var ErrBinaryMissing = errors.New("vigolium-audit binary not embedded")
+// available to this build: the build pins no npm helper for this platform, or
+// an `audit_embed` build embedded nothing (`make build-audit` did not run before
+// `go build -tags audit_embed`). The wrapped error carries the remediation.
+var ErrBinaryMissing = errors.New("vigolium-audit helper not available in this build")
 
-// ErrHelperUnavailable is returned when an `audit_external` build cannot fetch
-// its pinned helper: no download base URL is configured, the URL is not https,
-// or the download failed. The error text carries the remediation.
+// ErrHelperUnavailable is returned when a downloading build cannot fetch its
+// pinned helper: the npm registry URL is not https, or the download failed. The error text carries the remediation.
 var ErrHelperUnavailable = errors.New("vigolium-audit helper unavailable")
 
 // ErrChecksumMismatch is returned when the decompressed or downloaded helper
 // does not hash to its pin. It is a hard error: nothing is installed.
 var ErrChecksumMismatch = helperblob.ErrChecksumMismatch
 
-// source supplies the pinned, zstd-compressed helper: embedded in default
-// builds (embed.go), downloaded in `audit_external` builds (external.go).
+// source supplies the pinned, zstd-compressed helper: downloaded from npm in
+// default builds (external.go), embedded in `audit_embed` builds (embed.go).
 type source interface {
 	kind() string
 	// pin returns the pin for this platform, or an error wrapping
@@ -56,8 +54,9 @@ type source interface {
 	pin() (helperblob.Pin, error)
 	// open returns the compressed helper stream.
 	open(ctx context.Context, pin helperblob.Pin) (io.ReadCloser, error)
-	// ready reports whether open can be expected to succeed without trying it.
-	ready(pin helperblob.Pin) bool
+	// check reports why open cannot be expected to succeed, without trying
+	// it or touching the network; nil when it can.
+	check(pin helperblob.Pin) error
 	// origin describes where open reads from, for diagnostics.
 	origin(pin helperblob.Pin) string
 }
@@ -83,8 +82,7 @@ func Path() (string, error) {
 	return PathContext(context.Background())
 }
 
-// PathContext is Path with a context bounding a download in `audit_external`
-// builds.
+// PathContext is Path with a context bounding the download.
 func PathContext(ctx context.Context) (string, error) {
 	if p := os.Getenv(BinaryEnv); p != "" {
 		return checkOverride(p)
@@ -102,30 +100,64 @@ func PathContext(ctx context.Context) (string, error) {
 	return p, nil
 }
 
-// Available reports whether a vigolium-audit binary can be provided without
-// error: an override that exists, or a plausible pin whose source is ready
-// (always for embedded builds; for `audit_external` builds, already cached or
-// a valid download URL configured). Cheap enough for the server hot path.
-func Available() bool {
-	if p := os.Getenv(BinaryEnv); p != "" {
-		_, err := checkOverride(p)
-		return err == nil
+// ErrNotDownloaded is returned by LocalPath when a downloading build has not
+// fetched its helper yet.
+var ErrNotDownloaded = errors.New("vigolium-audit helper not downloaded yet")
+
+// LocalPath is Path without the network: it returns the override, the cached
+// helper, or (in audit_embed builds) the extracted one, and ErrNotDownloaded
+// when a downloading build has not fetched the helper yet. Callers outside
+// `vigolium agent audit` use it so only an audit run ever downloads.
+func LocalPath() (string, error) {
+	if os.Getenv(BinaryEnv) != "" || !External() {
+		return Path()
 	}
 	pin, err := helperSource.pin()
-	if err != nil || pin.Size < minBinarySize {
-		return false
+	if err != nil {
+		return "", err
 	}
-	if verifyPinForHost(pin) != nil {
-		return false
+	dst, err := cachedBinaryPath(pin)
+	if err != nil {
+		return "", err
 	}
-	if dst, err := cachedBinaryPath(pin); err == nil && helperblob.Cached(dst, pin) {
-		return true
+	if !helperblob.Cached(dst, pin) {
+		return "", fmt.Errorf("%w; run `vigolium agent audit` once or `vigolium doctor --fix --only vigolium-audit`", ErrNotDownloaded)
 	}
-	return helperSource.ready(pin)
+	return dst, nil
 }
 
-// External reports whether this is an `audit_external` build, which downloads
-// the helper instead of embedding it.
+// Check reports why a vigolium-audit binary cannot be provided, or nil when
+// it can: an override that exists, or a plausible pin whose source is ready
+// (always for embedded builds; for downloading builds, already cached or a
+// valid https registry configured). It never touches the network, and its
+// error carries the remediation, so callers wrap it rather than invent one.
+func Check() error {
+	if p := os.Getenv(BinaryEnv); p != "" {
+		_, err := checkOverride(p)
+		return err
+	}
+	pin, err := helperSource.pin()
+	if err != nil {
+		return err
+	}
+	if pin.Size < minBinarySize {
+		return fmt.Errorf("%w: pinned helper is only %d bytes (stub?)", ErrBinaryMissing, pin.Size)
+	}
+	if err := verifyPinForHost(pin); err != nil {
+		return err
+	}
+	if dst, err := cachedBinaryPath(pin); err == nil && helperblob.Cached(dst, pin) {
+		return nil
+	}
+	return helperSource.check(pin)
+}
+
+// Available reports whether Check finds nothing wrong. Cheap enough for the
+// server hot path.
+func Available() bool { return Check() == nil }
+
+// External reports whether this build downloads the helper (the default)
+// rather than embedding it (`-tags audit_embed`).
 func External() bool { return helperSource.kind() == SourceDownload }
 
 // HelperStatus describes where the vigolium-audit helper comes from and
@@ -169,8 +201,8 @@ func Status() HelperStatus {
 	}
 	st.Path = dst
 	st.Cached = helperblob.Cached(dst, pin)
-	if !st.Cached && !helperSource.ready(pin) {
-		_, st.Err = downloadURL(pin)
+	if !st.Cached {
+		st.Err = helperSource.check(pin)
 	}
 	return st
 }
@@ -181,7 +213,7 @@ func install(ctx context.Context, src source) (string, error) {
 		return "", err
 	}
 	if pin.Size < minBinarySize {
-		return "", fmt.Errorf("%w: pinned helper is only %d bytes (stub?); run `make build-audit` and rebuild vigolium", ErrBinaryMissing, pin.Size)
+		return "", fmt.Errorf("%w: pinned helper is only %d bytes (stub?)", ErrBinaryMissing, pin.Size)
 	}
 	if err := verifyPinForHost(pin); err != nil {
 		return "", err
@@ -194,6 +226,9 @@ func install(ctx context.Context, src source) (string, error) {
 	// Install when it was written. Skip re-extract.
 	if helperblob.Cached(dst, pin) {
 		return dst, nil
+	}
+	if src.kind() == SourceDownload {
+		fmt.Fprintf(os.Stderr, "[vigolium] downloading the vigolium-audit helper (first audit run only) from %s\n", src.origin(pin))
 	}
 	rc, err := src.open(ctx, pin)
 	if err != nil {

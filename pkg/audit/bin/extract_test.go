@@ -1,7 +1,9 @@
 package bin
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -46,7 +48,7 @@ type memSource struct {
 
 func (memSource) kind() string                   { return SourceEmbedded }
 func (s memSource) pin() (helperblob.Pin, error) { return s.p, nil }
-func (memSource) ready(helperblob.Pin) bool      { return true }
+func (memSource) check(helperblob.Pin) error     { return nil }
 func (memSource) origin(helperblob.Pin) string   { return "memory" }
 func (s memSource) open(context.Context, helperblob.Pin) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(s.blob)), nil
@@ -114,32 +116,81 @@ func TestInstallRefusesForeignPlatformPin(t *testing.T) {
 	}
 }
 
-// withExternal installs pin as this platform's external pin and points the
-// download client at srv.
+// withExternal installs pin as this platform's npm pin and points the
+// download client and registry at srv.
 func withExternal(t *testing.T, pin helperblob.Pin, srv *httptest.Server) {
 	t.Helper()
-	oldPins, oldClient := externalPins, httpClient
-	externalPins = map[string]helperblob.Pin{runtime.GOOS + "_" + runtime.GOARCH: pin}
+	oldPins, oldClient := npmPins, httpClient
+	npmPins = map[string]npmPin{runtime.GOOS + "_" + runtime.GOARCH: {Pin: pin, Version: testVersion(pin)}}
 	if srv != nil {
 		httpClient = srv.Client()
-		t.Setenv(BaseURLEnv, srv.URL+"/helpers/")
+		t.Setenv(RegistryEnv, srv.URL+"/npm/")
 	}
 	t.Setenv(CacheDirEnv, t.TempDir())
-	t.Cleanup(func() { externalPins, httpClient = oldPins, oldClient })
+	t.Cleanup(func() { npmPins, httpClient = oldPins, oldClient })
 }
 
+func testVersion(pin helperblob.Pin) string { return "0.1.0-test.g" + pin.Short() }
+
+type tarEntry struct {
+	name string
+	data []byte
+}
+
+// npmTarball packs blob the way `npm pack` does: a gzip'd tar whose members
+// live under package/, with package.json ahead of the helper.
+func npmTarball(t *testing.T, blob []byte) []byte {
+	t.Helper()
+	return tarGz(t,
+		tarEntry{"package/package.json", []byte(`{"name":"@vigolium/vigolium-audit"}`)},
+		tarEntry{npmBlobEntry, blob})
+}
+
+func tarGz(t *testing.T, entries ...tarEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, f := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o644, Size: int64(len(f.data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(f.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// helperServer serves the npm tarball of blob at pin's tarball path.
 func helperServer(t *testing.T, pin helperblob.Pin, blob []byte, hits *atomic.Int32) *httptest.Server {
 	t.Helper()
+	tgz := npmTarball(t, blob)
+	want := "/npm/@vigolium/vigolium-audit/-/vigolium-audit-" + testVersion(pin) + ".tgz"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.URL.Path != "/helpers/"+assetName(pin) {
+		if r.URL.Path != want {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write(blob)
+		_, _ = w.Write(tgz)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func TestTarballURL(t *testing.T) {
+	got := tarballURL(DefaultRegistry+"/", "0.1.21-alpha-darwin-arm64.gad6503043dde")
+	want := "https://registry.npmjs.org/@vigolium/vigolium-audit/-/vigolium-audit-0.1.21-alpha-darwin-arm64.gad6503043dde.tgz"
+	if got != want {
+		t.Errorf("tarballURL = %q, want %q", got, want)
+	}
 }
 
 func TestDownloadVerifiesAndCaches(t *testing.T) {
@@ -147,9 +198,9 @@ func TestDownloadVerifiesAndCaches(t *testing.T) {
 	var hits atomic.Int32
 	withExternal(t, pin, helperServer(t, pin, blob, &hits))
 
-	src := downloadSource{}
-	if !src.ready(pin) {
-		t.Fatal("download source not ready with an https base URL")
+	src := npmSource{}
+	if err := src.check(pin); err != nil {
+		t.Fatalf("npm source not ready with an https registry: %v", err)
 	}
 	path, err := install(context.Background(), src)
 	if err != nil {
@@ -171,10 +222,10 @@ func TestDownloadPinMismatch(t *testing.T) {
 	wrong := pin
 	wrong.SHA256 = strings.Repeat("ef", 32)
 	var hits atomic.Int32
-	// The server serves the real blob under the wrong pin's asset name.
+	// The registry serves the real blob under the wrong pin's version.
 	withExternal(t, wrong, helperServer(t, wrong, blob, &hits))
 
-	_, err := install(context.Background(), downloadSource{})
+	_, err := install(context.Background(), npmSource{})
 	if !errors.Is(err, ErrChecksumMismatch) {
 		t.Fatalf("err = %v, want ErrChecksumMismatch", err)
 	}
@@ -191,46 +242,102 @@ func TestDownloadUnavailable(t *testing.T) {
 		srv := helperServer(t, pin, blob, &hits)
 		withExternal(t, pin, srv)
 		srv.Close()
-		_, err := install(context.Background(), downloadSource{})
+		_, err := install(context.Background(), npmSource{})
 		if !errors.Is(err, ErrHelperUnavailable) || !strings.Contains(err.Error(), BinaryEnv) {
 			t.Fatalf("err = %v, want ErrHelperUnavailable with a %s hint", err, BinaryEnv)
 		}
 	})
-	t.Run("not found", func(t *testing.T) {
+	t.Run("not published", func(t *testing.T) {
 		var hits atomic.Int32
 		other := pin
 		other.SHA256 = strings.Repeat("01", 32)
 		withExternal(t, pin, helperServer(t, other, blob, &hits))
-		_, err := install(context.Background(), downloadSource{})
+		_, err := install(context.Background(), npmSource{})
 		if !errors.Is(err, ErrHelperUnavailable) || !strings.Contains(err.Error(), "HTTP 404") {
 			t.Fatalf("err = %v, want ErrHelperUnavailable for HTTP 404", err)
 		}
 	})
-	t.Run("no base url", func(t *testing.T) {
-		withExternal(t, pin, nil)
-		t.Setenv(BaseURLEnv, "")
-		src := downloadSource{}
-		if src.ready(pin) {
-			t.Error("ready without a base URL")
-		}
-		if _, err := install(context.Background(), src); !errors.Is(err, ErrHelperUnavailable) {
-			t.Fatalf("err = %v, want ErrHelperUnavailable", err)
+	t.Run("tarball without helper", func(t *testing.T) {
+		// A gzip'd tar that is not an npm helper package.
+		tgz := tarGz(t, tarEntry{"package/README.md", []byte("hi")})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(tgz)
+		}))
+		t.Cleanup(srv.Close)
+		withExternal(t, pin, srv)
+		_, err := install(context.Background(), npmSource{})
+		if !errors.Is(err, ErrHelperUnavailable) || !strings.Contains(err.Error(), npmBlobEntry) {
+			t.Fatalf("err = %v, want ErrHelperUnavailable naming %s", err, npmBlobEntry)
 		}
 	})
 	t.Run("plain http refused", func(t *testing.T) {
 		withExternal(t, pin, nil)
-		t.Setenv(BaseURLEnv, "http://127.0.0.1:1/helpers")
-		if _, err := install(context.Background(), downloadSource{}); !errors.Is(err, ErrHelperUnavailable) || !strings.Contains(err.Error(), "https") {
+		t.Setenv(RegistryEnv, "http://127.0.0.1:1/npm")
+		src := npmSource{}
+		if src.check(pin) == nil {
+			t.Error("ready with a plain-http registry")
+		}
+		if _, err := install(context.Background(), src); !errors.Is(err, ErrHelperUnavailable) || !strings.Contains(err.Error(), "https") {
 			t.Fatalf("err = %v, want an https-only ErrHelperUnavailable", err)
 		}
 	})
 	t.Run("no pin for platform", func(t *testing.T) {
 		withExternal(t, pin, nil)
-		externalPins = nil
-		if _, err := install(context.Background(), downloadSource{}); !errors.Is(err, ErrBinaryMissing) {
+		npmPins = nil
+		if _, err := install(context.Background(), npmSource{}); !errors.Is(err, ErrBinaryMissing) {
 			t.Fatalf("err = %v, want ErrBinaryMissing", err)
 		}
 	})
+}
+
+// LocalPath never downloads: only an audit run (Path) fetches the helper, so
+// the olium bridge and other non-audit callers cannot trigger a download.
+func TestLocalPathNeverDownloads(t *testing.T) {
+	_, blob, pin := fakeHelper(t)
+	var hits atomic.Int32
+	withExternal(t, pin, helperServer(t, pin, blob, &hits))
+	old := helperSource
+	helperSource = npmSource{}
+	t.Cleanup(func() { helperSource = old })
+
+	if _, err := LocalPath(); !errors.Is(err, ErrNotDownloaded) {
+		t.Fatalf("LocalPath before download: err = %v, want ErrNotDownloaded", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("LocalPath hit the registry %d times", n)
+	}
+	want, err := install(context.Background(), npmSource{})
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if got, err := LocalPath(); err != nil || got != want {
+		t.Fatalf("LocalPath after download = %q, %v; want %q", got, err, want)
+	}
+}
+
+// The committed pins table must cover every shipped platform with a version
+// that names the pinned bytes, or a release would ship a platform whose audit
+// helper cannot be fetched.
+func TestCommittedPinsCoverReleaseMatrix(t *testing.T) {
+	if len(npmPins) == 0 {
+		t.Skip("pins_gen.go pins no helper (fresh tree before `make audit-npm-publish`)")
+	}
+	for _, key := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64", "windows_amd64"} {
+		p, ok := npmPins[key]
+		if !ok {
+			t.Errorf("no vigolium-audit pin for %s", key)
+			continue
+		}
+		if err := p.Validate(); err != nil {
+			t.Errorf("%s: %v", key, err)
+		}
+		if want := strings.Replace(key, "_", "/", 1); p.Platform != want {
+			t.Errorf("%s: pin platform %q, want %q", key, p.Platform, want)
+		}
+		if !strings.HasSuffix(p.Version, ".g"+p.Short()) {
+			t.Errorf("%s: npm version %q does not end in .g%s", key, p.Version, p.Short())
+		}
+	}
 }
 
 func TestBinaryOverride(t *testing.T) {

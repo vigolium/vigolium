@@ -1088,14 +1088,16 @@ func checkAuditBinary() *CheckResult {
 		details = append(details, fmt.Sprintf("cache: %s (installed=%t)", config.ContractPath(st.Path), st.Cached))
 	}
 
-	// An audit_external build fetches the helper on first use. A plain doctor
-	// run reports that without downloading; `--fix` prefetches it.
+	// A default build downloads the helper from npm on the first audit run.
+	// Not having it yet is the normal state, not a problem: reporting it OK
+	// keeps a bare `doctor --fix` (and `init`) from downloading it; only
+	// `--fix --only vigolium-audit` prefetches it (the fix is Refreshable).
 	if st.Source == bin.SourceDownload && st.Err == nil && !st.Cached {
 		return &CheckResult{
-			Status:  StatusWarning,
-			Message: "vigolium-audit helper not downloaded yet",
+			Status:  StatusOK,
+			Message: "vigolium-audit helper downloads on the first `vigolium agent audit` run",
 			Details: details,
-			Tip:     "It is fetched on first audit use. Prefetch it now with `vigolium doctor --fix --only vigolium-audit`, or set " + bin.BinaryEnv + "=/path/to/vigolium-audit for an offline install.",
+			Tip:     "Prefetch it with `vigolium doctor --fix --only vigolium-audit`, or set " + bin.BinaryEnv + "=/path/to/vigolium-audit for an offline install.",
 		}
 	}
 	if st.Source == bin.SourceDownload && st.Err != nil {
@@ -1103,14 +1105,15 @@ func checkAuditBinary() *CheckResult {
 			Status:  StatusError,
 			Message: fmt.Sprintf("vigolium-audit helper unavailable: %v", st.Err),
 			Details: details,
-			Tip:     "This build downloads vigolium-audit instead of embedding it. Set " + bin.BaseURLEnv + " to an https mirror of the pinned helper, or " + bin.BinaryEnv + "=/path/to/vigolium-audit.",
+			Tip:     "This build downloads vigolium-audit from npm (" + bin.NPMPackage + ") instead of embedding it. Set " + bin.RegistryEnv + " to an https npm mirror, or " + bin.BinaryEnv + "=/path/to/vigolium-audit.",
 		}
 	}
 
-	if !bin.Available() {
-		msg, tip := "vigolium-audit binary not embedded", "This installed Vigolium binary does not contain vigolium-audit. Reinstall the latest release; source builds should use `make build` or `make release`, not raw `go build`."
+	const missingTip = "This installed Vigolium binary neither pins nor embeds vigolium-audit for this platform. Reinstall the latest release, or set " + bin.BinaryEnv + "=/path/to/vigolium-audit."
+	if err := bin.Check(); err != nil {
+		msg, tip := err.Error(), missingTip
 		if st.Source == bin.SourceOverride {
-			msg, tip = fmt.Sprintf("%s is not usable: %v", bin.BinaryEnv, st.Err), "Point "+bin.BinaryEnv+" at an executable vigolium-audit, or unset it to use the built-in helper."
+			msg, tip = fmt.Sprintf("%s is not usable: %v", bin.BinaryEnv, err), "Point "+bin.BinaryEnv+" at an executable vigolium-audit, or unset it to use the built-in helper."
 		}
 		return &CheckResult{
 			Status:  StatusError,
@@ -1124,7 +1127,7 @@ func checkAuditBinary() *CheckResult {
 	if err != nil {
 		tip := "Reinstall the correct platform build. If this came from an official release, report the package platform and this doctor output."
 		if errors.Is(err, bin.ErrBinaryMissing) {
-			tip = "This installed Vigolium binary does not contain vigolium-audit. Reinstall the latest release; source builds should use `make build` or `make release`, not raw `go build`."
+			tip = missingTip
 		}
 		if errors.Is(err, bin.ErrBinaryPlatformMismatch) {
 			tip = "The installed Vigolium package embedded a vigolium-audit binary for the wrong OS/arch. Reinstall the latest release; if it persists, report this as a packaging bug."
