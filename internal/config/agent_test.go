@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDefaultAgentConfig(t *testing.T) {
@@ -224,5 +225,27 @@ func TestEffectiveAutopilotMode(t *testing.T) {
 	var nilCfg *OliumConfig
 	if got := nilCfg.EffectiveAutopilotMode(); got != AutopilotModeLegacy {
 		t.Errorf("nil EffectiveAutopilotMode() = %q, want legacy", got)
+	}
+}
+
+// Issue #26: finished agentic runs are kept forever unless agent.retention is
+// set; a bad value keeps everything too (an error, never a short default).
+func TestAgentRetentionDuration(t *testing.T) {
+	for in, want := range map[string]time.Duration{
+		"":     0,
+		"0":    0,
+		"72h":  72 * time.Hour,
+		"30d":  30 * 24 * time.Hour,
+		" 1d ": 24 * time.Hour,
+	} {
+		got, err := (&AgentConfig{Retention: in}).RetentionDuration()
+		if err != nil || got != want {
+			t.Errorf("RetentionDuration(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"forever", "1.5d", "-24h", "d", "7x"} {
+		if got, err := (&AgentConfig{Retention: bad}).RetentionDuration(); err == nil || got != 0 {
+			t.Errorf("RetentionDuration(%q) = %v, %v; want 0 and an error", bad, got, err)
+		}
 	}
 }

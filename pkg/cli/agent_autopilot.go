@@ -505,7 +505,7 @@ func runAgentAutopilot(cmd *cobra.Command, args []string) (err error) {
 	//   - stale run.pid files from prior crashed olium runs (and, in the
 	//     rare fork case, kill any still-alive orphan process group)
 	//   - stale /tmp/vigolium-swarm-ext-* temp dirs
-	//   - session directories older than 48h
+	//   - session directories older than agent.retention (only when set)
 	// The olium autopilot runs in-process, so "orphan process" is almost
 	// always just a dead PID file lingering from a SIGKILL'd run.
 	sessionsDir := settings.Agent.EffectiveSessionsDir()
@@ -513,8 +513,10 @@ func runAgentAutopilot(cmd *cobra.Command, args []string) (err error) {
 		zap.L().Debug("Cleared stale autopilot pid files", zap.Int("count", n))
 	}
 	agent.CleanupStaleTempDirs()
-	if n, err := agent.CleanupSessionDirs(sessionsDir, 48*time.Hour); err == nil && n > 0 {
-		zap.L().Debug("Cleaned up stale session directories", zap.Int("count", n))
+	if ttl, err := settings.Agent.RetentionDuration(); err == nil && ttl > 0 {
+		if n, err := agent.CleanupSessionDirs(sessionsDir, ttl); err == nil && n > 0 {
+			zap.L().Debug("Cleaned up session directories past agent.retention", zap.Int("count", n))
+		}
 	}
 
 	if storage.IsGCSURI(autopilotSource) && !autopilotDryRun {

@@ -14,9 +14,15 @@ import (
 // AgentConfig holds AI agent integration settings. Dispatch goes through the
 // in-process olium runtime; there are no external subprocess backends.
 type AgentConfig struct {
-	DefaultAgent  string           `yaml:"default_agent"`
-	TemplatesDir  string           `yaml:"templates_dir"`
-	SessionsDir   string           `yaml:"sessions_dir"` // directory for agent run session artifacts (default: ~/.vigolium/agent-sessions/)
+	DefaultAgent string `yaml:"default_agent"`
+	TemplatesDir string `yaml:"templates_dir"`
+	SessionsDir  string `yaml:"sessions_dir"` // directory for agent run session artifacts (default: ~/.vigolium/agent-sessions/)
+	// Retention is how long finished agentic runs are kept: their
+	// agentic_scans rows (swept by `vigolium server`) and their session
+	// directories under sessions_dir. A Go duration ("72h") or days ("30d").
+	// Empty or "0" keeps them forever (the default); findings are never
+	// removed by this sweep.
+	Retention     string           `yaml:"retention"`
 	Stream        *bool            `yaml:"stream,omitempty"`
 	LLM           LLMConfig        `yaml:"llm"`
 	ContextLimits ContextLimits    `yaml:"context_limits,omitempty"` // limits for DB context enrichment
@@ -601,6 +607,33 @@ type LLMConfig struct {
 }
 
 // EffectiveSessionsDir returns the sessions directory, defaulting to ~/.vigolium/agent-sessions/.
+// RetentionDuration parses Retention. Zero means keep finished runs forever;
+// an unparseable value is an error, and callers keep everything then.
+func (c *AgentConfig) RetentionDuration() (time.Duration, error) {
+	s := strings.TrimSpace(c.Retention)
+	if s == "" || s == "0" {
+		return 0, nil
+	}
+	var d time.Duration
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		var n int
+		if _, err := fmt.Sscanf(days, "%d", &n); err != nil || fmt.Sprint(n) != days {
+			return 0, fmt.Errorf("agent.retention %q: want a duration such as 72h or 30d", c.Retention)
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		parsed, err := time.ParseDuration(s)
+		if err != nil {
+			return 0, fmt.Errorf("agent.retention %q: want a duration such as 72h or 30d", c.Retention)
+		}
+		d = parsed
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("agent.retention %q must not be negative", c.Retention)
+	}
+	return d, nil
+}
+
 func (c *AgentConfig) EffectiveSessionsDir() string {
 	if c.SessionsDir != "" {
 		return ExpandPath(c.SessionsDir)

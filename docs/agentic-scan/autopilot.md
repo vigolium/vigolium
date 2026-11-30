@@ -282,8 +282,9 @@ For each run, autopilot creates a UUID-named directory under the configured
 ```
 
 The run UUID matches the `AgenticScan.uuid` row, so `vigolium agent session`
-and `vigolium log <uuid>` both work without extra plumbing. Stale dirs older
-than 48h are swept on startup; orphan PID files (from SIGKILL'd runs) are
+and `vigolium log <uuid>` both work without extra plumbing. Session dirs are
+kept forever unless `agent.retention` is set (e.g. `30d`); then older ones are
+swept on startup; orphan PID files (from SIGKILL'd runs) are
 cleared via `agent.CleanupOrphanedProcesses`.
 
 ---

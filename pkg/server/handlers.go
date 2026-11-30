@@ -284,10 +284,10 @@ func NewHandlers(q queue.Queue, db *database.DB, repo *database.Repository, rw *
 	return h
 }
 
-// agentDBCleanupLoop periodically removes old completed/failed agent runs from the
-// database and prunes the in-memory map for completed runs.
+// agentDBCleanupLoop prunes the in-memory map of completed runs and, only when
+// agent.retention is set, removes finished agentic runs and their session
+// directories older than it. By default nothing on disk is deleted.
 func (h *Handlers) agentDBCleanupLoop() {
-	const ttl = 24 * time.Hour
 	ticker := time.NewTicker(15 * time.Minute)
 	defer ticker.Stop()
 
@@ -306,19 +306,24 @@ func (h *Handlers) agentDBCleanupLoop() {
 			}
 			h.agentMu.Unlock()
 
-			// Prune DB (completed/failed runs older than 24h)
+			if h.settings == nil {
+				continue
+			}
+			ttl, err := h.settings.Agent.RetentionDuration()
+			if err != nil {
+				zap.L().Warn("Ignoring agent.retention; keeping all agentic runs", zap.Error(err))
+				continue
+			}
+			if ttl == 0 {
+				continue
+			}
 			if h.repo != nil {
 				if n, err := h.repo.DeleteOldAgenticScans(context.Background(), ttl); err == nil && n > 0 {
-					zap.L().Debug("Cleaned up old agent runs", zap.Int("count", n))
+					zap.L().Info("Removed agentic runs past agent.retention", zap.Int("count", n), zap.Duration("retention", ttl))
 				}
 			}
-
-			// Clean up old agent session directories
-			if h.settings != nil {
-				sessDir := h.settings.Agent.EffectiveSessionsDir()
-				if n, err := agent.CleanupSessionDirs(sessDir, 48*time.Hour); err == nil && n > 0 {
-					zap.L().Debug("Cleaned up old session directories", zap.Int("count", n))
-				}
+			if n, err := agent.CleanupSessionDirs(h.settings.Agent.EffectiveSessionsDir(), ttl); err == nil && n > 0 {
+				zap.L().Info("Removed agent session directories past agent.retention", zap.Int("count", n), zap.Duration("retention", ttl))
 			}
 		}
 	}

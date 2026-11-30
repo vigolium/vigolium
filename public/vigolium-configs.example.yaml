@@ -1555,6 +1555,12 @@ agent:
   # Default: ~/.vigolium/agent-sessions/
   sessions_dir: ~/.vigolium/agent-sessions/
 
+  # How long finished agentic runs are kept: their history rows (swept by
+  # `vigolium server`) and their session directories under sessions_dir.
+  # A Go duration ("72h") or days ("30d"). Findings are never removed by it.
+  # Default: "" — keep everything forever.
+  retention: ""
+
   # --------------------------------------------------------------------------
   # browser — agent-browser integration
   # --------------------------------------------------------------------------
