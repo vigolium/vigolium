@@ -351,8 +351,7 @@ func TestBuildRequestWithPayloads_JSONBody(t *testing.T) {
 	}
 
 	if userIP == nil || idIP == nil {
-		t.Skipf("JSON params not found, skipping test. Found: %d points", len(points))
-		return
+		t.Fatalf("JSON params not found. Found: %d points", len(points))
 	}
 
 	payloads := PayloadMap{
@@ -619,7 +618,7 @@ func TestBuildRequestWithPayloads_NestedBase64JSON(t *testing.T) {
 	}
 
 	if tokenParamIP == nil || secretParamIP == nil {
-		t.Skipf("Could not find token/secret params, skipping")
+		t.Fatalf("could not find token/secret params")
 	}
 
 	// We'll use simple replacement here - replace the base64 values directly
@@ -838,7 +837,7 @@ func TestBuildRequestWithPayloads_MultipleNestedSameParent(t *testing.T) {
 	}
 
 	if userIP == nil || passIP == nil || roleIP == nil {
-		t.Skipf("Could not find all JSON params")
+		t.Fatalf("could not find all JSON params")
 	}
 
 	// Batch inject all three JSON fields
@@ -911,7 +910,7 @@ func TestBuildRequestWithPayloads_Base64InBody(t *testing.T) {
 	}
 
 	if tokenIP == nil || keyIP == nil {
-		t.Skipf("Could not find token/key params")
+		t.Fatalf("could not find token/key params")
 	}
 
 	// Batch inject
@@ -1332,7 +1331,7 @@ func TestBatchIntegration_JSONBody(t *testing.T) {
 	}
 
 	if usernameIP == nil || emailIP == nil || ageIP == nil {
-		t.Skipf("JSON params not all found: username=%v email=%v age=%v", usernameIP, emailIP, ageIP)
+		t.Fatalf("JSON params not all found: username=%v email=%v age=%v", usernameIP, emailIP, ageIP)
 	}
 
 	// Create payloads for JSON fields
