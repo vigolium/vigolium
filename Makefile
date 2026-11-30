@@ -47,9 +47,14 @@ GOPATH_BIN=$(shell go env GOPATH)/bin
 GOTESTSUM_PATH=$(shell command -v gotestsum 2>/dev/null || echo $(GOPATH_BIN)/gotestsum)
 GOTESTSUM_EXISTS=$(shell test -x $(GOTESTSUM_PATH) && echo yes || echo no)
 
+# Sections of the gotestsum end-of-run summary to hide. Skipped tests are shown
+# by default so a test that quietly skips cannot pass unnoticed. For a quieter
+# run: `make test-unit TEST_HIDE_SUMMARY=skipped,output`.
+TEST_HIDE_SUMMARY ?= output
+
 ifeq ($(GOTESTSUM_EXISTS),yes)
     TESTCMD=@$(GOTESTSUM_PATH)
-    TESTFLAGS=--format testdox --format-hide-empty-pkg --hide-summary=skipped,output --
+    TESTFLAGS=--format testdox --format-hide-empty-pkg --hide-summary=$(TEST_HIDE_SUMMARY) --
 else
     TESTCMD=$(GOTEST)
     TESTFLAGS=-v
@@ -488,7 +493,7 @@ test-coverage: install-gotestsum ensure-jstangle
 # the COVERAGE_MIN floor after the run so a coverage regression fails the build.
 test-ci: install-gotestsum ensure-jstangle
 	@echo "$(PREFIX) Running tests for CI..."
-	@$(GOPATH_BIN)/gotestsum --junitfile test-results.xml --format testdox --format-hide-empty-pkg --hide-summary=skipped,output -- -v -race -coverprofile=coverage.out ./...
+	@$(GOPATH_BIN)/gotestsum --junitfile test-results.xml --format testdox --format-hide-empty-pkg --hide-summary=$(TEST_HIDE_SUMMARY) -- -v -race -coverprofile=coverage.out ./...
 	@$(MAKE) --no-print-directory coverage-gate
 
 # coverage-gate fails when total statement coverage in coverage.out is below
