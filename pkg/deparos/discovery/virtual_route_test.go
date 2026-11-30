@@ -3,7 +3,9 @@ package discovery
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -83,5 +85,55 @@ func TestOnDirectoryDiscovered_SkipsPathIndependentVirtualRoutes(t *testing.T) {
 	}
 	for _, dir := range []string{"/realdir/", "/wp-includes/", "/wp-includes/js/", "/members/", "/secure/", "/sample-page/"} {
 		require.True(t, recursed(dir), "%s must still be recursed into", dir)
+	}
+}
+
+var controlPath = regexp.MustCompile(`^/vg[0-9a-f]{16}/vg[0-9a-f]{16}/$`)
+
+// On a host that answers every path alike (an SPA's index.html fallback, a
+// login wall redirecting everything to one page), /<random>/<dir>/ matches any
+// directory, so the probe proves nothing: a real directory must still be
+// explored there.
+func TestOnDirectoryDiscovered_KeepsDirectoriesOnCatchAllHosts(t *testing.T) {
+	cases := map[string]http.HandlerFunc{
+		"spa fallback": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if r.URL.Path == "/admin/" {
+				_, _ = w.Write([]byte("<html>admin panel</html>"))
+				return
+			}
+			_, _ = w.Write([]byte("<html><div id=root></div></html>"))
+		},
+		"login wall": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/login" {
+				_, _ = w.Write([]byte("login"))
+				return
+			}
+			http.Redirect(w, r, "/login", http.StatusFound)
+		},
+	}
+	for name, h := range cases {
+		t.Run(name, func(t *testing.T) {
+			var controls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if controlPath.MatchString(r.URL.Path) {
+					controls.Add(1)
+				}
+				h(w, r)
+			}))
+			defer server.Close()
+			cfg := testConfig(server.URL)
+			cfg.Filenames.UseObservedNames = true
+			engine, err := testEngineWithConfig(cfg)
+			require.NoError(t, err)
+			engine.AddObservedName("index")
+
+			for _, dir := range []string{"/admin/", "/dashboard/"} {
+				before := engine.taskQueue.Size()
+				require.NoError(t, engine.OnDirectoryDiscovered(server.URL+dir, 0))
+				require.Greater(t, engine.taskQueue.Size(), before, "%s on a catch-all host must still be recursed into", dir)
+			}
+			require.Equal(t, int32(1), controls.Load(), "the random-directory control must be fetched once per host")
+		})
 	}
 }

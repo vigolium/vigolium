@@ -61,12 +61,15 @@ func (e *Engine) isPathIndependentRoute(dir *url.URL) bool {
 		return false
 	}
 
-	virtual := false
-	switch {
-	case own.status < 300:
-		virtual = other.status >= 200 && other.status < 300 && other.mediaType == own.mediaType
-	default:
-		virtual = other.status >= 300 && other.status < 400 && sameRedirect(own.location, other.location, prefix)
+	virtual := sameKind(own, other, prefix)
+	// The probe only proves something when the host does not answer every
+	// directory that way: on an SPA or catch-all host /<random>/admin/ is the
+	// same 200 text/html as any path, real directory or not.
+	if virtual && e.answersAnyDirectory(dir, own) {
+		logger.Debug("Host answers any directory like this one; keeping it",
+			zap.String("path", dir.String()),
+			zap.Int("status", own.status))
+		return false
 	}
 	if virtual {
 		logger.Debug("Directory answers the same under any parent; not recursing into a virtual route",
@@ -75,6 +78,56 @@ func (e *Engine) isPathIndependentRoute(dir *url.URL) bool {
 			zap.Int("status", own.status))
 	}
 	return virtual
+}
+
+// sameKind reports whether other is the same kind of hit as own: a 2xx with
+// the same media type, or a 3xx that is the same redirect rule (see
+// sameRedirect; prefix is the extra leading segment other was requested under).
+func sameKind(own, other routeAnswer, prefix string) bool {
+	if own.status < 300 {
+		return other.status >= 200 && other.status < 300 && other.mediaType == own.mediaType
+	}
+	return other.status >= 300 && other.status < 400 && sameRedirect(own.location, other.location, prefix)
+}
+
+// dirControl is a host's answer to a random directory; ok is false when it
+// could not be fetched.
+type dirControl struct {
+	answer routeAnswer
+	ok     bool
+}
+
+// answersAnyDirectory reports whether dir's host answers a random,
+// nonexistent directory /<r1>/<r2>/ the same way it answers dir, which makes
+// the virtual-route probe uninformative. The control is fetched once per host.
+// A control that cannot be fetched counts as uninformative too, so the
+// directory is kept.
+func (e *Engine) answersAnyDirectory(dir *url.URL, own routeAnswer) bool {
+	key := dir.Scheme + "://" + dir.Host
+	e.dirCatchAllMu.Lock()
+	c, cached := e.dirCatchAll[key]
+	e.dirCatchAllMu.Unlock()
+	if !cached {
+		c = e.fetchDirControl(dir)
+		e.dirCatchAllMu.Lock()
+		if e.dirCatchAll == nil {
+			e.dirCatchAll = make(map[string]dirControl)
+		}
+		e.dirCatchAll[key] = c
+		e.dirCatchAllMu.Unlock()
+	}
+	return !c.ok || sameKind(own, c.answer, "")
+}
+
+func (e *Engine) fetchDirControl(dir *url.URL) dirControl {
+	a, ok1 := randomSegment()
+	b, ok2 := randomSegment()
+	if !ok1 || !ok2 {
+		return dirControl{}
+	}
+	control := url.URL{Scheme: dir.Scheme, Host: dir.Host, Path: "/" + a + "/" + b + "/"}
+	answer, ok := e.answerRoute(&control)
+	return dirControl{answer: answer, ok: ok}
 }
 
 // sameRedirect reports whether two redirects are the same rule: both point to

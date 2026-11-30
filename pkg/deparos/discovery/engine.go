@@ -187,6 +187,12 @@ type Engine struct {
 	// stack; probed once per extension. See extensionServedByCatchAll.
 	extCatchAll   map[string]bool
 	extCatchAllMu sync.Mutex
+	// dirCatchAll caches, per scheme://host, how the host answers a random
+	// directory /<r1>/<r2>/. A host that answers it like a hit (an SPA
+	// fallback, a catch-all, a login wall) makes the virtual-route probe
+	// uninformative; see answersAnyDirectory.
+	dirCatchAll   map[string]dirControl
+	dirCatchAllMu sync.Mutex
 	// startURLHeader is a snapshot of the start URL's response headers, captured
 	// during probeStartURL for fingerprint-based extension confirmation.
 	startURLHeader nethttp.Header
