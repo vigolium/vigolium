@@ -189,3 +189,37 @@ describe('dom-xss taint', () => {
     expect(result.domFlows).toHaveLength(2);
   });
 });
+
+/**
+ * A bundle whose taint walk fans out exponentially: every function's arguments are calls to the
+ * function below it, so resolving one argument resolves all of the callee's arguments at every
+ * level. No single statement is slow - the cost is the number of paths. A real 860 KB webpack
+ * bundle of this shape ran unbounded for minutes, to 8 GiB, before the stage honoured the deadline.
+ */
+function fanOutBundle(depth: number): string {
+  let src = 'function f0(a, b, c, d) { return a; }\n';
+  for (let k = 1; k <= depth; k++) {
+    const p = `f${k - 1}`;
+    src += `function f${k}(a, b, c, d) { return ${p}(${p}(a, b, c, d), ${p}(b, c, d, a), ${p}(c, d, a, b), ${p}(d, a, b, c)); }\n`;
+  }
+  src += `var u = location.hash;\ndocument.body.innerHTML = f${depth}(u, u, u, u);\n`;
+  for (let i = 0; i < 50; i++) src += `f${depth}(location.hash, ${i}, ${i}, ${i});\n`;
+  return src;
+}
+
+describe('dom-xss taint deadline', () => {
+  // Without the deadline this input takes ~30 s against a 1 s budget. The wall-clock bound is loose
+  // on purpose (load, cold JIT); it rules out the order of magnitude.
+  test('stops at the analysis deadline and reports the result as partial', async () => {
+    const started = performance.now();
+    const result = await jstangle(fanOutBundle(6), { limits: { deadlineMs: 1000 } });
+    expect(performance.now() - started).toBeLessThan(8000);
+    expect(result.status).toBe('partial');
+    expect(result.diagnostics.map((d) => d.code)).toContain('analysis_time_budget_reached');
+  }, 60_000);
+
+  test('still finds the flow when the bundle fits the deadline', async () => {
+    const result = await jstangle(fanOutBundle(1), { limits: { deadlineMs: 4000 } });
+    expect(result.domFlows.some((f) => f.sink === 'innerHTML' && f.source === 'location.hash')).toBe(true);
+  });
+});

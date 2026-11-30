@@ -155,6 +155,16 @@ interface ResolverState {
   maxFunctionDepth: number;
   maxResolutionDepth: number;
   messageOriginValidation: WeakMap<Node, boolean>;
+  /**
+   * `performance.now()` past which resolution answers null. Carried into every child state
+   * (`childState` spreads it), so the two mutually recursive resolvers stop too: argument
+   * resolution fans out over every argument at every level of a call chain.
+   */
+  deadline?: number;
+}
+
+function pastDeadline(state: ResolverState): boolean {
+  return state.deadline !== undefined && performance.now() > state.deadline;
 }
 
 function childState(state: ResolverState, overrides = state.overrides): ResolverState {
@@ -311,7 +321,7 @@ function functionOverrides(callPath: AnyPath, functionPath: AnyPath, state: Reso
 }
 
 function resolveFunctionReturn(callPath: AnyPath, state: ResolverState): Taint | null {
-  if (state.depth >= state.maxFunctionDepth) return null;
+  if (state.depth >= state.maxFunctionDepth || pastDeadline(state)) return null;
   const functionPath = functionPathForCall(callPath);
   if (!functionPath || state.functionStack.has(functionPath.node)) return null;
   const overrides = functionOverrides(callPath, functionPath, state);
@@ -340,7 +350,7 @@ function resolveFunctionReturn(callPath: AnyPath, state: ResolverState): Taint |
 }
 
 function resolveExpression(path: AnyPath | null | undefined, before: number, state: ResolverState): Taint | null {
-  if (!path?.node || state.depth > state.maxResolutionDepth) return null;
+  if (!path?.node || state.depth > state.maxResolutionDepth || pastDeadline(state)) return null;
   const direct = directSource(path);
   if (direct) return direct;
 
@@ -597,12 +607,29 @@ function collectFunctionBody(functionPath: AnyPath): { sinks: SinkHit[]; calls: 
   return { sinks, calls };
 }
 
-/** Analyze the pristine AST for browser-controlled source to dangerous sink flows. */
+/**
+ * Analyze the pristine AST for browser-controlled source to dangerous sink flows.
+ *
+ * The walk visits the call graph as a TREE - every path to a function is a fresh visit - so a large
+ * webpack bundle fans out combinatorially, synchronously. `limits.deadline` (a `performance.now()`
+ * instant) bounds it like every other stage; past it the flows found so far are returned. Each
+ * function's body is collected once, not re-traversed on every path that reaches it.
+ */
 export function analyzeDomXss(
   ast: Node,
   code: string,
-  limits: { maxFlows?: number; maxFunctionDepth?: number; maxResolutionDepth?: number } = {},
+  limits: { maxFlows?: number; maxFunctionDepth?: number; maxResolutionDepth?: number; deadline?: number } = {},
 ): DomFlow[] {
+  const deadline = limits.deadline;
+  const expired = (): boolean => deadline !== undefined && performance.now() > deadline;
+  const bodies = new WeakMap<Node, { sinks: SinkHit[]; calls: AnyPath[] }>();
+  const bodyOf = (functionPath: AnyPath): { sinks: SinkHit[]; calls: AnyPath[] } => {
+    const cached = bodies.get(functionPath.node);
+    if (cached) return cached;
+    const body = collectFunctionBody(functionPath);
+    bodies.set(functionPath.node, body);
+    return body;
+  };
   const sinks: SinkHit[] = [];
   const localCalls: AnyPath[] = [];
   traverse(ast, {
@@ -619,6 +646,7 @@ export function analyzeDomXss(
     maxFunctionDepth: limits.maxFunctionDepth ?? MAX_FUNCTION_DEPTH,
     maxResolutionDepth: limits.maxResolutionDepth ?? MAX_DEPTH,
     messageOriginValidation: new WeakMap(),
+    deadline,
   };
   const flows: DomFlow[] = [];
   const seen = new Set<string>();
@@ -641,21 +669,33 @@ export function analyzeDomXss(
     });
   };
 
-  for (const sink of sinks) emit(sink, base);
+  for (const sink of sinks) {
+    if (expired()) return flows;
+    emit(sink, base);
+  }
 
   const analyzeCall = (callPath: AnyPath, parentState: ResolverState, depth: number) => {
-    if (depth >= base.maxFunctionDepth || flows.length >= (limits.maxFlows ?? MAX_FLOWS)) return;
+    if (depth >= base.maxFunctionDepth || flows.length >= (limits.maxFlows ?? MAX_FLOWS) || expired()) return;
     const functionPath = functionPathForCall(callPath);
     if (!functionPath || parentState.functionStack.has(functionPath.node)) return;
     const overrides = functionOverrides(callPath, functionPath, parentState);
     const state = childState(parentState, overrides);
     state.functionStack.add(functionPath.node);
     state.depth = depth + 1;
-    const body = collectFunctionBody(functionPath);
-    for (const sink of body.sinks) emit(sink, state);
-    for (const nestedCall of body.calls) analyzeCall(nestedCall, state, depth + 1);
+    const body = bodyOf(functionPath);
+    for (const sink of body.sinks) {
+      if (expired()) return;
+      emit(sink, state);
+    }
+    for (const nestedCall of body.calls) {
+      if (expired()) return;
+      analyzeCall(nestedCall, state, depth + 1);
+    }
   };
-  for (const call of localCalls) analyzeCall(call, base, 0);
+  for (const call of localCalls) {
+    if (expired()) break;
+    analyzeCall(call, base, 0);
+  }
 
   return flows;
 }

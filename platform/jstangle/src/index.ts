@@ -421,7 +421,11 @@ export async function jstangle(
           maxFlows: context.limits.maxDomFlows,
           maxFunctionDepth: context.limits.maxTaintFunctionDepth,
           maxResolutionDepth: context.limits.maxTaintResolutionDepth,
+          deadline: context.deadline,
         });
+        // Records `analysis_time_budget_reached` when the walk stopped at the deadline, so the
+        // result says it is partial rather than reading as a complete taint pass.
+        context.checkBudget('domFlows');
         if (context.has('browserSecurityFlows')) {
           for (const flow of domFlows) {
             if (flow.flowType === 'domXss') continue;
