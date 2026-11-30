@@ -37,17 +37,26 @@ function boundedInteger(value: number | undefined, fallback: number, minimum: nu
   return Math.min(maximum, Math.max(minimum, value!));
 }
 
-function validateRequest(request: WorkerRequest): asserts request is WorkerAnalyzeRequest {
+/** Throws when the message is not an answerable analyze request. */
+function assertAnalyzeHeader(request: WorkerRequest): asserts request is WorkerAnalyzeRequest {
   if (request.type !== 'analyze') throw new FrameProtocolError(`unexpected worker message: ${request.type}`);
   if (!request.id || request.id.length > 256) throw new FrameProtocolError('invalid job id');
-  if (!validProfiles.has(request.profile)) throw new FrameProtocolError(`unsupported profile: ${request.profile}`);
+}
+
+/** Why an analyze request cannot run, or undefined when it can. */
+function rejectionReason(request: WorkerAnalyzeRequest, received: number): string | undefined {
+  if (!validProfiles.has(request.profile)) return `unsupported profile: ${request.profile}`;
   if (request.rewriteLevel !== undefined && !isRewriteLevel(request.rewriteLevel)) {
-    throw new FrameProtocolError(`unsupported rewrite level: ${request.rewriteLevel}`);
+    return `unsupported rewrite level: ${request.rewriteLevel}`;
   }
   if (!Number.isSafeInteger(request.contentLength) || request.contentLength < 0 || request.contentLength > DEFAULT_MAX_INPUT_BYTES) {
-    throw new FrameProtocolError(`invalid content length: ${request.contentLength}`);
+    return `invalid content length: ${request.contentLength}`;
   }
-  if (!request.artifactDir) throw new FrameProtocolError('artifactDir is required');
+  if (received !== request.contentLength) {
+    return `content length mismatch: declared ${request.contentLength}, received ${received}`;
+  }
+  if (!request.artifactDir) return 'artifactDir is required';
+  return undefined;
 }
 
 async function analyzeJob(request: WorkerAnalyzeRequest, content: Buffer): Promise<WorkerResultRecord> {
@@ -119,9 +128,9 @@ async function analyzeJob(request: WorkerAnalyzeRequest, content: Buffer): Promi
   return { type: 'workerResult', id: request.id, result: fitted.envelope, completion };
 }
 
-function failedJob(request: WorkerAnalyzeRequest, error: unknown): WorkerResultRecord {
+function failedJob(request: WorkerAnalyzeRequest, error: unknown, code = 'internal_analysis_error'): WorkerResultRecord {
   const diagnostic: Diagnostic = {
-    type: 'diagnostic', severity: 'error', stage: 'worker', code: 'internal_analysis_error',
+    type: 'diagnostic', severity: 'error', stage: 'worker', code,
     message: error instanceof Error ? error.message : String(error), recoverable: false,
   };
   return {
@@ -148,16 +157,19 @@ export async function runWorker(
   while (true) {
     const message = await reader.readJSON<WorkerRequest>();
     if (message === null || message.type === 'shutdown') return;
-    validateRequest(message);
+    assertAnalyzeHeader(message);
     const content = await reader.read();
-    if (content === null || content.length !== message.contentLength) {
-      throw new FrameProtocolError(`job ${message.id} content length mismatch`);
-    }
+    if (content === null) throw new FrameProtocolError(`job ${message.id} has no content frame`);
     let response: WorkerResultRecord;
-    try {
-      response = await analyzeJob(message, content);
-    } catch (error) {
-      response = failedJob(message, error);
+    const rejection = rejectionReason(message, content.length);
+    if (rejection) {
+      response = failedJob(message, new Error(rejection), 'invalid_request');
+    } else {
+      try {
+        response = await analyzeJob(message, content);
+      } catch (error) {
+        response = failedJob(message, error);
+      }
     }
     await writeFrame(output, response);
   }
