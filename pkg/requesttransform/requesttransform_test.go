@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -109,22 +109,88 @@ func deref(s *string) string {
 }
 
 // TestVectorsMatchGimorra pins this copy of the vectors to gimorra's, so the
-// two evaluators are held to one file.
+// two evaluators are held to one file. It runs only when
+// GIMORRA_TRANSFORM_VECTORS names gimorra's copy: the result of this suite must
+// not depend on what happens to sit beside the checkout. The comparison is on
+// decoded JSON, so formatting (indentation, array wrapping, key order) cannot
+// fail it.
 func TestVectorsMatchGimorra(t *testing.T) {
 	path := os.Getenv("GIMORRA_TRANSFORM_VECTORS")
 	if path == "" {
-		path = filepath.Join("..", "..", "..", "gimorra", "packages", "validators", "conformance", "request-transform.json")
+		t.Skip("set GIMORRA_TRANSFORM_VECTORS to gimorra's request-transform.json to run the cross-repo comparison")
 	}
 	theirs, err := os.ReadFile(path)
 	if err != nil {
-		t.Skipf("gimorra's vectors are not beside this checkout (%v)", err)
+		t.Fatalf("read GIMORRA_TRANSFORM_VECTORS: %v", err)
 	}
 	ours, err := os.ReadFile(vectorsFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(ours, theirs) {
-		t.Fatalf("%s differs from %s - copy gimorra's file byte for byte", vectorsFile, path)
+	same, err := sameJSON(ours, theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !same {
+		t.Fatalf("%s differs in content from %s - copy gimorra's file", vectorsFile, path)
+	}
+}
+
+// sameJSON reports whether a and b decode to the same JSON value. Numbers are
+// compared by their literal text (json.Number), so no precision is lost.
+func sameJSON(a, b []byte) (bool, error) {
+	decode := func(data []byte) (any, error) {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	}
+	va, err := decode(a)
+	if err != nil {
+		return false, err
+	}
+	vb, err := decode(b)
+	if err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(va, vb), nil
+}
+
+func TestSameJSON(t *testing.T) {
+	tests := []struct {
+		name    string
+		a, b    string
+		want    bool
+		wantErr bool
+	}{
+		{name: "identical text", a: `{"a":[1,2]}`, b: `{"a":[1,2]}`, want: true},
+		{name: "whitespace and array wrapping differ", a: `{"a":[1,2]}`, b: "{\n  \"a\": [\n    1,\n    2\n  ]\n}", want: true},
+		{name: "key order differs", a: `{"a":1,"b":2}`, b: `{"b":2,"a":1}`, want: true},
+		{name: "a value differs", a: `{"a":[1,2]}`, b: `{"a":[1,3]}`, want: false},
+		{name: "array order differs", a: `[1,2]`, b: `[2,1]`, want: false},
+		{name: "large integer kept exact", a: `{"n":9007199254740993}`, b: `{"n":9007199254740992}`, want: false},
+		{name: "invalid JSON on the left", a: `{"a":`, b: `{"a":1}`, wantErr: true},
+		{name: "invalid JSON on the right", a: `{"a":1}`, b: `{"a":`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sameJSON([]byte(tt.a), []byte(tt.b))
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("sameJSON(%s, %s) = %v, want an error", tt.a, tt.b, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("sameJSON(%s, %s): %v", tt.a, tt.b, err)
+			}
+			if got != tt.want {
+				t.Fatalf("sameJSON(%s, %s) = %v, want %v", tt.a, tt.b, got, tt.want)
+			}
+		})
 	}
 }
 
