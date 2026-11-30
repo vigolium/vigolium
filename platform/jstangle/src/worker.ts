@@ -23,7 +23,9 @@ import {
   type WorkerResultRecord,
 } from './protocol';
 
-const DEFAULT_MAX_INPUT_BYTES = 10 * 1024 * 1024;
+// Must equal DefaultMaxInputBytes in pkg/deparos/jstangle/types.go: the Go
+// client dispatches inputs up to that size and never above it.
+const DEFAULT_MAX_INPUT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_ARTIFACT_BYTES = 32 * 1024 * 1024;
 const validProfiles = new Set<AnalysisProfile>([
