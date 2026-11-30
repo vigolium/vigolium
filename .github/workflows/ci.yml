@@ -1,24 +1,18 @@
 name: CI
 
-# Triggers:
-#   - pull_request and push to main: the fast gate only (lint + unit). The unit
-#     job includes the static benchmark-definition lint
-#     (test/benchmark/harness/definitions_lint_test.go), so a stale module ID or
-#     an unexplained soft case fails a PR.
-#   - workflow_dispatch: everything else (race, PostgreSQL e2e, canary,
-#     whitebox benchmark, blackbox benchmark, cross compile, coverage,
-#     govulncheck, SBOM). Every such job carries
+# Triggers: workflow_dispatch only. CI never runs on push or pull request; a
+# human starts it with `gh workflow run ci.yml` (add `-f macos=true` for the
+# macOS job). test/cicontract asserts no push, pull_request or schedule trigger
+# comes back by accident.
+#   - lint + unit (the fast gate) have no job condition. The unit job includes
+#     the static benchmark-definition lint
+#     (test/benchmark/harness/definitions_lint_test.go).
+#   - Every other job (race, PostgreSQL e2e, canary, whitebox/blackbox
+#     benchmark, cross compile, coverage, govulncheck, SBOM) carries
 #     `if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}`;
-#     test/cicontract checks that.
-#   - There is deliberately NO `schedule:` trigger: the heavy suite runs only
-#     when a human dispatches it (`gh workflow run ci.yml`). The `schedule`
-#     half of each job condition is kept so re-adding a cron here is a
-#     one-line change; test/cicontract asserts the trigger stays absent.
-#   - `gh workflow run ci.yml -f macos=true` also runs the macOS job.
+#     test/cicontract checks that. The `schedule` half is kept so re-adding a
+#     cron is a one-line change.
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       macos:
@@ -28,9 +22,7 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # A newer push to the same PR supersedes the running gate; dispatched and
-  # main-branch runs are never cancelled.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read

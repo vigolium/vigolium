@@ -30,7 +30,7 @@ type workflow struct {
 	} `yaml:"jobs"`
 }
 
-// fastGate are the jobs that run on every pull request and push to main.
+// fastGate are the jobs that run on every dispatched run with no condition.
 var fastGate = []string{"lint", "unit"}
 
 // prOnly / aggregate jobs have their own event logic.
@@ -51,29 +51,19 @@ func loadWorkflow(t *testing.T) workflow {
 
 func TestCIWorkflow_Triggers(t *testing.T) {
 	wf := loadWorkflow(t)
-	for _, ev := range []string{"pull_request", "push", "workflow_dispatch"} {
-		if _, ok := wf.On[ev]; !ok {
-			t.Errorf("ci.yml must trigger on %s", ev)
+	if _, ok := wf.On["workflow_dispatch"]; !ok {
+		t.Error("ci.yml must trigger on workflow_dispatch")
+	}
+	// CI is manual by choice: nothing runs on push, pull request or a cron.
+	// Re-add one deliberately, not by accident.
+	for _, ev := range []string{"push", "pull_request", "schedule"} {
+		if _, ok := wf.On[ev]; ok {
+			t.Errorf("ci.yml must not trigger on %s; CI runs only via workflow_dispatch", ev)
 		}
-	}
-	// The heavy suite is dispatch-only by choice: a cron here would run the
-	// whole nightly set (race, canary, benchmarks, cross compile) against the
-	// single maintained branch every day. Re-add deliberately, not by accident.
-	if _, ok := wf.On["schedule"]; ok {
-		t.Error("ci.yml must not declare a schedule trigger; heavy jobs are workflow_dispatch only")
-	}
-	push := wf.On["push"]
-	var p struct {
-		Branches []string `yaml:"branches"`
-	}
-	_ = push.Decode(&p)
-	if !slices.Contains(p.Branches, "main") {
-		t.Errorf("push trigger must include branch main, got %v", p.Branches)
 	}
 }
 
-// Every job outside the fast gate must be restricted to dispatched runs, so a
-// pull request or a push to main runs lint + unit only.
+// Every job outside the fast gate must be restricted to dispatched runs.
 func TestCIWorkflow_HeavyJobsAreDispatchOnly(t *testing.T) {
 	wf := loadWorkflow(t)
 	for _, name := range fastGate {
