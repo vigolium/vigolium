@@ -395,6 +395,12 @@ type callOutcome struct {
 	completed bool
 	err       error
 
+	// inconclusive marks a completed call whose negative says nothing about
+	// the target: the host throttled it, or the request budget refused its
+	// requests, and it reported no finding. The coverage ledger does not record
+	// such a call as done, so a resumed scan runs it again.
+	inconclusive bool
+
 	// late is set when the call hit its per-module timeout while the phase was
 	// still live: the abandoned module goroutine delivers its result there when
 	// it eventually unwinds. lateWait bounds how long a harvester waits for it,
@@ -416,6 +422,27 @@ func (o callOutcome) failedTransiently() bool {
 		return true
 	}
 	return isTransientCallErr(o.err) || callHitTransportErrors(o.stats)
+}
+
+// coverageDone reports whether the call counts as done on its record in the
+// coverage ledger: it ran to completion, every request was answered, and its
+// result is not inconclusive.
+func (o callOutcome) coverageDone() bool {
+	return !o.failedTransiently() && !o.inconclusive
+}
+
+// budgetRefusedCall reports a call that found nothing and had at least one
+// request refused by the request budget.
+func budgetRefusedCall(cs *http.CallStats, events []*output.ResultEvent) bool {
+	if cs == nil || cs.BudgetRefused.Load() == 0 {
+		return false
+	}
+	for _, ev := range events {
+		if ev != nil && ev.IsFinding() {
+			return false
+		}
+	}
+	return true
 }
 
 // callHitTransportErrors reports whether any request of the call failed
@@ -567,10 +594,11 @@ func (e *Executor) runActiveWithTimeout(
 				e.noteModuleError(module, item, r.err, moduleErrorKind(r.err))
 			}
 			// Keep whatever the module confirmed before it failed.
-			return callOutcome{events: r.events, completed: true, err: r.err, stats: callStats}
+			return callOutcome{events: r.events, completed: true, err: r.err, stats: callStats,
+				inconclusive: budgetRefusedCall(callStats, r.events)}
 		}
-		e.noteThrottledCall(module, reqClient, r.events)
-		return callOutcome{events: r.events, completed: true, stats: callStats}
+		inconclusive := e.noteThrottledCall(module, reqClient, r.events) || budgetRefusedCall(callStats, r.events)
+		return callOutcome{events: r.events, completed: true, stats: callStats, inconclusive: inconclusive}
 	case <-timeoutC:
 		// The scan goroutine outlives this wrapper and still holds item, whose
 		// response is built over the item's pooled buffer — keep that buffer out of

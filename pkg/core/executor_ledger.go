@@ -113,7 +113,8 @@ func (p *itemProgress) begin(ord int) {
 
 // end resolves one task of the module at ord; ok=false marks the module not
 // done on this record (timeout, cancellation, transient transport failure,
-// gate refusal), and timedOut counts a per-module timeout.
+// gate refusal, or a call the host throttled or the request budget refused
+// without a finding), and timedOut counts a per-module timeout.
 func (p *itemProgress) end(ord int, ok, timedOut bool) {
 	if !p.tracks(ord) {
 		return
@@ -221,6 +222,6 @@ func (e *Executor) goModuleTask(ctx context.Context, t *itemTracker, hostKey, mo
 	t.prog.begin(ord)
 	e.goActiveTask(ctx, t, hostKey, func(releaseSlot func()) {
 		o := fn(releaseSlot)
-		t.prog.end(ord, !o.failedTransiently(), !o.completed && ctx.Err() == nil)
+		t.prog.end(ord, o.coverageDone(), !o.completed && ctx.Err() == nil)
 	}, func() { t.prog.end(ord, false, false) })
 }
