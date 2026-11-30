@@ -1,8 +1,12 @@
 package ws_injection
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -158,4 +162,65 @@ func TestScanPerInsertionPoint_NotFoundShellNotFlagged(t *testing.T) {
 	res, err := New().ScanPerInsertionPoint(rr, ip, client, &modkit.ScanContext{})
 	require.NoError(t, err)
 	assert.Empty(t, res, "a 404 shell naming DB engines must not be flagged as WS injection")
+}
+
+// Issue #27: a page whose dynamic content carries "49" (an id, a counter, a
+// timestamp) must not be flagged as template injection. The response changes
+// per request, so the baseline cannot suppress it; only the random product of
+// an evaluated expression may count.
+func TestScanPerInsertionPoint_DynamicNumberNotTemplateInjection(t *testing.T) {
+	t.Parallel()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// The baseline (first request) has no "49"; later answers do, as a
+		// counter or timestamp would.
+		if n.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"id":1001,"ts":1764490012}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%d,"ts":1764490049}`, 1000+n.Load())
+	}))
+	defer srv.Close()
+
+	client := modtest.Requester(t)
+	rr := modtest.Request(t, srv.URL+"/ws?message=hello")
+	ip := modtest.InsertionPoint(t, rr, "message")
+
+	res, err := New().ScanPerInsertionPoint(rr, ip, client, &modkit.ScanContext{})
+	require.NoError(t, err)
+	assert.Empty(t, res, "a page that merely contains 49 must not be flagged as template injection")
+}
+
+// A server that really evaluates the template still gets flagged.
+func TestScanPerInsertionPoint_EvaluatedTemplateFlagged(t *testing.T) {
+	t.Parallel()
+	expr := regexp.MustCompile(`^(?:\{\{|\$\{)(\d+)\*(\d+)\}\}?$`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		msg := r.URL.Query().Get("message")
+		if m := expr.FindStringSubmatch(msg); m != nil {
+			a, _ := strconv.Atoi(m[1])
+			b, _ := strconv.Atoi(m[2])
+			msg = strconv.Itoa(a * b)
+		}
+		_, _ = w.Write([]byte("echo: " + msg))
+	}))
+	defer srv.Close()
+
+	client := modtest.Requester(t)
+	rr := modtest.Request(t, srv.URL+"/ws?message=hello")
+	ip := modtest.InsertionPoint(t, rr, "message")
+
+	res, err := New().ScanPerInsertionPoint(rr, ip, client, &modkit.ScanContext{})
+	require.NoError(t, err)
+	found := false
+	for _, r := range res {
+		for _, e := range r.ExtractedResults {
+			if e == "Category: WebSocket Template Injection" {
+				found = true
+			}
+		}
+	}
+	assert.True(t, found, "an evaluated template expression must be flagged; got %v", res)
 }

@@ -2,6 +2,9 @@ package ws_injection
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -38,9 +41,8 @@ type injectionTest struct {
 	// patterns to look for in the response body (case-insensitive)
 	patterns []string
 	// requireConsumed flags the probe only when the literal payload is ABSENT
-	// from the response — i.e. it was evaluated, not reflected verbatim. Used for
-	// the template-injection probes whose bare result marker ("49") is otherwise
-	// far too weak to stand on its own.
+	// from the response — i.e. it was evaluated, not reflected verbatim. Used
+	// for the template-injection probes.
 	requireConsumed bool
 }
 
@@ -116,20 +118,24 @@ var injectionTests = []injectionTest{
 		category: "Command Injection",
 		patterns: []string{"uid=", "gid="},
 	},
-	// Template injection payloads — only count if "49" appears AND the literal
-	// "{{7*7}}"/"${7*7}" did NOT survive in the body (proving evaluation).
-	{
-		payload:         `{{7*7}}`,
-		category:        "Template Injection",
-		patterns:        []string{"49"},
-		requireConsumed: true,
-	},
-	{
-		payload:         `${7*7}`,
-		category:        "Template Injection",
-		patterns:        []string{"49"},
-		requireConsumed: true,
-	},
+	// Template injection probes are built per insertion point by
+	// templateTests, with random operands.
+}
+
+// templateTests returns the template-injection probes: {{a*b}} and ${a*b}
+// with random 5-digit operands, matched on their 9-10 digit product. A fixed
+// 7*7 matched "49", which any page carrying an id, timestamp or counter
+// contains (issue #27); a random product appears by chance practically
+// never. It only counts when the literal expression did NOT survive in the
+// body (requireConsumed), proving evaluation rather than reflection.
+func templateTests() []injectionTest {
+	a, b := 10000+rand.IntN(90000), 10000+rand.IntN(90000)
+	expr := fmt.Sprintf("%d*%d", a, b)
+	product := strconv.Itoa(a * b)
+	return []injectionTest{
+		{payload: "{{" + expr + "}}", category: "Template Injection", patterns: []string{product}, requireConsumed: true},
+		{payload: "${" + expr + "}", category: "Template Injection", patterns: []string{product}, requireConsumed: true},
+	}
 }
 
 // Module implements an active scanner for WebSocket injection vulnerabilities.
@@ -185,8 +191,8 @@ func (m *Module) ScanPerInsertionPoint(
 
 	// Baseline body from the original (unfuzzed) response, if captured. A pattern
 	// already present here is static page content — e.g. a feature-flag list that
-	// names DB engines ("userHasMySqlEnabled") or any page that literally contains
-	// "49" — not an injection signal, so it is suppressed.
+	// names DB engines ("userHasMySqlEnabled") — not an injection signal, so it is
+	// suppressed.
 	var origBodyLower string
 	if ctx.Response() != nil {
 		origBodyLower = strings.ToLower(ctx.Response().BodyToString())
@@ -194,7 +200,7 @@ func (m *Module) ScanPerInsertionPoint(
 
 	var results []*output.ResultEvent
 
-	for _, test := range injectionTests {
+	for _, test := range slices.Concat(injectionTests, templateTests()) {
 		fuzzedRaw := ip.BuildRequest([]byte(test.payload))
 		// BuildRequest produces well-formed raw, so wrap directly instead
 		// of re-parsing on this hot path.
