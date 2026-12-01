@@ -1,8 +1,6 @@
 package modkit
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"math"
 
 	"github.com/vigolium/vigolium/pkg/http"
@@ -15,17 +13,17 @@ import (
 const notFoundLenTolerance = 0.05
 
 // NotFoundFingerprint is how a host answered a GET for a path that cannot
-// exist: the hash and length of the response body. A path-probing module takes
-// one before it probes and drops any probe response that Matches it — the host
+// exist: the length of the response body. A path-probing module takes one
+// before it probes and drops any probe response that Matches it — the host
 // serves that same "soft 404" page for unknown paths, whatever status it sends.
 //
 // This is the rule the exposure modules each used to carry privately. It is
 // deliberately not WildcardProbe/ConfirmNotSoft404: it follows redirects,
-// ignores the status code, and matches on an identical body OR a length within
-// 5 % of the not-found page.
+// ignores the status code, and matches on a length within 5 % of the not-found
+// page. No body hash is kept: an identical body has an identical length, which
+// the length rule already matches.
 type NotFoundFingerprint struct {
-	BodyHash string // hex SHA-256 of the body
-	BodyLen  int
+	BodyLen int
 }
 
 // FingerprintNotFound requests pathPrefix followed by eight random characters
@@ -59,28 +57,19 @@ func FingerprintNotFound(
 	}
 	defer resp.Close()
 
-	body := resp.Body().String()
-	return &NotFoundFingerprint{
-		BodyHash: fmt.Sprintf("%x", sha256.Sum256([]byte(body))),
-		BodyLen:  len(body),
-	}
+	return &NotFoundFingerprint{BodyLen: len(resp.Body().String())}
 }
 
-// Matches reports whether body is the host's not-found page: the same bytes,
-// or — when the not-found page is not empty — a length within 5 % of it.
-// A nil fingerprint matches nothing.
+// Matches reports whether body is the host's not-found page: a length within
+// 5 % of a non-empty not-found page, or, when the not-found page is empty, an
+// empty body. A nil fingerprint matches nothing.
 func (f *NotFoundFingerprint) Matches(body string) bool {
 	if f == nil {
 		return false
 	}
-	if fmt.Sprintf("%x", sha256.Sum256([]byte(body))) == f.BodyHash {
-		return true
+	if f.BodyLen == 0 {
+		return len(body) == 0
 	}
-	if f.BodyLen > 0 {
-		ratio := math.Abs(float64(len(body)-f.BodyLen)) / float64(f.BodyLen)
-		if ratio < notFoundLenTolerance {
-			return true
-		}
-	}
-	return false
+	ratio := math.Abs(float64(len(body)-f.BodyLen)) / float64(f.BodyLen)
+	return ratio < notFoundLenTolerance
 }

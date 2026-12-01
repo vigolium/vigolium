@@ -1,8 +1,6 @@
 package modkit_test
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,19 +14,14 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
 )
 
-// hexSHA256 is the fingerprint's hash form: lowercase hex SHA-256 of the body.
-func hexSHA256(body string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-}
-
 // TestNotFoundFingerprintMatches pins the soft-404 rule the exposure modules
-// share: an identical body, or a length strictly within 5 % of a non-empty
-// not-found page. Exactly 5 % is not a match.
+// share: a length strictly within 5 % of a non-empty not-found page (so an
+// identical body always matches). Exactly 5 % is not a match.
 func TestNotFoundFingerprintMatches(t *testing.T) {
 	t.Parallel()
 
 	notFound := strings.Repeat("x", 100)
-	fp := &modkit.NotFoundFingerprint{BodyHash: hexSHA256(notFound), BodyLen: len(notFound)}
+	fp := &modkit.NotFoundFingerprint{BodyLen: len(notFound)}
 
 	tests := []struct {
 		name string
@@ -54,7 +47,7 @@ func TestNotFoundFingerprintMatches(t *testing.T) {
 
 	t.Run("empty not-found page matches only an empty body", func(t *testing.T) {
 		t.Parallel()
-		empty := &modkit.NotFoundFingerprint{BodyHash: hexSHA256(""), BodyLen: 0}
+		empty := &modkit.NotFoundFingerprint{BodyLen: 0}
 		assert.True(t, empty.Matches(""), "the same empty body is the not-found page")
 		assert.False(t, empty.Matches("x"), "the length rule must not apply to an empty not-found page")
 	})
@@ -69,7 +62,7 @@ func TestNotFoundFingerprintMatches(t *testing.T) {
 }
 
 // TestFingerprintNotFound verifies the fetch: one GET for the prefix plus eight
-// random characters, fingerprinted by body hash and length whatever the status.
+// random characters, fingerprinted by body length whatever the status.
 func TestFingerprintNotFound(t *testing.T) {
 	t.Parallel()
 
@@ -94,7 +87,6 @@ func TestFingerprintNotFound(t *testing.T) {
 	fp := modkit.FingerprintNotFound(rr, client, prefix)
 	require.NotNil(t, fp, "a 404 answer is still a fingerprint")
 	assert.Equal(t, 4, fp.BodyLen)
-	assert.Equal(t, hexSHA256("nope"), fp.BodyHash)
 
 	mu.Lock()
 	got := append([]string(nil), recorded...)
