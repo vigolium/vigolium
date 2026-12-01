@@ -377,19 +377,25 @@ Run 'vigolium <command> --help' for command-specific flags and examples, or 'vig
 			if !globalJSON {
 				fmt.Println()
 			}
-			os.Exit(0)
+			exitAfterRootShortcut(cmd)
 		}
 
 		// Handle --list-input-mode shortcut
 		if globalListInputModes {
+			if err := textShortcutUnderJSON("--list-input-mode"); err != nil {
+				return err
+			}
 			printInputModes()
-			os.Exit(0)
+			exitAfterRootShortcut(cmd)
 		}
 
 		// Handle --full-example shortcut
 		if globalFullExample {
+			if err := textShortcutUnderJSON("--full-example"); err != nil {
+				return err
+			}
 			printFullExamples()
-			os.Exit(0)
+			exitAfterRootShortcut(cmd)
 		}
 
 		return nil
@@ -638,6 +644,34 @@ func releaseScratch() {
 	// After the release, so the sweep sees this process's directory already
 	// gone rather than skipping it as live.
 	scratch.SweepOnce(scratch.DefaultMaxAge)
+}
+
+// rootShortcutExitCode publishes the -j document a root shortcut held and
+// returns the process exit code, as Execute's success path does.
+func rootShortcutExitCode(cmd *cobra.Command) int {
+	if code, err := finishJSONOutcome(nil, ExitSuccess, cmd); err != nil {
+		return processExitCode(code, globalSoftFail)
+	}
+	return ExitSuccess
+}
+
+// exitAfterRootShortcut ends the process after a root shortcut (-M,
+// --list-input-mode, --full-example) did the whole job inside
+// PersistentPreRunE. A bare os.Exit there skipped the held -j document, so
+// `vigolium -M -j` printed nothing, and skipped the scratch teardown.
+func exitAfterRootShortcut(cmd *cobra.Command) {
+	flushUpdateNotice()
+	releaseScratch()
+	os.Exit(rootShortcutExitCode(cmd))
+}
+
+// textShortcutUnderJSON refuses a human-only root shortcut under -j: the
+// table has no JSON form, and printing it would put prose on stdout.
+func textShortcutUnderJSON(flag string) error {
+	if !globalJSON {
+		return nil
+	}
+	return usageErrorf("%s prints a human-readable table and has no -j form; drop -j", flag)
 }
 
 // isRequiredFlagError recognises cobra's missing-required-flag error, a bare
