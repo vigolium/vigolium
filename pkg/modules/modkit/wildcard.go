@@ -67,9 +67,9 @@ func (e *WildcardEntry) MatchesBody(statusCode int, body []byte) bool {
 	return string(head) == e.BodyHead
 }
 
-// WildcardProbe returns a cached wildcard-handler probe for the host of the
-// given request, fetching one if necessary. Concurrent callers for the same
-// host coalesce via singleflight.
+// WildcardProbe returns a cached wildcard-handler probe for the origin of the
+// given request (scheme://host:port), fetching one if necessary. Concurrent
+// callers for the same origin coalesce via singleflight.
 func (sc *ScanContext) WildcardProbe(
 	ctx *httpmsg.HttpRequestResponse,
 	httpClient *http.Requester,
@@ -84,14 +84,20 @@ func (sc *ScanContext) WildcardProbe(
 	if host == "" {
 		return nil, fmt.Errorf("empty host")
 	}
+	// Key the verdict by origin: an SPA shell on :443 says nothing about how an
+	// API on another port answers unknown paths.
+	key := httpmsg.OriginKey(ctx)
+	if key == "" {
+		key = host
+	}
 
 	cache := sc.getWildcardCache()
-	if entry, ok := cache.Get(host); ok && !entry.Expired() {
+	if entry, ok := cache.Get(key); ok && !entry.Expired() {
 		return entry, nil
 	}
 
-	result, err, _ := sc.wildcardFlight.Do(host, func() (interface{}, error) {
-		if entry, ok := cache.Get(host); ok && !entry.Expired() {
+	result, err, _ := sc.wildcardFlight.Do(key, func() (interface{}, error) {
+		if entry, ok := cache.Get(key); ok && !entry.Expired() {
 			return entry, nil
 		}
 
@@ -102,25 +108,25 @@ func (sc *ScanContext) WildcardProbe(
 		probePath := "/" + utils.RandomOf(12, utils.HEX_CHARSET) + "-vigolium-wp/" + utils.RandomOf(8, utils.HEX_CHARSET)
 		raw, perr := httpmsg.SetMethod(ctx.Request().Raw(), "GET")
 		if perr != nil {
-			cache.Add(host, entry)
+			cache.Add(key, entry)
 			return entry, nil
 		}
 		raw, perr = httpmsg.SetPath(raw, probePath)
 		if perr != nil {
-			cache.Add(host, entry)
+			cache.Add(key, entry)
 			return entry, nil
 		}
 
 		probeReq, perr := httpmsg.ParseRawRequest(string(raw))
 		if perr != nil {
-			cache.Add(host, entry)
+			cache.Add(key, entry)
 			return entry, nil
 		}
 		probeReq = probeReq.WithService(ctx.Service())
 
 		resp, _, rerr := httpClient.Execute(probeReq, http.Options{NoRedirects: true})
 		if rerr != nil || resp == nil {
-			cache.Add(host, entry)
+			cache.Add(key, entry)
 			return entry, nil
 		}
 		status := 0
@@ -140,7 +146,7 @@ func (sc *ScanContext) WildcardProbe(
 		entry.StatusCode = status
 		entry.BodyLen = len(bodyCopy)
 		entry.BodyHead = string(head)
-		cache.Add(host, entry)
+		cache.Add(key, entry)
 		return entry, nil
 	})
 
