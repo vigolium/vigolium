@@ -19,7 +19,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
-	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
 // RunOptions configures Run.
@@ -287,5 +286,5 @@ func (p *Plan) matches(r *output.ResultEvent) bool {
 func leadReclassified(storedKind string, r *output.ResultEvent) bool {
 	return storedKind == database.RecordKindFinding &&
 		r.EffectiveRecordKind() == output.RecordKindCandidate &&
-		r.Info.Severity == severity.Suspect && r.Info.Confidence == severity.Tentative
+		core.IsUnprovenLead(r)
 }
