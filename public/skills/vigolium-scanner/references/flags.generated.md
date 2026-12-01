@@ -1806,6 +1806,7 @@ Send one hand-framed HTTP/2 request and time the answer
 | `--compact` | - | bool | `false` | With --json, drop the bulky keys of each row and of the envelope (plan, query, generated_at, db_path) |
 | `--content-length` | - | int64 | `-1` | content-length header to declare, whatever the body's real length (-1 = none) |
 | `--data` | `-d` | string | - | Request body, sent as DATA frames |
+| `--direct` | - | bool | `false` | Connect straight to the target although a proxy is configured (this command cannot send through one) |
 | `--fields` | - | stringSlice | - | Restrict --json items to these keys (comma-separated). An unknown name is an error, not a silent drop |
 | `--h2c` | - | bool | `false` | Speak cleartext HTTP/2 with prior knowledge instead of TLS |
 | `--header` | `-H` | stringArray | - | Request header 'Name: value' (repeatable; names are lowercased) |

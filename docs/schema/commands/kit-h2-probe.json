@@ -41,6 +41,12 @@
         },
         "response_bytes": {
           "type": "integer"
+        },
+        "route": {
+          "type": "string"
+        },
+        "proxy_bypassed": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -54,7 +60,8 @@
         "answered",
         "timed_out",
         "elapsed_ms",
-        "response_bytes"
+        "response_bytes",
+        "route"
       ]
     },
     "contract.ErrorBody": {
