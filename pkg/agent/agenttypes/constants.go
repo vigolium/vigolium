@@ -202,11 +202,13 @@ const (
 
 // AuditDriverAuthFlags are the one-shot auth overrides vigolium-audit accepts.
 // Empty fields mean "inherit ambient auth" — audit falls back to the
-// agent CLI's standard credential store.
+// agent CLI's standard credential store. The two secrets travel in the
+// child's environment, never on its command line; vigolium-audit reads the
+// same variables its --api-key / --oauth-token flags would set.
 type AuditDriverAuthFlags struct {
-	APIKey        string // --api-key
-	OAuthToken    string // --oauth-token
-	OAuthCredFile string // --oauth-cred-file
+	APIKey        string // env ANTHROPIC_API_KEY (claude) / OPENAI_API_KEY (codex)
+	OAuthToken    string // env CLAUDE_CODE_OAUTH_TOKEN
+	OAuthCredFile string // --oauth-cred-file (a path, not a secret)
 }
 
 // AuthOverride is a per-run BYOK bundle the operator passes via the
@@ -216,8 +218,9 @@ type AuditDriverAuthFlags struct {
 // inherit agent.olium.* config, which is the existing pre-BYOK behavior.
 //
 // Same struct flows to both audit drivers:
-//   - audit: the resolver folds it into AuditDriverAuthFlags so vigolium-audit
-//     gets --api-key / --oauth-token / --oauth-cred-file directly.
+//   - audit: the resolver folds it into AuditDriverAuthFlags; vigolium-audit
+//     gets the API key / OAuth token in its environment and the cred file
+//     as --oauth-cred-file.
 //   - piolium: vigolium maps it to env vars on the pi subprocess (pi has
 //     no equivalent CLI flags), and stages oauth_cred_file at
 //     <pi-agent-dir>/auth.json with backup-and-restore for codex.
@@ -254,19 +257,16 @@ type AuditDriverInvocation struct {
 
 // Args renders the invocation as the slice of CLI flags appended to
 // `audit run`. The agent flag is always emitted (defaulting to
-// claude); auth flags are emitted only when non-empty.
+// claude); --oauth-cred-file, a path, only when set. The API key and the
+// OAuth token are never rendered here: a process's argument list is
+// readable by every local user, so they reach vigolium-audit through its
+// environment instead (agent.AuditDriverAuthEnv).
 func (i AuditDriverInvocation) Args() []string {
 	agent := i.Agent
 	if agent == "" {
 		agent = AuditDriverAgentClaude
 	}
 	args := []string{"--agent", string(agent)}
-	if i.Auth.APIKey != "" {
-		args = append(args, "--api-key", i.Auth.APIKey)
-	}
-	if i.Auth.OAuthToken != "" {
-		args = append(args, "--oauth-token", i.Auth.OAuthToken)
-	}
 	if i.Auth.OAuthCredFile != "" {
 		args = append(args, "--oauth-cred-file", i.Auth.OAuthCredFile)
 	}

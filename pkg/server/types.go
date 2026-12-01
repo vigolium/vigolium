@@ -865,8 +865,9 @@ type AgentAuditRequest struct {
 	// AgentBYOK fields (api_key, oauth_token, oauth_cred_file, oauth_cred_json)
 	// are accepted at the top level of the request body via JSON field
 	// promotion. The audit dispatcher applies these to whichever driver(s)
-	// actually run: audit receives them as --api-key / --oauth-token /
-	// --oauth-cred-file flags; piolium receives them as env vars on the pi
+	// actually run: audit receives the API key / OAuth token as env vars
+	// on the vigolium-audit child (never argv) and the cred file as
+	// --oauth-cred-file; piolium receives them as env vars on the pi
 	// subprocess (and, for codex cred files, a temporarily-staged auth.json
 	// under the configured pi-agent-dir, restored on completion). See
 	// AgentBYOK doc for full semantics.

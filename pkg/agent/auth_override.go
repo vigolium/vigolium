@@ -101,6 +101,32 @@ func PiAuthEnv(o agenttypes.AuthOverride) []string {
 	return nil
 }
 
+// AuditDriverAuthEnv returns the KEY=VALUE entries that hand the resolved
+// credential to the vigolium-audit child through its environment. The
+// secret is never placed on the command line, which every local user can
+// read for the whole run.
+//
+// The names are the ones vigolium-audit's own --api-key / --oauth-token
+// flags set before it starts the agent (src/engine/auth-overrides.ts), so
+// the environment is an exact stand-in for the flags: API key + codex →
+// OPENAI_API_KEY, API key + any other agent → ANTHROPIC_API_KEY, OAuth token
+// → CLAUDE_CODE_OAUTH_TOKEN. The cred file stays a flag (it is a path).
+// Returns nil when the invocation carries no API key or OAuth token.
+func AuditDriverAuthEnv(inv agenttypes.AuditDriverInvocation) []string {
+	var env []string
+	if inv.Auth.APIKey != "" {
+		name := envAnthropicAPIKey
+		if normalizedAgent(string(inv.Agent)) == string(agenttypes.AuditDriverAgentCodex) {
+			name = envOpenAIAPIKey
+		}
+		env = append(env, name+"="+inv.Auth.APIKey)
+	}
+	if inv.Auth.OAuthToken != "" {
+		env = append(env, envClaudeCodeOAuthToken+"="+inv.Auth.OAuthToken)
+	}
+	return env
+}
+
 // ApplyAuthOverrideToAudit folds a BYOK override into an AuditDriverInvocation
 // in-place. When the override is empty the invocation is unchanged
 // (preserving the agent.olium.* derived auth). When set, the override

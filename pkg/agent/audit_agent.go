@@ -288,6 +288,11 @@ func (r *AuditAgenticScanner) Start(ctx context.Context) error {
 	// than appended inline so the debug line can render them.
 	harnessEnv := auditEnvFor(harness.EnvPrefix, r.cfg.SourcePath, r.agenticScanUUID, r.cfg.CommitScanLimit, r.cfg.CommitScanSince)
 	cmd.Env = append(os.Environ(), harnessEnv...)
+	// auditAuthEnv is the vigolium-audit API key / OAuth token, handed over
+	// in the environment because argv is world-readable. Tracked
+	// separately so the debug line below can redact it.
+	var auditAuthEnv []string
+	cmd.Env, auditAuthEnv = withAuditDriverAuthEnv(cmd.Env, platform, r.cfg.AuditDriverInvocation)
 	// pioliumExtraEnv is the piolium-only runtime injection
 	// (PI_CODING_AGENT_DIR) — distinct from harnessEnv since it's
 	// opt-in via $PIOLIUM_HOME / the /opt/piolium auto-probe and
@@ -340,6 +345,7 @@ func (r *AuditAgenticScanner) Start(ctx context.Context) error {
 	// of the inherited shell env. Secret values are redacted before logging
 	// — the live cmd.Env still has the real values, this is log-only.
 	injectedEnv := append([]string(nil), harnessEnv...)
+	injectedEnv = append(injectedEnv, auditAuthEnv...)
 	injectedEnv = append(injectedEnv, pioliumExtraEnv...)
 	injectedEnv = append(injectedEnv, pioliumAuthEnv...)
 	zap.L().Debug("starting background audit",
@@ -1177,6 +1183,24 @@ func copyDir(src, dest string) {
 
 // --- Audit harness environment ---
 
+// withAuditDriverAuthEnv returns env with the vigolium-audit credential
+// entries for inv set (see AuditDriverAuthEnv), each replacing any
+// inherited entry of the same name, plus the entries it added. It applies
+// only when platform launches vigolium-audit (the same platforms
+// buildAuditAgentCommand renders inv.Args() for); for pi, or when inv
+// carries no secret, env is returned unchanged. env itself is never
+// modified.
+func withAuditDriverAuthEnv(env []string, platform string, inv AuditDriverInvocation) (out, injected []string) {
+	if platform != PlatformAuditBin && platform != "" {
+		return env, nil
+	}
+	injected = AuditDriverAuthEnv(inv)
+	if len(injected) == 0 {
+		return env, nil
+	}
+	return procutil.EnvWith(env, injected...), injected
+}
+
 // applyPioliumBYOK injects per-run BYOK creds into the pi subprocess: env
 // vars for api-key / oauth-token paths, a staged <pi-agent-dir>/auth.json
 // for codex cred files. No-op when the override is empty so non-BYOK runs
@@ -1409,9 +1433,11 @@ func buildAuditAgentCommand(platform string, cfg AuditAgentConfig, stream bool) 
 			return "", nil, "", err
 		}
 		// vigolium-audit CLI: `audit run --target <abs> (--mode <mode> |
-		// --modes a,b,c) --agent <claude|codex> [--api-key|--oauth-*]
-		// [--json]`. vigolium handles git clone / archive extraction in Go
-		// before launch, so --target is always a local absolute path.
+		// --modes a,b,c) --agent <claude|codex> [--oauth-cred-file <path>]
+		// [--json]`. The API key / OAuth token go in the child's
+		// environment (withAuditDriverAuthEnv), never here. vigolium
+		// handles git clone / archive extraction in Go before launch, so
+		// --target is always a local absolute path.
 		//
 		// A multi-mode chain is handed to audit's native `--modes` so
 		// audit owns the sequential execution, stop-on-non-complete, the

@@ -116,6 +116,42 @@ func TestPiAuthEnv(t *testing.T) {
 	}
 }
 
+// TestAuditDriverAuthEnv pins the variables vigolium-audit reads in place of
+// its --api-key / --oauth-token flags (src/engine/auth-overrides.ts sets the
+// same names from those flags).
+func TestAuditDriverAuthEnv(t *testing.T) {
+	const apiKey, oauthToken = "FAKE-API-KEY-0001", "FAKE-OAUTH-TOKEN-0001"
+	tests := []struct {
+		name string
+		inv  agenttypes.AuditDriverInvocation
+		want []string
+	}{
+		{"empty", agenttypes.AuditDriverInvocation{}, nil},
+		{"claude api key",
+			agenttypes.AuditDriverInvocation{Agent: agenttypes.AuditDriverAgentClaude, Auth: agenttypes.AuditDriverAuthFlags{APIKey: apiKey}},
+			[]string{"ANTHROPIC_API_KEY=" + apiKey}},
+		{"default agent api key → claude",
+			agenttypes.AuditDriverInvocation{Auth: agenttypes.AuditDriverAuthFlags{APIKey: apiKey}},
+			[]string{"ANTHROPIC_API_KEY=" + apiKey}},
+		{"codex api key",
+			agenttypes.AuditDriverInvocation{Agent: agenttypes.AuditDriverAgentCodex, Auth: agenttypes.AuditDriverAuthFlags{APIKey: apiKey}},
+			[]string{"OPENAI_API_KEY=" + apiKey}},
+		{"claude oauth token",
+			agenttypes.AuditDriverInvocation{Agent: agenttypes.AuditDriverAgentClaude, Auth: agenttypes.AuditDriverAuthFlags{OAuthToken: oauthToken}},
+			[]string{"CLAUDE_CODE_OAUTH_TOKEN=" + oauthToken}},
+		{"cred file only stays a flag",
+			agenttypes.AuditDriverInvocation{Agent: agenttypes.AuditDriverAgentCodex, Auth: agenttypes.AuditDriverAuthFlags{OAuthCredFile: "/tmp/auth.json"}},
+			nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AuditDriverAuthEnv(tc.inv); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestApplyAuthOverrideToAudit(t *testing.T) {
 	t.Run("empty override leaves invocation alone", func(t *testing.T) {
 		inv := agenttypes.AuditDriverInvocation{

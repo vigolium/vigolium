@@ -4,8 +4,8 @@ import "strings"
 
 // secretEnvNames is the set of env-var names the audit BYOK paths inject
 // that must be redacted before they hit logs, runtime.log, or the session
-// bundle. Pi providers honor several of these (and the audit harness
-// sets the same ones via its own --api-key/--oauth-token flags).
+// bundle. Pi providers honor several of these, and vigolium-audit gets
+// its API key / OAuth token through the same names (AuditDriverAuthEnv).
 //
 // GOOGLE_APPLICATION_CREDENTIALS is included because vigolium does NOT
 // inject it today, but operators commonly set it in the inherited shell
@@ -29,9 +29,10 @@ var secretEnvNames = map[string]struct{}{
 const redactedSecretValue = "<redacted>"
 
 // auditAuthFlagsToRedact is the set of vigolium-audit CLI flags whose value
-// is a secret and must be redacted in the printed cmdline. Names match
-// AuditDriverAuthFlags.Args() exactly; keep this list in lockstep with that
-// renderer.
+// must be redacted in the printed cmdline. Args() no longer renders
+// --api-key / --oauth-token (the secrets travel in the environment); they
+// stay listed as a backstop so a future path that puts one back on the
+// command line is still masked in logs.
 var auditAuthFlagsToRedact = map[string]struct{}{
 	"--api-key":         {},
 	"--oauth-token":     {},

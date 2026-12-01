@@ -129,12 +129,21 @@ func TestAuditDriverInvocation_Args(t *testing.T) {
 			want: []string{"--agent", "claude"},
 		},
 		{
-			name: "claude with API key",
+			// The key travels in the environment (AuditDriverAuthEnv).
+			name: "claude with API key → just --agent",
 			inv: AuditDriverInvocation{
 				Agent: AuditDriverAgentClaude,
 				Auth:  AuditDriverAuthFlags{APIKey: "sk-ant-x"},
 			},
-			want: []string{"--agent", "claude", "--api-key", "sk-ant-x"},
+			want: []string{"--agent", "claude"},
+		},
+		{
+			name: "claude with OAuth token → just --agent",
+			inv: AuditDriverInvocation{
+				Agent: AuditDriverAgentClaude,
+				Auth:  AuditDriverAuthFlags{OAuthToken: "oat-x"},
+			},
+			want: []string{"--agent", "claude"},
 		},
 		{
 			name: "codex with cred file",
@@ -152,6 +161,29 @@ func TestAuditDriverInvocation_Args(t *testing.T) {
 				t.Errorf("Args = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestAuditDriverInvocation_ArgsCarryNoSecret is the regression test for the
+// API key / OAuth token reaching the vigolium-audit command line, which any
+// local user can read for the whole run.
+func TestAuditDriverInvocation_ArgsCarryNoSecret(t *testing.T) {
+	const apiKey, oauthToken = "FAKE-API-KEY-0001", "FAKE-OAUTH-TOKEN-0001"
+	for _, agent := range []AuditDriverAgent{AuditDriverAgentClaude, AuditDriverAgentCodex, ""} {
+		for _, auth := range []AuditDriverAuthFlags{
+			{APIKey: apiKey},
+			{OAuthToken: oauthToken},
+			{APIKey: apiKey, OAuthToken: oauthToken},
+		} {
+			args := AuditDriverInvocation{Agent: agent, Auth: auth}.Args()
+			for _, a := range args {
+				for _, secret := range []string{apiKey, oauthToken, "--api-key", "--oauth-token"} {
+					if strings.Contains(a, secret) {
+						t.Errorf("agent=%q auth=%+v: Args() = %v contains %q", agent, auth, args, secret)
+					}
+				}
+			}
+		}
 	}
 }
 

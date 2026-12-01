@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -286,6 +287,113 @@ func TestBuildAuditAgentCommand_AuditDriverBin_Headless(t *testing.T) {
 	for flag, want := range wantPairs {
 		if got := flagValue(args, flag); got != want {
 			t.Errorf("%s = %q, want %q (args=%v)", flag, got, want, args)
+		}
+	}
+}
+
+// TestBuildAuditAgentCommand_NoSecretInArgv is the regression test for the
+// API key / OAuth token reaching the vigolium-audit argv, readable by every
+// local user for the whole audit.
+func TestBuildAuditAgentCommand_NoSecretInArgv(t *testing.T) {
+	const apiKey, oauthToken = "FAKE-API-KEY-0001", "FAKE-OAUTH-TOKEN-0001"
+	for _, inv := range []AuditDriverInvocation{
+		{Agent: AuditDriverAgentClaude, Auth: AuditDriverAuthFlags{APIKey: apiKey}},
+		{Agent: AuditDriverAgentCodex, Auth: AuditDriverAuthFlags{APIKey: apiKey}},
+		{Agent: AuditDriverAgentClaude, Auth: AuditDriverAuthFlags{OAuthToken: oauthToken}},
+	} {
+		for _, stream := range []bool{true, false} {
+			_, args, _, err := buildAuditAgentCommand(PlatformAuditBin, auditTestCfg("deep", "/tmp/source", inv), stream)
+			if err != nil {
+				t.Fatalf("buildAuditAgentCommand: %v", err)
+			}
+			for _, a := range args {
+				if strings.Contains(a, apiKey) || strings.Contains(a, oauthToken) || a == "--api-key" || a == "--oauth-token" {
+					t.Errorf("inv=%+v: argv %v carries a secret or its flag", inv, args)
+				}
+			}
+			if got := flagValue(args, "--agent"); got != string(inv.Agent) {
+				t.Errorf("--agent = %q, want %q", got, inv.Agent)
+			}
+		}
+	}
+}
+
+// TestWithAuditDriverAuthEnv covers the environment the vigolium-audit child
+// is started with: the right variable per agent and auth kind, an inherited
+// entry of the same name replaced (never duplicated), the parent's
+// os.Environ untouched, and no injection for pi.
+func TestWithAuditDriverAuthEnv(t *testing.T) {
+	// Placeholders over the inherited values so nothing real is compared or
+	// printed.
+	t.Setenv("ANTHROPIC_API_KEY", "FAKE-INHERITED-ANTHROPIC")
+	t.Setenv("OPENAI_API_KEY", "FAKE-INHERITED-OPENAI")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "FAKE-INHERITED-OAUTH")
+	watched := []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+	const apiKey, oauthToken = "FAKE-API-KEY-0001", "FAKE-OAUTH-TOKEN-0001"
+	cases := []struct {
+		name     string
+		platform string
+		inv      AuditDriverInvocation
+		want     map[string]string // variable → the one value the child must see
+		injected []string
+	}{
+		{"claude api key", PlatformAuditBin,
+			AuditDriverInvocation{Agent: AuditDriverAgentClaude, Auth: AuditDriverAuthFlags{APIKey: apiKey}},
+			map[string]string{"ANTHROPIC_API_KEY": apiKey, "OPENAI_API_KEY": "FAKE-INHERITED-OPENAI", "CLAUDE_CODE_OAUTH_TOKEN": "FAKE-INHERITED-OAUTH"},
+			[]string{"ANTHROPIC_API_KEY=" + apiKey}},
+		{"codex api key", PlatformAuditBin,
+			AuditDriverInvocation{Agent: AuditDriverAgentCodex, Auth: AuditDriverAuthFlags{APIKey: apiKey}},
+			map[string]string{"OPENAI_API_KEY": apiKey, "ANTHROPIC_API_KEY": "FAKE-INHERITED-ANTHROPIC", "CLAUDE_CODE_OAUTH_TOKEN": "FAKE-INHERITED-OAUTH"},
+			[]string{"OPENAI_API_KEY=" + apiKey}},
+		{"claude oauth token", PlatformAuditBin,
+			AuditDriverInvocation{Agent: AuditDriverAgentClaude, Auth: AuditDriverAuthFlags{OAuthToken: oauthToken}},
+			map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauthToken, "ANTHROPIC_API_KEY": "FAKE-INHERITED-ANTHROPIC", "OPENAI_API_KEY": "FAKE-INHERITED-OPENAI"},
+			[]string{"CLAUDE_CODE_OAUTH_TOKEN=" + oauthToken}},
+		{"empty platform launches vigolium-audit too", "",
+			AuditDriverInvocation{Auth: AuditDriverAuthFlags{APIKey: apiKey}},
+			map[string]string{"ANTHROPIC_API_KEY": apiKey},
+			[]string{"ANTHROPIC_API_KEY=" + apiKey}},
+		{"no secret: inherited env unchanged", PlatformAuditBin,
+			AuditDriverInvocation{Agent: AuditDriverAgentCodex, Auth: AuditDriverAuthFlags{OAuthCredFile: "/tmp/auth.json"}},
+			map[string]string{"OPENAI_API_KEY": "FAKE-INHERITED-OPENAI", "ANTHROPIC_API_KEY": "FAKE-INHERITED-ANTHROPIC"},
+			nil},
+		{"pi is not vigolium-audit", PlatformPi,
+			AuditDriverInvocation{Auth: AuditDriverAuthFlags{APIKey: apiKey}},
+			map[string]string{"ANTHROPIC_API_KEY": "FAKE-INHERITED-ANTHROPIC"},
+			nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := append(os.Environ(), "HARNESS_VAR=1")
+			snapshot := append([]string(nil), base...)
+
+			env, injected := withAuditDriverAuthEnv(base, tc.platform, tc.inv)
+
+			if !reflect.DeepEqual(injected, tc.injected) {
+				t.Errorf("injected = %v, want %v", injected, tc.injected)
+			}
+			seen := map[string][]string{}
+			for _, e := range env {
+				k, v, _ := strings.Cut(e, "=")
+				seen[k] = append(seen[k], v)
+			}
+			for k, want := range tc.want {
+				if got := seen[k]; len(got) != 1 || got[0] != want {
+					t.Errorf("child %s = %q, want exactly [%q]", k, got, want)
+				}
+			}
+			if got := seen["HARNESS_VAR"]; len(got) != 1 {
+				t.Errorf("unrelated entry lost or duplicated: %q", got)
+			}
+			if !reflect.DeepEqual(base, snapshot) {
+				t.Error("withAuditDriverAuthEnv modified its input slice")
+			}
+		})
+	}
+	for _, k := range watched {
+		if got := os.Getenv(k); !strings.HasPrefix(got, "FAKE-INHERITED-") {
+			t.Errorf("parent %s changed to %q", k, got)
 		}
 	}
 }

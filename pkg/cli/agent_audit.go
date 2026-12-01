@@ -80,8 +80,9 @@ var (
 	auditPlmLongshotLangs   string
 
 	// BYOK auth override flags. Apply to whichever driver(s) actually
-	// run — audit receives them as --api-key/--oauth-token/--oauth-cred-file
-	// flags; piolium receives them as env vars on the pi subprocess
+	// run — audit receives the API key / OAuth token as env vars on the
+	// vigolium-audit child (never argv) and the cred file as
+	// --oauth-cred-file; piolium receives them as env vars on the pi subprocess
 	// (and, for codex cred files, a staged <pi-agent-dir>/auth.json).
 	// Each accepts literal, $ENV_NAME, or @path indirection (CLI only —
 	// REST treats values as literal). At most one may be set.
