@@ -29,15 +29,23 @@ var (
 // requester, so vigolium.http.* helpers send real requests to a test server.
 func newHTTPHelperVM(t *testing.T) *sobek.Runtime {
 	t.Helper()
+	return newHTTPHelperVMWith(t, APIOptions{})
+}
+
+// newHTTPHelperVMWith is newHTTPHelperVM with extra API options (a database
+// repository, a project). The requester is always the shared real one.
+func newHTTPHelperVMWith(t *testing.T, opts APIOptions) *sobek.Runtime {
+	t.Helper()
 	httpHelperStackOnce.Do(func() {
-		opts := types.DefaultOptions()
-		opts.ClusterRequests = false // a cached response would hide a request from the server
-		opts.Timeout = 10 * time.Second
-		httpHelperStack, httpHelperStackErr = httpstack.New(httpstack.Config{Options: opts, MaxHosts: 100})
+		stackOpts := types.DefaultOptions()
+		stackOpts.ClusterRequests = false // a cached response would hide a request from the server
+		stackOpts.Timeout = 10 * time.Second
+		httpHelperStack, httpHelperStackErr = httpstack.New(httpstack.Config{Options: stackOpts, MaxHosts: 100})
 	})
 	require.NoError(t, httpHelperStackErr)
+	opts.HTTPClient = httpHelperStack.Requester
 	vm := sobek.New()
-	SetupAPI(vm, APIOptions{HTTPClient: httpHelperStack.Requester})
+	SetupAPI(vm, opts)
 	return vm
 }
 
@@ -90,7 +98,13 @@ func (s *helperServer) requests() []helperRequest {
 // Scripts run through runJS and jsString (headers_obj_test.go).
 func helperVM(t *testing.T, srv *helperServer) *sobek.Runtime {
 	t.Helper()
-	vm := newHTTPHelperVM(t)
+	return helperVMWith(t, srv, APIOptions{})
+}
+
+// helperVMWith is helperVM with extra API options (see newHTTPHelperVMWith).
+func helperVMWith(t *testing.T, srv *helperServer, opts APIOptions) *sobek.Runtime {
+	t.Helper()
+	vm := newHTTPHelperVMWith(t, opts)
 	require.NoError(t, vm.Set("BASE", srv.URL))
 	require.NoError(t, vm.Set("HOST", srv.Listener.Addr().String()))
 	return vm

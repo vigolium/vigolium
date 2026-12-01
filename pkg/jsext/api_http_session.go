@@ -1089,10 +1089,18 @@ type respSlot struct {
 
 // doRawRequestBytes is like doRawRequest but returns raw bytes for concurrent use (no VM access).
 func doRawRequestBytes(httpClient *gohttp.Requester, rawReq string) respSlot {
+	return doRawRequestBytesTo(httpClient, rawReq, "")
+}
+
+// doRawRequestBytesTo is doRawRequestBytes for a request whose destination is
+// known: it connects to targetURL's scheme, host and port when targetURL is an
+// absolute URL, else to the Host header (https for port 443), as
+// doRawRequestTo does.
+func doRawRequestBytesTo(httpClient *gohttp.Requester, rawReq, targetURL string) respSlot {
 	req := httpmsg.NewHttpRequest([]byte(rawReq))
 
-	// Infer service from Host header (https for port 443)
-	if svc := serviceForRequest("", req.Header("Host")); svc != nil {
+	// The URL's service when it is known, else inferred from the Host header (https for port 443)
+	if svc := serviceForRequest(targetURL, req.Header("Host")); svc != nil {
 		req = httpmsg.NewHttpRequestWithService(svc, []byte(rawReq))
 	}
 

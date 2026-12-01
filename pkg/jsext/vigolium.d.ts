@@ -1000,10 +1000,34 @@ interface TOTPResult {
 interface AuthTestOptions {
   /** Sessions with different privilege levels to test. Each session should have a "label" property. */
   sessions: (HttpSession & { label?: string })[];
-  /** Records to test — string UUIDs or DBRecord objects with request data. */
-  records: (string | DBRecord)[];
+  /**
+   * Records to test.
+   *
+   * - A UUID string, or an object that carries only a `uuid` (such as `ctx.record`), is
+   *   loaded from the scan database and replayed exactly as it was captured.
+   * - An object with a raw `request` (or `raw_request`) string is replayed from that string.
+   * - Any other object, a DBRecord included, is replayed from its `url` and `method`
+   *   alone: its stored headers and body are not sent. Pass `record.uuid` instead to
+   *   replay the captured request.
+   *
+   * A record that has no request data and cannot be loaded (no database attached, an
+   * unknown UUID, a record of another project, or a stored request whose body was
+   * compacted) is skipped; the call logs one warning with the number skipped.
+   */
+  records: (string | DBRecord | AuthTestRecord)[];
   /** Test method: "replay" (default) replays same request with different auth headers. */
   method?: "replay" | "swap";
+}
+
+/** A record given to authTest by its own request data, or by UUID alone. */
+interface AuthTestRecord {
+  uuid?: string;
+  url?: string;
+  method?: string;
+  /** Raw HTTP request to replay. */
+  request?: string;
+  /** Same as `request`; `request` wins when both are set. */
+  raw_request?: string;
 }
 
 interface AuthTestResult {

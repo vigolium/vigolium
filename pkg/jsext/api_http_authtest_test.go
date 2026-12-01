@@ -1,16 +1,22 @@
 package jsext
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/grafana/sobek"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vigolium/vigolium/pkg/database"
+	"go.uber.org/zap/zapcore"
 )
 
 // Tests for vigolium.http.authTest. The harness (newHelperServer, helperVM) is
@@ -171,17 +177,117 @@ func TestHTTPHelper_AuthTest_EmptySessionReplaysTheRecordsCredentials(t *testing
 	assert.Equal(t, []string{"admin", "admin"}, rolesSeen(srv), "the anon replay still sent X-Role: admin")
 }
 
-// CHARACTERIZATION: the type definitions say records may be "string UUIDs or
-// DBRecord objects". A string is never looked up: it has no request data, so
-// it is dropped, and a call whose records are all UUIDs returns [] without
-// sending anything.
-func TestHTTPHelper_AuthTest_UUIDStringRecordsAreIgnored(t *testing.T) {
-	srv := newItemServer(t, "admin", "user")
-	vm := helperVM(t, srv)
+// storedItemUUID names the record storeItemRecord saves.
+const storedItemUUID = "11111111-2222-3333-4444-555555555555"
 
-	results := runAuthTest(t, vm, "user", `"11111111-2222-3333-4444-555555555555"`)
-	assert.Empty(t, results)
-	assert.Zero(t, srv.hits.Load(), "nothing was sent")
+// storeItemRecord saves a database record whose captured request asks srv for
+// /item/1 as the admin role.
+func storeItemRecord(t *testing.T, repo *database.Repository, srv *helperServer, uuid string) {
+	t.Helper()
+	host := srv.Listener.Addr().String()
+	hostname, portStr, err := net.SplitHostPort(host)
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portStr)
+	require.NoError(t, err)
+
+	_, err = repo.SaveRecordsBatch(context.Background(), []*database.HTTPRecord{{
+		UUID:        uuid,
+		ProjectUUID: database.DefaultProjectUUID,
+		Hostname:    hostname,
+		Scheme:      "http",
+		Port:        port,
+		Method:      http.MethodGet,
+		Path:        "/item/1",
+		URL:         srv.URL + "/item/1",
+		HTTPVersion: "1.1",
+		RequestHash: uuid + "-hash",
+		RawRequest:  []byte("GET /item/1 HTTP/1.1\r\nHost: " + host + "\r\nX-Role: admin\r\n\r\n"),
+		SentAt:      time.Now(),
+		Source:      "test",
+	}})
+	require.NoError(t, err)
+}
+
+// A record given by UUID alone is loaded from the database and replayed as it
+// was captured: a UUID string, or an object that carries only a uuid, which is
+// the shape of ctx.record.
+func TestHTTPHelper_AuthTest_RecordByUUIDIsLoadedFromTheDatabase(t *testing.T) {
+	for name, record := range map[string]string{
+		"uuid string":      `"` + storedItemUUID + `"`,
+		"uuid-only object": `{uuid: "` + storedItemUUID + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newItemServer(t, "admin", "user")
+			repo := newTestRepo(t)
+			storeItemRecord(t, repo, srv, storedItemUUID)
+			vm := helperVMWith(t, srv, APIOptions{Repository: repo})
+
+			results := runAuthTest(t, vm, "user", record)
+			require.Len(t, results, 1, "one result per record")
+			res := results[0]
+			assert.Equal(t, storedItemUUID, res.RecordUUID)
+			assert.Equal(t, srv.URL+"/item/1", res.URL)
+			require.Len(t, res.Results, 1)
+			assert.Equal(t, authTestSessionResult{SessionLabel: "user", Status: 200, BodySimilarity: 1, Accessible: true}, res.Results[0])
+			assert.Equal(t, "bola", res.Vulnerability)
+
+			assert.Equal(t, []string{"admin", "user"}, rolesSeen(srv), "the stored request as captured, then the session's replay")
+		})
+	}
+}
+
+// A record that carries no request data and cannot be loaded is skipped, and
+// the call logs one warning that counts what it skipped.
+func TestHTTPHelper_AuthTest_UnresolvedRecordsAreSkippedWithOneWarning(t *testing.T) {
+	const unknownUUID = "99999999-8888-7777-6666-555555555555"
+
+	tests := []struct {
+		name        string
+		opts        func(repo *database.Repository) APIOptions
+		records     string
+		wantResults int
+		wantSkipped int
+		wantHits    int32
+	}{
+		{
+			name:        "no database attached",
+			opts:        func(*database.Repository) APIOptions { return APIOptions{} },
+			records:     `"` + storedItemUUID + `", "` + unknownUUID + `"`,
+			wantSkipped: 2,
+		},
+		{
+			name:        "unknown uuid beside a known one",
+			opts:        func(repo *database.Repository) APIOptions { return APIOptions{Repository: repo} },
+			records:     `"` + storedItemUUID + `", "` + unknownUUID + `"`,
+			wantResults: 1, wantSkipped: 1, wantHits: 2,
+		},
+		{
+			name: "record of another project",
+			opts: func(repo *database.Repository) APIOptions {
+				return APIOptions{Repository: repo, ProjectUUID: "22222222-0000-0000-0000-000000000002"}
+			},
+			records:     `"` + storedItemUUID + `"`,
+			wantSkipped: 1,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newItemServer(t, "admin", "user")
+			repo := newTestRepo(t)
+			storeItemRecord(t, repo, srv, storedItemUUID)
+			vm := helperVMWith(t, srv, tc.opts(repo))
+			logs := observeLogs(t)
+
+			results := runAuthTest(t, vm, "user", tc.records)
+			assert.Len(t, results, tc.wantResults)
+			assert.Equal(t, tc.wantHits, srv.hits.Load())
+
+			warnings := logs.FilterMessage(authTestSkippedMsg).All()
+			require.Len(t, warnings, 1, "one warning per call")
+			assert.Equal(t, zapcore.WarnLevel, warnings[0].Level)
+			assert.EqualValues(t, tc.wantSkipped, warnings[0].ContextMap()["skipped"])
+		})
+	}
 }
 
 func TestHTTPHelper_AuthTest_NothingToTest(t *testing.T) {

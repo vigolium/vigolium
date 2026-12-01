@@ -1,14 +1,17 @@
 package jsext
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/grafana/sobek"
+	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/jsext/api/parse"
+	"go.uber.org/zap"
 )
 
 // httpAuthTestFuncDefs returns JSFuncDefs for vigolium.http.authTest.
@@ -79,8 +82,14 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						uuid   string
 						url    string
 						rawReq string
+						// targetURL names the scheme, host and port to connect to. It
+						// is set only for a request loaded from the database; empty
+						// means the request itself decides (an absolute request line,
+						// else its Host header).
+						targetURL string
 					}
 					records := make([]recordInfo, 0, numRecords)
+					unresolved := 0 // records with no request data that could not be loaded by UUID
 					for i := range numRecords {
 						item := recordsArr.Get(fmt.Sprintf("%d", i))
 						if sobek.IsUndefined(item) || sobek.IsNull(item) {
@@ -124,12 +133,33 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 							rawReq = sb.String()
 						}
 
+						// A record that carries no request data of its own is a
+						// stored record named by UUID: a UUID string, or an object
+						// with only a uuid such as ctx.record. Replay the request
+						// that was captured for it.
+						targetURL := ""
+						if rawReq == "" {
+							stored, ok := storedRequestByUUID(opts.Repository, opts.ProjectUUID, uuid)
+							if !ok {
+								unresolved++
+								continue
+							}
+							rawReq, recordURL, targetURL = stored.raw, stored.url, stored.url
+						}
+
 						if rawReq != "" {
 							if recordURL == "" {
 								recordURL = extractURLFromRaw(rawReq)
 							}
-							records = append(records, recordInfo{uuid: uuid, url: recordURL, rawReq: rawReq})
+							records = append(records, recordInfo{uuid: uuid, url: recordURL, rawReq: rawReq, targetURL: targetURL})
 						}
+					}
+
+					if unresolved > 0 {
+						zap.L().Warn(authTestSkippedMsg,
+							zap.Int("skipped", unresolved),
+							zap.Int("records", numRecords),
+							zap.Bool("database", opts.Repository != nil))
 					}
 
 					if len(records) == 0 {
@@ -147,7 +177,7 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 
 					for ri, rec := range records {
 						// Get original response first (send without auth modification)
-						origStatus, origBody := rawResponseStatusBody(doRawRequestBytes(httpClient, rec.rawReq))
+						origStatus, origBody := rawResponseStatusBody(doRawRequestBytesTo(httpClient, rec.rawReq, rec.targetURL))
 
 						// Build each session's request here, on the calling goroutine.
 						sessionReqs := make([]string, numSessions)
@@ -160,10 +190,10 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						var wg sync.WaitGroup
 						for si, sessionReq := range sessionReqs {
 							wg.Add(1)
-							go func(idx int, raw string) {
+							go func(idx int, raw, target string) {
 								defer wg.Done()
-								slots[idx] = doRawRequestBytes(httpClient, raw)
-							}(si, sessionReq)
+								slots[idx] = doRawRequestBytesTo(httpClient, raw, target)
+							}(si, sessionReq, rec.targetURL)
 						}
 						wg.Wait()
 
@@ -344,4 +374,39 @@ func jaccardSimilarity(a, b string) float64 {
 	}
 
 	return float64(intersection) / float64(union)
+}
+
+// authTestSkippedMsg is logged once per authTest call that skipped records.
+const authTestSkippedMsg = "http.authTest: skipped records that carry no request data and could not be loaded by UUID"
+
+// storedRequest is the request captured for a database record.
+type storedRequest struct {
+	raw string // the raw HTTP request as captured
+	url string // the record's URL; it also names the scheme, host and port to connect to
+}
+
+// storedRequestByUUID loads the request captured for the record with the given
+// UUID. It reports false when there is no database, the UUID is empty or
+// unknown, the record belongs to another project, it has no stored request, or
+// its request body was compacted (the stored bytes are then no longer the
+// request that was sent).
+func storedRequestByUUID(repo *database.Repository, projectUUID, uuid string) (storedRequest, bool) {
+	if repo == nil || uuid == "" {
+		return storedRequest{}, false
+	}
+	rec, err := repo.GetRecordByUUID(context.Background(), uuid)
+	if err != nil {
+		zap.L().Debug("http.authTest: record lookup failed", zap.String("uuid", uuid), zap.Error(err))
+		return storedRequest{}, false
+	}
+	if len(rec.RawRequest) == 0 {
+		return storedRequest{}, false
+	}
+	if projectUUID != "" && rec.ProjectUUID != projectUUID {
+		return storedRequest{}, false
+	}
+	if rec.BodyCompaction != nil && rec.BodyCompaction.Request != nil {
+		return storedRequest{}, false
+	}
+	return storedRequest{raw: string(rec.RawRequest), url: rec.URL}, true
 }
