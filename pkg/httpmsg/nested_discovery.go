@@ -102,11 +102,23 @@ func createNestedShared(shared *sharedBaseRequest, parentParam *Param, format Pa
 		layers = []Encoder{variant.encoder()}
 
 	case FormatURLEncoded:
-		decoded, err := url.QueryUnescape(parentParam.Value())
-		if err != nil {
-			return nil
+		value := parentParam.Value()
+		if strings.ContainsAny(value, "=&") {
+			// Already a query string: Value() is the parent decoded once, and
+			// the child parser decodes each name and value itself. Decoding the
+			// whole string again here turned an inner %26 or %2B into a literal
+			// '&' or space, so rebuilding it split or changed a sibling.
+			childBuf = []byte(value)
+		} else {
+			// Still percent-encoded as a whole (double-encoded on the wire):
+			// decode that layer and put it back on the way out.
+			decoded, err := url.QueryUnescape(value)
+			if err != nil {
+				return nil
+			}
+			childBuf = []byte(decoded)
+			layers = []Encoder{&URLEncoder{}}
 		}
-		childBuf = []byte(decoded)
 
 	default:
 		childBuf = []byte(parentParam.Value())
