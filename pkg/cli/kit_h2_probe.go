@@ -17,6 +17,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/contract"
 	"github.com/vigolium/vigolium/pkg/h2raw"
+	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/terminal"
 )
@@ -33,6 +34,7 @@ var (
 	kitH2ProbeTimeout       time.Duration
 	kitH2ProbeVerifyTLS     bool
 	kitH2ProbeCleartext     bool
+	kitH2ProbeDirect        bool
 )
 
 var kitH2ProbeCmd = &cobra.Command{
@@ -54,7 +56,9 @@ timeout. --content-length is sent as written whatever the body's length;
 --open-stream leaves the stream without END_STREAM; --chunk-size splits the
 body across DATA frames. The body may not exceed 65535 bytes (the stream's
 initial flow-control window). Exits 0 whether or not the server answered: a
-timeout is the reading, reported as timed_out.`,
+timeout is the reading, reported as timed_out. The connection is always direct:
+with a proxy configured (--proxy, VIGOLIUM_PROXY, HTTPS_PROXY…) the command
+refuses unless --direct is given.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runKitH2Probe,
 }
@@ -72,6 +76,7 @@ func init() {
 	f.DurationVar(&kitH2ProbeTimeout, "timeout", 10*time.Second, "Wait this long for an answer after the last frame")
 	f.BoolVar(&kitH2ProbeVerifyTLS, "verify-tls", false, "Verify the server certificate (off by default, as for scan traffic)")
 	f.BoolVar(&kitH2ProbeCleartext, "h2c", false, "Speak cleartext HTTP/2 with prior knowledge instead of TLS")
+	f.BoolVar(&kitH2ProbeDirect, "direct", false, "Connect straight to the target although a proxy is configured (this command cannot send through one)")
 	kitCmd.AddCommand(kitH2ProbeCmd)
 	registerCommandSchema(contract.Command{Name: "kit h2-probe", Item: kitH2ProbeItem{},
 		Description: "One hand-framed HTTP/2 request: what was sent (declared_content_length beside body_bytes, open_stream) and the answer — status, reset_code or goaway_code — or timed_out, with elapsed_ms from the last frame written."})
@@ -92,6 +97,12 @@ type kitH2ProbeItem struct {
 	ResetCode             string `json:"reset_code,omitempty"`
 	GoAwayCode            string `json:"goaway_code,omitempty"`
 	ResponseBytes         int    `json:"response_bytes"`
+	// Route is how the probe reached the target: always "direct" — the frames
+	// are written on a socket this command dials itself.
+	Route string `json:"route"`
+	// ProxyBypassed is the configured proxy (password masked) that --direct
+	// told the probe not to use; absent when none is configured.
+	ProxyBypassed string `json:"proxy_bypassed,omitempty"`
 }
 
 func runKitH2Probe(cmd *cobra.Command, args []string) error {
@@ -122,6 +133,17 @@ func runKitH2Probe(cmd *cobra.Command, args []string) error {
 	}
 	if err := gate.check(target); err != nil {
 		return err
+	}
+	// The probe cannot be proxied. Sending it anyway would bypass the egress
+	// the operator configured without a word, so a configured proxy is a
+	// refusal unless --direct says the direct connection is intended.
+	bypassed := ""
+	if route := proxyenv.FromEnvironment(globalProxy).For(u); route != nil {
+		if !kitH2ProbeDirect {
+			return clicommon.UsageErrorf("kit h2-probe dials the target itself and cannot send through the configured proxy (%s, from %s); pass --direct to probe without it",
+				route.Redacted(), route.Source)
+		}
+		bypassed = route.Redacted()
 	}
 
 	addr := httpmsg.URLHostPort(u)
@@ -154,6 +176,7 @@ func runKitH2Probe(cmd *cobra.Command, args []string) error {
 		OpenStream: req.OpenStream, ALPN: res.ALPN, Answered: res.Answered, TimedOut: res.TimedOut,
 		ElapsedMS: res.Elapsed.Milliseconds(), Status: res.Status, ResetCode: res.ResetCode,
 		GoAwayCode: res.GoAwayCode, ResponseBytes: len(res.Body),
+		Route: "direct", ProxyBypassed: bypassed,
 	}
 	if globalJSON {
 		return emitRead(cmd, "probes", []kitH2ProbeItem{item}, 1, 0, 1)
@@ -170,6 +193,9 @@ func runKitH2Probe(cmd *cobra.Command, args []string) error {
 	fmt.Printf("%s %s\t%s\t%dms\n", req.Method, target, outcome, item.ElapsedMS)
 	fmt.Fprintf(os.Stderr, "%s sent %d body byte(s), content-length %s, stream %s\n", terminal.InfoSymbol(), len(req.Body),
 		declaredCL(req.ContentLength), map[bool]string{true: "left open", false: "ended"}[req.OpenStream])
+	if bypassed != "" {
+		fmt.Fprintf(os.Stderr, "%s connected directly; the configured proxy %s was not used (--direct)\n", terminal.InfoSymbol(), bypassed)
+	}
 	return nil
 }
 
