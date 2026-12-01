@@ -110,6 +110,15 @@ func stripCrossHostHeaders(h http.Header, keep map[string]bool) {
 	}
 }
 
+// StripCrossHostHeaders applies the cross-host header rule to a redirect hop's
+// headers: everything except User-Agent, Content-Type, Content-Length, Accept*
+// and keep (canonical names) is dropped. Exported for senders that follow
+// redirects outside a Requester (replay, fuzz), so they share this one rule
+// instead of copying the keep list.
+func StripCrossHostHeaders(h http.Header, keep map[string]bool) {
+	stripCrossHostHeaders(h, keep)
+}
+
 // operatorHopHeaders are the operator's -H header names (canonical) that may
 // follow a redirect to another host the scope admits: every -H header that is
 // not a credential (redact.IsSensitiveHeader). A program's identification header

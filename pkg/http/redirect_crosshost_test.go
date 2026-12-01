@@ -194,6 +194,34 @@ func TestOperatorHopHeadersExcludeCredentials(t *testing.T) {
 	}
 }
 
+// The exported rule is the one the requester applies: a hop to another
+// host:port keeps only the headers that are safe anywhere.
+func TestStripCrossHostHeadersExported(t *testing.T) {
+	h := http.Header{}
+	h.Set("Authorization", "Bearer secret-token")
+	h.Set("Cookie", "session=1")
+	h.Set("X-Api-Key", "secret-key")
+	h.Set("User-Agent", "vigolium-test")
+	h.Set("Accept-Language", "en")
+	h.Set("Content-Type", "application/json")
+
+	StripCrossHostHeaders(h, nil)
+
+	for _, name := range []string{"Authorization", "Cookie", "X-Api-Key"} {
+		if v := h.Get(name); v != "" {
+			t.Errorf("%s survived the cross-host rule: %q", name, v)
+		}
+	}
+	for _, name := range []string{"User-Agent", "Accept-Language", "Content-Type"} {
+		if h.Get(name) == "" {
+			t.Errorf("%s must survive the cross-host rule", name)
+		}
+	}
+	if len(h) != 3 {
+		t.Errorf("headers after the strip = %v, want only User-Agent, Accept-Language and Content-Type", h)
+	}
+}
+
 // Credential-shaped -H headers the shared classifier flags are stripped on a
 // cross-host hop the scope admits, while the identification header survives.
 func TestRedirect_InScopeHopStripsSecretSignatureAuthHeaders(t *testing.T) {
