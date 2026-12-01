@@ -291,7 +291,9 @@ func (r *Repository) hostObservationQuery(q HostObservationQuery) (*bun.SelectQu
 	}
 	if q.SoftNotFound {
 		if r.db.Driver() == driverPostgres {
-			sel = sel.Where("(ho.not_found->>'soft_not_found')::boolean IS TRUE")
+			// not_found is TEXT holding JSON: cast before the operator, and
+			// keep the cast off empty values, which are not valid JSON.
+			sel = sel.Where("ho.not_found IS NOT NULL AND ho.not_found <> '' AND (ho.not_found::jsonb->>'soft_not_found')::boolean IS TRUE")
 		} else {
 			sel = sel.Where("json_extract(ho.not_found, '$.soft_not_found') = 1")
 		}

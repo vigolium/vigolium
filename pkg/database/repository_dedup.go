@@ -177,6 +177,28 @@ func (r *Repository) DeduplicateDeparosRecords(ctx context.Context, projectUUID 
 	return r.DeduplicateRecordsBySource(ctx, projectUUID, "deparos")
 }
 
+// softDedupPathPrefixExpr is the first-two-segments path prefix. SQLite spells
+// the substring search INSTR, Postgres strpos; both are 1-based, 0 = absent.
+func softDedupPathPrefixExpr(driver string) string {
+	indexOf := "INSTR"
+	if driver == driverPostgres {
+		indexOf = "strpos"
+	}
+	return strings.ReplaceAll(`CASE
+		WHEN INSTR(SUBSTR(path, 2), '/') = 0 THEN path
+		WHEN INSTR(SUBSTR(path, INSTR(SUBSTR(path, 2), '/') + 2), '/') = 0 THEN path
+		ELSE SUBSTR(path, 1, INSTR(SUBSTR(path, 2), '/') + INSTR(SUBSTR(path, INSTR(SUBSTR(path, 2), '/') + 2), '/'))
+	END`, "INSTR", indexOf)
+}
+
+// findingMatchedURLExpr is the first element of the matched_at JSON array.
+func findingMatchedURLExpr(driver string) string {
+	if driver == driverPostgres {
+		return "CASE WHEN matched_at IS NULL OR matched_at = '' THEN NULL ELSE (matched_at::jsonb)->>0 END"
+	}
+	return "json_extract(matched_at, '$[0]')"
+}
+
 // DeduplicateSoftDeparosRecords removes deparos HTTP records that are "soft duplicates":
 // same response characteristics (status, word count, content type) under the same
 // 2-segment path prefix. This catches cases where the server echoes part of the URL in the
@@ -189,12 +211,8 @@ func (r *Repository) DeduplicateDeparosRecords(ctx context.Context, projectUUID 
 func (r *Repository) DeduplicateSoftDeparosRecords(ctx context.Context, projectUUID string) (RecordCleanupResult, error) {
 	projectUUID = defaultProjectUUID(projectUUID)
 
-	// Path prefix extraction: first 2 segments (SQLite/PG compatible).
-	pathPrefix := `CASE
-		WHEN INSTR(SUBSTR(path, 2), '/') = 0 THEN path
-		WHEN INSTR(SUBSTR(path, INSTR(SUBSTR(path, 2), '/') + 2), '/') = 0 THEN path
-		ELSE SUBSTR(path, 1, INSTR(SUBSTR(path, 2), '/') + INSTR(SUBSTR(path, INSTR(SUBSTR(path, 2), '/') + 2), '/'))
-	END`
+	// Path prefix extraction: first 2 segments, spelled per driver.
+	pathPrefix := softDedupPathPrefixExpr(r.db.Driver())
 
 	dupQuery := fmt.Sprintf(`
 		SELECT uuid FROM (
@@ -623,7 +641,7 @@ func (r *Repository) DeduplicateFindings(ctx context.Context, projectUUID string
 		WITH base AS (
 				SELECT id, additional_evidence, module_id, severity, COALESCE(NULLIF(record_kind, ''), 'finding') AS record_kind, created_at,
 			       COALESCE(scan_uuid, '') AS scan_uuid,
-			       json_extract(matched_at, '$[0]') AS matched_url
+			       ` + findingMatchedURLExpr(r.db.Driver()) + ` AS matched_url
 			FROM findings
 			WHERE project_uuid = ?` + hostFilter + `
 			  AND matched_at IS NOT NULL
