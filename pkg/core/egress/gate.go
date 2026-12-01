@@ -45,6 +45,7 @@ import (
 
 	"github.com/vigolium/vigolium/pkg/core/hosterrors"
 	"github.com/vigolium/vigolium/pkg/core/ratelimit"
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"golang.org/x/time/rate"
 )
 
@@ -558,7 +559,11 @@ func (t *roundTripper) report(req *http.Request, resp *http.Response, err error)
 	}
 	blocked := t.isBlock(host, resp)
 	if hosts != nil {
-		hosts.Feedback(host, ratelimit.FeedbackOutcome{Status: resp.StatusCode, WAFBlocked: blocked})
+		// The server's own wait, as the scan requester reports it: without it a
+		// 503 + Retry-After is not a throttle at all and a 429 gets only the
+		// short default back-off.
+		retryAfter, _ := httpmsg.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		hosts.Feedback(host, ratelimit.FeedbackOutcome{Status: resp.StatusCode, WAFBlocked: blocked, RetryAfter: retryAfter})
 	}
 }
 

@@ -78,6 +78,29 @@ func TestFeedbackRoundTripperBacksOffOnThrottle(t *testing.T) {
 	}
 }
 
+// A 503 is a throttle only when it names a Retry-After, and the pause it asks
+// for is the server's, not the short default: the feedback round tripper has
+// to hand the header to the limiter for either to happen.
+func TestFeedbackRoundTripperHonoursRetryAfter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "20")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	hosts := newAdaptiveHosts(t, 20, false)
+	g := New(Config{Hosts: hosts})
+	resp, err := (&http.Client{Transport: g.FeedbackRoundTripper(nil, LaneNormal, nil)}).Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	if d := time.Until(hosts.PausedUntil(hostOf(t, srv.URL))); d < 15*time.Second || d > 21*time.Second {
+		t.Errorf("pause after a 503 with Retry-After: 20 = %v, want between 15s and 21s", d)
+	}
+}
+
 // A WAF block page arms WAF-auto-arm back-off, and classifying it must leave
 // the body intact for the caller.
 func TestFeedbackRoundTripperClassifiesBlocksAndKeepsBody(t *testing.T) {
