@@ -2,6 +2,7 @@ package jsext
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -20,8 +21,9 @@ import (
 // session is "accessible" when its response has the original's status class
 // and a body similarity above 0.8.
 //
-// Every test that runs here passes ONE session. See the TODO on
-// TestHTTPHelper_AuthTest_MultipleSessions for why.
+// With two or more sessions the replays of one record are sent concurrently,
+// so a test that passes several sessions asserts on which requests the server
+// saw, never on their order.
 
 // itemBody shares no word with the "forbidden" refusal, so body_similarity is
 // 1 against another copy and 0 against the refusal.
@@ -196,23 +198,17 @@ func TestHTTPHelper_AuthTest_NothingToTest(t *testing.T) {
 	assert.Zero(t, srv.hits.Load(), "no request reaches the server")
 }
 
-// TODO(plan 050): the two scenarios with three sessions against one record
-// ("exposure detected" and "properly protected") are written here but not run.
-// With two or more sessions authTest starts one goroutine per session, and
-// each calls into the JavaScript VM (injectSessionHeaders runs the session's
-// getHeaders, buildResponseObject allocates the response object). The VM is
-// not safe for concurrent use: the race detector reports it, and without the
-// detector the call panics now and then ("slice bounds out of range [:-1]" in
-// the VM's try-frame stack). Remove the Skip once authTest stops sharing the
-// VM across goroutines.
+// Three sessions against one record. authTest builds the three requests on the
+// calling goroutine, sends them concurrently, and scores the responses back on
+// the calling goroutine. Before that, each session's goroutine called into the
+// JavaScript VM, which is not safe for concurrent use: the race detector
+// reported it and, without the detector, the VM panicked now and then ("slice
+// bounds out of range [:-1]"). Run this test under -race.
 //
-// The expectations below are what the code returned on the runs that did not
-// panic. Both are surprising, because the record names only a URL, so the
-// original is the unauthenticated refusal: a session is then "accessible" when
-// it is refused the same way.
+// Both outcomes look odd and are what the heuristic does: the record names
+// only a URL, so the original is the unauthenticated refusal, and a session is
+// then "accessible" when it is refused the same way.
 func TestHTTPHelper_AuthTest_MultipleSessions(t *testing.T) {
-	t.Skip("TODO(plan 050): authTest calls into the VM from one goroutine per session; with two or more sessions that is a data race and an intermittent panic")
-
 	tests := []struct {
 		name       string
 		allowed    []string
@@ -250,6 +246,46 @@ func TestHTTPHelper_AuthTest_MultipleSessions(t *testing.T) {
 			assert.Equal(t, tc.vuln, res.Vulnerability)
 			assert.InDelta(t, tc.conf, res.Confidence, 1e-9)
 			assert.Equal(t, int32(4), srv.hits.Load(), "the original, then one replay per session")
+			assert.ElementsMatch(t, []string{"", "admin", "user", ""}, rolesSeen(srv), "the original and the anon replay send no X-Role")
 		})
 	}
+}
+
+// Many sessions against several records, for the race detector: every session
+// of a record is sent concurrently.
+func TestHTTPHelper_AuthTest_ManySessionsManyRecords(t *testing.T) {
+	srv := newItemServer(t, "admin")
+	vm := helperVM(t, srv)
+
+	got := jsString(t, vm, `
+var sessions = [];
+for (var i = 0; i < 8; i++) {
+  var s = vigolium.http.session({headers: {"X-Role": i % 2 === 0 ? "admin" : "guest"}});
+  s.label = "s" + i;
+  sessions.push(s);
+}
+var records = [];
+for (var j = 0; j < 4; j++) {
+  records.push({uuid: "rec-" + j, request: "GET /item/" + j + " HTTP/1.1\r\nHost: " + HOST + "\r\nX-Role: admin\r\n\r\n"});
+}
+JSON.stringify(vigolium.http.authTest({sessions: sessions, records: records}));`)
+	var results []authTestResult
+	require.NoError(t, json.Unmarshal([]byte(got), &results), got)
+
+	require.Len(t, results, 4, "one result per record")
+	for j, res := range results {
+		assert.Equal(t, fmt.Sprintf("rec-%d", j), res.RecordUUID)
+		assert.Equal(t, fmt.Sprintf("%s/item/%d", srv.URL, j), res.URL)
+		require.Len(t, res.Results, 8, "one entry per session, in the order the sessions were given")
+		for i, sr := range res.Results {
+			want := authTestSessionResult{SessionLabel: fmt.Sprintf("s%d", i), Status: 403, BodySimilarity: 0, Accessible: false}
+			if i%2 == 0 {
+				want = authTestSessionResult{SessionLabel: fmt.Sprintf("s%d", i), Status: 200, BodySimilarity: 1, Accessible: true}
+			}
+			assert.Equal(t, want, sr, "record %d, session %d", j, i)
+		}
+		assert.Equal(t, "idor", res.Vulnerability)
+		assert.InDelta(t, 0.5, res.Confidence, 1e-9)
+	}
+	assert.Equal(t, int32(4*(1+8)), srv.hits.Load(), "per record: the original, then one replay per session")
 }

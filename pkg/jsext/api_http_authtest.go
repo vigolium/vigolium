@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/grafana/sobek"
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/jsext/api/parse"
 )
 
@@ -135,89 +136,60 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						return vm.NewArray()
 					}
 
-					// For each record, replay with each session and collect results
+					// For each record, replay with each session and collect results.
+					//
+					// A sobek VM is not safe for concurrent use, so every call that
+					// touches it stays on this goroutine: injectSessionHeaders, which
+					// runs the session's getHeaders, is called before the sends, and
+					// the responses are read with plain Go. Only the HTTP exchanges
+					// run concurrently.
 					results := make([]interface{}, len(records))
 
 					for ri, rec := range records {
 						// Get original response first (send without auth modification)
-						origResp := doRawRequestBytes(httpClient, rec.rawReq)
-						origBody := ""
-						origStatus := 0
-						if !origResp.err && len(origResp.raw) > 0 {
-							builtResp := buildResponseObject(vm, origResp.raw, origResp.elapsed)
-							if !sobek.IsUndefined(builtResp) {
-								respObj := builtResp.ToObject(vm)
-								if v := respObj.Get("body"); v != nil && !sobek.IsUndefined(v) {
-									origBody = v.String()
-								}
-								if v := respObj.Get("status"); v != nil && !sobek.IsUndefined(v) {
-									origStatus = int(v.ToInteger())
-								}
-							}
+						origStatus, origBody := rawResponseStatusBody(doRawRequestBytes(httpClient, rec.rawReq))
+
+						// Build each session's request here, on the calling goroutine.
+						sessionReqs := make([]string, numSessions)
+						for si, sess := range sessions {
+							sessionReqs[si] = injectSessionHeaders(vm, rec.rawReq, sess.obj)
 						}
 
-						// Test each session concurrently
+						// Send them concurrently (no VM access in goroutines).
+						slots := make([]respSlot, numSessions)
+						var wg sync.WaitGroup
+						for si, sessionReq := range sessionReqs {
+							wg.Add(1)
+							go func(idx int, raw string) {
+								defer wg.Done()
+								slots[idx] = doRawRequestBytes(httpClient, raw)
+							}(si, sessionReq)
+						}
+						wg.Wait()
+
+						// Score each response against the original.
 						type sessionResult struct {
 							label      string
 							status     int
-							body       string
 							similarity float64
 							accessible bool
 						}
 						sessionResults := make([]sessionResult, numSessions)
-						var wg sync.WaitGroup
-
-						for si, sess := range sessions {
-							wg.Add(1)
-							go func(idx int, s sessionEntry) {
-								defer wg.Done()
-
-								// Inject session headers into the raw request
-								modifiedReq := injectSessionHeaders(vm, rec.rawReq, s.obj)
-
-								resp := doRawRequestBytes(httpClient, modifiedReq)
-								if resp.err {
-									sessionResults[idx] = sessionResult{
-										label:      s.label,
-										status:     0,
-										similarity: 0,
-										accessible: false,
-									}
-									return
-								}
-
-								builtResp := buildResponseObject(vm, resp.raw, resp.elapsed)
-								respStatus := 0
-								respBody := ""
-								if !sobek.IsUndefined(builtResp) {
-									respObj := builtResp.ToObject(vm)
-									if v := respObj.Get("status"); v != nil && !sobek.IsUndefined(v) {
-										respStatus = int(v.ToInteger())
-									}
-									if v := respObj.Get("body"); v != nil && !sobek.IsUndefined(v) {
-										respBody = v.String()
-									}
-								}
-
-								sim := jaccardSimilarity(origBody, respBody)
+						for si, slot := range slots {
+							sr := sessionResult{label: sessions[si].label}
+							if !slot.err {
+								respStatus, respBody := rawResponseStatusBody(slot)
+								sr.status = respStatus
+								sr.similarity = jaccardSimilarity(origBody, respBody)
 
 								// Heuristic: accessible if same status class + high body similarity
-								accessible := false
 								if origStatus > 0 && respStatus > 0 {
 									sameStatusClass := (origStatus / 100) == (respStatus / 100)
-									accessible = sameStatusClass && sim > 0.8
+									sr.accessible = sameStatusClass && sr.similarity > 0.8
 								}
-
-								sessionResults[idx] = sessionResult{
-									label:      s.label,
-									status:     respStatus,
-									body:       respBody,
-									similarity: sim,
-									accessible: accessible,
-								}
-							}(si, sess)
+							}
+							sessionResults[si] = sr
 						}
-						wg.Wait()
 
 						// Build result object for this record
 						sessResultsJS := make([]interface{}, numSessions)
@@ -331,6 +303,17 @@ func injectSessionHeaders(vm *sobek.Runtime, rawReq string, sessObj *sobek.Objec
 		sb.WriteString(body)
 	}
 	return sb.String()
+}
+
+// rawResponseStatusBody reads the status code and body of a raw HTTP response
+// with plain Go (no VM), so it is safe on any goroutine. A failed or empty
+// exchange is status 0 with an empty body.
+func rawResponseStatusBody(slot respSlot) (int, string) {
+	if slot.err || len(slot.raw) == 0 {
+		return 0, ""
+	}
+	resp := httpmsg.NewHttpResponse(slot.raw)
+	return resp.StatusCode(), string(resp.Body())
 }
 
 // jaccardSimilarity computes word-level Jaccard similarity between two strings.
