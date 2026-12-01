@@ -16,7 +16,7 @@ var (
 **Fix:** Disable source maps and dev settings in production builds, restrict image remotePatterns to trusted hostnames, and keep dangerouslyAllowSVG off.`
 
 	ModuleConfirmation = "Confirmed when response body contains build or deployment configuration patterns that indicate misconfigurations in production"
-	ModuleSeverity     = severity.High
+	ModuleSeverity     = severity.Medium
 	ModuleConfidence   = severity.Firm
 	ModuleTags         = []string{"misconfiguration", "info-disclosure", "javascript", "light"}
 )

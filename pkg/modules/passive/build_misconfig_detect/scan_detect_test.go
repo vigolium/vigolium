@@ -8,6 +8,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
+	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
 func TestNew(t *testing.T) {
@@ -53,6 +54,17 @@ func TestScanPerRequest_DevStart(t *testing.T) {
 	results, err := m.ScanPerRequest(ctx, &modkit.ScanContext{})
 	require.NoError(t, err)
 	require.NotEmpty(t, results)
+	assert.Equal(t, severity.Medium, results[0].Info.Severity)
+}
+
+// TestScanPerRequest_NoPatternAboveMedium pins the severity cap: every pattern
+// proves only that a served config file contains a setting, and none probes the
+// consequence, so none may be rated on impact alone.
+func TestScanPerRequest_NoPatternAboveMedium(t *testing.T) {
+	t.Parallel()
+	for _, mp := range misconfigPatterns {
+		assert.LessOrEqual(t, mp.severity, severity.Medium, mp.name)
+	}
 }
 
 // TestScanPerRequest_NonConfigBundle is a regression: a regular app bundle (not

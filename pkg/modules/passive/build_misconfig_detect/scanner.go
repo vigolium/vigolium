@@ -44,7 +44,7 @@ var misconfigPatterns = []misconfigPattern{
 	{
 		name:     "Development mode start script in production",
 		pattern:  regexp.MustCompile(`"start"\s*:\s*"(?:next|vite|nuxt)\s+dev"`),
-		severity: severity.High,
+		severity: severity.Medium,
 		cwe:      "CWE-489",
 	},
 	{
@@ -56,7 +56,7 @@ var misconfigPatterns = []misconfigPattern{
 	{
 		name:     "Next.js broad image remotePatterns wildcard hostname",
 		pattern:  regexp.MustCompile(`hostname\s*:\s*['"]\*\*?['"]`),
-		severity: severity.High,
+		severity: severity.Medium,
 		cwe:      "CWE-918",
 	},
 }
