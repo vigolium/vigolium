@@ -1,6 +1,7 @@
 package form
 
 import (
+	"crypto/rand"
 	"net/url"
 	"strings"
 	"sync"
@@ -33,13 +34,42 @@ const crawlLocalPart = "vigolium-crawl"
 // the target's registrable domain (so a username can be derived from the target
 // itself — email addresses never are) and a memory of the value chosen for each identity semantic (so the
 // same email/username/password is reused across pages — a signup filled on one
-// page can be logged in with on another). It is shared between the form Handler
+// page can be logged in with on another). It also owns the crawl's generated
+// password: one random value per crawl, the same for every tab's form Handler,
+// because they all share this context. It is shared between the form Handler
 // and the crawler's login-credential pass, and every method is safe for the
 // crawler's parallel consumers.
 type FillContext struct {
 	mu     sync.RWMutex
 	domain string
 	memory map[FieldSemantic]string
+
+	// password is the crawl's generated password. Written once at construction
+	// and never changed, so it is read without the lock.
+	password string
+}
+
+// crawlPasswordPrefix guarantees the character classes password rules commonly
+// require (upper, lower, digit, symbol). It leads the value so that a
+// maxlength, which cuts from the end, keeps them.
+const crawlPasswordPrefix = "Vg1!"
+
+// newCrawlPassword returns the password of one crawl's generated identity:
+// the fixed prefix plus 12 random characters (letters and digits, so no form
+// encoding alters them). It is random per crawl so that an account the crawl
+// registers on a target is not protected by a value readable from this file.
+func newCrawlPassword() string {
+	return crawlPasswordPrefix + rand.Text()[:12]
+}
+
+// Password is the crawl's generated password ("" on a nil context). Every
+// password field of the crawl gets it; the value actually typed into a
+// length-bounded field is what Recall(SemPassword) returns.
+func (fc *FillContext) Password() string {
+	if fc == nil {
+		return ""
+	}
+	return fc.password
 }
 
 // NewFillContext builds a FillContext for a target URL. The registrable-ish
@@ -52,8 +82,9 @@ func NewFillContext(target *url.URL) *FillContext {
 		domain = strings.TrimPrefix(domain, "www.")
 	}
 	return &FillContext{
-		domain: domain,
-		memory: make(map[FieldSemantic]string),
+		domain:   domain,
+		memory:   make(map[FieldSemantic]string),
+		password: newCrawlPassword(),
 	}
 }
 

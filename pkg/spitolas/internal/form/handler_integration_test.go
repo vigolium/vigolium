@@ -1723,7 +1723,7 @@ func TestLabelDetection(t *testing.T) {
 		{"Phone Number", "+15551234567"},
 		{"Mobile Phone", "+15551234567"},
 		{"Username", FixedUsername},
-		{"Password", FixedPassword},
+		{"Password", handler.crawlPassword()},
 	}
 
 	for _, tc := range tests {
@@ -1751,7 +1751,7 @@ func TestPlaceholderDetection(t *testing.T) {
 	}{
 		{"Enter your email address", FixedEmail},
 		{"your.email@example.com", FixedEmail},
-		{"Enter password", FixedPassword},
+		{"Enter password", handler.crawlPassword()},
 	}
 
 	for _, tc := range tests {

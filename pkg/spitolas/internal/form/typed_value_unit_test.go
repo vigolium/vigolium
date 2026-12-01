@@ -116,8 +116,8 @@ func TestGetValueForInputTypedInputs(t *testing.T) {
 	if got := h.getValueForInput(detectedInput(action.InputTypeEmail, "email")); got != FixedEmail {
 		t.Errorf("getValueForInput(email named email) = %q, want FixedEmail %q", got, FixedEmail)
 	}
-	if got := h.getValueForInput(detectedInput(action.InputTypePassword, "password")); got != FixedPassword {
-		t.Errorf("getValueForInput(password named password) = %q, want FixedPassword %q", got, FixedPassword)
+	if got := h.getValueForInput(detectedInput(action.InputTypePassword, "password")); got != h.crawlPassword() {
+		t.Errorf("getValueForInput(password named password) = %q, want the crawl password %q", got, h.crawlPassword())
 	}
 	if got := h.getValueForInput(detectedInput(action.InputTypeText, "xyzzy_unmatched_field")); got != "a" {
 		t.Errorf("getValueForInput(bare text) = %q, want fallback 'a'", got)

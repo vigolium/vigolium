@@ -53,6 +53,10 @@ type Handler struct {
 	// default (unit tests, direct construction) — when nil the Handler behaves
 	// exactly as before. The crawler attaches one per crawl.
 	fillCtx *FillContext
+
+	// password is this handler's own crawl password, used only when no
+	// FillContext is attached (direct construction, unit tests).
+	password string
 }
 
 // SetFillContext attaches a per-crawl FillContext, enabling response-aware and
@@ -64,6 +68,16 @@ func (h *Handler) SetFillContext(fc *FillContext) {
 // FillContext returns the attached FillContext (nil when none).
 func (h *Handler) FillContext() *FillContext {
 	return h.fillCtx
+}
+
+// crawlPassword is the password every password field gets in this crawl: the
+// fill context's when one is attached (shared by every tab and by the login
+// pass), else this handler's own.
+func (h *Handler) crawlPassword() string {
+	if p := h.fillCtx.Password(); p != "" {
+		return p
+	}
+	return h.password
 }
 
 // identificationKey creates a map key from identification how and value.
@@ -91,6 +105,7 @@ func NewHandler(cfg *config.Config) *Handler {
 		config:       cfg,
 		inputConfigs: make(map[string]*action.FormInput),
 		rng:          rand.New(rand.NewSource(time.Now().UnixNano())),
+		password:     newCrawlPassword(),
 	}
 
 	for _, inputCfg := range cfg.FormInputs {
@@ -1460,13 +1475,14 @@ func containsAny(targets []string, patterns ...string) bool {
 	return false
 }
 
-// Fixed credentials for consistent register/login flow during crawling.
-// FixedEmail is the address at the default identity domain; with an operator
-// override the domain follows spidering.identity_email_domain (fixedEmail).
+// Fixed username and email for a consistent register/login flow during
+// crawling. FixedEmail is the address at the default identity domain; with an
+// operator override the domain follows spidering.identity_email_domain
+// (fixedEmail). The password is not fixed: it is random per crawl (see
+// crawlPassword), so no account is protected by a value readable from here.
 const (
 	FixedUsername = "johnted132123"
 	FixedEmail    = FixedUsername + "@" + config.DefaultIdentityEmailDomain
-	FixedPassword = "Server2018!!"
 )
 
 // identityEmailDomain is the domain generated email addresses use.
@@ -1520,13 +1536,15 @@ func (h *Handler) responseAwareValue(input *DetectedInput) (string, bool) {
 // deriveIdentityValue picks the value for an identity field the first time it is
 // seen: a page-provided example when it fits the semantic, then a generated
 // address at the identity email domain (email) or a target-derived username,
-// falling back to the original smart value (the fixed credentials / static
-// table) so password strength and behavior are preserved.
+// falling back to the original smart value (the fixed username / static
+// table). A password is always the crawl password.
 func (h *Handler) deriveIdentityValue(sem FieldSemantic, input *DetectedInput) string {
 	switch sem {
 	case SemPassword:
-		// Never take a password from the page; keep the strong fixed value.
-		return h.getSmartValue(input)
+		// Never take a password from the page, and never the name-based
+		// fallback: a type=password field whose name has no password keyword
+		// used to get "a".
+		return h.crawlPassword()
 	case SemEmail:
 		if ex := pageExample(input); ex != "" && strings.Contains(ex, "@") {
 			return ex
@@ -1551,7 +1569,8 @@ func (h *Handler) deriveIdentityValue(sem FieldSemantic, input *DetectedInput) s
 }
 
 // getSmartValue generates intelligent values based on input name/id/placeholder/label.
-// Note: email, username, password use FIXED values for consistent register/login during crawl.
+// Note: email and username use FIXED values, and password the crawl password,
+// for consistent register/login during crawl.
 func (h *Handler) getSmartValue(input *DetectedInput) string {
 	name := strings.ToLower(input.Name)
 	id := strings.ToLower(input.ID)
@@ -1565,7 +1584,7 @@ func (h *Handler) getSmartValue(input *DetectedInput) string {
 		return h.fixedEmail()
 	}
 	if containsAny(targets, passwordFieldKeywords...) {
-		return FixedPassword
+		return h.crawlPassword()
 	}
 	if containsAny(targets, usernameFieldKeywords...) {
 		return FixedUsername

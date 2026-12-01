@@ -70,8 +70,8 @@ func TestDetectAndFillShadowInputs(t *testing.T) {
 	if v := read("email"); v != FixedEmail {
 		t.Errorf("shadow email = %v, want FixedEmail %q", v, FixedEmail)
 	}
-	if v := read("pwd"); v != FixedPassword {
-		t.Errorf("shadow password = %v, want FixedPassword %q", v, FixedPassword)
+	if v := read("pwd"); v != handler.crawlPassword() {
+		t.Errorf("shadow password = %v, want the crawl password %q", v, handler.crawlPassword())
 	}
 	// The url field gets a format-valid value and validates in the browser.
 	if v := read("website"); v != "https://example.com" {

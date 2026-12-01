@@ -168,13 +168,13 @@ func TestBuildLoginCredsReusesRegisteredIdentity(t *testing.T) {
 	}
 	// Simulate a signup earlier in the crawl.
 	fc.Remember(form.SemUsername, "crawluser")
-	fc.Remember(form.SemPassword, "Server2018!!")
+	fc.Remember(form.SemPassword, "crawl-test-password")
 
 	// The registered identity is tried first regardless of list size.
 	for _, full := range []bool{true, false} {
 		creds := c.buildLoginCreds(false, full)
-		if creds[0] != [2]string{"crawluser", "Server2018!!"} {
-			t.Errorf("fullList=%v first cred = %v, want crawluser:Server2018!!", full, creds[0])
+		if creds[0] != [2]string{"crawluser", "crawl-test-password"} {
+			t.Errorf("fullList=%v first cred = %v, want crawluser:crawl-test-password", full, creds[0])
 		}
 	}
 }

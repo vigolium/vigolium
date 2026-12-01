@@ -174,8 +174,8 @@ func TestResponseAwareValueTargetDerived(t *testing.T) {
 	}
 
 	// Password keeps the strong fixed value even with a FillContext.
-	if pass := h.getValueForInput(detectedInput(action.InputTypePassword, "password")); pass != FixedPassword {
-		t.Errorf("password = %q, want FixedPassword %q", pass, FixedPassword)
+	if pass := h.getValueForInput(detectedInput(action.InputTypePassword, "password")); pass != h.crawlPassword() {
+		t.Errorf("password = %q, want the crawl password %q", pass, h.crawlPassword())
 	}
 }
 

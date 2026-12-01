@@ -74,7 +74,7 @@ func TestGetSmartValue(t *testing.T) {
 	}{
 		{"email", FixedEmail},
 		{"user_email", FixedEmail},
-		{"password", FixedPassword},
+		{"password", h.crawlPassword()},
 		{"username", FixedUsername},
 		{"phone", "+15551234567"},
 		{"firstname", "Crawl"},
