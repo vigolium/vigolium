@@ -173,7 +173,8 @@ func initLogger(verbose, silent, debug, dumpTraffic bool, logFile string) *zap.L
 		cfg.Level = logger.DebugLevel
 	}
 	if silent {
-		cfg.Level = logger.SilentLevel
+		// Console off; --log-file still receives the run at its level.
+		cfg.Silent = true
 	}
 	return logger.Init(cfg)
 }
