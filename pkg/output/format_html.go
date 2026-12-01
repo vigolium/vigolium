@@ -506,8 +506,9 @@ func trimReportItemJSON(raw []byte, budget *int64, stats *reportTrimStats) []byt
 
 // redactReportItemJSON scrubs credentials from one embedded envelope the way
 // redactReportFinding does for the document formats: credential headers,
-// cookie values and sensitive query parameters. Bodies are evidence and are
-// left alone. Anything it cannot parse passes through unchanged.
+// cookie values and sensitive query parameters, in every field that carries a
+// copy of them. Bodies are evidence and are left alone. Anything it cannot
+// parse passes through unchanged.
 func redactReportItemJSON(raw []byte, extra map[string]struct{}) []byte {
 	var env map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &env); err != nil {
@@ -545,15 +546,24 @@ func redactReportFindingData(data map[string]json.RawMessage, extra map[string]s
 	return changed
 }
 
-// redactReportRecordData scrubs an http_record envelope's data in place: the
-// URLs, the parsed request/response headers, and request_authorization, which
-// holds the request's raw Authorization or Cookie value. It reports whether
-// anything changed.
+// redactReportRecordData scrubs an http_record envelope's data in place, every
+// copy of a credential the record keeps beside its (dropped) raw messages:
+//
+//   - url, path and response_location — path is the request target, query
+//     included, and redact.URL takes a relative reference as it takes a URL;
+//   - request_headers and response_headers — credential headers, and the URL a
+//     Referer or Location header carries;
+//   - parameters — the parsed cookie and query values;
+//   - request_authorization — the request's raw Authorization or Cookie value.
+//
+// It reports whether anything changed.
 func redactReportRecordData(data map[string]json.RawMessage, extra map[string]struct{}) bool {
 	changed := redactReportStringField(data, "url", redact.URL)
+	changed = redactReportStringField(data, "path", redact.URL) || changed
 	changed = redactReportStringField(data, "response_location", redact.URL) || changed
-	changed = redactReportHeadersField(data, "request_headers", extra) || changed
-	changed = redactReportHeadersField(data, "response_headers", extra) || changed
+	changed = redactReportHeadersField(data, "request_headers", extra, "referer") || changed
+	changed = redactReportHeadersField(data, "response_headers", extra, "location") || changed
+	changed = redactReportParamsField(data, "parameters") || changed
 	changed = redactReportStringField(data, "request_authorization", func(s string) string {
 		if s == "" {
 			return s
@@ -618,9 +628,13 @@ func redactReportStringsField(data map[string]json.RawMessage, key string, fn fu
 }
 
 // redactReportHeadersField redacts a parsed header map (name → values) at
-// data[key] in place and reports whether any value changed. An absent key, or
-// a value that is not a JSON object of string arrays, is left untouched.
-func redactReportHeadersField(data map[string]json.RawMessage, key string, extra map[string]struct{}) bool {
+// data[key] in place and reports whether any value changed. Every value goes
+// through redact.Header; the values of urlHeader — a header whose value is a
+// URL (Referer, Location), matched case-insensitively — also go through
+// redact.URL, because redact.Header keeps a non-credential header whole,
+// sensitive query values included. An absent key, or a value that is not a
+// JSON object of string arrays, is left untouched.
+func redactReportHeadersField(data map[string]json.RawMessage, key string, extra map[string]struct{}, urlHeader string) bool {
 	raw, ok := data[key]
 	if !ok {
 		return false
@@ -629,7 +643,17 @@ func redactReportHeadersField(data map[string]json.RawMessage, key string, extra
 	if err := json.Unmarshal(raw, &headers); err != nil || len(headers) == 0 {
 		return false
 	}
+	// redact.Header copies every value slice, so red can be edited while
+	// headers keeps the original for the comparison below.
 	red := redact.Header(headers, extra)
+	for name, values := range red {
+		if !strings.EqualFold(strings.TrimSpace(name), urlHeader) {
+			continue
+		}
+		for i, v := range values {
+			values[i] = redact.URL(v)
+		}
+	}
 	if maps.EqualFunc(headers, red, slices.Equal[[]string]) {
 		return false
 	}
@@ -639,6 +663,83 @@ func redactReportHeadersField(data map[string]json.RawMessage, key string, extra
 	}
 	data[key] = enc
 	return true
+}
+
+// redactReportParamsField masks the credential values in the parsed parameter
+// list at data[key], an array of {name, value, type, …} objects that holds the
+// request's cookie and query values verbatim. It reports whether any value
+// changed. An entry it does not mask keeps its original bytes; an absent key,
+// or a value that is not a JSON array, is left untouched.
+func redactReportParamsField(data map[string]json.RawMessage, key string) bool {
+	raw, ok := data[key]
+	if !ok {
+		return false
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return false
+	}
+	changed := false
+	for i, entry := range entries {
+		if red, ok := redactReportParam(entry); ok {
+			entries[i] = red
+			changed = true
+		}
+	}
+	if !changed {
+		return false
+	}
+	enc, err := json.Marshal(entries)
+	if err != nil {
+		return false
+	}
+	data[key] = enc
+	return true
+}
+
+// redactReportParam returns one parameter entry with its value replaced by
+// redact.Placeholder, and whether it replaced it: every cookie parameter, and
+// any parameter whose name redact.IsSensitiveName flags. The entry's other
+// keys are kept, known or not. An entry without a string name and a non-empty
+// string value is left alone.
+func redactReportParam(entry json.RawMessage) (json.RawMessage, bool) {
+	var param map[string]json.RawMessage
+	if err := json.Unmarshal(entry, &param); err != nil {
+		return nil, false
+	}
+	name, ok := reportJSONString(param["name"])
+	if !ok {
+		return nil, false
+	}
+	value, ok := reportJSONString(param["value"])
+	if !ok || value == "" || value == redact.Placeholder {
+		return nil, false
+	}
+	typ, _ := reportJSONString(param["type"])
+	if !strings.EqualFold(typ, "cookie") && !redact.IsSensitiveName(name) {
+		return nil, false
+	}
+	masked, err := json.Marshal(redact.Placeholder)
+	if err != nil {
+		return nil, false
+	}
+	param["value"] = masked
+	out, err := json.Marshal(param)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+// reportJSONString decodes raw as a JSON string. ok is false for an absent
+// key and for every other JSON type, null included.
+func reportJSONString(raw json.RawMessage) (string, bool) {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "", false
+	}
+	s, ok := v.(string)
+	return s, ok
 }
 
 // rewriteReportEnvData decodes an envelope's "data" object, hands it to mutate,
