@@ -148,12 +148,10 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 							rawReq, recordURL, targetURL = stored.raw, stored.url, stored.url
 						}
 
-						if rawReq != "" {
-							if recordURL == "" {
-								recordURL = extractURLFromRaw(rawReq)
-							}
-							records = append(records, recordInfo{uuid: uuid, url: recordURL, rawReq: rawReq, targetURL: targetURL})
+						if recordURL == "" {
+							recordURL = extractURLFromRaw(rawReq)
 						}
+						records = append(records, recordInfo{uuid: uuid, url: recordURL, rawReq: rawReq, targetURL: targetURL})
 					}
 
 					if unresolved > 0 {
