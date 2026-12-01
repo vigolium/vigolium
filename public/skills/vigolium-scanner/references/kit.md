@@ -453,22 +453,25 @@ behind.
 
 ```bash
 vigolium kit tmp-clean                  # anything untouched for 6h+
+vigolium kit tmp-clean --dry-run        # list what would be removed
 vigolium kit tmp-clean --max-age 1h     # narrower window
 vigolium kit tmp-clean --max-age 0      # everything not held by a running scan
 vigolium kit tmp-clean -j               # machine-readable receipt
 ```
 
 `-j` is a mutation envelope: `changed` (anything removed), `action: "delete"`,
-`items:[{temp_dir, scratch_root, abandoned_removed, legacy_removed, total_removed, duration}]`.
+`items:[{temp_dir, scratch_root, abandoned_removed, legacy_removed, total_removed, duration}]`; with `--dry-run` the counts are what would be removed, `dry_run` is true and `candidates` lists the paths (first 200).
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--max-age` | duration | `6h` | Only remove scratch untouched for at least this long (`0` removes everything not held by a running scan) |
+| `--dry-run` | bool | `false` | List what would be removed, without removing anything |
 
 A directory held by a **live** scan is never collected, whatever `--max-age`
 says: on Unix the sweeper asks the kernel through a flocked `.lease` file rather
 than guessing from mtime (elsewhere it falls back to a pid check, then age), so
-a long-running scan is safe even at `--max-age 0`.
+a long-running scan is safe even at `--max-age 0`. Loose entries left by older versions carry no owner to check,
+so for them `--max-age` is the only guard: `--max-age 0` removes all of them. On Windows `--max-age 0` is refused.
 
 ---
 

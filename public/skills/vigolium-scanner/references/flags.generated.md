@@ -1954,6 +1954,7 @@ Remove vigolium scratch left in the system temp directory
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
+| `--dry-run` | - | bool | `false` | List what would be removed, without removing anything |
 | `--max-age` | - | duration | `6h0m0s` | Only remove scratch untouched for at least this long (0 removes everything not held by a running scan) |
 
 ## vigolium kit unlock-walk
