@@ -303,17 +303,14 @@ func sourceFromDBRecord(rec *database.HTTPRecord) *replaySource {
 	}
 }
 
-// checkBulkReplayScope runs the send scope gate over every record a bulk
-// replay would send to (after a -t override, which replaces the destination).
-func checkBulkReplayScope(records []*database.HTTPRecord) error {
-	gate, err := newSendScopeGate(replayIgnoreScope)
-	if err != nil {
-		return err
-	}
-	// -t replaces the destination host and keeps each record's path.
-	override := ""
-	if replayTargetURL != "" {
-		override = parseSendTarget(replayTargetURL).host
+// bulkReplayTargets is every destination a bulk replay would send to: each
+// record's host, port and path, with a -t override (targetURL) replacing the
+// host AND the port — the destination the request is actually sent to — and
+// keeping the record's path.
+func bulkReplayTargets(records []*database.HTTPRecord, targetURL string) []sendTarget {
+	var override sendTarget
+	if targetURL != "" {
+		override = parseSendTarget(targetURL)
 	}
 	targets := make([]sendTarget, 0, len(records))
 	for _, rec := range records {
@@ -321,13 +318,23 @@ func checkBulkReplayScope(records []*database.HTTPRecord) error {
 		if t.host == "" {
 			t = sendTarget{host: strings.ToLower(rec.Hostname)}
 		}
-		if override != "" {
-			t.host = override
+		if override.host != "" {
+			t.host, t.port = override.host, override.port
 		}
 		targets = append(targets, t)
 	}
-	if len(targets) == 0 && override != "" {
-		targets = append(targets, sendTarget{host: override})
+	if len(targets) == 0 && override.host != "" {
+		targets = append(targets, sendTarget{host: override.host, port: override.port})
 	}
-	return gate.checkTargets(targets...)
+	return targets
+}
+
+// checkBulkReplayScope runs the send scope gate over every record a bulk
+// replay would send to (after a -t override, which replaces the destination).
+func checkBulkReplayScope(records []*database.HTTPRecord) error {
+	gate, err := newSendScopeGate(replayIgnoreScope)
+	if err != nil {
+		return err
+	}
+	return gate.checkTargets(bulkReplayTargets(records, replayTargetURL)...)
 }

@@ -251,6 +251,68 @@ func TestParseReplayHeaderFlags_MalformedErrors(t *testing.T) {
 	}
 }
 
+// A -t override replaces the host AND the port the scope gate judges: the
+// request is sent to the override's port, not the record's.
+func TestBulkReplayTargets(t *testing.T) {
+	cases := []struct {
+		name      string
+		records   []*database.HTTPRecord
+		targetURL string
+		want      []sendTarget
+	}{
+		{
+			name:    "no override keeps the record",
+			records: []*database.HTTPRecord{{URL: "https://app.example/x"}},
+			want:    []sendTarget{{host: "app.example", port: 443, path: "/x"}},
+		},
+		{
+			name:      "override port replaces the record port",
+			records:   []*database.HTTPRecord{{URL: "https://app.example/x"}},
+			targetURL: "http://app.example:9000",
+			want:      []sendTarget{{host: "app.example", port: 9000, path: "/x"}},
+		},
+		{
+			name: "override host and default port, paths kept",
+			records: []*database.HTTPRecord{
+				{URL: "https://app.example/x"},
+				{URL: "http://app.example:8080/y"},
+			},
+			targetURL: "https://staging.example",
+			want: []sendTarget{
+				{host: "staging.example", port: 443, path: "/x"},
+				{host: "staging.example", port: 443, path: "/y"},
+			},
+		},
+		{
+			name:    "record without URL falls back to its hostname",
+			records: []*database.HTTPRecord{{URL: "", Hostname: "App.Example"}},
+			want:    []sendTarget{{host: "app.example"}},
+		},
+		{
+			name:      "no records, override only",
+			targetURL: "http://only.example:81",
+			want:      []sendTarget{{host: "only.example", port: 81}},
+		},
+		{
+			name: "no records, no override",
+			want: []sendTarget{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := bulkReplayTargets(tc.records, tc.targetURL)
+			if len(got) != len(tc.want) {
+				t.Fatalf("bulkReplayTargets() = %+v, want %+v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Errorf("target %d = %+v, want %+v", i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}
+
 // A bulk selection combined with a single-source flag is a contradictory
 // command line: exit 2, not a plain failure.
 func TestReplayBulkConflictIsUsageError(t *testing.T) {
