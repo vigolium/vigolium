@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
+
+	"github.com/vigolium/vigolium/internal/redact"
 )
 
 type virustotalResponse struct {
@@ -15,10 +18,14 @@ type virustotalResponse struct {
 	UndetectedURLs [][]any `json:"undetected_urls"`
 }
 
+const virustotalReportURL = "https://www.virustotal.com/vtapi/v2/domain/report"
+
 // VirusTotalSource collects URLs from the VirusTotal API.
 type VirusTotalSource struct {
 	apiKey string
 	client *http.Client
+	// baseURL is overridable so tests can stand in for the live service.
+	baseURL string
 }
 
 // NewVirusTotalSource creates a new VirusTotal harvester source.
@@ -29,8 +36,9 @@ func NewVirusTotalSource(apiKey string, proxyURL ...string) *VirusTotalSource {
 		proxy = proxyURL[0]
 	}
 	return &VirusTotalSource{
-		apiKey: apiKey,
-		client: NewHTTPClient(60*time.Second, proxy),
+		apiKey:  apiKey,
+		client:  NewHTTPClient(60*time.Second, proxy),
+		baseURL: virustotalReportURL,
 	}
 }
 
@@ -44,17 +52,22 @@ func (s *VirusTotalSource) Run(ctx context.Context, domain string) <-chan Result
 	go func() {
 		defer close(results)
 
-		apiURL := fmt.Sprintf("https://www.virustotal.com/vtapi/v2/domain/report?apikey=%s&domain=%s", s.apiKey, domain)
+		q := url.Values{}
+		q.Set("apikey", s.apiKey)
+		q.Set("domain", domain)
+		apiURL := s.baseURL + "?" + q.Encode()
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 		if err != nil {
-			results <- Result{Source: s.Name(), Error: err}
+			results <- Result{Source: s.Name(), Error: redact.URLError(err)}
 			return
 		}
 
 		resp, err := s.client.Do(req)
 		if err != nil {
-			results <- Result{Source: s.Name(), Error: err}
+			// The API key is a query parameter, and net/http puts the whole
+			// URL in a transport error.
+			results <- Result{Source: s.Name(), Error: redact.URLError(err)}
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
