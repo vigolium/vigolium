@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -370,6 +372,45 @@ func startAgenticScanRow(ctx context.Context, repo *database.Repository, row *da
 	}
 }
 
+// claimPinnedAgentRun decides whether a run of mode in projectUUID may use the
+// --scan-uuid the caller pinned as its agentic_scans row.
+//
+// A UUID nobody has used is fine. So is a row another node created for this
+// very run — same project, same mode, not finished — which is what --scan-uuid
+// exists for (CreateAgenticScan is a get-or-create). Anything else names an
+// earlier run: reusing it would append to that run's runtime.log, replace its
+// output.md and rewrite its status, counts and usage. Refused as a usage
+// error, before the session directory is touched.
+//
+// Only the modes that never resume call this (query, triage). autopilot
+// --resume reuses a finished run's UUID on purpose and does not.
+func claimPinnedAgentRun(ctx context.Context, repo *database.Repository, uuid, projectUUID, mode string) error {
+	if repo == nil || uuid == "" {
+		return nil
+	}
+	existing, err := repo.GetAgenticScan(ctx, uuid)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		//vigolium:not-usage a database lookup failed
+		return fmt.Errorf("look up agentic scan %s: %w", uuid, err)
+	}
+	want := projectUUID
+	if want == "" {
+		want = database.DefaultProjectUUID
+	}
+	switch {
+	case existing.ProjectUUID != want:
+		return usageErrorf("--scan-uuid %s names an agentic scan of another project; omit --scan-uuid or pick a new UUID", uuid)
+	case existing.Mode != mode:
+		return usageErrorf("--scan-uuid %s names an existing %q run, not a new %s run; omit --scan-uuid or pick a new UUID", uuid, existing.Mode, mode)
+	case database.IsTerminalAgenticScanStatus(existing.Status):
+		return usageErrorf("--scan-uuid %s names a run that already finished (%s); omit --scan-uuid or pick a new UUID", uuid, existing.Status)
+	}
+	return nil
+}
+
 // agenticScanRowFinish carries the closing columns of a run's row.
 type agenticScanRowFinish struct {
 	Status       string
@@ -377,6 +418,9 @@ type agenticScanRowFinish struct {
 	FindingCount int
 	SavedCount   int
 	Usage        agentRunUsage
+	// ProjectUUID, when set, confines the closing update to a row of that
+	// project. The modes that take a caller-pinned UUID (query, triage) set it.
+	ProjectUUID string
 }
 
 // finishAgenticScanRow closes a row started by startAgenticScanRow with its
@@ -393,6 +437,9 @@ func finishAgenticScanRow(repo *database.Repository, uuid string, startedAt time
 		Set("finding_count = ?", f.FindingCount).
 		Set("saved_count = ?", f.SavedCount).
 		Where("uuid = ?", uuid)
+	if f.ProjectUUID != "" {
+		q = q.Where("project_uuid = ?", f.ProjectUUID)
+	}
 	if f.ErrorMessage != "" {
 		q = q.Set("error_message = ?", f.ErrorMessage)
 	}

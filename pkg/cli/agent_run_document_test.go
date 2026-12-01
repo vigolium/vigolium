@@ -443,3 +443,85 @@ func TestParseListModesNDJSON(t *testing.T) {
 	_, err = parseListModesNDJSON([]byte("not json\n"))
 	assert.Error(t, err)
 }
+
+func TestClaimPinnedAgentRun(t *testing.T) {
+	db := newExportTestDB(t)
+	ctx := context.Background()
+	const otherProject = "11111111-1111-4111-8111-111111111111"
+	for _, sc := range []database.AgenticScan{
+		{UUID: "run-live", ProjectUUID: database.DefaultProjectUUID, Mode: "query", AgentName: "query", Status: "running"},
+		{UUID: "run-done", ProjectUUID: database.DefaultProjectUUID, Mode: "query", AgentName: "query", Status: "completed"},
+		{UUID: "run-other", ProjectUUID: otherProject, Mode: "query", AgentName: "query", Status: "running"},
+	} {
+		s := sc
+		_, err := db.NewInsert().Model(&s).Exec(ctx)
+		require.NoError(t, err)
+	}
+	repo := database.NewRepository(db)
+
+	cases := []struct {
+		name, uuid, project, mode string
+		wantUsage                 bool
+		contains, notContains     string
+	}{
+		{name: "fresh uuid", uuid: "fresh-uuid", project: database.DefaultProjectUUID, mode: "query"},
+		{name: "cross-node pre-created row", uuid: "run-live", project: database.DefaultProjectUUID, mode: "query"},
+		{name: "empty project means default", uuid: "run-live", project: "", mode: "query"},
+		{name: "other mode", uuid: "run-live", project: database.DefaultProjectUUID, mode: "triage", wantUsage: true},
+		{name: "already finished", uuid: "run-done", project: database.DefaultProjectUUID, mode: "query", wantUsage: true, contains: "already finished"},
+		{name: "another project", uuid: "run-other", project: database.DefaultProjectUUID, mode: "query", wantUsage: true, contains: "another project", notContains: "11111111"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := claimPinnedAgentRun(ctx, repo, tc.uuid, tc.project, tc.mode)
+			if !tc.wantUsage {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, ExitUsageError, classifyExitCode(err))
+			if tc.contains != "" {
+				assert.Contains(t, err.Error(), tc.contains)
+			}
+			if tc.notContains != "" {
+				assert.NotContains(t, err.Error(), tc.notContains)
+			}
+		})
+	}
+
+	t.Run("nil repo", func(t *testing.T) {
+		require.NoError(t, claimPinnedAgentRun(ctx, nil, "x", "", "query"))
+	})
+}
+
+func TestFinishAgenticScanRowIsProjectScoped(t *testing.T) {
+	db := newExportTestDB(t)
+	ctx := context.Background()
+	const otherProject = "11111111-1111-4111-8111-111111111111"
+	insert := func(sc database.AgenticScan) {
+		t.Helper()
+		_, err := db.NewInsert().Model(&sc).Exec(ctx)
+		require.NoError(t, err)
+	}
+	repo := database.NewRepository(db)
+	status := func(uuid string) string {
+		t.Helper()
+		row, err := repo.GetAgenticScan(ctx, uuid)
+		require.NoError(t, err)
+		return row.Status
+	}
+
+	insert(database.AgenticScan{UUID: "run-a", ProjectUUID: otherProject, Mode: "query", AgentName: "query", Status: "running"})
+
+	// Another project's row is untouched by a finish scoped to the default project.
+	finishAgenticScanRow(repo, "run-a", time.Now(), agenticScanRowFinish{Status: "completed", ProjectUUID: database.DefaultProjectUUID})
+	assert.Equal(t, "running", status("run-a"))
+
+	finishAgenticScanRow(repo, "run-a", time.Now(), agenticScanRowFinish{Status: "completed", ProjectUUID: otherProject})
+	assert.Equal(t, "completed", status("run-a"))
+
+	// Callers that leave ProjectUUID empty behave as before.
+	insert(database.AgenticScan{UUID: "run-b", ProjectUUID: database.DefaultProjectUUID, Mode: "autopilot", AgentName: "autopilot", Status: "running"})
+	finishAgenticScanRow(repo, "run-b", time.Now(), agenticScanRowFinish{Status: "completed"})
+	assert.Equal(t, "completed", status("run-b"))
+}
