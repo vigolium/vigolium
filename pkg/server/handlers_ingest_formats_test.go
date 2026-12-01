@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/input/source"
 )
 
@@ -134,6 +135,40 @@ func TestIngestHTTP_Auto(t *testing.T) {
 	status, _, bad, raw := postIngest(t, app, map[string]any{"input_mode": "auto", "content_base64": fixtureB64(t, "unknown.json")})
 	require.Equal(t, http.StatusBadRequest, status, raw)
 	assert.Contains(t, bad.Error, "input_unparsed")
+}
+
+// TestIngestHTTP_CurlDoesNotReadServerFiles: a curl command posted to the
+// server is request text, so a file it names is the server's own. Neither
+// route into the curl parser (the single-command "curl" mode, and "auto"
+// detecting curl content) reads it; the stored request carries the
+// placeholder instead.
+func TestIngestHTTP_CurlDoesNotReadServerFiles(t *testing.T) {
+	const marker = "VIGOLIUM-SERVER-FILE-MARKER-83b0d4"
+	file := filepath.Join(t.TempDir(), "secret.txt")
+	require.NoError(t, os.WriteFile(file, []byte(marker), 0o600))
+
+	for _, mode := range []string{"curl", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			db, repo := newPinnedTestDB(t)
+			h := newBasicHandlers(t, ServerConfig{DisableFetchResponse: true}, &fakeQueue{}, db, repo, nil)
+			app := fiber.New()
+			app.Post("/api/ingest-http", h.HandleIngestHTTP)
+
+			status, resp, _, raw := postIngest(t, app, map[string]any{
+				"input_mode": mode,
+				"content":    "curl -d '@" + file + "' https://ingest.test/upload",
+			})
+			require.Equal(t, http.StatusOK, status, raw)
+			require.Equal(t, 1, resp.Imported, raw)
+
+			records, err := repo.GetRecordsByHostname(t.Context(), database.DefaultProjectUUID, "ingest.test", 10)
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			stored := string(records[0].RawRequest)
+			assert.NotContains(t, stored, marker)
+			assert.Contains(t, stored, "<contents of secret.txt>")
+		})
+	}
 }
 
 // TestIngestHTTP_UnknownModeListsSupported: an unknown mode is a 400 naming

@@ -158,6 +158,36 @@ func TestHandleUpdateScan(t *testing.T) {
 		}
 	})
 
+	t.Run("identity fields are ignored, other fields still update", func(t *testing.T) {
+		// A fresh row, so the name assertion cannot pass on the rename above.
+		fresh := insertScan(t, db, repo, database.DefaultProjectUUID)
+		status, body := doReq(t, app, http.MethodPost, "/api/scans/"+fresh+"/update",
+			`{"name":"renamed","description":"d","project_uuid":"other-project","uuid":"other-uuid"}`, nil)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body %s", status, body)
+		}
+
+		stored, err := repo.GetScanByUUID(context.Background(), fresh)
+		if err != nil {
+			t.Fatalf("re-read scan under its original uuid: %v", err)
+		}
+		if stored.UUID != fresh {
+			t.Errorf("uuid = %q, want %q", stored.UUID, fresh)
+		}
+		if stored.ProjectUUID != database.DefaultProjectUUID {
+			t.Errorf("project_uuid = %q, want %q", stored.ProjectUUID, database.DefaultProjectUUID)
+		}
+		if stored.Name != "renamed" {
+			t.Errorf("name = %q, want renamed", stored.Name)
+		}
+		if stored.Description != "d" {
+			t.Errorf("description = %q, want d", stored.Description)
+		}
+		if _, err := repo.GetScanByUUID(context.Background(), "other-uuid"); err == nil {
+			t.Errorf("a scan exists under the uuid from the body")
+		}
+	})
+
 	t.Run("malformed body → 400", func(t *testing.T) {
 		if status, _ := doReq(t, app, http.MethodPost, "/api/scans/"+scanUUID+"/update", `{bad`, nil); status != http.StatusBadRequest {
 			t.Errorf("status = %d, want 400", status)
@@ -210,6 +240,82 @@ func TestHandleUpdateAgenticScan(t *testing.T) {
 		_ = json.Unmarshal(body, &a)
 		if a.Status != "cancelled" {
 			t.Errorf("status = %q, want cancelled", a.Status)
+		}
+	})
+
+	// session_dir is the read root of the artifact and log endpoints, so the
+	// update endpoint must not let a client point it somewhere else.
+	t.Run("session_dir in the body is ignored", func(t *testing.T) {
+		ctx := context.Background()
+		if err := repo.UpdateAgenticScan(ctx, &database.AgenticScan{UUID: uuid, SessionDir: "/known/session"}); err != nil {
+			t.Fatalf("seed session_dir: %v", err)
+		}
+
+		status, body := doReq(t, app, http.MethodPost, "/api/agent/scans/"+uuid+"/update",
+			`{"session_dir":"/somewhere/else","status":"failed"}`, nil)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body %s", status, body)
+		}
+		var returned database.AgenticScan
+		if err := json.Unmarshal(body, &returned); err != nil {
+			t.Fatalf("unmarshal: %v\n%s", err, body)
+		}
+		stored, err := repo.GetAgenticScan(ctx, uuid)
+		if err != nil {
+			t.Fatalf("re-read agentic scan: %v", err)
+		}
+		for name, run := range map[string]*database.AgenticScan{"returned": &returned, "stored": stored} {
+			if run.Status != "failed" {
+				t.Errorf("%s status = %q, want failed", name, run.Status)
+			}
+			if run.SessionDir != "/known/session" {
+				t.Errorf("%s session_dir = %q, want /known/session", name, run.SessionDir)
+			}
+		}
+	})
+
+	t.Run("session_dir cannot be set on a row that has none", func(t *testing.T) {
+		fresh := insertAgenticScan(t, repo, database.DefaultProjectUUID)
+		status, body := doReq(t, app, http.MethodPost, "/api/agent/scans/"+fresh+"/update",
+			`{"session_dir":"/somewhere/else"}`, nil)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body %s", status, body)
+		}
+		stored, err := repo.GetAgenticScan(context.Background(), fresh)
+		if err != nil {
+			t.Fatalf("re-read agentic scan: %v", err)
+		}
+		if stored.SessionDir != "" {
+			t.Errorf("session_dir = %q, want it left empty", stored.SessionDir)
+		}
+	})
+
+	// The patch type narrows nothing but session_dir: source_path stays
+	// client-settable along with the status and progress fields.
+	t.Run("other fields are still accepted", func(t *testing.T) {
+		status, body := doReq(t, app, http.MethodPost, "/api/agent/scans/"+uuid+"/update",
+			`{"status":"completed","error_message":"boom","current_phase":"triage","source_path":"/src/app","finding_count":3}`, nil)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body %s", status, body)
+		}
+		stored, err := repo.GetAgenticScan(context.Background(), uuid)
+		if err != nil {
+			t.Fatalf("re-read agentic scan: %v", err)
+		}
+		if stored.Status != "completed" {
+			t.Errorf("status = %q, want completed", stored.Status)
+		}
+		if stored.ErrorMessage != "boom" {
+			t.Errorf("error_message = %q, want boom", stored.ErrorMessage)
+		}
+		if stored.CurrentPhase != "triage" {
+			t.Errorf("current_phase = %q, want triage", stored.CurrentPhase)
+		}
+		if stored.SourcePath != "/src/app" {
+			t.Errorf("source_path = %q, want /src/app", stored.SourcePath)
+		}
+		if stored.FindingCount != 3 {
+			t.Errorf("finding_count = %d, want 3", stored.FindingCount)
 		}
 	})
 
