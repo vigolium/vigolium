@@ -25,11 +25,12 @@ type frameworkInfo struct {
 	Name string
 }
 
-// frameworkCache stores per-host framework detection results.
-// Keys are host strings, values are *frameworkInfo or nil (stored as empty struct marker).
+// frameworkCache stores positive per-host framework detections.
+// Keys are host strings, values are *cacheEntry.
 var frameworkCache sync.Map
 
-// sentinel is stored to distinguish "checked but no framework" from "not checked".
+// cacheEntry wraps a detected framework. Only positive detections are stored
+// (see getFramework), so info is never nil.
 type cacheEntry struct {
 	info *frameworkInfo
 }
@@ -51,14 +52,19 @@ func detectFramework(body string) *frameworkInfo {
 	return nil
 }
 
-// getFramework returns the cached framework info for the host,
-// or detects and caches it on first call.
+// getFramework returns the cached framework info for the host, or detects it
+// from body.
 func getFramework(host, body string) *frameworkInfo {
 	if v, ok := frameworkCache.Load(host); ok {
 		return v.(*cacheEntry).info
 	}
 	info := detectFramework(body)
-	frameworkCache.Store(host, &cacheEntry{info: info})
+	if info != nil {
+		// Only a positive detection is cached: the first response seen for a
+		// host is often a redirect, an API answer or an asset, and caching "no
+		// framework" from it would switch the module off for the whole host.
+		frameworkCache.Store(host, &cacheEntry{info: info})
+	}
 	return info
 }
 

@@ -167,10 +167,11 @@ func TestGetFramework_Caching(t *testing.T) {
 		t.Errorf("expected nil for no-framework host, got %v", noFw)
 	}
 
-	// Same no-framework host again — cached nil
+	// Same host again with a framework body — a negative verdict is not cached,
+	// so a later response that does carry the framework is still detected.
 	noFw2 := getFramework("no-fw.example.com", `<html ng-app="x"></html>`)
-	if noFw2 != nil {
-		t.Errorf("expected cached nil, got %v", noFw2)
+	if noFw2 == nil || noFw2.Name != "AngularJS" {
+		t.Errorf("expected AngularJS (negative verdict must not be cached), got %v", noFw2)
 	}
 }
 
