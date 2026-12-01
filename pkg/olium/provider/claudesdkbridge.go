@@ -10,19 +10,9 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
 	"github.com/vigolium/vigolium/pkg/olium/stream"
 	"github.com/vigolium/vigolium/pkg/procutil"
-)
-
-// Environment variables the bridge child receives its secrets in. They are
-// the names vigolium-audit's own --api-key / --oauth-token flags set before
-// it starts the agent, so the environment is an exact stand-in for the
-// flags — without putting the secret on a command line every local user can
-// read.
-const (
-	bridgeEnvAnthropicAPIKey = "ANTHROPIC_API_KEY"
-	bridgeEnvOpenAIAPIKey    = "OPENAI_API_KEY"
-	bridgeEnvClaudeOAuth     = "CLAUDE_CODE_OAUTH_TOKEN"
 )
 
 // BridgeAuth carries the per-run credentials forwarded to the
@@ -37,20 +27,11 @@ type BridgeAuth struct {
 }
 
 // env returns the KEY=VALUE entries that carry the secrets in a to the
-// bridge for agent, or nil when a holds no API key or OAuth token.
+// bridge for agent, or nil when a holds no API key or OAuth token. The
+// names are the ones vigolium-audit's own --api-key / --oauth-token flags
+// set (agenttypes.ProviderSecretEnv).
 func (a BridgeAuth) env(agent string) []string {
-	var env []string
-	if a.APIKey != "" {
-		name := bridgeEnvAnthropicAPIKey
-		if agent == "codex" {
-			name = bridgeEnvOpenAIAPIKey
-		}
-		env = append(env, name+"="+a.APIKey)
-	}
-	if a.OAuthToken != "" {
-		env = append(env, bridgeEnvClaudeOAuth+"="+a.OAuthToken)
-	}
-	return env
+	return agenttypes.ProviderSecretEnv(agent, a.APIKey, a.OAuthToken)
 }
 
 // ClaudeSDKBridge drives Claude Code (or Codex) through the Agent SDK by

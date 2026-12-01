@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
 	"github.com/vigolium/vigolium/pkg/olium/stream"
 )
 
@@ -232,10 +233,10 @@ func TestClaudeSDKBridge_FatalLine(t *testing.T) {
 func TestClaudeSDKBridge_AuthForwarding(t *testing.T) {
 	// Placeholders over every variable the bridge may set, so the stub's
 	// recorded environment never holds a real credential.
-	t.Setenv(bridgeEnvAnthropicAPIKey, "FAKE-INHERITED-ANTHROPIC")
-	t.Setenv(bridgeEnvOpenAIAPIKey, "FAKE-INHERITED-OPENAI")
-	t.Setenv(bridgeEnvClaudeOAuth, "FAKE-INHERITED-OAUTH")
-	watched := map[string]bool{bridgeEnvAnthropicAPIKey: true, bridgeEnvOpenAIAPIKey: true, bridgeEnvClaudeOAuth: true}
+	t.Setenv(agenttypes.EnvAnthropicAPIKey, "FAKE-INHERITED-ANTHROPIC")
+	t.Setenv(agenttypes.EnvOpenAIAPIKey, "FAKE-INHERITED-OPENAI")
+	t.Setenv(agenttypes.EnvClaudeCodeOAuthToken, "FAKE-INHERITED-OAUTH")
+	watched := map[string]bool{agenttypes.EnvAnthropicAPIKey: true, agenttypes.EnvOpenAIAPIKey: true, agenttypes.EnvClaudeCodeOAuthToken: true}
 
 	const apiKey, oauthToken = "FAKE-API-KEY-0001", "FAKE-OAUTH-TOKEN-0001"
 	cases := []struct {
@@ -245,22 +246,22 @@ func TestClaudeSDKBridge_AuthForwarding(t *testing.T) {
 		wantEnv map[string]string // variable → the one value the child must see
 	}{
 		{"claude api key", "claude", BridgeAuth{APIKey: apiKey}, map[string]string{
-			bridgeEnvAnthropicAPIKey: apiKey,
-			bridgeEnvOpenAIAPIKey:    "FAKE-INHERITED-OPENAI",
-			bridgeEnvClaudeOAuth:     "FAKE-INHERITED-OAUTH",
+			agenttypes.EnvAnthropicAPIKey:      apiKey,
+			agenttypes.EnvOpenAIAPIKey:         "FAKE-INHERITED-OPENAI",
+			agenttypes.EnvClaudeCodeOAuthToken: "FAKE-INHERITED-OAUTH",
 		}},
 		{"codex api key", "codex", BridgeAuth{APIKey: apiKey}, map[string]string{
-			bridgeEnvOpenAIAPIKey:    apiKey,
-			bridgeEnvAnthropicAPIKey: "FAKE-INHERITED-ANTHROPIC",
-			bridgeEnvClaudeOAuth:     "FAKE-INHERITED-OAUTH",
+			agenttypes.EnvOpenAIAPIKey:         apiKey,
+			agenttypes.EnvAnthropicAPIKey:      "FAKE-INHERITED-ANTHROPIC",
+			agenttypes.EnvClaudeCodeOAuthToken: "FAKE-INHERITED-OAUTH",
 		}},
 		{"claude oauth token", "claude", BridgeAuth{OAuthToken: oauthToken}, map[string]string{
-			bridgeEnvClaudeOAuth:     oauthToken,
-			bridgeEnvAnthropicAPIKey: "FAKE-INHERITED-ANTHROPIC",
+			agenttypes.EnvClaudeCodeOAuthToken: oauthToken,
+			agenttypes.EnvAnthropicAPIKey:      "FAKE-INHERITED-ANTHROPIC",
 		}},
 		{"claude api key and oauth token", "claude", BridgeAuth{APIKey: apiKey, OAuthToken: oauthToken}, map[string]string{
-			bridgeEnvAnthropicAPIKey: apiKey,
-			bridgeEnvClaudeOAuth:     oauthToken,
+			agenttypes.EnvAnthropicAPIKey:      apiKey,
+			agenttypes.EnvClaudeCodeOAuthToken: oauthToken,
 		}},
 	}
 	ndjson := `{"kind":"result","result":{"ok":true,"outputRaw":"ok","tokens":{"input":1,"output":1}}}`
@@ -303,9 +304,9 @@ func TestClaudeSDKBridge_AuthForwarding(t *testing.T) {
 
 	// The parent's own environment is untouched.
 	for k, want := range map[string]string{
-		bridgeEnvAnthropicAPIKey: "FAKE-INHERITED-ANTHROPIC",
-		bridgeEnvOpenAIAPIKey:    "FAKE-INHERITED-OPENAI",
-		bridgeEnvClaudeOAuth:     "FAKE-INHERITED-OAUTH",
+		agenttypes.EnvAnthropicAPIKey:      "FAKE-INHERITED-ANTHROPIC",
+		agenttypes.EnvOpenAIAPIKey:         "FAKE-INHERITED-OPENAI",
+		agenttypes.EnvClaudeCodeOAuthToken: "FAKE-INHERITED-OAUTH",
 	} {
 		if got := os.Getenv(k); got != want {
 			t.Errorf("parent %s changed to %q", k, got)
@@ -331,7 +332,7 @@ func TestClaudeSDKBridge_CredFileStaysFlag(t *testing.T) {
 // (inherit unchanged) without a secret, the entry set with one, and the base
 // slice never modified.
 func TestClaudeSDKBridge_ChildEnv(t *testing.T) {
-	base := []string{"PATH=/usr/bin", bridgeEnvAnthropicAPIKey + "=FAKE-INHERITED-0001"}
+	base := []string{"PATH=/usr/bin", agenttypes.EnvAnthropicAPIKey + "=FAKE-INHERITED-0001"}
 	snapshot := append([]string(nil), base...)
 
 	if env := NewClaudeSDKBridge("/x", "", "claude", BridgeAuth{}).childEnv(base); env != nil {
@@ -342,7 +343,7 @@ func TestClaudeSDKBridge_ChildEnv(t *testing.T) {
 	}
 
 	got := NewClaudeSDKBridge("/x", "", "claude", BridgeAuth{APIKey: "FAKE-API-KEY-0001"}).childEnv(base)
-	want := []string{"PATH=/usr/bin", bridgeEnvAnthropicAPIKey + "=FAKE-API-KEY-0001"}
+	want := []string{"PATH=/usr/bin", agenttypes.EnvAnthropicAPIKey + "=FAKE-API-KEY-0001"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("childEnv = %v, want %v", got, want)
 	}

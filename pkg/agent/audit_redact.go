@@ -1,6 +1,10 @@
 package agent
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
+)
 
 // secretEnvNames is the set of env-var names the audit BYOK paths inject
 // that must be redacted before they hit logs, runtime.log, or the session
@@ -13,14 +17,15 @@ import "strings"
 // inject, which means future BYOK additions for vertex creds shouldn't
 // have to remember to update the redactor.
 //
-// Names are sourced from the env-var constants in auth_override.go so
-// the producer (PiAuthEnv) and consumer (this redactor) can't drift.
+// Names are sourced from the env-var constants in agenttypes and
+// auth_override.go so the producers (PiAuthEnv, AuditDriverAuthEnv) and
+// consumer (this redactor) can't drift.
 var secretEnvNames = map[string]struct{}{
-	envAnthropicAPIKey:      {},
-	envClaudeCodeOAuthToken: {},
-	envOpenAIAPIKey:         {},
-	envOpenAIOAuthCredPath:  {},
-	envGoogleAppCredentials: {},
+	agenttypes.EnvAnthropicAPIKey:      {},
+	agenttypes.EnvClaudeCodeOAuthToken: {},
+	agenttypes.EnvOpenAIAPIKey:         {},
+	envOpenAIOAuthCredPath:             {},
+	envGoogleAppCredentials:            {},
 }
 
 // redactedSecretValue is the placeholder substituted for a secret value

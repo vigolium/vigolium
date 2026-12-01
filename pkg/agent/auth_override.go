@@ -7,15 +7,13 @@ import (
 	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
 )
 
-// Env-var names BYOK injects on the pi subprocess. Shared with the
-// log-redactor (audit_redact.go) so the names PiAuthEnv produces and
-// the names the redactor masks stay in lockstep — adding a new
-// injection here without updating the redactor would silently leak
-// the secret into runtime.log.
+// Further env-var names the log-redactor (audit_redact.go) masks, beside
+// the credential names in agenttypes (EnvAnthropicAPIKey and friends) that
+// PiAuthEnv and AuditDriverAuthEnv produce. Keeping every injected name in
+// one of these two places keeps producer and redactor in lockstep — adding
+// a new injection without updating the redactor would silently leak the
+// secret into runtime.log.
 const (
-	envAnthropicAPIKey      = "ANTHROPIC_API_KEY"
-	envClaudeCodeOAuthToken = "CLAUDE_CODE_OAUTH_TOKEN"
-	envOpenAIAPIKey         = "OPENAI_API_KEY"
 	envOpenAIOAuthCredPath  = "OPENAI_OAUTH_CRED_PATH"
 	envGoogleAppCredentials = "GOOGLE_APPLICATION_CREDENTIALS"
 )
@@ -83,17 +81,17 @@ func PiAuthEnv(o agenttypes.AuthOverride) []string {
 	case o.APIKey != "":
 		switch agent {
 		case string(agenttypes.AuditDriverAgentCodex):
-			return []string{envOpenAIAPIKey + "=" + o.APIKey}
+			return []string{agenttypes.EnvOpenAIAPIKey + "=" + o.APIKey}
 		default:
 			// CLAUDE_CODE_OAUTH_TOKEN is intentionally NOT mirrored —
 			// that var signals OAuth-flow auth, not API-key auth.
-			return []string{envAnthropicAPIKey + "=" + o.APIKey}
+			return []string{agenttypes.EnvAnthropicAPIKey + "=" + o.APIKey}
 		}
 	case o.OAuthToken != "":
 		// claude-only (validator enforces). Pi's anthropic-oauth provider
 		// reads CLAUDE_CODE_OAUTH_TOKEN; setting ANTHROPIC_API_KEY too would
 		// cross-wire api-key auth on top of oauth auth, so we don't.
-		return []string{envClaudeCodeOAuthToken + "=" + o.OAuthToken}
+		return []string{agenttypes.EnvClaudeCodeOAuthToken + "=" + o.OAuthToken}
 	case o.OAuthCredFile != "":
 		// Staged on disk, not via env — see audit_agent.go.
 		return nil
@@ -113,18 +111,7 @@ func PiAuthEnv(o agenttypes.AuthOverride) []string {
 // → CLAUDE_CODE_OAUTH_TOKEN. The cred file stays a flag (it is a path).
 // Returns nil when the invocation carries no API key or OAuth token.
 func AuditDriverAuthEnv(inv agenttypes.AuditDriverInvocation) []string {
-	var env []string
-	if inv.Auth.APIKey != "" {
-		name := envAnthropicAPIKey
-		if normalizedAgent(string(inv.Agent)) == string(agenttypes.AuditDriverAgentCodex) {
-			name = envOpenAIAPIKey
-		}
-		env = append(env, name+"="+inv.Auth.APIKey)
-	}
-	if inv.Auth.OAuthToken != "" {
-		env = append(env, envClaudeCodeOAuthToken+"="+inv.Auth.OAuthToken)
-	}
-	return env
+	return agenttypes.ProviderSecretEnv(string(inv.Agent), inv.Auth.APIKey, inv.Auth.OAuthToken)
 }
 
 // ApplyAuthOverrideToAudit folds a BYOK override into an AuditDriverInvocation
