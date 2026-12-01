@@ -712,6 +712,11 @@ func ImportJSONL(ctx context.Context, repo *database.Repository, r io.Reader, pr
 				res.ParseErrors++
 				return
 			}
+			// The exported id is the source store's primary key. Kept, it
+			// collides with any finding already here (the insert's ON CONFLICT
+			// covers only the content hash) and, on Postgres, sits ahead of the
+			// sequence so later scan findings collide with it instead.
+			finding.ID = 0
 			finding.ProjectUUID = homeProject(finding.ProjectUUID)
 			if finding.FindingSource == "" {
 				finding.FindingSource = database.FindingSourceImport

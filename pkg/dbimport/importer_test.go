@@ -375,6 +375,91 @@ func TestImportJSONLFlushesWhileParsing(t *testing.T) {
 	}
 }
 
+// TestImportJSONLFindingIDs covers the id an exported finding line carries. It
+// is the source store's primary key, so the destination must hand out its own:
+// kept, it collides with whichever finding already holds that id here, and the
+// insert only tolerates a repeated content hash. The two sub-tests share one
+// store and run in order — the second re-imports what the first imported.
+func TestImportJSONLFindingIDs(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// A finding already in the destination, so its id is taken before the import.
+	if err := repo.SaveFindingDirect(ctx, &database.Finding{
+		ModuleID: "seed", ModuleName: "Seed", Severity: "low", FindingHash: "fh-seed", HTTPRecordUUIDs: []string{},
+	}); err != nil {
+		t.Fatalf("seed finding: %v", err)
+	}
+	var seed database.Finding
+	if err := repo.DB().NewSelect().Model(&seed).Where("finding_hash = ?", "fh-seed").Scan(ctx); err != nil {
+		t.Fatalf("read seed finding: %v", err)
+	}
+	if seed.ID == 0 {
+		t.Fatal("seed finding has no id")
+	}
+
+	// Two exported findings with their own hashes whose ids are the seed's and
+	// the next one the destination would assign.
+	stream := jsonlEnvelope(t, "finding", database.Finding{
+		ID: seed.ID, ModuleID: "xss", ModuleName: "XSS", Severity: "high", FindingHash: "fh-import-1", HTTPRecordUUIDs: []string{},
+	}) + "\n" + jsonlEnvelope(t, "finding", database.Finding{
+		ID: seed.ID + 1, ModuleID: "sqli", ModuleName: "SQLi", Severity: "medium", FindingHash: "fh-import-2", HTTPRecordUUIDs: []string{},
+	}) + "\n"
+
+	storedFindings := func(t *testing.T) []database.Finding {
+		t.Helper()
+		var all []database.Finding
+		if err := repo.DB().NewSelect().Model(&all).Order("id ASC").Scan(ctx); err != nil {
+			t.Fatalf("list findings: %v", err)
+		}
+		return all
+	}
+
+	t.Run("into a store that already holds findings", func(t *testing.T) {
+		res, err := ImportJSONL(ctx, repo, strings.NewReader(stream), "", Options{})
+		if err != nil {
+			t.Fatalf("ImportJSONL: %v", err)
+		}
+		if res.FindingsSaved != 2 || res.FindingsFailed != 0 {
+			t.Errorf("FindingsSaved = %d, FindingsFailed = %d, want 2/0", res.FindingsSaved, res.FindingsFailed)
+		}
+
+		all := storedFindings(t)
+		if len(all) != 3 {
+			t.Fatalf("stored findings = %d, want 3", len(all))
+		}
+		hashByID := map[int64]string{}
+		for _, f := range all {
+			if other, taken := hashByID[f.ID]; taken {
+				t.Errorf("id %d is shared by %s and %s", f.ID, other, f.FindingHash)
+			}
+			hashByID[f.ID] = f.FindingHash
+		}
+		if len(hashByID) != 3 {
+			t.Errorf("distinct ids = %d, want 3", len(hashByID))
+		}
+		if got := hashByID[seed.ID]; got != "fh-seed" {
+			t.Errorf("id %d now holds %q, want the seed finding fh-seed", seed.ID, got)
+		}
+	})
+
+	// Dedup is by finding_hash, so it has to keep working once the id no longer
+	// takes part in the insert.
+	t.Run("re-importing the same file stays idempotent", func(t *testing.T) {
+		res, err := ImportJSONL(ctx, repo, strings.NewReader(stream), "", Options{})
+		if err != nil {
+			t.Fatalf("ImportJSONL re-import: %v", err)
+		}
+		if res.FindingsSaved != 0 || res.FindingsFailed != 0 || res.FindingsSkipped != 2 {
+			t.Errorf("re-import: FindingsSaved = %d, FindingsFailed = %d, FindingsSkipped = %d, want 0/0/2",
+				res.FindingsSaved, res.FindingsFailed, res.FindingsSkipped)
+		}
+		if all := storedFindings(t); len(all) != 3 {
+			t.Errorf("stored findings after re-import = %d, want 3", len(all))
+		}
+	})
+}
+
 // TestTallyFindingSavesSeparatesFailures pins the three-way split. A deduped
 // finding is already in the destination; a failed one is nowhere, and reporting
 // both as "skipped" described a lossy import as a clean one.
