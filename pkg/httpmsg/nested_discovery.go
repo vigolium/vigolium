@@ -147,13 +147,20 @@ func nestedFromParsed(shared *sharedBaseRequest, parentParam *Param, childBuf []
 			continue
 		}
 
+		// A JSON value that was not a string (number, true/false, null) needs
+		// a payload quoted unless the payload is itself such a value.
+		childEncoder := encoder
+		if ipType == INS_PARAM_JSON && child.JSONType() != JSONTypeString {
+			childEncoder = jsonValueEncoder{}
+		}
+
 		parentIP := newParameterInsertionPointShared(shared, parentParam)
 		childIP := newEncodedInsertionPointShared(
 			child.Name(),
 			childBuf,
 			child.ValueStart(),
 			child.ValueEnd(),
-			encoder,
+			childEncoder,
 			ipType,
 		)
 		childIP.document = true
@@ -162,4 +169,35 @@ func nestedFromParsed(shared *sharedBaseRequest, parentParam *Param, childBuf []
 	}
 
 	return nestedIPs
+}
+
+// jsonValueEncoder writes a payload over a JSON value that was not a string in
+// the nested document (a number, true/false or null). A payload that is itself a
+// JSON number or literal goes in bare; anything else becomes a quoted, escaped
+// JSON string. It is the nested-document counterpart of
+// ParameterInsertionPoint.encodeJSONPayload: JSONEscapeEncoder alone escapes but
+// never quotes, which turned {"id":5} into the invalid {"id":abc}.
+type jsonValueEncoder struct{}
+
+// Encode implements Encoder.
+func (jsonValueEncoder) Encode(payload []byte, offsets []int) []byte {
+	if isValidJSONPrimitive(payload) {
+		return payload
+	}
+	if len(offsets) < 2 {
+		offsets = []int{0, len(payload)}
+	}
+	inner := (&JSONEscapeEncoder{}).Encode(payload, offsets)
+	out := make([]byte, 0, len(inner)+2)
+	out = append(out, '"')
+	out = append(out, inner...)
+	out = append(out, '"')
+	offsets[0]++ // the opening quote shifts the payload by one byte
+	offsets[1]++
+	return out
+}
+
+// Decode implements Encoder.
+func (jsonValueEncoder) Decode(encoded []byte) []byte {
+	return (&JSONEscapeEncoder{}).Decode(encoded)
 }
