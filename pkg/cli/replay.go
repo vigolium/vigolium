@@ -284,6 +284,11 @@ func runReplay(cmd *cobra.Command, args []string) error {
 	// default for one more release (--format console or the old --pretty
 	// select its tables; see streamOutputPlan).
 	bulk := replayBulkRequested(bulkFuzzy)
+	if bulk {
+		if err := replayBulkConflict(); err != nil {
+			return err
+		}
+	}
 	if err := validateReplaySaveFlags(bulk); err != nil {
 		return err
 	}

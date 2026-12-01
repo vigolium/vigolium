@@ -37,6 +37,16 @@ func replayBulkRequested(fuzzy string) bool {
 		replayBulkTo != ""
 }
 
+// replayBulkConflict refuses a bulk selection combined with a single-source
+// flag. A usage error: the command line contradicts itself, so nothing is
+// opened and nothing is sent.
+func replayBulkConflict() error {
+	if replayRecordUUID != "" || replayFindingID > 0 || replayInput != "" || replayInputFile != "" {
+		return usageErrorf("bulk selection (a positional search term or --all/--host/--method/--status/--path/--source/--search/--body/--exclude-search/--exclude-body/--from/--to) can't be combined with --record-uuid/--finding-id/--input")
+	}
+	return nil
+}
+
 // runReplayBulk re-sends every stored record matching the bulk filters through
 // the replay diff engine, concurrently. Each record is re-sent verbatim.
 // Where the results go is the plan's call (streamOutputPlan): per-record diff
@@ -45,8 +55,8 @@ func replayBulkRequested(fuzzy string) bool {
 // done. cmd names the envelope's command (`replay`, or `traffic` for the
 // --replay shortcut).
 func runReplayBulk(ctx context.Context, cmd *cobra.Command, rr *replayRun, filters database.QueryFilters, plan streamOutputPlan) error {
-	if replayRecordUUID != "" || replayFindingID > 0 || replayInput != "" || replayInputFile != "" {
-		return fmt.Errorf("bulk selection (a positional search term or --all/--host/--method/--status/--path/--source/--search/--body/--exclude-search/--exclude-body/--from/--to) can't be combined with --record-uuid/--finding-id/--input")
+	if err := replayBulkConflict(); err != nil {
+		return err
 	}
 
 	// Bulk replay re-sends the stored requests, so a --glob-db merge must keep

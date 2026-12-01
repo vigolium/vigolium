@@ -250,3 +250,45 @@ func TestParseReplayHeaderFlags_MalformedErrors(t *testing.T) {
 		t.Error("expected error for malformed --header, got nil")
 	}
 }
+
+// A bulk selection combined with a single-source flag is a contradictory
+// command line: exit 2, not a plain failure.
+func TestReplayBulkConflictIsUsageError(t *testing.T) {
+	prevHost, prevUUID, prevFinding := replayBulkHost, replayRecordUUID, replayFindingID
+	prevInput, prevInputFile := replayInput, replayInputFile
+	t.Cleanup(func() {
+		replayBulkHost, replayRecordUUID, replayFindingID = prevHost, prevUUID, prevFinding
+		replayInput, replayInputFile = prevInput, prevInputFile
+	})
+	reset := func() {
+		replayBulkHost, replayRecordUUID, replayFindingID = "example.com", "", 0
+		replayInput, replayInputFile = "", ""
+	}
+
+	reset()
+	if err := replayBulkConflict(); err != nil {
+		t.Fatalf("no single-source flag: got %v, want nil", err)
+	}
+
+	cases := []struct {
+		name string
+		set  func()
+	}{
+		{"--record-uuid", func() { replayRecordUUID = "1a2b3c4d" }},
+		{"--finding-id", func() { replayFindingID = 7 }},
+		{"--input", func() { replayInput = "curl x" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reset()
+			tc.set()
+			err := replayBulkConflict()
+			if err == nil {
+				t.Fatal("expected a conflict error, got nil")
+			}
+			if got := classifyExitCode(err); got != ExitUsageError {
+				t.Errorf("exit code = %d, want %d (%v)", got, ExitUsageError, err)
+			}
+		})
+	}
+}
