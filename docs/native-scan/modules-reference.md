@@ -234,7 +234,7 @@ Active modules send modified requests to detect vulnerabilities via fuzzing, inj
 | `nextjs-middleware-bypass` | Next.js Middleware Bypass | Detects Next.js middleware authentication bypass via header injection and path manipulation | Critical | Firm | `nextjs`, `javascript`, `authentication`, `moderate` |
 | `nextjs-image-ssrf` | Next.js Image Optimizer SSRF | Detects SSRF via the Next.js image optimization endpoint | High | Firm | `nextjs`, `javascript`, `ssrf`, `moderate` |
 | `nextjs-draft-mode-exposure` | Next.js Draft Mode Exposure | Detects insecure or unprotected Next.js Draft/Preview Mode endpoints | High | Firm | `nextjs`, `javascript`, `misconfiguration`, `light` |
-| `nextjs-version-audit` | Next.js Version Audit | Fingerprints Next.js version and maps to known CVE advisories | High | Firm | `nextjs`, `javascript`, `fingerprint`, `light` |
+| `nextjs-version-audit` | Next.js Version Audit | Fingerprints Next.js version and maps to known CVE advisories | Suspect | Tentative | `nextjs`, `javascript`, `fingerprint`, `light` |
 | `js-devserver-exposure` | JS Dev Server Exposure | Detects exposed JavaScript development server endpoints (webpack HMR, Vite, Nuxt) | Medium | Firm | `nextjs`, `nuxt`, `misconfiguration`, `info-disclosure`, `light` |
 
 #### Spring / Java
@@ -444,7 +444,7 @@ Passive modules analyze existing request/response pairs without sending new traf
 | `unsafe-html-sink` | Unsafe HTML Sink | Detects raw HTML injection sinks in JS/TS framework code | Low | Firm | `xss`, `javascript`, `light` |
 | `insecure-token-storage` | Insecure Token Storage | Detects auth tokens stored in localStorage/sessionStorage | Medium | Firm | `authentication`, `session`, `javascript`, `light` |
 | `env-secret-exposure` | Environment Secret Exposure | Detects credential-shaped values in public environment variables and served dotenv files | Suspect | Tentative | `info-disclosure`, `file-exposure`, `light` |
-| `build-misconfig-detect` | Build Misconfiguration Detect | Detects build and deployment misconfigurations in framework config files | High | Firm | `misconfiguration`, `info-disclosure`, `javascript`, `light` |
+| `build-misconfig-detect` | Build Misconfiguration Detect | Detects build and deployment misconfigurations in framework config files | Medium | Firm | `misconfiguration`, `info-disclosure`, `javascript`, `light` |
 
 ### Framework Fingerprinting
 
