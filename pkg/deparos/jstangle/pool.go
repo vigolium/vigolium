@@ -165,6 +165,9 @@ func (w *framedWorker) stop(graceful bool) {
 type WorkerPool struct {
 	scanner *Scanner
 	config  workerPoolConfig
+	// workerCommand builds the process for one worker. nil selects the embedded
+	// helper in worker mode; tests set it to drive a fake child.
+	workerCommand func(ctx context.Context) (*exec.Cmd, error)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -241,12 +244,25 @@ func (p *WorkerPool) ensureStarted() error {
 	return p.startErr
 }
 
-func (p *WorkerPool) startWorker() (*framedWorker, error) {
+// helperCommand is the production worker command: the extracted helper in
+// worker mode.
+func (p *WorkerPool) helperCommand(ctx context.Context) (*exec.Cmd, error) {
 	binary, err := p.scanner.getBinary()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(p.ctx, binary.Path, "--worker")
+	return exec.CommandContext(ctx, binary.Path, "--worker"), nil
+}
+
+func (p *WorkerPool) startWorker() (*framedWorker, error) {
+	build := p.workerCommand
+	if build == nil {
+		build = p.helperCommand
+	}
+	cmd, err := build(p.ctx)
+	if err != nil {
+		return nil, err
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("create jstangle worker stdin: %w", err)
