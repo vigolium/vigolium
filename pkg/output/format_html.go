@@ -264,11 +264,8 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 	}
 	before := fillReportHead(parts[0], title, generatedAt, meta)
 
-	aw := &reportArrayWriter{
-		budget:      int64(htmlReportBodyBudgetBytes),
-		redact:      !meta.NoRedact,
-		redactExtra: meta.RedactHeaders,
-	}
+	// The writer is bound to the file's buffer once atomicfile opens it.
+	aw := newReportArrayWriter(nil, meta)
 	err = atomicfile.Write(outputPath, func(w *bufio.Writer) error {
 		aw.w = w
 		if _, err := w.WriteString(before); err != nil {
