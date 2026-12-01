@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/vigolium/vigolium/internal/atomicfile"
+	"github.com/vigolium/vigolium/internal/redact"
 	"github.com/vigolium/vigolium/pkg/utils/textutil"
 	"github.com/vigolium/vigolium/public"
 )
@@ -202,7 +205,7 @@ func GenerateHTMLReport(items []any, outputPath string, meta HTMLReportMeta) err
 	// http_record items so the embedded payload stays small enough for a browser
 	// to parse. The JSONL export path does NOT trim — it keeps full fidelity.
 	var stats reportTrimStats
-	if err := writeReportItems(w, items, &stats); err != nil {
+	if err := writeReportItems(w, items, &stats, meta); err != nil {
 		return err
 	}
 
@@ -261,7 +264,11 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 	}
 	before := fillReportHead(parts[0], title, generatedAt, meta)
 
-	aw := &reportArrayWriter{budget: int64(htmlReportBodyBudgetBytes)}
+	aw := &reportArrayWriter{
+		budget:      int64(htmlReportBodyBudgetBytes),
+		redact:      !meta.NoRedact,
+		redactExtra: meta.RedactHeaders,
+	}
 	err = atomicfile.Write(outputPath, func(w *bufio.Writer) error {
 		aw.w = w
 		if _, err := w.WriteString(before); err != nil {
@@ -292,7 +299,7 @@ func generateHTMLReportLegacy(items []any, outputPath string, meta HTMLReportMet
 		rowsBuf bytes.Buffer
 		stats   reportTrimStats
 	)
-	if err := writeReportItems(&rowsBuf, items, &stats); err != nil {
+	if err := writeReportItems(&rowsBuf, items, &stats, meta); err != nil {
 		return err
 	}
 	rowsJSON := rowsBuf.Bytes()
@@ -374,15 +381,27 @@ type reportArrayWriter struct {
 	started bool
 	budget  int64
 	stats   reportTrimStats
+	// redact scrubs credentials from each item before it is embedded
+	// (HTMLReportMeta.NoRedact turns it off); redactExtra are the extra
+	// lowercased header names from HTMLReportMeta.RedactHeaders.
+	redact      bool
+	redactExtra map[string]struct{}
 }
 
-func newReportArrayWriter(w byteWriter) *reportArrayWriter {
-	return &reportArrayWriter{w: w, budget: int64(htmlReportBodyBudgetBytes)}
+func newReportArrayWriter(w byteWriter, meta HTMLReportMeta) *reportArrayWriter {
+	return &reportArrayWriter{
+		w:           w,
+		budget:      int64(htmlReportBodyBudgetBytes),
+		redact:      !meta.NoRedact,
+		redactExtra: meta.RedactHeaders,
+	}
 }
 
-// add marshals one item, trims its bulky HTTP bodies, and appends it to the
-// array (writing the opening '[' on the first call and a ',' separator on
-// subsequent ones).
+// add marshals one item, redacts its credentials (unless turned off), trims its
+// bulky HTTP bodies, and appends it to the array (writing the opening '[' on
+// the first call and a ',' separator on subsequent ones). Redaction runs before
+// trimming: trimming may cut a raw request in the middle, and redaction must
+// see the whole header block.
 func (a *reportArrayWriter) add(item any) error {
 	if !a.started {
 		if err := a.w.WriteByte('['); err != nil {
@@ -395,6 +414,9 @@ func (a *reportArrayWriter) add(item any) error {
 	b, err := json.Marshal(item)
 	if err != nil {
 		return err
+	}
+	if a.redact {
+		b = redactReportItemJSON(b, a.redactExtra)
 	}
 	_, err = a.w.Write(trimReportItemJSON(b, &a.budget, &a.stats))
 	return err
@@ -412,12 +434,13 @@ func (a *reportArrayWriter) close() error {
 	return a.w.WriteByte(']')
 }
 
-// writeReportItems marshals each item, trims bulky HTTP bodies, and writes the
+// writeReportItems marshals each item, redacts and trims it, and writes the
 // resulting JSON array (`[item,item,...]`) to w. Shared by the streaming and
-// legacy generators so the trimming lives in one place. The per-report body
-// budget is owned by the array writer.
-func writeReportItems(w byteWriter, items []any, stats *reportTrimStats) error {
-	aw := newReportArrayWriter(w)
+// legacy generators so the redaction and trimming live in one place. The
+// per-report body budget is owned by the array writer; meta carries the
+// redaction settings.
+func writeReportItems(w byteWriter, items []any, stats *reportTrimStats, meta HTMLReportMeta) error {
+	aw := newReportArrayWriter(w, meta)
 	for _, item := range items {
 		if err := aw.add(item); err != nil {
 			return err
@@ -481,12 +504,149 @@ func trimReportItemJSON(raw []byte, budget *int64, stats *reportTrimStats) []byt
 	}
 }
 
+// redactReportItemJSON scrubs credentials from one embedded envelope the way
+// redactReportFinding does for the document formats: credential headers,
+// cookie values and sensitive query parameters. Bodies are evidence and are
+// left alone. Anything it cannot parse passes through unchanged.
+func redactReportItemJSON(raw []byte, extra map[string]struct{}) []byte {
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return raw
+	}
+	var typ string
+	if err := json.Unmarshal(env["type"], &typ); err != nil {
+		return raw
+	}
+	switch typ {
+	case "finding":
+		return rewriteReportEnvData(raw, env, func(data map[string]json.RawMessage) bool {
+			return redactReportFindingData(data, extra)
+		})
+	case "http_record":
+		return rewriteReportEnvData(raw, env, func(data map[string]json.RawMessage) bool {
+			return redactReportRecordData(data, extra)
+		})
+	default:
+		return raw
+	}
+}
+
+// redactReportFindingData scrubs a finding envelope's data in place, field for
+// field as redactReportFinding does: the URLs, and the header block and request
+// line of the raw request/response and of each additional-evidence entry. It
+// reports whether anything changed.
+func redactReportFindingData(data map[string]json.RawMessage, extra map[string]struct{}) bool {
+	message := func(s string) string { return redact.HTTPMessage(s, extra) }
+	changed := redactReportStringField(data, "url", redact.URL)
+	changed = redactReportStringsField(data, "matched_at", redact.URL) || changed
+	changed = redactReportStringField(data, "request", message) || changed
+	changed = redactReportStringField(data, "response", message) || changed
+	changed = redactReportStringsField(data, "additional_evidence", message) || changed
+	return changed
+}
+
+// redactReportRecordData scrubs an http_record envelope's data in place: the
+// URLs, the parsed request/response headers, and request_authorization, which
+// holds the request's raw Authorization or Cookie value. It reports whether
+// anything changed.
+func redactReportRecordData(data map[string]json.RawMessage, extra map[string]struct{}) bool {
+	changed := redactReportStringField(data, "url", redact.URL)
+	changed = redactReportStringField(data, "response_location", redact.URL) || changed
+	changed = redactReportHeadersField(data, "request_headers", extra) || changed
+	changed = redactReportHeadersField(data, "response_headers", extra) || changed
+	changed = redactReportStringField(data, "request_authorization", func(s string) string {
+		if s == "" {
+			return s
+		}
+		return redact.Placeholder
+	}) || changed
+	return changed
+}
+
+// redactReportStringField passes the string at data[key] through fn, in place,
+// and reports whether it changed. An absent key, or a value that is not a JSON
+// string, is left untouched; an unchanged value keeps its original encoding.
+func redactReportStringField(data map[string]json.RawMessage, key string, fn func(string) string) bool {
+	raw, ok := data[key]
+	if !ok {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return false
+	}
+	red := fn(s)
+	if red == s {
+		return false
+	}
+	enc, err := json.Marshal(red)
+	if err != nil {
+		return false
+	}
+	data[key] = enc
+	return true
+}
+
+// redactReportStringsField is redactReportStringField for a string-array field:
+// each element goes through fn, and the array is re-encoded only when an
+// element changed.
+func redactReportStringsField(data map[string]json.RawMessage, key string, fn func(string) string) bool {
+	raw, ok := data[key]
+	if !ok {
+		return false
+	}
+	var entries []string
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return false
+	}
+	changed := false
+	for i, e := range entries {
+		if red := fn(e); red != e {
+			entries[i] = red
+			changed = true
+		}
+	}
+	if !changed {
+		return false
+	}
+	enc, err := json.Marshal(entries)
+	if err != nil {
+		return false
+	}
+	data[key] = enc
+	return true
+}
+
+// redactReportHeadersField redacts a parsed header map (name → values) at
+// data[key] in place and reports whether any value changed. An absent key, or
+// a value that is not a JSON object of string arrays, is left untouched.
+func redactReportHeadersField(data map[string]json.RawMessage, key string, extra map[string]struct{}) bool {
+	raw, ok := data[key]
+	if !ok {
+		return false
+	}
+	var headers map[string][]string
+	if err := json.Unmarshal(raw, &headers); err != nil || len(headers) == 0 {
+		return false
+	}
+	red := redact.Header(headers, extra)
+	if maps.EqualFunc(headers, red, slices.Equal[[]string]) {
+		return false
+	}
+	enc, err := json.Marshal(red)
+	if err != nil {
+		return false
+	}
+	data[key] = enc
+	return true
+}
+
 // rewriteReportEnvData decodes an envelope's "data" object, hands it to mutate,
 // and re-marshals the envelope. mutate reports whether it changed anything; when
 // it didn't (a finding whose fields all fit the budget), the original bytes are
 // returned without a wasted marshal round-trip. Any decode/encode error falls back
-// to the original bytes. Shared by the record and finding trimmers so the envelope
-// round-trip lives in one place.
+// to the original bytes. Shared by the redactors and the record and finding
+// trimmers so the envelope round-trip lives in one place.
 func rewriteReportEnvData(raw []byte, env map[string]json.RawMessage, mutate func(data map[string]json.RawMessage) bool) []byte {
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal(env["data"], &data); err != nil {
