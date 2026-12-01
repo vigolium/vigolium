@@ -1180,3 +1180,43 @@ func TestSetBodyParametersMap_RoundTripsEncodedValues(t *testing.T) {
 		}
 	}
 }
+
+// ToggleRequestMethod encodes each converted parameter exactly once and leaves
+// the Cookie header as it was.
+func TestToggleRequestMethod_EncodesOnceAndKeepsCookies(t *testing.T) {
+	tests := []struct {
+		name    string
+		request string
+		want    string
+	}{
+		{
+			name: "POST to GET with encoded body values and cookies",
+			request: "POST /p?q=1 HTTP/1.1\r\nHost: h\r\nCookie: sid=a/b=c; t=x%20y\r\n" +
+				"Content-Type: application/x-www-form-urlencoded\r\n\r\nname=a%20b&mail=a%40b.c",
+			want: "GET /p?q=1&name=a+b&mail=a%40b.c HTTP/1.1\r\nHost: h\r\nCookie: sid=a/b=c; t=x%20y\r\n\r\n",
+		},
+		{
+			name:    "GET to POST keeps the cookie header in place",
+			request: "GET /p?name=a%20b&mail=a%40b.c HTTP/1.1\r\nHost: h\r\nCookie: sid=a/b=c\r\n\r\n",
+			want: "POST /p HTTP/1.1\r\nHost: h\r\nCookie: sid=a/b=c\r\n" +
+				"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 21\r\n\r\nname=a+b&mail=a%40b.c",
+		},
+		{
+			name: "plain values without cookies (unchanged behaviour)",
+			request: "POST /p HTTP/1.1\r\nHost: h\r\n" +
+				"Content-Type: application/x-www-form-urlencoded\r\n\r\nname=ab&id=7",
+			want: "GET /p?name=ab&id=7 HTTP/1.1\r\nHost: h\r\n\r\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ToggleRequestMethod([]byte(tt.request))
+			if err != nil {
+				t.Fatalf("ToggleRequestMethod: %v", err)
+			}
+			if string(got) != tt.want {
+				t.Fatalf("\n got %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}

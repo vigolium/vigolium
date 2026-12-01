@@ -198,6 +198,14 @@ func ToggleRequestMethod(request []byte) ([]byte, error) {
 	// Convert parameters based on method change
 	convertedParams := make([]*Param, 0, len(allParams))
 	for _, p := range allParams {
+		// Cookies are not handed on: buildRequestWithMethodAndParams rebuilds the
+		// Cookie header from any cookie parameters it is given, re-encoding their
+		// decoded values ("a/b=c" becomes "a%2Fb%3Dc"), which is a different
+		// cookie to a server that does not percent-decode cookies. Leaving them
+		// out keeps the original Cookie header byte for byte.
+		if p.Type() == ParamCookie {
+			continue
+		}
 		newType := p.Type()
 		newName := p.Name()
 		newValue := p.Value()
@@ -205,11 +213,9 @@ func ToggleRequestMethod(request []byte) ([]byte, error) {
 		// If changing from non-GET to GET
 		if !isCurrentlyGET {
 			if p.Type() == ParamBody {
-				// Convert body param to URL param
+				// Convert body param to URL param. Name and value stay decoded:
+				// buildRequestWithMethodAndParams encodes each exactly once.
 				newType = ParamURL
-				// URL-encode the values
-				newName = EncodeQueryValue(p.Name())
-				newValue = EncodeQueryValue(p.Value())
 			}
 		} else {
 			// Changing from GET to POST
