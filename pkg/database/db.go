@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -611,6 +613,25 @@ func openSQLite(cfg *config.SQLiteConfig, readIntent bool) (*sql.DB, error) {
 	return sqldb, nil
 }
 
+// postgresDSN renders cfg as a connection URL with every component escaped.
+// pgdriver.WithDSN panics on a DSN url.Parse rejects, and that parse error
+// embeds the whole DSN, password included — so the DSN is checked here and the
+// error returned names no credential.
+func postgresDSN(cfg *config.PostgresConfig, password string) (string, error) {
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(cfg.User, password),
+		Host:     net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		Path:     "/" + cfg.Database,
+		RawQuery: url.Values{"sslmode": {cfg.SSLMode}}.Encode(),
+	}
+	dsn := u.String()
+	if _, err := url.Parse(dsn); err != nil {
+		return "", errors.New("invalid PostgreSQL connection settings: host, port and database must form a valid connection URL")
+	}
+	return dsn, nil
+}
+
 // openPostgres creates PostgreSQL connection with connection pooling. A
 // read-intent pool sets default_transaction_read_only on every session, the
 // server-side equivalent of SQLite's query_only.
@@ -619,14 +640,10 @@ func openPostgres(cfg *config.PostgresConfig, readIntent bool) (*sql.DB, error) 
 	password := expandEnvVars(cfg.Password)
 
 	// Build DSN
-	dsn := fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s",
-		cfg.User,
-		password,
-		cfg.Host,
-		cfg.Port,
-		cfg.Database,
-		cfg.SSLMode,
-	)
+	dsn, err := postgresDSN(cfg, password)
+	if err != nil {
+		return nil, err
+	}
 
 	opts := []pgdriver.Option{pgdriver.WithDSN(dsn)}
 	if readIntent {
