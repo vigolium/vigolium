@@ -1,10 +1,8 @@
 package aspnet_identity_probe
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/dedup"
@@ -13,7 +11,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/types/severity"
-	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 // decoyRounds is how many same-directory negative-control probes the catch-all
@@ -22,11 +19,6 @@ import (
 // trips at least one round and the candidate is dropped. Two rounds tolerate a
 // single WAF/CDN flake without over-probing.
 const decoyRounds = 2
-
-type notFoundFingerprint struct {
-	bodyHash string
-	bodyLen  int
-}
 
 // Module implements the ASP.NET Identity Probe active scanner.
 type Module struct {
@@ -78,7 +70,7 @@ func (m *Module) ScanPerRequest(
 		return nil, nil
 	}
 
-	fp := m.fingerprint404(ctx, httpClient)
+	fp := modkit.FingerprintNotFound(ctx, httpClient, "/vigolium-identity-404-")
 
 	var results []*output.ResultEvent
 	for _, p := range probes {
@@ -95,43 +87,11 @@ func (m *Module) ScanPerRequest(
 	return results, nil
 }
 
-func (m *Module) fingerprint404(
-	ctx *httpmsg.HttpRequestResponse,
-	httpClient *http.Requester,
-) *notFoundFingerprint {
-	randomPath := "/vigolium-identity-404-" + utils.RandomString(8)
-
-	modifiedRaw, err := httpmsg.SetMethod(ctx.Request().Raw(), "GET")
-	if err != nil {
-		return nil
-	}
-	modifiedRaw, err = httpmsg.SetPath(modifiedRaw, randomPath)
-	if err != nil {
-		return nil
-	}
-
-	// SetMethod/SetPath produce well-formed raw, so wrap directly instead of
-	// re-parsing on this hot path.
-	fuzzedReq := httpmsg.NewRequestResponseRaw(modifiedRaw, ctx.Service())
-
-	resp, _, err := httpClient.Execute(fuzzedReq, http.Options{})
-	if err != nil {
-		return nil
-	}
-	defer resp.Close()
-
-	body := resp.Body().String()
-	return &notFoundFingerprint{
-		bodyHash: fmt.Sprintf("%x", sha256.Sum256([]byte(body))),
-		bodyLen:  len(body),
-	}
-}
-
 func (m *Module) probeEndpoint(
 	ctx *httpmsg.HttpRequestResponse,
 	httpClient *http.Requester,
 	p probe,
-	fp *notFoundFingerprint,
+	fp *modkit.NotFoundFingerprint,
 ) *output.ResultEvent {
 	modifiedRaw, err := httpmsg.SetMethod(ctx.Request().Raw(), "GET")
 	if err != nil {
@@ -181,17 +141,8 @@ func (m *Module) probeEndpoint(
 
 	body := resp.Body().String()
 
-	if fp != nil {
-		bodyHash := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-		if bodyHash == fp.bodyHash {
-			return nil
-		}
-		if fp.bodyLen > 0 {
-			ratio := math.Abs(float64(len(body)-fp.bodyLen)) / float64(fp.bodyLen)
-			if ratio < 0.05 {
-				return nil
-			}
-		}
+	if fp.Matches(body) {
+		return nil
 	}
 
 	// Catch-all / SPA shell guard: a themed app that returns the same shell for
