@@ -213,3 +213,57 @@ func TestEvaluateFailOnGateRecordsQueryError(t *testing.T) {
 		t.Errorf("the run must fail with exit %d, got %d", ExitError, got)
 	}
 }
+
+// A run with no scan row (a signal during setup: the runner is discarded before
+// it creates one) leaves the partial-coverage gate unevaluated, not failed, so
+// the interrupt keeps its own exit code.
+func TestPartialGateMissingScanRowIsUnknown(t *testing.T) {
+	resetGateEvalState(t)
+	prevReason, prevSignals := partialGateReason, activeScanSignals
+	t.Cleanup(func() {
+		partialGateReason, activeScanSignals = prevReason, prevSignals
+		directScanInterrupted.Store(false)
+	})
+	partialGateReason = ""
+	activeScanSignals = &scanSignalCoordinator{}
+
+	// A store with the schema but no row for this scan.
+	_, repo := writeBaselineStore(t, "another-scan")
+
+	scanFailOn = "high" // arms the partial gate
+	evaluatePartialGate(repo, "never-created")
+	if err := failOnGateError(); err != nil {
+		t.Fatalf("a missing scan row must not be a gate evaluation error: %v", err)
+	}
+	if partialGateReason != "" {
+		t.Errorf("a missing scan row is not partial coverage: %q", partialGateReason)
+	}
+	if err := withFailOnGate(nil); err != nil {
+		t.Errorf("nothing tripped and nothing failed: %v", err)
+	}
+
+	activeScanSignals.interrupted.Store(true)
+	err := withFailOnGate(nil)
+	if classifyExitCode(err) != ExitIncomplete || classifyErrorCode(err, ExitIncomplete) != apicontract.CodeInterrupted {
+		t.Errorf("the interrupt must win: %v (exit %d)", err, classifyExitCode(err))
+	}
+}
+
+// A read of the scan row that fails for any other reason is still recorded.
+func TestPartialGateRecordsReadError(t *testing.T) {
+	resetGateEvalState(t)
+
+	_, repo := writeBaselineStore(t, "scan-x")
+	if err := repo.DB().Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	scanFailOn = "high"
+	evaluatePartialGate(repo, "scan-x")
+	if gateEvalErr == nil {
+		t.Fatalf("a failed scan-row read must be recorded as a gate evaluation error")
+	}
+	if got := classifyExitCode(withFailOnGate(nil)); got != ExitError {
+		t.Errorf("the run must fail with exit %d, got %d", ExitError, got)
+	}
+}

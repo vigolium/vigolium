@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -73,6 +75,10 @@ func evaluatePartialGate(repo *database.Repository, scanUUID string) {
 		return
 	}
 	scan, err := repo.GetScanByUUID(context.Background(), scanUUID)
+	// No scan row: the run never created one (a signal during setup, say), so coverage is unknown and the interrupt exit code must win.
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
 	if err != nil {
 		noteGateEvalError("the partial-coverage gate", err)
 		return
