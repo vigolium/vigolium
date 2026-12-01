@@ -130,6 +130,9 @@ func runDBCompact(cmd *cobra.Command, args []string) error {
 	// and is not gated.
 	if !opts.DryRun {
 		if done, err := handleConfirmation(describeCompaction(opts)); done {
+			if err == nil && globalJSON {
+				return emitCompactAborted(cmd, projectUUID)
+			}
 			return err
 		}
 	}
@@ -160,6 +163,13 @@ func runDBCompact(cmd *cobra.Command, args []string) error {
 	}
 	printCompactSummary(sum, projectUUID, time.Since(started))
 	return nil
+}
+
+// emitCompactAborted is the -j document of a declined compaction: a noop that
+// changed nothing, per the mutation contract.
+func emitCompactAborted(cmd *cobra.Command, projectUUID string) error {
+	return emitMutation(cmd, "", mutationResult{Action: "noop", Extra: map[string]any{"aborted": true}},
+		withProjectScope(projectUUID))
 }
 
 // describeCompaction is the phrase the confirmation prompt asks about.

@@ -312,10 +312,7 @@
       "items": {
         "$ref": "#/$defs/database.CompactSummary"
       },
-      "type": "array",
-      "maxItems": 1,
-      "minItems": 1,
-      "description": "Exactly one object: the command's single result."
+      "type": "array"
     },
     "query": {
       "type": "string"
@@ -385,6 +382,9 @@
         "$ref": "#/$defs/contract.ReceiptArtifact"
       },
       "type": "array"
+    },
+    "aborted": {
+      "type": "boolean"
     }
   },
   "additionalProperties": false,
@@ -403,5 +403,5 @@
     "action"
   ],
   "title": "vigolium db compact -j",
-  "description": "The compaction summary: bodies replaced by their head, bytes reclaimed, whether the file was vacuumed."
+  "description": "The compaction summary: bodies replaced by their head, bytes reclaimed, whether the file was vacuumed; aborted (and no summary) when the confirmation was declined."
 }

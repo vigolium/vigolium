@@ -490,8 +490,8 @@ func init() {
 		Description: "Rows of one table: records and findings as their -j views, scans as scan rows, any other table as column maps; with no table, the table names (and with one, its columns under --columns)."})
 	registerCommandSchema(contract.Command{Name: "db clean", Item: dbCleanView{}, Extras: dbCleanExtras{},
 		Description: "Rows deleted (or, with --dry-run, matched) per table; aborted when the confirmation was declined."})
-	registerCommandSchema(contract.Command{Name: "db compact", Item: database.CompactSummary{}, ItemsKind: contract.ItemsObject,
-		Description: "The compaction summary: bodies replaced by their head, bytes reclaimed, whether the file was vacuumed."})
+	registerCommandSchema(contract.Command{Name: "db compact", Item: database.CompactSummary{}, Extras: dbCompactExtras{},
+		Description: "The compaction summary: bodies replaced by their head, bytes reclaimed, whether the file was vacuumed; aborted (and no summary) when the confirmation was declined."})
 	registerCommandSchema(contract.Command{Name: "db reset", Item: dbResetView{}, Extras: dbResetExtras{},
 		Description: "The database deleted and recreated; aborted when the confirmation was declined."})
 	registerCommandSchema(contract.Command{Name: "db migrate", Item: database.MigrateResult{}, ItemsKind: contract.ItemsObject,
@@ -525,6 +525,11 @@ type dbCleanExtras struct {
 
 // dbResetExtras are `db reset -j`'s top-level keys.
 type dbResetExtras struct {
+	Aborted bool `json:"aborted,omitempty"`
+}
+
+// dbCompactExtras are `db compact -j`'s top-level keys.
+type dbCompactExtras struct {
 	Aborted bool `json:"aborted,omitempty"`
 }
 

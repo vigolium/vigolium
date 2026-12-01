@@ -177,3 +177,12 @@ func TestTrafficViewCarriesBodyCompaction(t *testing.T) {
 		"body_compaction", "an uncompacted record carries no marker")
 	require.Contains(t, trafficViewFields, "body_compaction")
 }
+
+func TestDBCompactAbortedDocument(t *testing.T) {
+	doc := emitCaptured(t, func() error { return emitCompactAborted(dbCompactCmd, "") })
+	items := requireEnvelope(t, doc, "db compact", "mutation")
+	require.Empty(t, items)
+	require.Equal(t, false, doc["changed"])
+	require.Equal(t, "noop", doc["action"])
+	require.Equal(t, true, doc["aborted"])
+}

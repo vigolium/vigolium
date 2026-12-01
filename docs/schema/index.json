@@ -51,7 +51,7 @@
     "name": "db compact",
     "kind": "command",
     "envelope_kind": "mutation",
-    "description": "The compaction summary: bodies replaced by their head, bytes reclaimed, whether the file was vacuumed."
+    "description": "The compaction summary: bodies replaced by their head, bytes reclaimed, whether the file was vacuumed; aborted (and no summary) when the confirmation was declined."
   },
   {
     "name": "db export",
