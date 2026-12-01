@@ -124,8 +124,8 @@ configured sessions directory.
                     |                 +---------+---------+
          +----------+----------+                |
          |  Module Registry    |      +---------+---------+
-         | 201 Active Modules  |      | Olium Providers   |
-         | 117 Passive Modules |      | OpenAI/Anthropic |
+         | 218 Active Modules  |      | Olium Providers   |
+         | 119 Passive Modules |      | OpenAI/Anthropic |
          +----------+----------+      | Vertex/local/    |
                     |                 | compatible APIs  |
                     |                 | + CLI/SDK bridge |

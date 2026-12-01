@@ -30,6 +30,18 @@ var docsWithModuleCounts = []string{
 // passive", "201 active, 116 passive", and "201 Active / 116 Passive".
 var moduleCountSentence = regexp.MustCompile(`(?i)(\d+)\s+active\b[^.\n|]*?\b(\d+)\s+passive`)
 
+// moduleTotalPhrase matches a stated registry total: "337 modules" or
+// "337 scanner modules". Three or more digits, so a small per-category count
+// is not mistaken for the total.
+var moduleTotalPhrase = regexp.MustCompile(`(?i)\b(\d{3,})\s+(?:scanner\s+)?modules\b`)
+
+// activeModulesPhrase and passiveModulesPhrase match the one-count-per-line
+// phrasing diagrams use: "218 Active Modules", "119 Passive Modules".
+var (
+	activeModulesPhrase  = regexp.MustCompile(`(?i)\b(\d+)\s+active\s+modules\b`)
+	passiveModulesPhrase = regexp.MustCompile(`(?i)\b(\d+)\s+passive\s+modules\b`)
+)
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
@@ -83,5 +95,46 @@ func TestDocumentedModuleCountsMatchRegistry(t *testing.T) {
 	}
 	if matched == 0 {
 		t.Fatalf("no module-count sentences were checked in any doc; the contract test is a no-op")
+	}
+}
+
+// TestDocumentedModuleTotalsMatchRegistry covers the phrasings
+// moduleCountSentence cannot see: a bare total ("337 modules") and the
+// one-count-per-line form diagrams use ("218 Active Modules"). A doc with no
+// such phrase is fine; each phrase that is there must equal the live registry.
+func TestDocumentedModuleTotalsMatchRegistry(t *testing.T) {
+	wantActive := DefaultRegistry.ActiveModuleCount()
+	wantPassive := DefaultRegistry.PassiveModuleCount()
+	checks := []struct {
+		kind   string
+		phrase *regexp.Regexp
+		want   int
+	}{
+		{"total", moduleTotalPhrase, wantActive + wantPassive},
+		{"active", activeModulesPhrase, wantActive},
+		{"passive", passiveModulesPhrase, wantPassive},
+	}
+	root := repoRoot(t)
+
+	matched := 0
+	for _, rel := range docsWithModuleCounts {
+		content, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Logf("skipping %s: %v", rel, err)
+			continue
+		}
+		for _, c := range checks {
+			for _, m := range c.phrase.FindAllStringSubmatch(string(content), -1) {
+				matched++
+				got, _ := strconv.Atoi(m[1])
+				if got != c.want {
+					t.Errorf("%s: documented %s module count %q != live registry %d "+
+						"(update the doc, or the registry changed)", rel, c.kind, m[0], c.want)
+				}
+			}
+		}
+	}
+	if matched == 0 {
+		t.Fatalf("no module-total phrase was checked in any doc; the contract test is a no-op")
 	}
 }
