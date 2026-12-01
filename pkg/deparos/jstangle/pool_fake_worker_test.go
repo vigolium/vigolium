@@ -396,11 +396,11 @@ func TestFakePoolFailsFastWhileNoWorkerCanStart(t *testing.T) {
 	}
 }
 
-// A crashed worker whose replacement also fails leaves the pool empty. The
-// next job after the cooldown starts a worker on demand.
+// A crashed worker whose replacement also fails leaves the pool empty. It is
+// refilled in the background, without waiting for another job to ask.
 func TestFakePoolRecoversWhenCrashReplacementFails(t *testing.T) {
 	setPoolStartCooldown(t, 100*time.Millisecond)
-	pool, _ := newFakePool(t, fakeStartTimeout, func(spawn int) string {
+	pool, spawns := newFakePool(t, fakeStartTimeout, func(spawn int) string {
 		switch spawn {
 		case 1:
 			return "crash-on-job"
@@ -413,11 +413,20 @@ func TestFakePoolRecoversWhenCrashReplacementFails(t *testing.T) {
 	if _, err := fakeScan(pool); !errors.Is(err, ErrScanFailed) {
 		t.Fatalf("first scan error = %v, want ErrScanFailed", err)
 	}
-	pollUntil(t, "a scan to succeed after the failed replacement", func() bool {
-		_, err := fakeScan(pool)
-		return err == nil
+	// No scan runs while waiting, so only the background retry can refill the
+	// pool. Scanning here would also start a worker on demand after the
+	// cooldown, and the two can leave the pool one over its target.
+	pollUntil(t, "the background retry to refill the pool", func() bool {
+		return pool.Stats().Workers == 1
 	})
+	if _, err := fakeScan(pool); err != nil {
+		t.Fatalf("scan after recovery: %v", err)
+	}
 	if workers := pool.Stats().Workers; workers != 1 {
 		t.Fatalf("workers = %d after recovery, want 1", workers)
+	}
+	// The crashed worker, its failed replacement, and one background retry.
+	if got := spawns.Load(); got != 3 {
+		t.Fatalf("spawned %d workers, want 3", got)
 	}
 }

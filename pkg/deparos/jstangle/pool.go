@@ -467,6 +467,10 @@ func (p *WorkerPool) ScanWithOptions(ctx context.Context, content []byte, option
 		}
 		p.retire(worker, false)
 		replaceErr := p.replaceWorker()
+		if replaceErr != nil && !errors.Is(replaceErr, ErrServiceClosed) {
+			// The pool is one worker short; recover in the background.
+			go p.replaceWorkerWithBackoff()
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
