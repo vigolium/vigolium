@@ -17,7 +17,7 @@ inputs:
     required: false
     default: 15m
   args:
-    description: Extra arguments passed to `vigolium scan`
+    description: Extra arguments passed to `vigolium scan`. Split like a command line (quotes group words); variables and command substitutions are not expanded.
     required: false
     default: ""
   templates-version:
@@ -47,12 +47,13 @@ runs:
       shell: bash
       env:
         TEMPLATES_VERSION: ${{ inputs.templates-version }}
+        TARGET: ${{ inputs.target }}
       run: |
         if [ -n "$TEMPLATES_VERSION" ]; then
           vigolium config set known_issue_scan.templates_version "$TEMPLATES_VERSION"
         fi
         vigolium doctor --fix --only chrome,nuclei
-        vigolium doctor --for scan -S -t "${{ inputs.target }}"
+        vigolium doctor --for scan -S -t "$TARGET"
 
     - name: Scan
       id: scan
@@ -60,14 +61,28 @@ runs:
       env:
         XDG_CONFIG_HOME: ${{ runner.temp }}/vigolium-xdg
         NUCLEI_CONFIG_DIR: ${{ runner.temp }}/vigolium-xdg/nuclei
+        TARGET: ${{ inputs.target }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        MAX_TIME: ${{ inputs.max-time }}
+        ARGS: ${{ inputs.args }}
       run: |
-        out="${{ runner.temp }}/vigolium-report"
+        out="$RUNNER_TEMP/vigolium-report"
         echo "sarif=${out}.sarif" >> "$GITHUB_OUTPUT"
         gate=()
-        if [ -n "${{ inputs.fail-on }}" ]; then gate=(--fail-on "${{ inputs.fail-on }}"); fi
+        if [ -n "$FAIL_ON" ]; then gate=(--fail-on "$FAIL_ON"); fi
+        # Split ARGS into words the way a command line is split (quotes and
+        # backslashes group words) without evaluating it: xargs only parses,
+        # so `$(...)`, backticks, `;` and variables stay literal text.
+        extra=()
+        if [ -n "$ARGS" ]; then
+          parsed=$(printf '%s' "$ARGS" | xargs printf '%s\n')
+          while IFS= read -r word; do
+            if [ -n "$word" ]; then extra+=("$word"); fi
+          done <<< "$parsed"
+        fi
         set +e
-        vigolium scan -S -t "${{ inputs.target }}" --scanning-max-duration "${{ inputs.max-time }}" \
-          --format sarif,jsonl -o "$out" "${gate[@]}" ${{ inputs.args }}
+        vigolium scan -S -t "$TARGET" --scanning-max-duration "$MAX_TIME" \
+          --format sarif,jsonl -o "$out" "${gate[@]}" "${extra[@]}"
         code=$?
         set -e
         echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
@@ -82,4 +97,6 @@ runs:
 
     - name: Apply the gate
       shell: bash
-      run: exit ${{ steps.scan.outputs.exit_code }}
+      env:
+        EXIT_CODE: ${{ steps.scan.outputs.exit_code }}
+      run: exit "${EXIT_CODE:-0}"
