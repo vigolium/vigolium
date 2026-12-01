@@ -187,6 +187,9 @@ describe('dom-xss taint', () => {
       c.innerHTML = location.href;
     `, { profile: 'dom-security', limits: { maxDomFlows: 2 } });
     expect(result.domFlows).toHaveLength(2);
+    expect(result.truncated.domFlow).toBe(1);
+    expect(result.status).toBe('partial');
+    expect(result.diagnostics.map((d) => d.code)).toContain('dom_flow_limit_reached');
   });
 });
 

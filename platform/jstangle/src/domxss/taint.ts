@@ -648,11 +648,15 @@ function collectFunctionBody(functionPath: AnyPath): { sinks: SinkHit[]; calls: 
  * webpack bundle fans out combinatorially, synchronously. `limits.deadline` (a `performance.now()`
  * instant) bounds it like every other stage; past it the flows found so far are returned. Each
  * function's body is collected once, not re-traversed on every path that reaches it.
+ *
+ * `stats`, when given, reports what `limits.maxFlows` cost: `dropped` counts distinct flows found
+ * past the cap, `stoppedAtCap` says a local call was left unanalysed because the cap was reached.
  */
 export function analyzeDomXss(
   ast: Node,
   code: string,
   limits: { maxFlows?: number; maxFunctionDepth?: number; maxResolutionDepth?: number; deadline?: number } = {},
+  stats?: { dropped: number; stoppedAtCap: boolean },
 ): DomFlow[] {
   const deadline = limits.deadline;
   const expired = (): boolean => deadline !== undefined && performance.now() > deadline;
@@ -692,8 +696,12 @@ export function analyzeDomXss(
     const line = sink.path.node.loc?.start.line ?? 0;
     const snippet = snippetFor(sink.path, code);
     const key = `${taint.source}|${sink.label}|${sink.path.node.start ?? line}`;
-    if (seen.has(key) || flows.length >= (limits.maxFlows ?? MAX_FLOWS)) return;
+    if (seen.has(key)) return;
     seen.add(key);
+    if (flows.length >= (limits.maxFlows ?? MAX_FLOWS)) {
+      if (stats) stats.dropped++;
+      return;
+    }
     const flowType = sink.flowType === 'clientRequestInjection' &&
       /cookie|storage\.getitem/i.test(taint.source) ? 'sensitiveExfiltration' : sink.flowType;
     flows.push({
@@ -710,7 +718,12 @@ export function analyzeDomXss(
   }
 
   const analyzeCall = (callPath: AnyPath, parentState: ResolverState, depth: number) => {
-    if (depth >= base.maxFunctionDepth || flows.length >= (limits.maxFlows ?? MAX_FLOWS) || expired()) return;
+    if (depth >= base.maxFunctionDepth) return;
+    if (flows.length >= (limits.maxFlows ?? MAX_FLOWS)) {
+      if (stats) stats.stoppedAtCap = true;
+      return;
+    }
+    if (expired()) return;
     const functionPath = functionPathForCall(callPath);
     if (!functionPath || parentState.functionStack.has(functionPath.node)) return;
     const overrides = functionOverrides(callPath, functionPath, parentState);

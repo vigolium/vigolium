@@ -418,12 +418,13 @@ export async function jstangle(
     domFlows: () => {
       if (!ast) return;
       try {
+        const taintStats = { dropped: 0, stoppedAtCap: false };
         domFlows = analyzeDomXss(ast, code, {
           maxFlows: context.limits.maxDomFlows,
           maxFunctionDepth: context.limits.maxTaintFunctionDepth,
           maxResolutionDepth: context.limits.maxTaintResolutionDepth,
           deadline: context.deadline,
-        });
+        }, taintStats);
         // Records `analysis_time_budget_reached` when the walk stopped at the deadline, so the
         // result says it is partial rather than reading as a complete taint pass.
         context.checkBudget('domFlows');
@@ -446,10 +447,11 @@ export async function jstangle(
             });
           }
         }
-        if (domFlows.length > context.limits.maxDomFlows) {
+        // analyzeDomXss stops at maxDomFlows itself, so the list is never over
+        // the cap; what the cap cost is in the stats it filled in.
+        if (taintStats.dropped > 0 || taintStats.stoppedAtCap) {
           context.noteTruncated('domFlow', 'domFlows', 'dom_flow_limit_reached',
-            `DOM flows were limited to ${context.limits.maxDomFlows}`, domFlows.length - context.limits.maxDomFlows);
-          domFlows = domFlows.slice(0, context.limits.maxDomFlows);
+            `DOM flows were limited to ${context.limits.maxDomFlows}`, Math.max(1, taintStats.dropped));
         }
       } catch (err) {
         debug('jstangle:domxss')('analysis failed', err);
