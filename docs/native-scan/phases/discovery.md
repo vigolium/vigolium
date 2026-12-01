@@ -314,7 +314,7 @@ guarantee above is what keeps a later scan from pruning an earlier scan's proof.
 
 ## Discovery Modules
 
-The only compiled-in discovery module is `wildcard`, which suppresses work under wildcard/catch-all paths. Additional modules are user-defined in YAML through `module-definitions.custom`; they can match paths, segments, filenames, extensions, or globs and then stop recursion, skip default logic, enqueue wordlist tasks, or block matching tasks. Names such as `backup`, `api`, or `static` are examples of custom policy, not guaranteed built-ins.
+The only compiled-in discovery module is `wildcard`: when several sibling directories share a name prefix it asks the host for a random sibling under that prefix, and suppresses work under the prefix only if the host answers it like a real one. Additional modules are user-defined in YAML through `module-definitions.custom`; they can match paths, segments, filenames, extensions, or globs and then stop recursion, skip default logic, enqueue wordlist tasks, or block matching tasks. Names such as `backup`, `api`, or `static` are examples of custom policy, not guaranteed built-ins.
 
 ## Supporting Systems
 
