@@ -1,5 +1,7 @@
 package httpmsg
 
+import "sort"
+
 // request_builder_params.go - HTTP parameter manipulation functions
 //
 // This file contains all parameter operations:
@@ -916,15 +918,22 @@ func GetBodyParametersMap(request []byte) (map[string]string, error) {
 //	params := map[string]string{"username": "admin", "password": "test"}
 //	modified, _ := SetBodyParametersMap(request, params)
 func SetBodyParametersMap(request []byte, params map[string]string) ([]byte, error) {
+	existing, err := GetParametersByType(request, ParamBody)
+	if err != nil {
+		return nil, err
+	}
+
 	// Remove all existing body parameters
 	modified, err := RemoveAllParametersByType(request, ParamBody)
 	if err != nil {
 		return nil, err
 	}
 
-	// Add new parameters
-	for name, value := range params {
-		param := BuildParameter(name, value, ParamBody)
+	// Add new parameters, form-encoded and in a stable order. The map holds
+	// decoded values (GetBodyParametersMap decodes), and AddParameter writes
+	// what it is given, so the encoding happens here.
+	for _, name := range orderedParamNames(existing, params) {
+		param := BuildParameter(EncodeQueryValue(name), EncodeQueryValue(params[name]), ParamBody)
 		modified, err = AddParameter(modified, param)
 		if err != nil {
 			return nil, err
@@ -932,6 +941,30 @@ func SetBodyParametersMap(request []byte, params map[string]string) ([]byte, err
 	}
 
 	return modified, nil
+}
+
+// orderedParamNames returns the keys of params in a stable order: a name that
+// already appears in existing keeps its position there (first occurrence), and
+// names that are new follow, sorted. Go map iteration is random, so writing a
+// request straight from the map produced a different byte order on every call.
+func orderedParamNames(existing []*Param, params map[string]string) []string {
+	names := make([]string, 0, len(params))
+	placed := make(map[string]bool, len(params))
+	for _, p := range existing {
+		name := p.Name()
+		if _, ok := params[name]; ok && !placed[name] {
+			placed[name] = true
+			names = append(names, name)
+		}
+	}
+	rest := make([]string, 0, len(params)-len(names))
+	for name := range params {
+		if !placed[name] {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	return append(names, rest...)
 }
 
 // AppendBodyParameter adds a body parameter without removing existing ones.

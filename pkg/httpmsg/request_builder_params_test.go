@@ -1141,3 +1141,42 @@ func TestIntegration_CompleteWorkflow(t *testing.T) {
 		t.Error("Method should be toggled to POST")
 	}
 }
+
+// SetBodyParametersMap must write back what GetBodyParametersMap read. The map
+// holds decoded values, so they are encoded again, and parameters keep their
+// order: a hidden token or return URL must survive a read-modify-write.
+func TestSetBodyParametersMap_RoundTripsEncodedValues(t *testing.T) {
+	const head = "POST /login HTTP/1.1\r\nHost: h\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+	const body = "user=a&tok=ab%2Bcd%2F%3D&next=%2Fx%3Fa%3D1%26b%3D2"
+	request := head + "Content-Length: 50\r\n\r\n" + body
+
+	params, err := GetBodyParametersMap([]byte(request))
+	if err != nil {
+		t.Fatalf("GetBodyParametersMap: %v", err)
+	}
+	if params["tok"] != "ab+cd/=" || params["next"] != "/x?a=1&b=2" {
+		t.Fatalf("decoded map = %v", params)
+	}
+
+	got, err := SetBodyParametersMap([]byte(request), params)
+	if err != nil {
+		t.Fatalf("SetBodyParametersMap: %v", err)
+	}
+	if string(got) != request {
+		t.Fatalf("round trip changed the request:\n got %q\nwant %q", got, request)
+	}
+
+	// New names follow the existing ones, sorted, on every call.
+	params["zz"] = "new value"
+	params["aa"] = "1"
+	want := head + "Content-Length: 68\r\n\r\n" + body + "&aa=1&zz=new+value"
+	for i := 0; i < 20; i++ {
+		got, err := SetBodyParametersMap([]byte(request), params)
+		if err != nil {
+			t.Fatalf("SetBodyParametersMap: %v", err)
+		}
+		if string(got) != want {
+			t.Fatalf("call %d:\n got %q\nwant %q", i, got, want)
+		}
+	}
+}
