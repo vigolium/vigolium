@@ -167,16 +167,18 @@ func TestScanPerRequest_ProbesAnEndpointOnce(t *testing.T) {
 	t.Cleanup(mgr.Close)
 	sc := &modkit.ScanContext{DedupManager: mgr}
 
-	client := modtest.Requester(t)
 	rr := modtest.RequestMethod(t, "POST", srv.URL+"/api/orders", seedXML)
 	m := New()
 
-	_, err := m.ScanPerRequest(rr, client, sc)
+	_, err := m.ScanPerRequest(rr, modtest.Requester(t), sc)
 	require.NoError(t, err)
 	first := hits.Load()
 	require.Positive(t, first, "the first record of an endpoint is probed")
 
-	_, err = m.ScanPerRequest(rr, client, sc)
+	// A second requester, because one requester answers byte-identical requests
+	// from its own short-lived response cache: reusing it would keep the server
+	// quiet even with the dedup missing.
+	_, err = m.ScanPerRequest(rr, modtest.Requester(t), sc)
 	require.NoError(t, err)
 	assert.Equal(t, first, hits.Load(), "the same endpoint must not be probed a second time")
 }
