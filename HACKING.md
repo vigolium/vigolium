@@ -83,7 +83,7 @@ Phases accept aliases: `deparos`/`discover` → `discovery`, `spitolas` → `spi
 | Metrics | Prometheus | `github.com/prometheus/client_golang` |
 | Logging | Zap | `go.uber.org/zap` |
 | Agent runtime | olium (in-process) | `pkg/olium/` — turn-based engine, pluggable provider drivers |
-| Agent TUI | Bubble Tea | `github.com/charmbracelet/bubbletea` (in `pkg/olium/tui/`) |
+| Agent TUI | Bubble Tea | `charm.land/bubbletea/v2` (in `pkg/olium/tui/`) |
 | Testing | testify + gotestsum + testcontainers | `github.com/stretchr/testify` |
 | Release | GoReleaser | `.goreleaser.yaml` |
 
@@ -118,11 +118,11 @@ pkg/
     tui/                Bubble Tea interactive TUI
     stream/             SSE / event streaming
     headless.go         Headless one-shot helper
-  audit/               Audit harness (claudecost, claudestream, codexcost, parser, transform, preflight)
+  audit/               vigolium-audit harness (parsers, stream decoder, claudecost, bin: helper binary)
   piolium/              Pi-native audit harness (picost, pistream, preflight) — drives the user's pi extension
   deparos/              Content discovery engine (Deparos)
   spitolas/             Browser spider (Spitolas) — Chromium, state machine, forms
-  spa/                  Nuclei + Kingfisher integration
+  knownissuescan/       Known-issue scan phase (Nuclei templates)
   httpmsg/              HTTP message models, insertion points, parameter parsers
   http/                 HTTP requester with middleware
   input/                Input format adapters (OpenAPI, Swagger, Burp, Postman, cURL, HAR, Nuclei)
@@ -134,7 +134,7 @@ pkg/
   harvester/            External URL harvesting (Wayback, CommonCrawl, OTX, ...)
   anomaly/              Response anomaly detection and scoring
   dedup/                Request/finding deduplication
-  kingfisher/           Secret/credential scanning
+  secretscan/           Native secret/credential detector
   notify/               Notification backends (Discord, Telegram)
   metrics/              Prometheus metrics collector
   terminal/             Terminal UI, ANSI colors, table formatting
@@ -148,7 +148,7 @@ public/
   presets/prompts/      Agent prompt templates (Markdown + YAML frontmatter)
   static-reports/       HTML report ag-grid template
 build/                  Dockerfile
-test/                   E2E, canary, benchmark, deparos, spitolas, sast tests
+test/                   E2E, e2e-expect, canary, benchmark, deparos, spitolas, CI-contract tests
 ```
 
 For the full package-level breakdown with file descriptions, see [docs/development/project-structure.md](docs/development/project-structure.md).
@@ -212,6 +212,7 @@ The output type for findings. Defined in `pkg/output/output.go`. Carries module 
 ### Prerequisites
 
 - **Go 1.27+** (the project compiles with `CGO_ENABLED=0`)
+- **Bun 1.3.11+** (compiles the embedded jstangle helper; needed by `make deps`, `make build` and `make test-unit`)
 - **git** and **make**
 - **Docker** (only for E2E/canary tests)
 - **golangci-lint** (only for linting)
@@ -223,7 +224,7 @@ No system-level C libraries required. See [docs/development/building.md](docs/de
 ```bash
 git clone https://github.com/vigolium/vigolium.git
 cd vigolium
-make deps           # download Go modules + jstangle binaries
+make deps           # build the jstangle helpers with Bun, download Go modules
 make deps-chrome    # download Chromium archives (needed for spider)
 make build          # build and install to $GOPATH/bin
 vigolium version    # verify
@@ -248,7 +249,7 @@ go test -v -run TestFunctionName ./pkg/path/to/package/...
 **`make test-unit` is the canonical unit-test command.** It runs `ensure-jstangle`
 first, which builds the embedded jstangle binaries that several packages pull in
 via `//go:embed`. A plain `go test ./...` on a fresh checkout fails with
-`pattern jstangle/jstangle-<os>-<arch>: no matching files found` because those
+`pattern jstangle/jstangle-<os>-<arch>.zst: no matching files found` because those
 binaries are generated (and git-ignored), not committed.
 
 If you want to run Go tooling directly without building the ~100 MB jstangle
@@ -275,7 +276,7 @@ This is the most common contribution type. Modules live in `pkg/modules/active/`
 1. Create a directory: `pkg/modules/active/my_check/`
 2. Implement the `ActiveModule` or `PassiveModule` interface
 3. Embed `modkit.BaseActiveModule` or `modkit.BasePassiveModule` for defaults
-4. Register in `pkg/modules/default_registry.go`
+4. Register in `pkg/modules/default_registry_active.go` (active) or `pkg/modules/default_registry_passive.go` (passive)
 5. Write tests alongside your module
 
 Module IDs must be kebab-case with prefix: `active-my-check` or `passive-my-check`.
@@ -308,7 +309,7 @@ The agent system has two cooperating layers, plus three foreground source-audit 
   - `tui/` — Bubble Tea interactive TUI; `headless.go` for one-shot non-TUI execution
   - `stream/` — text/toolCall/result/error events; SSE streaming
   - `auth/` — Codex OAuth credential loader (`~/.codex/auth.json`) and Vertex SA-credential resolver (`vertex.go` — env/YAML/file fallbacks for project, location, credentials)
-- **`pkg/audit/`** — vigolium-audit harness: `setup.go`, `parser.go`, `transform.go`, `preflight.go` (roundtrips `claude -p` before audit; codex skips via `ErrPreflightUnsupported`), plus per-platform cost/stream support (`claudecost/`, `claudestream/`, `codexcost/`). Runs the `claude` / `codex` CLIs directly — does **not** use olium.
+- **`pkg/audit/`** — vigolium-audit harness: `parser.go`, `parser_findings.go`, `parser_report.go`, `stream/` (decodes the helper's NDJSON output), `claudecost/`, and `bin/` (provides the `vigolium-audit` helper binary: download, verify, extract). The provider preflight lives in `pkg/agent/preflight.go`. Runs the `claude` / `codex` CLIs directly — does **not** use olium.
 - **`pkg/piolium/`** — Pi-native audit harness: `piolium.go` (driver + availability detection via `pi -h` + `Diagnose()`), `picost/`, `pistream/`, `preflight.go`. Drives the user's installed piolium Pi extension via `pi --mode json -p /piolium-<mode>`. Same finding schema as audit; tagged separately in the DB.
 
 There are no subprocess SDK backends — `claudesdk/` and `codexsdk/` were removed when the runtime moved in-process. Provider selection lives in `agent.olium.provider` (`openai-codex-oauth` (default), `anthropic-api-key`, `anthropic-oauth`, `openai-api-key`, `anthropic-cli`, `google-vertex`).
@@ -317,7 +318,7 @@ Operational modes (CLI entry → backend):
 
 | Mode | CLI | CLI file | Backend |
 |------|-----|----------|---------|
-| Query | `vigolium agent query` | `pkg/cli/agent_query.go` (in `agent.go`) | `pkg/agent/engine.go` `Engine.Run` — render template, call olium, parse structured JSON |
+| Query | `vigolium agent query` | `pkg/cli/agent.go` | `pkg/agent/engine.go` `Engine.Run` — render template, call olium, parse structured JSON |
 | Autopilot | `vigolium agent autopilot` | `pkg/cli/agent_autopilot.go`, `agent_autopilot_olium.go` | CLI calls `pkg/olium/autopilot.Run` directly. Server (`pkg/agent/autopilot_pipeline.go` `RunAutonomous`) layers vigolium-audit prep, auth preparation, and a frozen context bundle, then delegates to `olium/autopilot.Run` with the assembled brief on `Options.InitialPrompt` |
 | Swarm | `vigolium agent swarm` | `pkg/cli/agent_swarm.go` | `pkg/agent/swarm.go` — multi-phase pipeline (normalize → source analysis → code audit → SAST → discover → plan → extension → scan → triage → rescan). Native Go handles scanning; AI checkpoints go through `Engine.Run` |
 | Olium | `vigolium agent olium` (alias `vigolium olium` / `vigolium ol`) | `pkg/cli/agent_olium.go` | Direct olium TUI (or `-p` one-shot non-interactive) — useful for ad-hoc prompts and provider debugging |
@@ -365,7 +366,7 @@ Notification backends live in `pkg/notify/`. Implement the backend interface and
 ### Go Conventions
 
 - **Thread safety**: modules, executor, queue, and database components are all designed for concurrent use. Document thread-safety guarantees in interface comments.
-- **Error handling**: return errors up the call stack. Use `pkg/errors` for wrapping. Log at the appropriate level; don't log and return the same error.
+- **Error handling**: return errors up the call stack. Wrap with `fmt.Errorf("...: %w", err)`; `github.com/pkg/errors` survives in older module code, so do not add new uses. Log at the appropriate level; don't log and return the same error.
 - **Interfaces**: define interfaces in the consumer package, not the implementation package (e.g., `Module` interface in `pkg/modules/`, not in each scanner).
 - **Configuration**: all config structs live in `internal/config/`. Use YAML tags. Support environment variable expansion via the loader.
 - **Embedding**: static resources (wordlists, browser binaries, configs, presets) use `go:embed` with platform-specific build tags where needed.
@@ -406,8 +407,8 @@ Notification backends live in `pkg/notify/`. Implement the backend interface and
 | REST API reference | [docs/api-overview.md](docs/api-overview.md) |
 | Content discovery (Deparos) | [docs/native-scan/phases/discovery.md](docs/native-scan/phases/discovery.md) |
 | Browser spider (Spitolas) | [docs/native-scan/phases/spidering.md](docs/native-scan/phases/spidering.md) |
-| SPA scanning | [docs/native-scan/phases/spa.md](docs/native-scan/phases/spa.md) |
-| Audit | [docs/native-scan/phases/audit.md](docs/native-scan/phases/audit.md) |
+| Known-issue scan | [docs/native-scan/phases/known-issue-scan.md](docs/native-scan/phases/known-issue-scan.md) |
+| Dynamic assessment | [docs/native-scan/phases/dynamic-assessment.md](docs/native-scan/phases/dynamic-assessment.md) |
 | Agent mode | [docs/agentic-scan/agent-mode.md](docs/agentic-scan/agent-mode.md) |
 | Configuration | [docs/configuration.md](docs/configuration.md) |
 | Example config | [public/vigolium-configs.example.yaml](public/vigolium-configs.example.yaml) |
