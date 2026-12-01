@@ -60,6 +60,16 @@ var (
 	defaultBudgetBytes int64
 )
 
+// Vars so tests can shorten them; production code must not assign them.
+var (
+	// workerDeadlineGrace is added to a job's own deadline for its run on the
+	// backend, so the worker's internal deadline fires before the service's.
+	workerDeadlineGrace = 10 * time.Second
+	// maxAdmissionWait bounds how long a job queues for admission before it is
+	// answered as "no worker available".
+	maxAdmissionWait = MaxScanTimeout
+)
+
 // serviceMemoryBudgetFor is min(2 GiB, max(768 MiB, totalRAM/8)). Unknown RAM
 // (0) yields the floor.
 func serviceMemoryBudgetFor(totalRAM uint64) int64 {
@@ -640,7 +650,7 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 	}
 	s.cacheMisses.Add(1)
 
-	result, err := s.doFlight(ctx, key, options.Deadline, func(jobCtx context.Context) (*ScanResult, error) {
+	result, err := s.doFlight(ctx, key, func(flightCtx context.Context) (*ScanResult, error) {
 		// Another flight may have populated the cache between the first lookup and
 		// registration of this job.
 		if result, ok := s.loadCache(key, options.SourceURL); ok {
@@ -658,43 +668,38 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 			return cloneScanResult(result)
 		}
 
-		// One gate for the whole job: a Grow swapping in a larger semaphore
-		// mid-job must not make the release land on a semaphore this job never
-		// acquired from.
-		gate := s.gate.Load()
-		weight := s.estimateWeight(gate, options.Profile, len(request.Content))
-		queueStarted := time.Now()
-		if err := gate.sem.Acquire(jobCtx, weight); err != nil {
-			s.queueWaitNS.Add(time.Since(queueStarted).Nanoseconds())
-			return nil, err
-		}
-		s.queueWaitNS.Add(time.Since(queueStarted).Nanoseconds())
-		s.activeWeight.Add(weight)
-		defer func() {
-			s.activeWeight.Add(-weight)
-			gate.sem.Release(weight)
-		}()
-
-		s.jobsStarted.Add(1)
-		result, err := s.backend.ScanWithOptions(jobCtx, request.Content, options)
+		result, timedOut, err := s.dispatch(flightCtx, request.Content, options)
 		if err == nil && !caps.Has(CapabilityTruncationCounts) {
 			// A helper that counts truncation reports the cap itself. An older
 			// one returns a full bucket with no reason, inferred here.
 			markRequestCapReached(result, options.MaxRequests)
 		}
 		workerFailed := false
+		// cacheable is false for a fallback that says nothing about the input.
+		cacheable := true
 		if err != nil {
 			// The dispatch profile may have been forced to beautify for a large
 			// input; whether a string pass can stand in is the caller's profile's call.
-			if jobCtx.Err() != nil || !supportsLexicalFallback(originalProfile) {
+			if flightCtx.Err() != nil || !supportsLexicalFallback(originalProfile) {
 				return nil, err
+			}
+			detail := diagnosticErrorText(err)
+			reasonCode := "worker_failure_fallback"
+			reasonMessage := fmt.Sprintf("JavaScript worker analysis failed (%s); used string and manifest extraction", detail)
+			switch {
+			case timedOut:
+				// The input is what was slow, so this answer is remembered.
+				reasonCode = "worker_timeout_fallback"
+				reasonMessage = fmt.Sprintf("JavaScript worker analysis exceeded its deadline (%s); used string and manifest extraction", detail)
+			case errors.Is(err, ErrWorkerUnavailable):
+				// Load or a broken pool, not this input: the next call may succeed.
+				reasonCode = "worker_unavailable_fallback"
+				reasonMessage = fmt.Sprintf("no JavaScript worker was available (%s); used string and manifest extraction", detail)
+				cacheable = false
 			}
 			fallbackOptions := options
 			fallbackOptions.Profile = originalProfile
-			result = cheapFallbackAnalysisWithReason(
-				request.Content, fallbackOptions, caps.SourceHash, "worker_failure_fallback",
-				fmt.Sprintf("JavaScript worker analysis failed (%s); used string and manifest extraction", diagnosticErrorText(err)),
-			)
+			result = cheapFallbackAnalysisWithReason(request.Content, fallbackOptions, caps.SourceHash, reasonCode, reasonMessage)
 			s.logWorkerFailureOnce(err)
 			s.fallbackJobs.Add(1)
 			s.degradedJobs.Add(1)
@@ -740,7 +745,9 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 		}
 		s.jobsCompleted.Add(1)
 		s.observeResult(options.Profile, len(request.Content), result)
-		s.storeCache(key, result)
+		if cacheable {
+			s.storeCache(key, result)
+		}
 		clone, err := cloneScanResult(result)
 		if err != nil {
 			return nil, err
@@ -1013,7 +1020,50 @@ func dropArtifactType(artifacts []ArtifactDescriptor, artifactType string) []Art
 	return filtered
 }
 
-func (s *Service) doFlight(ctx context.Context, key string, deadline time.Duration, run func(context.Context) (*ScanResult, error)) (*ScanResult, error) {
+// dispatch waits for admission, then runs the job on the backend under its own
+// deadline. timedOut reports that the run exceeded its deadline while callers
+// were still waiting; a cancelled flight is not a timeout.
+func (s *Service) dispatch(flightCtx context.Context, content []byte, options ScanOptions) (result *ScanResult, timedOut bool, err error) {
+	// One gate for the whole job: a Grow swapping in a larger semaphore
+	// mid-job must not make the release land on a semaphore this job never
+	// acquired from.
+	gate := s.gate.Load()
+	weight := s.estimateWeight(gate, options.Profile, len(content))
+	queueStarted := time.Now()
+	queueCtx, cancelQueue := context.WithTimeout(flightCtx, maxAdmissionWait)
+	err = gate.sem.Acquire(queueCtx, weight)
+	cancelQueue()
+	s.queueWaitNS.Add(time.Since(queueStarted).Nanoseconds())
+	if err != nil {
+		if flightCtx.Err() != nil {
+			return nil, false, err
+		}
+		// Load, not this input: the wait for admission ran out.
+		return nil, false, fmt.Errorf("%w: admission wait exceeded: %w", ErrWorkerUnavailable, err)
+	}
+	s.activeWeight.Add(weight)
+	defer func() {
+		s.activeWeight.Add(-weight)
+		gate.sem.Release(weight)
+	}()
+
+	// The run deadline starts here, after admission, so time spent queued
+	// behind other jobs is not taken out of this job's own budget.
+	runDeadline := options.Deadline + workerDeadlineGrace
+	if runDeadline <= 0 || runDeadline > MaxScanTimeout {
+		runDeadline = MaxScanTimeout
+	}
+	runCtx, cancelRun := context.WithTimeout(flightCtx, runDeadline)
+	defer cancelRun()
+	s.jobsStarted.Add(1)
+	result, err = s.backend.ScanWithOptions(runCtx, content, options)
+	if err != nil && flightCtx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return nil, true, err
+	}
+	return result, false, err
+}
+
+func (s *Service) doFlight(ctx context.Context, key string, run func(context.Context) (*ScanResult, error)) (*ScanResult, error) {
 	s.flightMu.Lock()
 	if existing := s.flights[key]; existing != nil {
 		existing.waiters++
@@ -1022,11 +1072,10 @@ func (s *Service) doFlight(ctx context.Context, key string, deadline time.Durati
 		return s.waitFlight(ctx, key, existing)
 	}
 
-	jobDeadline := deadline + 10*time.Second
-	if jobDeadline <= 0 || jobDeadline > MaxScanTimeout {
-		jobDeadline = MaxScanTimeout
-	}
-	jobCtx, cancel := context.WithTimeout(s.rootCtx, jobDeadline)
+	// The flight has no deadline of its own: dispatch bounds the admission wait
+	// and the run separately. It ends when its last waiter leaves or the
+	// service closes.
+	flightCtx, cancel := context.WithCancel(s.rootCtx)
 	flight := &analysisFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
 	s.flights[key] = flight
 	s.wg.Add(1)
@@ -1034,7 +1083,7 @@ func (s *Service) doFlight(ctx context.Context, key string, deadline time.Durati
 
 	go func() {
 		defer s.wg.Done()
-		flight.result, flight.err = run(jobCtx)
+		flight.result, flight.err = run(flightCtx)
 		cancel()
 		s.flightMu.Lock()
 		if s.flights[key] == flight {

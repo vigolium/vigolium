@@ -3,6 +3,7 @@ package jstangle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -652,6 +653,216 @@ func TestDiagnosticErrorTextIsOneBoundedLine(t *testing.T) {
 	}
 	if got := diagnosticErrorText(errors.New(exact + "é")); got != exact+"…" {
 		t.Fatalf("a long error was not cut on a rune boundary at %d runes: %q", maxDiagnosticErrorRunes, got)
+	}
+}
+
+// setDeadlineSeams shortens the run-deadline grace and the admission wait for
+// one test. Call it before building the service: the flights read both.
+func setDeadlineSeams(t *testing.T, grace, admissionWait time.Duration) {
+	t.Helper()
+	savedGrace, savedWait := workerDeadlineGrace, maxAdmissionWait
+	workerDeadlineGrace, maxAdmissionWait = grace, admissionWait
+	t.Cleanup(func() { workerDeadlineGrace, maxAdmissionWait = savedGrace, savedWait })
+}
+
+// A job's deadline used to start when the job was created, so the time it spent
+// queued for admission came out of its own budget: a job that waited longer than
+// its deadline was killed before it ran at all.
+func TestServiceDeadlineStartsAfterAdmission(t *testing.T) {
+	setDeadlineSeams(t, 0, MaxScanTimeout)
+	aStarted := make(chan struct{})
+	releaseA := make(chan struct{})
+	var bRemaining atomic.Int64
+	backend := &fakeServiceBackend{scan: func(ctx context.Context, content []byte, _ ScanOptions) (*ScanResult, error) {
+		if string(content) == "a" {
+			close(aStarted)
+			select {
+			case <-releaseA:
+				return &ScanResult{Requests: []ExtractedRequest{}}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			bRemaining.Store(int64(time.Until(deadline)))
+		}
+		return &ScanResult{Requests: []ExtractedRequest{}}, nil
+	}}
+	// Weight 1: one job at a time.
+	service := testService(backend, 1, 0)
+	defer func() { _ = service.Close() }()
+
+	aErr := make(chan error, 1)
+	go func() {
+		_, err := service.ScanWithOptions(context.Background(), []byte("a"), ScanOptions{Profile: ProfileEndpoints, Deadline: 5 * time.Second})
+		aErr <- err
+	}()
+	<-aStarted
+	bErr := make(chan error, 1)
+	go func() {
+		_, err := service.ScanWithOptions(context.Background(), []byte("b"), ScanOptions{Profile: ProfileEndpoints, Deadline: 300 * time.Millisecond})
+		bErr <- err
+	}()
+	// B queues behind A for longer than B's whole deadline.
+	time.Sleep(500 * time.Millisecond)
+	close(releaseA)
+
+	if err := <-aErr; err != nil {
+		t.Fatalf("job A: %v", err)
+	}
+	if err := <-bErr; err != nil {
+		t.Fatalf("job B queued past its deadline and was not run: %v", err)
+	}
+	if remaining := time.Duration(bRemaining.Load()); remaining <= 200*time.Millisecond {
+		t.Fatalf("job B entered the backend with %s of its 300ms deadline left, want more than 200ms", remaining)
+	}
+	if got := backend.calls.Load(); got != 2 {
+		t.Fatalf("backend calls = %d, want 2", got)
+	}
+}
+
+// A job that outran its deadline used to get neither a result nor the string
+// fallback. The input is what was slow, so the fallback is cached.
+func TestServiceDeadlineExceededFallsBackAndIsCached(t *testing.T) {
+	setDeadlineSeams(t, 0, MaxScanTimeout)
+	backend := &fakeServiceBackend{scan: func(ctx context.Context, _ []byte, _ ScanOptions) (*ScanResult, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	service := testService(backend, 4, 1024*1024)
+	defer func() { _ = service.Close() }()
+
+	content := []byte(`fetch("/api/v3/slow")`)
+	options := ScanOptions{Profile: ProfileDiscovery, Deadline: 50 * time.Millisecond}
+	result, err := service.ScanWithOptions(context.Background(), content, options)
+	if err != nil || result == nil {
+		t.Fatalf("a timed-out discovery scan must fall back: result=%#v err=%v", result, err)
+	}
+	diagnostic, ok := diagnosticWithCode(result, "worker_timeout_fallback")
+	if !ok {
+		t.Fatalf("no worker_timeout_fallback diagnostic: %#v", result.Diagnostics)
+	}
+	if !strings.Contains(diagnostic.Message, "exceeded its deadline") {
+		t.Fatalf("timeout diagnostic = %q", diagnostic.Message)
+	}
+	if len(result.RequestFacts) != 1 || result.RequestFacts[0].URL.Rendered != "/api/v3/slow" {
+		t.Fatalf("string-pass endpoint did not reach the caller: %#v", result.RequestFacts)
+	}
+
+	again, err := service.ScanWithOptions(context.Background(), content, options)
+	if err != nil {
+		t.Fatalf("second scan: %v", err)
+	}
+	if _, ok := diagnosticWithCode(again, "worker_timeout_fallback"); !ok {
+		t.Fatalf("cached result lost its timeout diagnostic: %#v", again.Diagnostics)
+	}
+	if got := backend.calls.Load(); got != 1 {
+		t.Fatalf("backend calls = %d, want 1: a timeout fallback is cached", got)
+	}
+}
+
+// "No worker" says nothing about the input, so that fallback must not be
+// remembered: the next call for the same script has to try the worker again.
+func TestServiceWorkerUnavailableFallbackIsNotCached(t *testing.T) {
+	setDeadlineSeams(t, 0, MaxScanTimeout)
+	var attempts atomic.Int64
+	backend := &fakeServiceBackend{scan: func(context.Context, []byte, ScanOptions) (*ScanResult, error) {
+		if attempts.Add(1) == 1 {
+			return nil, fmt.Errorf("%w: no helper", ErrWorkerUnavailable)
+		}
+		return &ScanResult{
+			Requests: []ExtractedRequest{{URL: "/api/from-worker", Method: "GET"}},
+			Analysis: &AnalysisResultV2{SchemaVersion: 2},
+		}, nil
+	}}
+	service := testService(backend, 4, 1024*1024)
+	defer func() { _ = service.Close() }()
+
+	content := []byte(`fetch("/api/v3/later")`)
+	options := ScanOptions{Profile: ProfileDiscovery}
+	first, err := service.ScanWithOptions(context.Background(), content, options)
+	if err != nil {
+		t.Fatalf("first scan must fall back when no worker is available: %v", err)
+	}
+	diagnostic, ok := diagnosticWithCode(first, "worker_unavailable_fallback")
+	if !ok {
+		t.Fatalf("no worker_unavailable_fallback diagnostic: %#v", first.Diagnostics)
+	}
+	if !strings.Contains(diagnostic.Message, "no helper") {
+		t.Fatalf("diagnostic %q does not carry the cause", diagnostic.Message)
+	}
+
+	second, err := service.ScanWithOptions(context.Background(), content, options)
+	if err != nil {
+		t.Fatalf("second scan: %v", err)
+	}
+	if got := backend.calls.Load(); got != 2 {
+		t.Fatalf("backend calls = %d, want 2: an unavailable fallback must not be cached", got)
+	}
+	if _, stale := diagnosticWithCode(second, "worker_unavailable_fallback"); stale {
+		t.Fatalf("second scan returned the fallback again: %#v", second.Diagnostics)
+	}
+	if len(second.Requests) != 1 || second.Requests[0].URL != "/api/from-worker" {
+		t.Fatalf("second scan did not return the worker's result: %#v", second.Requests)
+	}
+}
+
+// A job that cannot be admitted in time is answered as "no worker available":
+// uncached, and without ever reaching the backend.
+func TestServiceAdmissionWaitExceededFallsBackUncached(t *testing.T) {
+	setDeadlineSeams(t, 0, 100*time.Millisecond)
+	aStarted := make(chan struct{})
+	releaseA := make(chan struct{})
+	backend := &fakeServiceBackend{scan: func(ctx context.Context, content []byte, _ ScanOptions) (*ScanResult, error) {
+		if string(content) == "a" {
+			close(aStarted)
+			select {
+			case <-releaseA:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return &ScanResult{Requests: []ExtractedRequest{}}, nil
+	}}
+	service := testService(backend, 1, 1024*1024)
+	defer func() { _ = service.Close() }()
+
+	aErr := make(chan error, 1)
+	go func() {
+		_, err := service.ScanWithOptions(context.Background(), []byte("a"), ScanOptions{Profile: ProfileEndpoints, Deadline: 5 * time.Second})
+		aErr <- err
+	}()
+	<-aStarted
+
+	content := []byte(`fetch("/api/v3/queued")`)
+	queued, err := service.ScanWithOptions(context.Background(), content, ScanOptions{Profile: ProfileDiscovery})
+	if err != nil {
+		t.Fatalf("a job that ran out of admission wait must fall back: %v", err)
+	}
+	if _, ok := diagnosticWithCode(queued, "worker_unavailable_fallback"); !ok {
+		t.Fatalf("no worker_unavailable_fallback diagnostic: %#v", queued.Diagnostics)
+	}
+	if got := backend.calls.Load(); got != 1 {
+		t.Fatalf("backend calls = %d, want 1: the queued job never reached the backend", got)
+	}
+
+	close(releaseA)
+	if err := <-aErr; err != nil {
+		t.Fatalf("job A: %v", err)
+	}
+	// The gate is free again and nothing was cached for the queued script.
+	admitted, err := service.ScanWithOptions(context.Background(), content, ScanOptions{Profile: ProfileDiscovery})
+	if err != nil {
+		t.Fatalf("scan after the gate freed: %v", err)
+	}
+	if _, stale := diagnosticWithCode(admitted, "worker_unavailable_fallback"); stale {
+		t.Fatalf("the unavailable fallback was served from cache: %#v", admitted.Diagnostics)
+	}
+	if got := backend.calls.Load(); got != 2 {
+		t.Fatalf("backend calls = %d, want 2", got)
+	}
+	if weight := service.Stats().ActiveWeight; weight != 0 {
+		t.Fatalf("active weight = %d after every job returned, want 0", weight)
 	}
 }
 

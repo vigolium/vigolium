@@ -88,6 +88,11 @@ var (
 	// stale embedded binary degrades to a no-op with a clear diagnostic instead of
 	// an opaque per-job error.
 	ErrUnsupportedProfile = errors.New("jstangle profile not supported by embedded binary")
+
+	// ErrWorkerUnavailable indicates no worker could be started or obtained in
+	// time. It says nothing about the input, so callers may fall back but must
+	// not remember the answer.
+	ErrWorkerUnavailable = errors.New("jstangle worker unavailable")
 )
 
 // AnalysisProfile selects the smallest stage set needed by a caller.
