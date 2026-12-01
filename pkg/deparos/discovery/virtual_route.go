@@ -90,12 +90,22 @@ func sameKind(own, other routeAnswer, prefix string) bool {
 	return other.status >= 300 && other.status < 400 && sameRedirect(own.location, other.location, prefix)
 }
 
+// maxDirControlAttempts bounds how often a host's random-directory control is
+// fetched again after a failed fetch. A failed control keeps the one directory
+// that asked for it; it must not switch the virtual-route check off for the
+// whole host, and a host that never answers the control must not cost one
+// doomed request per directory either.
+const maxDirControlAttempts = 3
+
 // dirControl is a host's answer to a random directory; ok is false when it
-// could not be fetched. path is the control's own request path (/<r1>/<r2>/).
+// could not be fetched. path is the control's own request path (/<r1>/<r2>/)
+// and failures counts the fetches that failed so far (meaningful only while
+// ok is false).
 type dirControl struct {
-	answer routeAnswer
-	path   string
-	ok     bool
+	answer   routeAnswer
+	path     string
+	ok       bool
+	failures int
 }
 
 // answersAnyDirectory reports whether dir's host answers a random,
@@ -104,22 +114,31 @@ type dirControl struct {
 // kind of hit (a 2xx with the same media type, a redirect to the same fixed
 // target) or a redirect made by the same rule that carries the request path
 // (see sameRedirectRule): a host that strips the trailing slash sends every
-// directory to its own slashless path. The control is fetched once per host.
-// A control that cannot be fetched counts as uninformative too, so the
-// directory is kept.
+// directory to its own slashless path.
+//
+// A control that was fetched is remembered, so a host is asked once. A control
+// that could not be fetched counts as uninformative too, so the directory that
+// met the failure is kept, but the failure is not remembered as the host's
+// answer: the next directory asks again, up to maxDirControlAttempts failed
+// fetches in all. After that the host is not asked any more and its
+// directories are kept.
 func (e *Engine) answersAnyDirectory(dir *url.URL, own routeAnswer) bool {
 	key := dir.Scheme + "://" + dir.Host
 	e.dirCatchAllMu.Lock()
 	c, cached := e.dirCatchAll[key]
 	e.dirCatchAllMu.Unlock()
-	if !cached {
-		c = e.fetchDirControl(dir)
+	if !cached || (!c.ok && c.failures < maxDirControlAttempts) {
+		fresh := e.fetchDirControl(dir)
+		if !fresh.ok {
+			fresh.failures = c.failures + 1
+		}
 		e.dirCatchAllMu.Lock()
 		if e.dirCatchAll == nil {
 			e.dirCatchAll = make(map[string]dirControl)
 		}
-		e.dirCatchAll[key] = c
+		e.dirCatchAll[key] = fresh
 		e.dirCatchAllMu.Unlock()
+		c = fresh
 	}
 	return !c.ok || sameKind(own, c.answer, "") || sameRedirectRule(dir.Path, own, c.path, c.answer)
 }

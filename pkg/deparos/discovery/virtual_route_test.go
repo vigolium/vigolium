@@ -202,3 +202,98 @@ func TestRedirectRule(t *testing.T) {
 		})
 	}
 }
+
+// failableControlServer is wordpressLikeServer with a switch: while fail is
+// set, the random-directory control request dies on the wire.
+func failableControlServer(t *testing.T, fail *atomic.Bool, controls *atomic.Int32) *httptest.Server {
+	t.Helper()
+	inner := wordpressLikeServer()
+	t.Cleanup(inner.Close)
+	h := inner.Config.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if controlPath.MatchString(r.URL.Path) {
+			controls.Add(1)
+			if fail.Load() {
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hj.Hijack(); err == nil {
+						_ = conn.Close()
+					}
+				}
+				return
+			}
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A control that could not be fetched (a timeout, a 429) keeps the one
+// directory that asked for it, and nothing more: remembering the failure would
+// keep every later directory on the host and switch the virtual-route check off
+// for the rest of the run. The next directory asks for the control again.
+func TestOnDirectoryDiscovered_RetriesAFailedControl(t *testing.T) {
+	var fail atomic.Bool
+	var controls atomic.Int32
+	server := failableControlServer(t, &fail, &controls)
+
+	cfg := testConfig(server.URL)
+	cfg.Filenames.UseObservedNames = true
+	engine, err := testEngineWithConfig(cfg)
+	require.NoError(t, err)
+	engine.AddObservedName("index")
+	engine.AddObservedName("config")
+
+	recursed := func(dir string) bool {
+		before := engine.taskQueue.Size()
+		require.NoError(t, engine.OnDirectoryDiscovered(server.URL+dir, 0))
+		return engine.taskQueue.Size() > before
+	}
+
+	fail.Store(true)
+	require.True(t, recursed("/comments/rss/"), "/comments/rss/ met a failed control; it must be kept")
+
+	fail.Store(false)
+	require.False(t, recursed("/feed/"), "/feed/ answers the same under any parent; once the control answers it must not be recursed into")
+}
+
+// A host that never answers the control must not cost one doomed request per
+// directory: after a few failed attempts the control is not requested any more,
+// and every directory that would have needed it is kept.
+func TestOnDirectoryDiscovered_StopsRetryingTheControl(t *testing.T) {
+	var fail atomic.Bool
+	var controls atomic.Int32
+	server := failableControlServer(t, &fail, &controls)
+
+	cfg := testConfig(server.URL)
+	cfg.Filenames.UseObservedNames = true
+	engine, err := testEngineWithConfig(cfg)
+	require.NoError(t, err)
+	engine.AddObservedName("index")
+	engine.AddObservedName("config")
+
+	recursed := func(dir string) bool {
+		before := engine.taskQueue.Size()
+		require.NoError(t, engine.OnDirectoryDiscovered(server.URL+dir, 0))
+		return engine.taskQueue.Size() > before
+	}
+
+	fail.Store(true)
+	require.True(t, recursed("/a/feed/"), "/a/feed/ met a failed control; it must be kept")
+	c1 := controls.Load()
+	require.GreaterOrEqual(t, c1, int32(1), "the control must have been requested")
+
+	// One engine-level control fetch is several requests on the wire (the HTTP
+	// client retries a dropped connection), so the counters are only compared
+	// with each other, never with an exact number.
+	for _, dir := range []string{"/b/feed/", "/c/feed/"} {
+		require.True(t, recursed(dir), "%s met a failed control; it must be kept", dir)
+	}
+	c3 := controls.Load()
+	require.Greater(t, c3, c1, "a failed control must be asked for again")
+
+	for _, dir := range []string{"/d/feed/", "/e/feed/"} {
+		require.True(t, recursed(dir), "%s must be kept once the control is given up on", dir)
+	}
+	require.Equal(t, c3, controls.Load(), "after three failed attempts the control must not be requested any more")
+}
