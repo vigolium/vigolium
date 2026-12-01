@@ -323,15 +323,10 @@ func TestStorageArchive_MissingSourceDir(t *testing.T) {
 	})
 }
 
-// CHARACTERIZATION: neither helper handles a symbolic link as a link. The
-// walk reports the link itself, so the header says "symlink", and then the
-// helper opens the path, which follows the link and reads the target.
-//
-//   - tar.gz: the symlink header declares size 0, so writing the target's
-//     bytes fails with tar.ErrWriteTooLong. One link to a non-empty file makes
-//     the whole bundle fail, and a partial archive is left at the output path.
-//   - zip: no error. The entry keeps the symlink mode bit but holds a copy of
-//     the target's content instead of the link target path.
+// A symbolic link is left out of both bundle formats rather than followed:
+// the bundle succeeds, the link has no entry, and the regular files beside it
+// are stored as usual. A link that points outside the source directory does
+// not pull the outside file into the bundle.
 func TestStorageArchive_Symlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating a symlink needs extra privileges on Windows")
@@ -340,40 +335,50 @@ func TestStorageArchive_Symlink(t *testing.T) {
 	if err := os.Symlink("a.txt", filepath.Join(src, "link.txt")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
+	outsideBody := []byte("OUTSIDE-TREE-FIXTURE")
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	archiveWriteFile(t, outside, outsideBody, 0o600)
+	if err := os.Symlink(outside, filepath.Join(src, "outside")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
 
-	t.Run("tar.gz fails", func(t *testing.T) {
+	t.Run("tar.gz skips the links", func(t *testing.T) {
 		out := filepath.Join(t.TempDir(), "bundle.tar.gz")
 
-		err := createTarGz(src, out)
-		if !errors.Is(err, tar.ErrWriteTooLong) {
-			t.Fatalf("error = %v, want tar.ErrWriteTooLong (current behaviour)", err)
+		if err := createTarGz(src, out); err != nil {
+			t.Fatalf("createTarGz: %v", err)
 		}
-		if _, statErr := os.Stat(out); statErr != nil {
-			t.Errorf("the partial output file is left behind today, stat: %v", statErr)
+		names, entries := readTarGzArchive(t, out)
+		wantArchiveNames(t, names, "a.txt", "empty", "run.sh", "sub", "sub/b.bin")
+		wantArchiveBody(t, entries, "a.txt", archiveTextBody)
+		for name, e := range entries {
+			if bytes.Contains(e.body, outsideBody) {
+				t.Errorf("entry %q holds the outside file's content", name)
+			}
 		}
 	})
 
-	t.Run("zip stores the target's content", func(t *testing.T) {
+	t.Run("zip skips the links", func(t *testing.T) {
 		out := filepath.Join(t.TempDir(), "bundle.zip")
 
 		if err := createZip(src, out); err != nil {
 			t.Fatalf("createZip: %v", err)
 		}
 		names, entries, _ := readZipArchive(t, out)
-		wantArchiveNames(t, names, "a.txt", "empty/", "link.txt", "run.sh", "sub/", "sub/b.bin")
-		wantArchiveBody(t, entries, "link.txt", archiveTextBody)
-		if entries["link.txt"].mode&os.ModeSymlink == 0 {
-			t.Errorf("link.txt mode = %v, want the symlink bit set (current behaviour)", entries["link.txt"].mode)
+		wantArchiveNames(t, names, "a.txt", "empty/", "run.sh", "sub/", "sub/b.bin")
+		wantArchiveBody(t, entries, "a.txt", archiveTextBody)
+		for name, e := range entries {
+			if bytes.Contains(e.body, outsideBody) {
+				t.Errorf("entry %q holds the outside file's content", name)
+			}
 		}
 	})
 }
 
-// CHARACTERIZATION: because a link is followed when its content is read, a
-// link that points outside the source directory pulls the outside file into
-// the zip. The bundle then holds data that was never under the folder the
-// operator asked to upload. The tar.gz path fails on the same tree (see
-// TestStorageArchive_Symlink) and copies none of the outside bytes.
-func TestStorageArchive_SymlinkOutOfSourceDirIsFollowedByZip(t *testing.T) {
+// A link that points outside the source directory is not followed, so the
+// bundle never holds data from outside the folder the operator asked to
+// upload.
+func TestStorageArchive_SymlinkOutOfSourceDirIsNotFollowed(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating a symlink needs extra privileges on Windows")
 	}
@@ -389,13 +394,22 @@ func TestStorageArchive_SymlinkOutOfSourceDirIsFollowedByZip(t *testing.T) {
 	if err := createZip(src, zipOut); err != nil {
 		t.Fatalf("createZip: %v", err)
 	}
-	_, entries, _ := readZipArchive(t, zipOut)
-	wantArchiveBody(t, entries, "leak.txt", outsideBody)
+	zipNames, zipEntries, _ := readZipArchive(t, zipOut)
+	wantArchiveNames(t, zipNames, "a.txt", "empty/", "run.sh", "sub/", "sub/b.bin")
+	for name, e := range zipEntries {
+		if bytes.Contains(e.body, outsideBody) {
+			t.Errorf("zip entry %q holds the outside file's content", name)
+		}
+	}
 
 	tarOut := filepath.Join(t.TempDir(), "bundle.tar.gz")
-	if err := createTarGz(src, tarOut); !errors.Is(err, tar.ErrWriteTooLong) {
-		t.Fatalf("createTarGz error = %v, want tar.ErrWriteTooLong (current behaviour)", err)
+	if err := createTarGz(src, tarOut); err != nil {
+		t.Fatalf("createTarGz: %v", err)
 	}
+	tarNames, _ := readTarGzArchive(t, tarOut)
+	wantArchiveNames(t, tarNames, "a.txt", "empty", "run.sh", "sub", "sub/b.bin")
+	// The whole decompressed stream, headers included, must not carry the
+	// outside bytes.
 	raw, err := os.ReadFile(tarOut)
 	if err != nil {
 		t.Fatalf("read %s: %v", tarOut, err)
@@ -404,10 +418,11 @@ func TestStorageArchive_SymlinkOutOfSourceDirIsFollowedByZip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gzip reader: %v", err)
 	}
-	// The stream is cut short, so a read error is expected here: only the
-	// bytes that were written matter.
-	unpacked, _ := io.ReadAll(gr)
+	unpacked, err := io.ReadAll(gr)
+	if err != nil {
+		t.Fatalf("decompress %s: %v", tarOut, err)
+	}
 	if bytes.Contains(unpacked, outsideBody) {
-		t.Error("the partial tar.gz must not hold the outside file's content")
+		t.Error("the tar.gz must not hold the outside file's content")
 	}
 }

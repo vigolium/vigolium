@@ -151,17 +151,22 @@ func bundleFolderToFile(srcDir, archivePath string) error {
 	return createTarGz(srcDir, archivePath)
 }
 
-func createTarGz(srcDir, archivePath string) error {
+func createTarGz(srcDir, archivePath string) (err error) {
 	out, err := os.Create(archivePath)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }()
-
 	gw := gzip.NewWriter(out)
-	defer func() { _ = gw.Close() }()
 	tw := tar.NewWriter(gw)
-	defer func() { _ = tw.Close() }()
+	// The trailers are written on Close; a full disk there must not read as a
+	// finished archive.
+	defer func() {
+		for _, c := range []io.Closer{tw, gw, out} {
+			if cerr := c.Close(); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
 
 	return filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -171,7 +176,7 @@ func createTarGz(srcDir, archivePath string) error {
 		if err != nil {
 			return err
 		}
-		if rel == "." {
+		if rel == "." || !bundleable(info) {
 			return nil
 		}
 		hdr, err := tar.FileInfoHeader(info, "")
@@ -195,15 +200,21 @@ func createTarGz(srcDir, archivePath string) error {
 	})
 }
 
-func createZip(srcDir, archivePath string) error {
+func createZip(srcDir, archivePath string) (err error) {
 	out, err := os.Create(archivePath)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }()
-
 	zw := zip.NewWriter(out)
-	defer func() { _ = zw.Close() }()
+	// The central directory is written on Close; a full disk there must not
+	// read as a finished archive.
+	defer func() {
+		for _, c := range []io.Closer{zw, out} {
+			if cerr := c.Close(); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
 
 	return filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -213,7 +224,7 @@ func createZip(srcDir, archivePath string) error {
 		if err != nil {
 			return err
 		}
-		if rel == "." {
+		if rel == "." || !bundleable(info) {
 			return nil
 		}
 		hdr, err := zip.FileInfoHeader(info)
@@ -241,6 +252,14 @@ func createZip(srcDir, archivePath string) error {
 		_, err = io.Copy(w, f)
 		return err
 	})
+}
+
+// bundleable reports whether a walked entry goes into a folder bundle:
+// directories and regular files only. A symlink is left out rather than
+// followed — following it could pull a file from outside the folder into an
+// upload — and devices, sockets and pipes have no content to store.
+func bundleable(info os.FileInfo) bool {
+	return info.IsDir() || info.Mode().IsRegular()
 }
 
 // uploadImportSource is the seam `vigolium import --upload` calls. It is a
