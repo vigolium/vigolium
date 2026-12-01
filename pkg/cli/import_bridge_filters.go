@@ -190,7 +190,7 @@ func preflightImportBridge(ctx context.Context, client *burpbridge.Client, query
 	// force argument folds the pre-existing opt-outs in: a non-TTY still needs
 	// no special case here, because Confirm checks for a terminal itself.
 	if err := clicommon.Confirm("importing this traffic", importBridgeYes || globalForce || machineOutputMode()); err != nil {
-		if errors.Is(err, clicommon.ErrAborted) || errors.Is(err, clicommon.ErrConfirmationRequired) {
+		if errors.Is(err, clicommon.ErrAborted) {
 			return false, nil
 		}
 		return false, err

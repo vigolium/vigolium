@@ -1,8 +1,17 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vigolium/vigolium/pkg/burpbridge"
+	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 )
 
 func resetImportBridgeFlags(t *testing.T) {
@@ -131,4 +140,41 @@ func TestImportLimitForSeparatesListingFromImport(t *testing.T) {
 	if got := importLimitFor(100, true); got != 100 {
 		t.Errorf("typed -n: import limit = %d, want 100 (honored)", got)
 	}
+}
+
+// A bridge import with no terminal to confirm on must refuse with exit 2 naming
+// --force, not print "about to import" and exit 0 having imported nothing.
+func TestImportBridgePreflightRefusesWithoutTerminal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/api/burp-bridge/search" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"total":3,"records":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := burpbridge.New(server.URL)
+	require.NoError(t, err)
+
+	prevYes, prevForce, prevJSON := importBridgeYes, globalForce, globalJSON
+	prevSilent, prevCI := globalSilent, globalCIOutput
+	t.Cleanup(func() {
+		importBridgeYes, globalForce, globalJSON = prevYes, prevForce, prevJSON
+		globalSilent, globalCIOutput = prevSilent, prevCI
+	})
+	importBridgeYes, globalForce, globalJSON = false, false, false
+	globalSilent, globalCIOutput = false, false
+	withPipedStdin(t)
+
+	proceed, err := preflightImportBridge(context.Background(), client, burpbridge.Query{})
+	require.False(t, proceed)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, clicommon.ErrConfirmationRequired), "got %v", err)
+	require.Equal(t, ExitUsageError, classifyExitCode(err))
+
+	globalForce = true
+	proceed, err = preflightImportBridge(context.Background(), client, burpbridge.Query{})
+	require.True(t, proceed)
+	require.NoError(t, err)
 }
