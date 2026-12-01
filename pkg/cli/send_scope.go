@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	nethttp "net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -16,16 +17,20 @@ import (
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
+	vighttp "github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 )
 
 // sendScopeGate is the one scope check every command that sends requests runs
 // before its first request (fuzz, dns, replay single and bulk, traffic
-// --replay, kit param-mine, kit unlock-walk, kit h2-probe, finding verify): a
-// destination the configured scope refuses is not sent to, the command exits
-// 2 with error.code out_of_scope, and --ignore-scope on that command overrides
-// it. scan, scan-url and scan-request gate the same way at entry
-// (refuseOutOfScope in scan_admission.go).
+// --replay, kit param-mine, kit unlock-walk, kit h2-probe, finding verify),
+// and the one replay, fuzz and traffic --replay apply again to every redirect
+// hop (redirectPolicy): a destination the configured scope refuses is not sent
+// to, and --ignore-scope on that command overrides it. Refused before the
+// first request, the command exits 2 with error.code out_of_scope; refused on
+// a hop, the redirect is not followed and the 3xx is the response. scan,
+// scan-url and scan-request gate the same way at entry (refuseOutOfScope in
+// scan_admission.go).
 //
 // The whole scope is enforced (config.ScopeMatcher.RejectTarget): scope.host
 // (include, exclude, and the CLI origin mode), scope.path (include, exclude)
@@ -242,6 +247,30 @@ func (g sendScopeGate) checkTargets(targets ...sendTarget) error {
 
 // admit is check for one target, the shape requestinput.Options.Admit takes.
 func (g sendScopeGate) admit(target string) error { return g.check(target) }
+
+// redirectPolicy is the CheckRedirect a sender's client follows redirects
+// with. limit decides when the chain ends (replay.RedirectLimit). Every hop it
+// allows is then judged by the gate as a destination of its own: a hop the
+// scope refuses is not followed, and the 3xx is the response the caller sees,
+// Location intact. A followed hop to another host:port than the original
+// request keeps only the headers that are safe anywhere
+// (vighttp.StripCrossHostHeaders), so a session or API-key header stays with
+// the host it was sent for. --ignore-scope skips the scope check, never the
+// header rule.
+func (g sendScopeGate) redirectPolicy(limit func(*nethttp.Request, []*nethttp.Request) error) func(*nethttp.Request, []*nethttp.Request) error {
+	return func(next *nethttp.Request, via []*nethttp.Request) error {
+		if err := limit(next, via); err != nil {
+			return err
+		}
+		if err := g.check(next.URL.String()); err != nil {
+			return nethttp.ErrUseLastResponse
+		}
+		if len(via) > 0 && httpmsg.URLHostPort(next.URL) != httpmsg.URLHostPort(via[0].URL) {
+			vighttp.StripCrossHostHeaders(next.Header, nil)
+		}
+		return nil
+	}
+}
 
 // replaySourcePath is the path a parsed request will be sent to: the
 // request-target on its first line (origin-form, or the path of an
