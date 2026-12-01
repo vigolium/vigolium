@@ -1,9 +1,7 @@
 package rails_sensitive_files
 
 import (
-	"crypto/sha256"
 	"fmt"
-	"math"
 	"regexp"
 	"strings"
 
@@ -13,7 +11,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/types/severity"
-	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 var masterKeyPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -24,11 +21,6 @@ var masterKeyPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // catch-all placeholder fails — the same empty-200 false positive the /up
 // health-check probe hits.
 var localSecretPattern = regexp.MustCompile(`^[0-9a-f]{32,}$`)
-
-type notFoundFingerprint struct {
-	bodyHash string
-	bodyLen  int
-}
 
 type Module struct {
 	modkit.BaseActiveModule
@@ -77,7 +69,7 @@ func (m *Module) ScanPerRequest(
 		return nil, nil
 	}
 
-	fp := m.fingerprint404(ctx, httpClient)
+	fp := modkit.FingerprintNotFound(ctx, httpClient, "/vigolium-rails-file-404-")
 
 	var results []*output.ResultEvent
 	for _, sf := range sensitiveFiles {
@@ -88,43 +80,11 @@ func (m *Module) ScanPerRequest(
 	return results, nil
 }
 
-func (m *Module) fingerprint404(
-	ctx *httpmsg.HttpRequestResponse,
-	httpClient *http.Requester,
-) *notFoundFingerprint {
-	randomPath := "/vigolium-rails-file-404-" + utils.RandomString(8)
-
-	modifiedRaw, err := httpmsg.SetMethod(ctx.Request().Raw(), "GET")
-	if err != nil {
-		return nil
-	}
-	modifiedRaw, err = httpmsg.SetPath(modifiedRaw, randomPath)
-	if err != nil {
-		return nil
-	}
-
-	// BuildRequest/SetMethod/... produce well-formed raw, so wrap directly instead
-	// of re-parsing on this hot path.
-	fuzzedReq := httpmsg.NewRequestResponseRaw(modifiedRaw, ctx.Service())
-
-	resp, _, err := httpClient.Execute(fuzzedReq, http.Options{})
-	if err != nil {
-		return nil
-	}
-	defer resp.Close()
-
-	body := resp.Body().String()
-	return &notFoundFingerprint{
-		bodyHash: fmt.Sprintf("%x", sha256.Sum256([]byte(body))),
-		bodyLen:  len(body),
-	}
-}
-
 func (m *Module) probeFile(
 	ctx *httpmsg.HttpRequestResponse,
 	httpClient *http.Requester,
 	sf sensitiveFile,
-	fp *notFoundFingerprint,
+	fp *modkit.NotFoundFingerprint,
 ) *output.ResultEvent {
 	modifiedRaw, err := httpmsg.SetMethod(ctx.Request().Raw(), "GET")
 	if err != nil {
@@ -163,17 +123,8 @@ func (m *Module) probeFile(
 
 	body := resp.Body().String()
 
-	if fp != nil {
-		bodyHash := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-		if bodyHash == fp.bodyHash {
-			return nil
-		}
-		if fp.bodyLen > 0 {
-			ratio := math.Abs(float64(len(body)-fp.bodyLen)) / float64(fp.bodyLen)
-			if ratio < 0.05 {
-				return nil
-			}
-		}
+	if fp.Matches(body) {
+		return nil
 	}
 
 	// Catch-all / SPA shell guard: a themed app that returns the same shell for
