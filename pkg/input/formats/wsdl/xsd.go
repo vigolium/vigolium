@@ -151,6 +151,12 @@ func buildSchemaIndex(schemas []xsdSchema) *schemaIndex {
 // finite skeleton instead of blowing the stack.
 const maxGenDepth = 6
 
+// maxGenBytes caps one generated body. A WSDL is target-controlled input, and a
+// type with N children of its own type renders N^maxGenDepth elements; past the
+// cap no further element is written (parents still close their tags, so the
+// body stays well-formed).
+const maxGenBytes = 1 << 20
+
 // genCtx carries generation state (caller-supplied value overrides and the
 // output builder) so the recursive walkers stay parameter-light.
 type genCtx struct {
@@ -189,15 +195,26 @@ func (idx *schemaIndex) generateSyntheticElement(tagName, typeQName, ns string, 
 // ns, when non-empty, is emitted as an xmlns default declaration on this node
 // (used only on the body root — children inherit it).
 func (c *genCtx) writeElement(el *xsdElement, tagName, ns string, indentSpaces, depth int) {
+	if c.sb.Len() >= maxGenBytes {
+		return
+	}
+
 	// An element declared as ref="qname" is a placeholder for the referenced
 	// global element; render that instead, keeping the referenced name.
 	if el.Ref != "" {
-		refLocal := localName(el.Ref)
-		if target, ok := c.idx.elements[refLocal]; ok {
-			c.writeElement(target, target.Name, "", indentSpaces, depth)
-			return
+		// Follow ref → global element for at most maxGenDepth hops: a global
+		// element that refs itself (or a ref cycle) must not recurse forever.
+		target := el
+		for hops := 0; target.Ref != ""; hops++ {
+			refLocal := localName(target.Ref)
+			next, ok := c.idx.elements[refLocal]
+			if !ok || hops >= maxGenDepth {
+				c.writeLeaf(refLocal, ns, indentSpaces, "")
+				return
+			}
+			target = next
 		}
-		c.writeLeaf(refLocal, ns, indentSpaces, "")
+		c.writeElement(target, target.Name, "", indentSpaces, depth)
 		return
 	}
 
@@ -252,6 +269,18 @@ func (c *genCtx) writeLeaf(tagName, ns string, indentSpaces int, value string) {
 // complexParts returns the child elements and attributes of a complex type,
 // merging the direct compositor and any complexContent/extension.
 func (c *genCtx) complexParts(ct *xsdComplexType) ([]xsdElement, []xsdAttribute) {
+	return c.complexPartsSeen(ct, map[*xsdComplexType]bool{})
+}
+
+// complexPartsSeen is complexParts with the set of types already on the
+// extension chain: a type whose base is itself (or a cycle of bases) contributes
+// nothing the second time instead of recursing until the stack overflows.
+func (c *genCtx) complexPartsSeen(ct *xsdComplexType, seen map[*xsdComplexType]bool) ([]xsdElement, []xsdAttribute) {
+	if seen[ct] {
+		return nil, nil
+	}
+	seen[ct] = true
+
 	var children []xsdElement
 	children = append(children, ct.Sequence.elements()...)
 	children = append(children, ct.All.elements()...)
@@ -262,7 +291,7 @@ func (c *genCtx) complexParts(ct *xsdComplexType) ([]xsdElement, []xsdAttribute)
 		ext := ct.ComplexContent.Extension
 		// Fold in the base type's parts first (extension semantics: base then new).
 		if base, ok := c.idx.complexTypes[localName(ext.Base)]; ok {
-			baseChildren, baseAttrs := c.complexParts(base)
+			baseChildren, baseAttrs := c.complexPartsSeen(base, seen)
 			children = append(baseChildren, children...)
 			attrs = append(baseAttrs, attrs...)
 		}
