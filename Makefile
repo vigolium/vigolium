@@ -802,7 +802,7 @@ test-smoke-autopilot-juiceshop: build juiceshop-up
 
 # jstangle binary management
 # update-jstangle and ensure-jstangle are already declared .PHONY at the top.
-.PHONY: verify-jstangle-fresh build-jstangle-current build-jstangle-target ensure-jstangle-dist pack-jstangle pack-jstangle-host
+.PHONY: verify-jstangle-fresh verify-jstangle verify-jstangle-corpus build-jstangle-current build-jstangle-target ensure-jstangle-dist pack-jstangle pack-jstangle-host
 JSTANGLE_SRC_DIR=platform/jstangle/bin
 JSTANGLE_DST_DIR=internal/resources/deparos/jstangle
 
@@ -933,8 +933,44 @@ ensure-jstangle:
 verify-jstangle-fresh:
 	@$(MAKE) --no-print-directory ensure-jstangle
 
+# Typecheck and unit-test the jstangle TypeScript tree with the pinned Bun.
+# Release gate only (a prerequisite of ensure-jstangle-dist): a helper built
+# from a tree that does not typecheck or pass its own tests must not be
+# embedded in a release. The Bun check is here because the helper binary IS a
+# Bun runtime plus the bundle; a different local Bun is a deliberate bump of
+# platform/jstangle/.bun-version, not an accident.
+verify-jstangle:
+	@set -e; \
+	want=$$(cat platform/jstangle/.bun-version); \
+	have=$$(bun --version); \
+	if [ "$$want" != "$$have" ]; then \
+		echo "\033[31m[!] bun $$have is installed, but platform/jstangle/.bun-version pins $$want.\033[0m"; \
+		echo "\033[31m    Install bun $$want, or bump the pin deliberately: bun --version > platform/jstangle/.bun-version\033[0m"; \
+		exit 1; \
+	fi; \
+	echo "$(PREFIX) Verifying jstangle (tsc --noEmit, vitest) with bun $$have..."; \
+	cd platform/jstangle; \
+	bun install --linker isolated --ignore-scripts --frozen-lockfile; \
+	bunx tsc --noEmit -p tsconfig.json; \
+	bunx vitest run
+
+# Run the cross-language corpus golden against the staged host helper, and
+# refuse a run that skipped: TestCorpusGolden skips (exit 0) when no valid
+# helper is embedded, which would make this gate pass without testing anything.
+verify-jstangle-corpus:
+	@echo "$(PREFIX) Running the jstangle corpus golden against the staged host helper..."
+	@out=$$($(GOTEST) -count=1 -v -run '^TestCorpusGolden$$' ./pkg/deparos/jstangle 2>&1) || { printf '%s\n' "$$out"; exit 1; }; \
+	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestCorpusGolden' || { \
+		printf '%s\n' "$$out"; \
+		echo "\033[31m[!] TestCorpusGolden did not run (skipped): the host jstangle helper is missing or stale.\033[0m"; \
+		exit 1; \
+	}
+
 # Release gate: every embedded jstangle blob must be built from the CURRENT
 # TypeScript tree, not just the host's.
+#
+# The gate runs `verify-jstangle` first (pinned Bun, tsc --noEmit, vitest) and
+# `verify-jstangle-corpus` last, once the blobs it executes are rebuilt and packed.
 #
 # `ensure-jstangle` only checks and rebuilds the HOST blob, because that is all
 # tests and local development can run. Nothing else verified the other four, and
@@ -950,7 +986,7 @@ verify-jstangle-fresh:
 # into the executable as a literal string (the same value `--capabilities`
 # reports), so a plain byte search for the current fingerprint confirms which
 # tree a blob was built from without running it.
-ensure-jstangle-dist:
+ensure-jstangle-dist: verify-jstangle
 	@set -e; \
 	source_hash=$$(cd platform/jstangle && bun scripts/source-fingerprint.ts); \
 	stale=""; \
@@ -982,6 +1018,7 @@ ensure-jstangle-dist:
 		fi; \
 	done; \
 	echo "$(PREFIX) jstangle blobs for all targets built from current source ($$source_hash)"
+	@$(MAKE) --no-print-directory verify-jstangle-corpus
 
 # vigolium-audit security audit binary management.
 # Source lives under platform/vigolium-audit/. `bun run build` produces a host
