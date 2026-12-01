@@ -1,11 +1,14 @@
 package database
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	neturl "net/url"
 	"slices"
 	"strconv"
@@ -1202,9 +1205,13 @@ func (r *Repository) WalkJavaScriptRecords(ctx context.Context, projectUUID, hos
 		// Stored bodies may still carry their on-wire gzip encoding; inflate when
 		// the gzip magic is present so JSTangle/linkfinder see readable source.
 		if len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
-			if dec := httpmsg.DecompressBytes(body); len(dec) > 0 {
-				body = dec
+			inflated, tooLarge := inflateStoredJS(body)
+			if tooLarge {
+				// A stream that inflates past the stored-body cap is skipped,
+				// not handed to the callback: the body is target-controlled.
+				continue
 			}
+			body = inflated
 		}
 		if len(body) == 0 {
 			continue
@@ -1214,6 +1221,26 @@ func (r *Repository) WalkJavaScriptRecords(ctx context.Context, projectUUID, hos
 		}
 	}
 	return nil
+}
+
+// inflateStoredJS gunzips body, reading at most maxDecodedStoredBody bytes.
+// tooLarge reports a stream that inflates past the cap; a body that is not a
+// gzip stream is returned unchanged, and a truncated stream yields what
+// decoded, as before.
+func inflateStoredJS(body []byte) (out []byte, tooLarge bool) {
+	zr, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		return body, false
+	}
+	defer func() { _ = zr.Close() }()
+	plain, _ := io.ReadAll(io.LimitReader(zr, maxDecodedStoredBody+1))
+	if len(plain) > maxDecodedStoredBody {
+		return nil, true
+	}
+	if len(plain) == 0 {
+		return body, false
+	}
+	return plain, false
 }
 
 // ReSpiderCandidate is a lightweight projection of an HTTP record used by the
