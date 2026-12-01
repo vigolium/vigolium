@@ -102,6 +102,9 @@ export const DEFAULT_LIMITS: AnalysisLimits = {
   deadlineMs: 60_000,
 };
 
+/** Runtime chunks are bounded per analysis at this many runtimes' worth of maxChunksPerRuntime. */
+const CHUNK_RUNTIME_ALLOWANCE = 4;
+
 const PROFILE_CAPABILITIES: Record<AnalysisProfile, AnalysisCapability[]> = {
   legacy: [
     'endpoints',
@@ -220,6 +223,8 @@ export class AnalysisContext {
   readonly patternDedup = new Set<string>();
   readonly claimedRequestNodes = new WeakSet<object>();
   private cachedSourceLines?: string[];
+  /** Runtime-chunk facts admitted so far by addChunkReference. */
+  private chunkReferences = 0;
   partial = false;
   failed = false;
   /**
@@ -349,15 +354,28 @@ export class AnalysisContext {
     this.assetReferences.push(reference);
   }
 
+  /** Runtime-chunk facts still admitted: a few runtimes' worth, however many a script declares. */
+  get chunkReferencesRemaining(): number {
+    return Math.max(0, this.limits.maxChunksPerRuntime * CHUNK_RUNTIME_ALLOWANCE - this.chunkReferences);
+  }
+
   /**
    * Add a runtime-loaded chunk. The caller has already applied
-   * maxChunksPerRuntime, so only the dedup applies here: a 300-chunk webpack
-   * runtime must not be cut by the general maxAssetReferences cap.
+   * maxChunksPerRuntime, so the dedup and the per-analysis chunk total apply
+   * here: a 300-chunk webpack runtime must not be cut by the general
+   * maxAssetReferences cap, but a script declaring runtime after runtime is.
    */
   addChunkReference(reference: AssetReferenceFact): boolean {
     const key = `${reference.assetType}\u0000${reference.url.rendered}`;
     if (this.assetDedup.has(key)) return false;
+    if (this.chunkReferencesRemaining <= 0) {
+      this.assetDedup.add(key);
+      this.noteTruncated('assetReference', 'assetDiscovery', 'chunk_total_limit_reached',
+        `Runtime chunks were limited to ${this.limits.maxChunksPerRuntime * CHUNK_RUNTIME_ALLOWANCE} per analysis`);
+      return false;
+    }
     this.assetDedup.add(key);
+    this.chunkReferences++;
     this.assetReferences.push(reference);
     return true;
   }

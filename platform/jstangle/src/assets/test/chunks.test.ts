@@ -125,6 +125,20 @@ describe('webpack chunk runtime', () => {
     expect(chunks(result.assetReferences, 'webpack-chunk')).toHaveLength(3);
     expect(result.assetReferences.some((fact) => fact.url.rendered === './lazy.js')).toBe(true);
   });
+
+  test('caps runtime chunks per analysis across many runtimes', async () => {
+    let code = '';
+    for (let r = 0; r < 8; r++) {
+      let map = '';
+      for (let i = 0; i < 12; i++) map += `${i}:"h${r}x${i}",`;
+      code += `(()=>{var n${r}={};n${r}.u=e=>"c${r}/"+e+"."+{${map}}[e]+".js";n${r}.p="/";})();`;
+    }
+    const result = await jstangle(code, { profile: 'discovery', sourceUrl, limits: { maxChunksPerRuntime: 10 } });
+    expect(chunks(result.assetReferences, 'webpack-chunk')).toHaveLength(40);
+    const envelope = buildAnalysisResultV2(result, result.analysisContext);
+    expect(envelope.stats.truncated?.assetReference).toBeGreaterThan(0);
+    expect(envelope.stats.status).toBe('partial');
+  });
 });
 
 describe('Vite and Rollup lazy chunks', () => {

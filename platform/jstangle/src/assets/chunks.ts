@@ -31,6 +31,8 @@ import {
 const JS_CHUNK = /\.m?js(?:[?#]|$)/i;
 const CSS_CHUNK = /\.css(?:[?#]|$)/i;
 const ABSOLUTE_OR_RELATIVE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|\.\.?\/)/i;
+/** Chunk-filename functions collected from one script; a real bundle declares one or two. */
+const MAX_CHUNK_RUNTIMES = 64;
 
 type ChunkId = string | number;
 type FunctionNode = t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression;
@@ -234,9 +236,10 @@ function chunkFact(
 
 /**
  * Emit up to maxChunksPerRuntime facts for one runtime and count the rest in
- * `truncated.assetReference`.
+ * `truncated.assetReference`. `overflow` is what the caller already left
+ * unmaterialised past that cap.
  */
-function emitBounded(context: AnalysisContext, facts: AssetReferenceFact[], runtime: string): void {
+function emitBounded(context: AnalysisContext, facts: AssetReferenceFact[], runtime: string, overflow = 0): void {
   const limit = context.limits.maxChunksPerRuntime;
   let emitted = 0;
   let dropped = 0;
@@ -247,6 +250,7 @@ function emitBounded(context: AnalysisContext, facts: AssetReferenceFact[], runt
     }
     if (context.addChunkReference(fact)) emitted++;
   }
+  dropped += overflow;
   if (dropped > 0) {
     context.noteTruncated('assetReference', 'assetDiscovery', 'chunk_limit_reached',
       `Chunks rendered from ${runtime} were limited to ${limit}`, dropped);
@@ -263,18 +267,25 @@ function renderWebpackChunks(
   const prefix = chunk.publicPathInline ? '' : publicPathValue(publicPath);
   const resolveMember = (node: t.MemberExpression): Evaluated | undefined =>
     chunk.publicPathInline && publicPathMember(node) === chunk.runtime ? publicPathValue(publicPath) : undefined;
+  const limit = context.limits.maxChunksPerRuntime;
   const seen = new Set<string>();
   const facts: AssetReferenceFact[] = [];
+  let overflow = 0;
   for (let i = 0; i < ids.length; i++) {
     if (i % 512 === 511 && !context.checkBudget('assetDiscovery')) break;
     const value = evaluateFunctionBody(chunk.fn, { bindings: new Map([[chunk.param, ids[i]]]), resolveMember });
     if (typeof value !== 'string' || !pattern.test(value) || /\s/.test(value)) continue;
+    // Past the cap only the count is kept: no fact, no dedup entry.
+    if (facts.length >= limit) {
+      overflow++;
+      continue;
+    }
     const rendered = prefix + value;
     if (seen.has(rendered)) continue;
     seen.add(rendered);
     facts.push(chunkFact(context, chunk.path, rendered, 'chunk', chunk.loader, chunk.extractor, 'high'));
   }
-  emitBounded(context, facts, `${chunk.runtime}.${chunk.loader === 'webpack-css-chunk' ? 'miniCssF' : 'u'}`);
+  emitBounded(context, facts, `${chunk.runtime}.${chunk.loader === 'webpack-css-chunk' ? 'miniCssF' : 'u'}`, overflow);
 }
 
 function viteDepURL(dep: string, base: string): string {
@@ -307,10 +318,12 @@ export function extractRuntimeChunks(ast: ParseResult<t.File>, context: Analysis
     // webpack 4 jsonpScriptSrc: `return R.p + "js/" + ({}[id]||id) + "." + {id:"hash"}[id] + ".js"`.
     const runtime = publicPathMember(leftmostConcatOperand(expression));
     if (runtime && looksLikeIdLookup(expression, param)) {
-      chunkFunctions.push({
-        runtime, fn, param, loader: 'webpack-chunk', extractor: 'webpack4-jsonp-script-src', path,
-        publicPathInline: true,
-      });
+      if (chunkFunctions.length < MAX_CHUNK_RUNTIMES) {
+        chunkFunctions.push({
+          runtime, fn, param, loader: 'webpack-chunk', extractor: 'webpack4-jsonp-script-src', path,
+          publicPathInline: true,
+        });
+      }
     }
   };
 
@@ -333,10 +346,12 @@ export function extractRuntimeChunks(ast: ParseResult<t.File>, context: Analysis
           if (!param) return;
           runtimeFunctions.add(right);
           const css = property === 'miniCssF';
-          chunkFunctions.push({
-            runtime, fn: right, param, loader: css ? 'webpack-css-chunk' : 'webpack-chunk',
-            extractor: css ? 'webpack-css-chunk-runtime' : 'webpack-chunk-runtime', path, publicPathInline: false,
-          });
+          if (chunkFunctions.length < MAX_CHUNK_RUNTIMES) {
+            chunkFunctions.push({
+              runtime, fn: right, param, loader: css ? 'webpack-css-chunk' : 'webpack-chunk',
+              extractor: css ? 'webpack-css-chunk-runtime' : 'webpack-chunk-runtime', path, publicPathInline: false,
+            });
+          }
         }
         return;
       }
@@ -387,6 +402,11 @@ export function extractRuntimeChunks(ast: ParseResult<t.File>, context: Analysis
       if (call.webpackShaped || runtimes.has(call.object)) calledIds.add(call.id);
     }
     for (const chunk of chunkFunctions) {
+      if (context.chunkReferencesRemaining <= 0) {
+        context.noteTruncated('assetReference', 'assetDiscovery', 'chunk_total_limit_reached',
+          'Remaining chunk runtimes were skipped at the per-analysis chunk limit');
+        break;
+      }
       const ids = new ChunkIdSet();
       idsInFunction(chunk.fn, chunk.param, ids);
       if (chunk.loader === 'webpack-css-chunk') {
@@ -479,8 +499,17 @@ export function enumerateTemplateImport(
   }
   if (ambiguous || !driver || !keys) return false;
 
+  const limit = context.limits.maxChunksPerRuntime;
   const values = new Set<string>();
+  let dropped = 0;
+  let index = 0;
   for (const key of keys.values()) {
+    if (index++ % 256 === 255 && !context.checkBudget('assetDiscovery')) break;
+    // Past the cap a key is only counted, never evaluated.
+    if (values.size >= limit) {
+      dropped++;
+      continue;
+    }
     const value = evaluateSymbolic(template, {
       bindings: new Map([[driver, String(key)]]),
       resolveIdentifier: (name) => constantInit(path, name),
@@ -501,12 +530,10 @@ export function enumerateTemplateImport(
     if (!variables.some((variable) => variable.name === name)) variables.push({ name, placeholder });
   });
 
-  const limit = context.limits.maxChunksPerRuntime;
   const alternatives = [...values];
-  if (alternatives.length > limit) {
+  if (dropped > 0) {
     context.noteTruncated('assetReference', 'assetDiscovery', 'chunk_limit_reached',
-      `Template import alternatives were limited to ${limit}`, alternatives.length - limit);
-    alternatives.length = limit;
+      `Template import alternatives were limited to ${limit}`, dropped);
   }
   const parent = context.sourceUrl ?? '';
   context.addChunkReference({
