@@ -7,11 +7,6 @@ import { getEngineState } from '../context/engine-state';
 import type { NodePath } from '../ast-utils/babel';
 import type { StructuralIndex } from '../structure';
 
-interface TrackedVariable {
-    key: string;
-    values: string[];  // Changed from single value to array
-}
-
 function trackedVariables(): Map<string, Set<string>> {
     return getEngineState().trackedVariables;
 }
@@ -379,10 +374,6 @@ export function collectTrackedVariablesFromIndex(index: StructuralIndex): void {
     for (const path of index.objectProperties) handlers.ObjectProperty(path);
     for (const path of index.assignmentExpressions) handlers.AssignmentExpression(path);
     for (const path of index.callExpressions) handlers.CallExpression(path);
-}
-
-export function getTrackedVariables(): TrackedVariable[] {
-    return [...trackedVariables()].map(([key, values]) => ({ key, values: [...values] }));
 }
 
 /** The finalized map of one analysis and the tracked-variable count it was built from. */

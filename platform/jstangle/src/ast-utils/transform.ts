@@ -4,22 +4,6 @@ import { traverse, visitors } from './babel';
 
 const logger = debug('jstangle:transforms');
 
-export async function applyTransformAsync<TOptions>(
-  ast: Node,
-  transform: AsyncTransform<TOptions>,
-  options?: TOptions,
-): Promise<TransformState> {
-  logger(`${transform.name}: started`);
-  const state: TransformState = { changes: 0 };
-
-  await transform.run?.(ast, state, options);
-  if (transform.visitor)
-    traverse(ast, transform.visitor(options), undefined, state);
-
-  logger(`${transform.name}: finished with ${state.changes} changes`);
-  return state;
-}
-
 export function applyTransform<TOptions>(
   ast: Node,
   transform: Transform<TOptions>,
@@ -115,23 +99,6 @@ export function applyTransformsToFixpoint(
   return { changes: total, passes };
 }
 
-export function mergeTransforms(options: {
-  name: string;
-  tags: Tag[];
-  transforms: Transform[];
-}): Transform {
-  return {
-    name: options.name,
-    tags: options.tags,
-    scope: options.transforms.some((t) => t.scope),
-    visitor() {
-      return visitors.merge(
-        options.transforms.flatMap((t) => t.visitor?.() ?? []),
-      );
-    },
-  };
-}
-
 export interface TransformState {
   changes: number;
 }
@@ -177,11 +144,6 @@ export function levelAllows(
   min: RewriteLevel = 'standard',
 ): boolean {
   return LEVEL_RANK[active] >= LEVEL_RANK[min];
-}
-
-export interface AsyncTransform<TOptions = unknown>
-  extends Transform<TOptions> {
-  run?: (ast: Node, state: TransformState, options?: TOptions) => Promise<void>;
 }
 
 export type Tag = 'safe' | 'unsafe';

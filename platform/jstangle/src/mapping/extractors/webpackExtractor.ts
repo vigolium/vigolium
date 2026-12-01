@@ -175,13 +175,6 @@ export function getWebpackBundleState(): WebpackBundleState {
   return getEngineState().webpackBundle;
 }
 
-/**
- * Get endpoint dictionary (for debugging)
- */
-export function getEndpointDictionary(): Map<string, string> {
-  return getEngineState().endpointDictionary;
-}
-
 // =============================================================================
 // Main Entry Point
 // =============================================================================

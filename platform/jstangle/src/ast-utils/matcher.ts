@@ -2,38 +2,10 @@ import type { Binding, NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import * as m from '@codemod/matchers';
 
-/**
- * Matches any literal except for template literals with expressions (that could have side effects)
- */
-export const safeLiteral: m.Matcher<t.Literal> = m.matcher(
-  (node) =>
-    t.isLiteral(node) &&
-    (!t.isTemplateLiteral(node) || node.expressions.length === 0),
-);
-
-export function infiniteLoop(
-  body?: m.Matcher<t.Statement>,
-): m.Matcher<t.ForStatement | t.WhileStatement> {
-  return m.or(
-    m.forStatement(undefined, null, undefined, body),
-    m.forStatement(undefined, truthyMatcher, undefined, body),
-    m.whileStatement(truthyMatcher, body),
-  );
-}
-
 export function constKey(
   name?: string | m.Matcher<string>,
 ): m.Matcher<t.Identifier | t.StringLiteral> {
   return m.or(m.identifier(name), m.stringLiteral(name));
-}
-
-export function constObjectProperty(
-  value?: m.Matcher<t.Expression>,
-): m.Matcher<t.ObjectProperty> {
-  return m.or(
-    m.objectProperty(m.identifier(), value, false),
-    m.objectProperty(m.or(m.stringLiteral(), m.numericLiteral()), value),
-  );
 }
 
 export function anonymousFunction(
@@ -79,21 +51,11 @@ export function constMemberExpression(
   );
 }
 
-export const undefinedMatcher = m.or(
-  m.identifier('undefined'),
-  m.unaryExpression('void', m.numericLiteral(0)),
-);
-
 export const trueMatcher = m.or(
   m.booleanLiteral(true),
   m.unaryExpression('!', m.numericLiteral(0)),
   m.unaryExpression('!', m.unaryExpression('!', m.numericLiteral(1))),
   m.unaryExpression('!', m.unaryExpression('!', m.arrayExpression([]))),
-);
-
-export const falseMatcher = m.or(
-  m.booleanLiteral(false),
-  m.unaryExpression('!', m.arrayExpression([])),
 );
 
 export const truthyMatcher = m.or(trueMatcher, m.arrayExpression([]));
@@ -110,18 +72,6 @@ export function findParent<T extends t.Node>(
   return path.findParent((path) =>
     matcher.match(path.node),
   ) as NodePath<T> | null;
-}
-
-/**
- * Starting at current `NodePath` and going up the tree, return the first
- * `NodePath` that causes the provided `matcher` to return true,
- * or `null` if the `matcher` never returns true.
- */
-export function findPath<T extends t.Node>(
-  path: NodePath,
-  matcher: m.Matcher<T>,
-): NodePath<T> | null {
-  return path.find((path) => matcher.match(path.node)) as NodePath<T> | null;
 }
 
 /**
@@ -189,29 +139,5 @@ export function isReadonlyObject(
         operator: 'delete',
       }) &&
       !isPatternAssignment(path.parentPath!),
-  );
-}
-
-/**
- * Checks if the binding is a temporary variable that is only assigned
- * once and has limited references. Often created by transpilers.
- *
- * Example with 1 reference to `_tmp`:
- * ```js
- * var _tmp; x[_tmp = y] || (x[_tmp] = z);
- * ```
- */
-export function isTemporaryVariable(
-  binding: Binding | undefined,
-  references: number,
-  kind: 'var' | 'param' = 'var',
-): binding is Binding {
-  return (
-    binding !== undefined &&
-    binding.references === references &&
-    binding.constantViolations.length === 1 &&
-    (kind === 'var'
-      ? binding.path.isVariableDeclarator() && binding.path.node.init === null
-      : binding.path.listKey === 'params' && binding.path.isIdentifier())
   );
 }

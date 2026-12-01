@@ -61,23 +61,6 @@ export function clearFunctionMap(): void {
 }
 
 /**
- * Register a function definition
- */
-export function registerFunction(def: FunctionDefinition): void {
-  getFunctionMap().functions.set(def.fullName, def);
-}
-
-/**
- * Register a call site
- */
-export function registerCallSite(callSite: CallSite): void {
-  const map = getFunctionMap();
-  const sites = map.callSites.get(callSite.targetFunction) || [];
-  sites.push(callSite);
-  map.callSites.set(callSite.targetFunction, sites);
-}
-
-/**
  * Build the function map from AST and source code
  *
  * This should be called BEFORE running request pattern transforms.

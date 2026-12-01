@@ -1,4 +1,3 @@
-import type { NodePath } from '@babel/traverse';
 import type * as t from '@babel/types';
 import { createHash } from 'node:crypto';
 import type { AnalysisContext } from '../context';
@@ -248,30 +247,6 @@ export function isURLLike(value: string): boolean {
     if (slashes >= 2) return true;
 
     return false;
-}
-
-export function collectAPIUrls(path: NodePath): string[] {
-    const strings: string[] = [];
-
-    path.traverse({
-        StringLiteral(path: NodePath<t.StringLiteral>) {
-            const value = path.node.value;
-            if (isURLLike(value)) {
-                strings.push(value);
-            }
-        },
-        TemplateLiteral(path: NodePath<t.TemplateLiteral>) {
-            // Handle template literal only when it has no expressions (quasis.length === 1)
-            if (path.node.quasis.length === 1) {
-                const value = path.node.quasis[0].value.raw;
-                if (isURLLike(value)) {
-                    strings.push(value);
-                }
-            }
-        }
-    });
-
-    return strings;
 }
 
 /**

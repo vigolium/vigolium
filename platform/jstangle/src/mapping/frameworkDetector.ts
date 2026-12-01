@@ -103,26 +103,3 @@ export function hasWebpackStructureSignal(sourceCode: string): boolean {
     /\b(?:var|let|const)\s+[A-Za-z_$][\w$]*\s*=\s*\{\s*["']?\d+["']?\s*:\s*(?:function|\(?[\w$,.\s]+\)?\s*=>)/.test(sourceCode) ||
     /\[\s*function\s*\([^)]*\)\s*\{/.test(sourceCode);
 }
-
-/**
- * Get all framework scores for debugging
- */
-export function getFrameworkScores(sourceCode: string): Record<Framework, number> {
-  const scores: Record<Framework, number> = {
-    angular: 0,
-    webpack: 0,
-    unknown: 0,
-  };
-
-  for (const [framework, patterns] of Object.entries(FRAMEWORK_SIGNATURES)) {
-    if (framework === 'unknown') continue;
-
-    for (const pattern of patterns) {
-      if (pattern.test(sourceCode)) {
-        scores[framework as Framework]++;
-      }
-    }
-  }
-
-  return scores;
-}

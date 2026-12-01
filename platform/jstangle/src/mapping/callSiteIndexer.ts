@@ -11,7 +11,7 @@
 
 import type { ParseResult } from '@babel/parser';
 import * as t from '@babel/types';
-import { traverse, babelGenerate, type Binding, type NodePath, type Scope } from '../ast-utils/babel';
+import { babelGenerate, type Binding, type NodePath, type Scope } from '../ast-utils/babel';
 import { buildStructuralIndex, type IndexedPropertyAssignment, type StructuralIndex } from '../structure';
 import type { FunctionMap, CallSite, ResolvedArgument } from './types';
 
@@ -575,47 +575,4 @@ function resolveIdentifier(
   }
 
   return null;
-}
-
-/**
- * Find the most recent assignment to a variable before a given line
- */
-export function findVariableAssignment(
-  ast: ParseResult<t.File>,
-  varName: string,
-  beforeLine: number
-): t.Node | null {
-  let result: t.Node | null = null;
-  let closestLine = -1;
-
-  traverse(ast, {
-    VariableDeclarator(path) {
-      if (
-        t.isIdentifier(path.node.id) &&
-        path.node.id.name === varName &&
-        path.node.init
-      ) {
-        const line = path.node.loc?.start.line || 0;
-        if (line < beforeLine && line > closestLine) {
-          closestLine = line;
-          result = path.node.init;
-        }
-      }
-    },
-    AssignmentExpression(path) {
-      if (
-        t.isIdentifier(path.node.left) &&
-        path.node.left.name === varName
-      ) {
-        const line = path.node.loc?.start.line || 0;
-        if (line < beforeLine && line > closestLine) {
-          closestLine = line;
-          result = path.node.right;
-        }
-      }
-    },
-    noScope: true,
-  });
-
-  return result;
 }

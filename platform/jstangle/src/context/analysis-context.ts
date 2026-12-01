@@ -421,9 +421,3 @@ export class AnalysisContext {
     this.addBoundedFact(fact, this.browserSecurityFlows, 'browserSecurityFlows');
   }
 }
-
-export function capabilitiesForProfile(
-  profile: AnalysisProfile,
-): ReadonlySet<AnalysisCapability> {
-  return new Set(PROFILE_CAPABILITIES[profile]);
-}
