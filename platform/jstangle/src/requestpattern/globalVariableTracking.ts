@@ -17,6 +17,7 @@ function trackedVariables(): Map<string, Set<string>> {
 }
 
 function addQualifiedTrackedVariable(key: string, value: string): void {
+    invalidateTrackedVariablesMap();
     const state = getEngineState();
     const variables = state.trackedVariables;
     if (variables.size >= state.limits.maxTrackedVariables && !variables.has(key)) {
@@ -130,6 +131,7 @@ function extractPrimitiveValue(node: t.Node): PrimitiveValue | null {
 }
 
 function addTrackedVariable(key: string, value: string, allowMultiple = false, scopeId?: number) {
+    invalidateTrackedVariablesMap();
     // Performance limit
     const state = getEngineState();
     const variables = state.trackedVariables;
@@ -383,6 +385,14 @@ export function getTrackedVariables(): TrackedVariable[] {
     return [...trackedVariables()].map(([key, values]) => ({ key, values: [...values] }));
 }
 
+/** The finalized map of one analysis and the tracked-variable count it was built from. */
+const finalizedMaps = new WeakMap<object, { map: TrackedVariableMap; size: number }>();
+
+/** Drop the memoized map. Every writer in this file calls it. */
+function invalidateTrackedVariablesMap(): void {
+    finalizedMaps.delete(getEngineState());
+}
+
 export function getTrackedVariablesMap(): TrackedVariableMap {
     const state = getEngineState();
     // Finalize cross-module values once per analysis, not once per matcher.
@@ -392,10 +402,19 @@ export function getTrackedVariablesMap(): TrackedVariableMap {
         state.trackedVariablesFinalized = true;
     }
 
+    const variables = state.trackedVariables;
+    const cached = finalizedMaps.get(state);
+    // The size check also catches a key added by code that writes the Map
+    // directly instead of through this file.
+    if (cached && cached.size === variables.size) return cached.map;
+
     const map = Object.create(null) as TrackedVariableMap;
-    for (const [key, values] of trackedVariables()) {
-        map[key] = [...values];
+    for (const [key, values] of variables) {
+        // Shared between every reader of this analysis, so it must not change.
+        map[key] = Object.freeze([...values]) as string[];
     }
+    Object.freeze(map);
+    finalizedMaps.set(state, { map, size: variables.size });
     return map;
 }
 
@@ -413,6 +432,7 @@ export function snapshotTrackedVariables(): TrackedVariableMap {
 }
 
 export function clearTrackedVariables(): void {
+    invalidateTrackedVariablesMap();
     const state = getEngineState();
     state.trackedVariables.clear();
     state.trackedVariablesFinalized = false;
