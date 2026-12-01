@@ -2,6 +2,8 @@ package builtin
 
 import (
 	"context"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +30,10 @@ func (m *mockTask) IsFromSpider() bool  { return false }
 func (m *mockTask) FoundByName() string { return "mock" }
 
 var _ queue.TaskInfo = (*mockTask)(nil)
+
+// proven / disproven stand in for the engine's prefix probe.
+func proven(context.Context, string) (bool, bool)    { return true, true }
+func disproven(context.Context, string) (bool, bool) { return false, true }
 
 func TestWildcardModule_New(t *testing.T) {
 	m := NewWildcardModule()
@@ -65,8 +71,9 @@ func TestWildcardModule_OnDirectoryMatch_DetectsWildcard(t *testing.T) {
 
 	for _, path := range paths {
 		result, err = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-			Path: path,
-			URL:  "http://example.com" + path,
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: proven,
 		})
 		require.NoError(t, err)
 	}
@@ -88,8 +95,9 @@ func TestWildcardModule_OnDirectoryMatch_WithQueueCleanup(t *testing.T) {
 	var result *module.ModuleResult
 	for _, path := range paths {
 		result, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-			Path: path,
-			URL:  "http://example.com" + path,
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: proven,
 		})
 	}
 
@@ -116,13 +124,14 @@ func TestWildcardModule_ShouldAddTask(t *testing.T) {
 		paths := []string{"/admin123", "/admin456", "/admin789", "/adminabc"}
 		for _, path := range paths {
 			_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: path,
-				URL:  "http://example.com" + path,
+				Path:        path,
+				URL:         "http://example.com" + path,
+				ProbePrefix: proven,
 			})
 		}
 
 		// Now try to add a task with matching prefix
-		task := &mockTask{baseURL: []byte("/admintest")}
+		task := &mockTask{baseURL: []byte("http://example.com/admintest")}
 		assert.False(t, m.ShouldAddTask(task))
 	})
 
@@ -134,13 +143,14 @@ func TestWildcardModule_ShouldAddTask(t *testing.T) {
 		paths := []string{"/admin123", "/admin456", "/admin789", "/adminabc"}
 		for _, path := range paths {
 			_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: path,
-				URL:  "http://example.com" + path,
+				Path:        path,
+				URL:         "http://example.com" + path,
+				ProbePrefix: proven,
 			})
 		}
 
 		// Task with different prefix should be allowed
-		task := &mockTask{baseURL: []byte("/users/test")}
+		task := &mockTask{baseURL: []byte("http://example.com/users/test")}
 		assert.True(t, m.ShouldAddTask(task))
 	})
 }
@@ -175,8 +185,9 @@ func TestWildcardModule_GetWildcardPrefixes(t *testing.T) {
 	paths := []string{"/admin123", "/admin456", "/admin789", "/adminabc"}
 	for _, path := range paths {
 		_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-			Path: path,
-			URL:  "http://example.com" + path,
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: proven,
 		})
 	}
 
@@ -197,8 +208,9 @@ func TestWildcardModule_Stats(t *testing.T) {
 	paths := []string{"/admin123", "/admin456", "/admin789", "/adminabc"}
 	for _, path := range paths {
 		_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-			Path: path,
-			URL:  "http://example.com" + path,
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: proven,
 		})
 	}
 
@@ -215,8 +227,9 @@ func TestWildcardModule_MultipleWildcardPrefixes(t *testing.T) {
 	adminPaths := []string{"/admin123", "/admin456", "/admin789", "/adminabc"}
 	for _, path := range adminPaths {
 		_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-			Path: path,
-			URL:  "http://example.com" + path,
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: proven,
 		})
 	}
 
@@ -224,8 +237,9 @@ func TestWildcardModule_MultipleWildcardPrefixes(t *testing.T) {
 	testPaths := []string{"/test123", "/test456", "/test789", "/testabc"}
 	for _, path := range testPaths {
 		_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-			Path: path,
-			URL:  "http://example.com" + path,
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: proven,
 		})
 	}
 
@@ -233,7 +247,7 @@ func TestWildcardModule_MultipleWildcardPrefixes(t *testing.T) {
 	assert.GreaterOrEqual(t, len(prefixes), 1)
 
 	// /admin prefix should be blocked
-	adminTask := &mockTask{baseURL: []byte("/admintest")}
+	adminTask := &mockTask{baseURL: []byte("http://example.com/admintest")}
 	assert.False(t, m.ShouldAddTask(adminTask))
 }
 
@@ -271,8 +285,9 @@ func TestWildcardModule_DeepPaths(t *testing.T) {
 		var result *module.ModuleResult
 		for _, path := range paths {
 			result, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: path,
-				URL:  "http://example.com" + path,
+				Path:        path,
+				URL:         "http://example.com" + path,
+				ProbePrefix: proven,
 			})
 		}
 
@@ -295,8 +310,9 @@ func TestWildcardModule_DeepPaths(t *testing.T) {
 		var result *module.ModuleResult
 		for _, path := range paths {
 			result, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: path,
-				URL:  "http://example.com" + path,
+				Path:        path,
+				URL:         "http://example.com" + path,
+				ProbePrefix: proven,
 			})
 		}
 
@@ -320,8 +336,9 @@ func TestWildcardModule_DeepPaths(t *testing.T) {
 		var result *module.ModuleResult
 		for _, path := range paths {
 			result, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: path,
-				URL:  "http://example.com" + path,
+				Path:        path,
+				URL:         "http://example.com" + path,
+				ProbePrefix: proven,
 			})
 		}
 
@@ -348,8 +365,9 @@ func TestWildcardModule_DeepPaths(t *testing.T) {
 		var result *module.ModuleResult
 		for _, path := range paths {
 			result, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: path,
-				URL:  "http://example.com" + path,
+				Path:        path,
+				URL:         "http://example.com" + path,
+				ProbePrefix: proven,
 			})
 		}
 
@@ -377,8 +395,9 @@ func TestWildcardModule_DeepFolderRecursion(t *testing.T) {
 		var result *module.ModuleResult
 		for _, folder := range folders {
 			result, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: folder,
-				URL:  "http://example.com" + folder,
+				Path:        folder,
+				URL:         "http://example.com" + folder,
+				ProbePrefix: proven,
 			})
 		}
 
@@ -401,16 +420,17 @@ func TestWildcardModule_DeepFolderRecursion(t *testing.T) {
 
 		for _, folder := range folders {
 			_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: folder,
-				URL:  "http://example.com" + folder,
+				Path:        folder,
+				URL:         "http://example.com" + folder,
+				ProbePrefix: proven,
 			})
 		}
 
 		// Different folder pattern should still be allowed for recursion
-		task := &mockTask{baseURL: []byte("/api/users/profile")}
+		task := &mockTask{baseURL: []byte("http://example.com/api/users/profile")}
 		assert.True(t, m.ShouldAddTask(task), "/api/users/profile should be allowed")
 
-		task2 := &mockTask{baseURL: []byte("/api/groups/id001")}
+		task2 := &mockTask{baseURL: []byte("http://example.com/api/groups/id001")}
 		assert.True(t, m.ShouldAddTask(task2), "/api/groups/id001 should be allowed")
 	})
 
@@ -428,13 +448,14 @@ func TestWildcardModule_DeepFolderRecursion(t *testing.T) {
 
 		for _, folder := range folders {
 			_, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: folder,
-				URL:  "http://example.com" + folder,
+				Path:        folder,
+				URL:         "http://example.com" + folder,
+				ProbePrefix: proven,
 			})
 		}
 
 		// Should block recursion into /api/data/userXYZ (same pattern)
-		task := &mockTask{baseURL: []byte("/api/data/userxyz")}
+		task := &mockTask{baseURL: []byte("http://example.com/api/data/userxyz")}
 		assert.False(t, m.ShouldAddTask(task), "/api/data/userxyz should be blocked")
 	})
 
@@ -479,8 +500,9 @@ func TestWildcardModule_DeepFolderRecursion(t *testing.T) {
 		var result *module.ModuleResult
 		for _, folder := range folders {
 			result, _ = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
-				Path: folder,
-				URL:  "http://example.com" + folder,
+				Path:        folder,
+				URL:         "http://example.com" + folder,
+				ProbePrefix: proven,
 			})
 		}
 
@@ -490,4 +512,117 @@ func TestWildcardModule_DeepFolderRecursion(t *testing.T) {
 		assert.Equal(t, module.QueueActionRemoveKeepOne, result.QueueCleanup.Action)
 		assert.Contains(t, result.QueueCleanup.Pattern, "/deep/path/folder")
 	})
+}
+
+// Sibling directories that merely share a name prefix are real directories
+// until the host says otherwise: a "not a wildcard" answer yields no verdict,
+// and it is remembered so that later siblings do not cost another probe.
+func TestWildcardModule_SiblingsSharingAPrefixAreNotAWildcard(t *testing.T) {
+	m := NewWildcardModule()
+	m.SetThreshold(3)
+
+	calls := 0
+	counting := func(ctx context.Context, prefix string) (bool, bool) {
+		calls++
+		return disproven(ctx, prefix)
+	}
+
+	for _, path := range []string{"/wp-admin/", "/wp-content/", "/wp-includes/", "/wp-json/", "/wp-links/"} {
+		result, err := m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: counting,
+		})
+		require.NoError(t, err)
+		assert.Nil(t, result, "%s is a real directory", path)
+	}
+
+	assert.Empty(t, m.GetWildcardPrefixes())
+	assert.True(t, m.ShouldAddTask(&mockTask{baseURL: []byte("http://example.com/wp-content/")}))
+	assert.Equal(t, 1, calls, "the cleared verdict is remembered")
+}
+
+// Without an engine to ask there is no evidence, and the count alone never
+// makes a verdict.
+func TestWildcardModule_NoProberMeansNoVerdict(t *testing.T) {
+	m := NewWildcardModule()
+	m.SetThreshold(3)
+
+	for _, path := range []string{"/admin123", "/admin456", "/admin789", "/adminabc"} {
+		result, err := m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
+			Path: path,
+			URL:  "http://example.com" + path,
+		})
+		require.NoError(t, err)
+		assert.Nil(t, result, "%s must not produce a verdict", path)
+	}
+
+	assert.Empty(t, m.GetWildcardPrefixes())
+	assert.True(t, m.ShouldAddTask(&mockTask{baseURL: []byte("http://example.com/admintest")}))
+}
+
+// A probe that could not be made is neither a verdict nor a clearance: the
+// next sibling asks again.
+func TestWildcardModule_FailedProbeIsAskedAgain(t *testing.T) {
+	m := NewWildcardModule()
+	m.SetThreshold(3)
+
+	calls := 0
+	failsOnce := func(ctx context.Context, prefix string) (bool, bool) {
+		calls++
+		if calls == 1 {
+			return false, false
+		}
+		return proven(ctx, prefix)
+	}
+
+	paths := []string{"/admin123", "/admin456", "/admin789", "/adminabc", "/admindef"}
+	results := make([]*module.ModuleResult, 0, len(paths))
+	for _, path := range paths {
+		result, err := m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
+			Path:        path,
+			URL:         "http://example.com" + path,
+			ProbePrefix: failsOnce,
+		})
+		require.NoError(t, err)
+		results = append(results, result)
+	}
+
+	assert.Nil(t, results[3], "the fourth sibling's probe could not be made")
+	require.NotNil(t, results[4], "the fifth sibling asks again")
+	assert.True(t, results[4].StopRecursion)
+	assert.NotEmpty(t, results[4].BlockTaskPatterns)
+	assert.Equal(t, 2, calls)
+}
+
+// A verdict is about one host: the same path prefix on another in-scope host
+// stays open, and the block pattern is anchored so the prefix text deeper in a
+// URL does not match.
+func TestWildcardModule_VerdictIsScopedToOrigin(t *testing.T) {
+	m := NewWildcardModule()
+	m.SetThreshold(3)
+
+	var result *module.ModuleResult
+	for _, path := range []string{"/admin123", "/admin456", "/admin789", "/adminabc"} {
+		var err error
+		result, err = m.OnDirectoryMatch(context.Background(), &module.DirectoryEvent{
+			Path:        path,
+			URL:         "http://a.example" + path,
+			ProbePrefix: proven,
+		})
+		require.NoError(t, err)
+	}
+	require.NotNil(t, result)
+
+	assert.False(t, m.ShouldAddTask(&mockTask{baseURL: []byte("http://a.example/admintest")}))
+	assert.True(t, m.ShouldAddTask(&mockTask{baseURL: []byte("http://b.example/admintest")}))
+
+	require.NotEmpty(t, result.BlockTaskPatterns)
+	pattern := result.BlockTaskPatterns[0]
+	assert.True(t, strings.HasPrefix(pattern, `^http://a\.example/admin`), "pattern %q must be anchored to the origin", pattern)
+
+	re, err := regexp.Compile(pattern)
+	require.NoError(t, err)
+	assert.False(t, re.MatchString("http://a.example/blog/admin1"))
+	assert.True(t, re.MatchString("http://a.example/admin1"))
 }

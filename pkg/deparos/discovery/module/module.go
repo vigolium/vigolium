@@ -65,6 +65,14 @@ type DirectoryEvent struct {
 
 	// ResponseBodyHash is a hash of the response body.
 	ResponseBodyHash uint64
+
+	// ProbePrefix asks the engine whether the host serves a random,
+	// nonexistent sibling under prefixPath (a URL path prefix such as
+	// "/admin") the way it serves this directory, while not serving every
+	// sibling that way. ok is false when the probe could not be made. Nil
+	// when no engine is attached (unit tests): a module must then treat the
+	// prefix as unproven.
+	ProbePrefix func(ctx context.Context, prefixPath string) (wildcard bool, ok bool)
 }
 
 // FileEvent contains information about a discovered file.

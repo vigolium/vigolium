@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/url"
 	"path"
@@ -281,6 +282,11 @@ func (e *Engine) handleDirectoryModules(parsedURL *url.URL, cleanedPath string, 
 		Depth:      depth,
 		ParentPath: path.Dir(strings.TrimSuffix(parsedURL.Path, "/")),
 		Segments:   strings.Split(strings.Trim(parsedURL.Path, "/"), "/"),
+	}
+	// The wildcard module may only block a prefix the host is shown to answer
+	// for anything; it asks through this.
+	event.ProbePrefix = func(_ context.Context, prefixPath string) (bool, bool) {
+		return e.prefixAnswersAnything(parsedURL, prefixPath)
 	}
 
 	result, err := e.moduleExecutor.ExecuteDirectory(e.ctx, event)
