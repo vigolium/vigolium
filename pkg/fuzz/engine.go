@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -74,6 +75,7 @@ func Run(ctx context.Context, job Job) (*Report, error) {
 	// the one send path is what guarantees baseline samples and calibration
 	// probes are paced exactly like payloads.
 	limiter := newRateLimiter(job.RateLimit)
+	client := paceRedirects(job.Client, limiter)
 	// sentTotal counts every request the run puts on the wire: baseline
 	// samples and calibration probes as well as payloads (Report.Sent).
 	var sentTotal atomic.Int64
@@ -87,7 +89,7 @@ func Run(ctx context.Context, job Job) (*Report, error) {
 		if job.Sender != nil {
 			return job.Sender(ctx, raw)
 		}
-		return replay.SendRaw(ctx, job.Client, raw, job.Scheme, job.Hostname, job.Port, job.NoRedirects, excerptCap)
+		return replay.SendRaw(ctx, client, raw, job.Scheme, job.Hostname, job.Port, job.NoRedirects, excerptCap)
 	}
 
 	// Baseline — the un-fuzzed request, for delta reporting and calibration.
@@ -221,6 +223,29 @@ func newRateLimiter(rps float64) *rate.Limiter {
 		return nil
 	}
 	return rate.NewLimiter(rate.Limit(rps), 1)
+}
+
+// paceRedirects returns client with a redirect policy that takes one limiter
+// token per followed hop, so a redirect chain is paced like every other
+// request of the run. The caller's own policy (replay's default hop limit when
+// it has none) still decides whether a hop is followed; a hop it refuses costs
+// no token.
+func paceRedirects(client *http.Client, limiter *rate.Limiter) *http.Client {
+	if client == nil || limiter == nil {
+		return client
+	}
+	policy := client.CheckRedirect
+	if policy == nil {
+		policy = replay.RedirectLimit(replay.MaxRedirects)
+	}
+	paced := *client
+	paced.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if err := policy(next, via); err != nil {
+			return err
+		}
+		return limiter.Wait(next.Context())
+	}
+	return &paced
 }
 
 // makeResult builds one Result: extract signals, compute baseline deltas and
