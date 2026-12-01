@@ -1658,7 +1658,10 @@ path.
   `count(*)` on `http_records` for the run. Records that were read and could not
   be stored are `records_failed` and exit `1` with
   `error.code: "ingest_incomplete"`; records a filter dropped are
-  `records_skipped` and are not a failure. A batch (`-i a.har -i b.har`,
+  `records_skipped` and are not a failure. Remote mode (`-s`) counts
+  submissions instead: when the server accepted none the exit is `1`
+  (`ingest_incomplete`), and when it accepted only some the exit is `5`
+  (`partial`). A batch (`-i a.har -i b.har`,
   `--dir`) emits **one** envelope covering every source, not one per source.
   Ingesting a capture never re-fetches a record that already carries its
   response, so the origins in a HAR do not have to still resolve.
