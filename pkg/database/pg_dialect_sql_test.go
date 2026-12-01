@@ -156,6 +156,64 @@ func TestSearchPredicates_NoBlobCastOnPostgres(t *testing.T) {
 	}
 }
 
+// TestMessageRegionOffsetsPerDriver: the header/body regions hand substr an
+// offset. Postgres has no substr(text, bigint), so its "no blank line" sentinel
+// must be an int4 — the int8 one made --header/--body fail outright — while
+// SQLite keeps the spelling it has always had.
+func TestMessageRegionOffsetsPerDriver(t *testing.T) {
+	const (
+		int8Max = "9223372036854775807"
+		int4Max = "2147483647"
+	)
+	// The offset of the first blank line in the text operand "T".
+	const sqliteOffset = "min(COALESCE(NULLIF(instr(T, char(13)||char(10)||char(13)||char(10)), 0), 9223372036854775807), " +
+		"COALESCE(NULLIF(instr(T, char(10)||char(10)), 0), 9223372036854775807))"
+	const postgresOffset = "least(COALESCE(NULLIF(strpos(T, chr(13)||chr(10)||chr(13)||chr(10)), 0), 2147483647), " +
+		"COALESCE(NULLIF(strpos(T, chr(10)||chr(10)), 0), 2147483647))"
+
+	lite, pg := dialectFor("sqlite"), dialectFor("postgres")
+	for _, tc := range []struct{ name, got, want string }{
+		{"sqlite blank line", lite.blankLineExpr("T"), sqliteOffset},
+		{"sqlite header", lite.headerRegion("T"), "substr(T, 1, " + sqliteOffset + " - 1)"},
+		{"sqlite body", lite.bodyRegion("T"), "substr(T, " + sqliteOffset + ")"},
+		{"postgres blank line", pg.blankLineExpr("T"), postgresOffset},
+		{"postgres header", pg.headerRegion("T"), "substr(T, 1, " + postgresOffset + " - 1)"},
+		{"postgres body", pg.bodyRegion("T"), "substr(T, " + postgresOffset + ")"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.name, tc.got, tc.want)
+		}
+	}
+
+	// The predicates as the query builders send them, the finding form included.
+	viaFinding := func(build func(string) string) func(string) string {
+		return func(driver string) string { return findingRegionPredicate(build(driver)) }
+	}
+	for name, build := range map[string]func(driver string) string{
+		"headerSearchPredicate":         headerSearchPredicate,
+		"bodySearchPredicate":           bodySearchPredicate,
+		"findingRegionPredicate/header": viaFinding(headerSearchPredicate),
+		"findingRegionPredicate/body":   viaFinding(bodySearchPredicate),
+	} {
+		t.Run(name, func(t *testing.T) {
+			pgPred := build("postgres")
+			if strings.Contains(pgPred, int8Max) {
+				t.Errorf("postgres spelling carries the bigint sentinel:\n%s", pgPred)
+			}
+			if got := strings.Count(pgPred, int4Max); got != 4 {
+				t.Errorf("postgres spelling has %d int4 sentinels, want 4 (two per message):\n%s", got, pgPred)
+			}
+			litePred := build("sqlite")
+			if got := strings.Count(litePred, int8Max); got != 4 {
+				t.Errorf("sqlite spelling has %d int8 sentinels, want 4 (two per message):\n%s", got, litePred)
+			}
+			if strings.Contains(litePred, int4Max) {
+				t.Errorf("sqlite spelling carries the postgres sentinel:\n%s", litePred)
+			}
+		})
+	}
+}
+
 func TestDedupExpressionsPerDriver(t *testing.T) {
 	// The SQLite path prefix, as it was spelled inline before the per-driver
 	// helper existed.

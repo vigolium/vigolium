@@ -380,6 +380,46 @@ func scenarioSearchRawCorpus(t *testing.T, db *DB) {
 			}
 		})
 	}
+
+	// A message with no blank line is headers only. Here the "no blank line"
+	// sentinel is the offset substr receives — the value whose integer type
+	// Postgres is strict about — rather than the operand that loses the min.
+	// Saved after the cases above so their counts stand.
+	const truncatedMarker = "cutmarker4d2b"
+	truncated := &HTTPRecord{
+		UUID: uuid.NewString(), ProjectUUID: DefaultProjectUUID,
+		Scheme: "https", Hostname: "search.example", Port: 443, Method: "GET", Path: "/cut", URL: "https://search.example/cut",
+		HTTPVersion: "HTTP/1.1", RequestHash: "search-cut",
+		RawRequest:  []byte("GET /cut HTTP/1.1\r\nHost: search.example"),
+		RawResponse: []byte("HTTP/1.1 200 OK\r\nX-Trace: " + truncatedMarker),
+		StatusCode:  200, HasResponse: true,
+	}
+	if _, err := repo.SaveRecordsBatch(ctx, []*HTTPRecord{truncated}); err != nil {
+		t.Fatalf("SaveRecordsBatch: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		filters QueryFilters
+		want    int
+	}{
+		{"header search without a blank line", QueryFilters{HeaderSearch: truncatedMarker}, 1},
+		{"body search without a blank line", QueryFilters{BodySearch: truncatedMarker}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.filters.ProjectUUID = DefaultProjectUUID
+			tc.filters.Limit = 10
+			recs, total, err := NewQueryBuilder(db, tc.filters).ExecuteWithCount(ctx)
+			if err != nil {
+				t.Fatalf("query: %v", err)
+			}
+			if int(total) != tc.want || len(recs) != tc.want {
+				t.Errorf("matched %d rows (total %d), want %d", len(recs), total, tc.want)
+			}
+			if tc.want == 1 && len(recs) == 1 && recs[0].UUID != truncated.UUID {
+				t.Errorf("matched %s, want the truncated record %s", recs[0].UUID, truncated.UUID)
+			}
+		})
+	}
 }
 
 // scenarioFindingAndSoftDedup: both dedup passes run their grouping SQL on the

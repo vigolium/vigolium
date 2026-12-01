@@ -37,29 +37,42 @@ const (
 
 // messageDialect carries the per-driver spellings of the string functions this
 // file needs. Postgres names two of them differently and is 1-based like SQLite,
-// so only the names change.
+// so only the names change — and the "no blank line" offset, whose integer type
+// Postgres is strict about.
 type messageDialect struct {
-	indexOf string // 1-based offset of arg2 in arg1, or 0
-	minOf   string // smallest of its arguments
-	crlfLF  string
-	lfLF    string
+	indexOf  string // 1-based offset of arg2 in arg1, or 0
+	minOf    string // smallest of its arguments
+	crlfLF   string
+	lfLF     string
+	notFound string // the offset standing in for "no blank line"; see noBlankLine
 }
 
 func dialectFor(driver string) messageDialect {
 	if driver == "postgres" {
-		return messageDialect{indexOf: "strpos", minOf: "least", crlfLF: pgCRLFCRLF, lfLF: pgLFLF}
+		return messageDialect{indexOf: "strpos", minOf: "least", crlfLF: pgCRLFCRLF, lfLF: pgLFLF, notFound: pgNoBlankLine}
 	}
-	return messageDialect{indexOf: "instr", minOf: "min", crlfLF: sqlCRLFCRLF, lfLF: sqlLFLF}
+	return messageDialect{indexOf: "instr", minOf: "min", crlfLF: sqlCRLFCRLF, lfLF: sqlLFLF, notFound: noBlankLine}
 }
 
 // noBlankLine stands in for "not found" when taking the minimum of the two
 // candidate offsets. It is larger than any message this store holds, so it never
 // wins the min, and it doubles as the header length for a message with no blank
 // line at all — which is what makes the CASE below unnecessary.
-const noBlankLine = "9223372036854775807"
+//
+// Postgres takes the largest int4 rather than the largest int8. strpos returns
+// integer and substr takes integer offsets, and an int8 literal makes the whole
+// offset bigint — there is no substr(text, bigint), so --header/--body failed
+// outright. It is still out of any message's reach (a Postgres value tops out
+// at 1 GB), and the only arithmetic done on an offset is headerRegion's "- 1",
+// so staying in int4 cannot overflow.
+const (
+	noBlankLine   = "9223372036854775807"
+	pgNoBlankLine = "2147483647"
+)
 
 // blankLineExpr renders the 1-based offset of the first blank line in text, or
-// noBlankLine when there is none. `text` must be a SQL expression yielding TEXT.
+// the dialect's noBlankLine when there is none. `text` must be a SQL expression
+// yielding TEXT.
 //
 // Each candidate offset is computed ONCE and a scalar min picks the earlier one.
 // The obvious spelling — a CASE comparing the two — mentions each instr() twice
@@ -72,7 +85,7 @@ const noBlankLine = "9223372036854775807"
 // min would always choose the zero.
 func (d messageDialect) blankLineExpr(text string) string {
 	offset := func(sep string) string {
-		return fmt.Sprintf("COALESCE(NULLIF(%s(%s, %s), 0), %s)", d.indexOf, text, sep, noBlankLine)
+		return fmt.Sprintf("COALESCE(NULLIF(%s(%s, %s), 0), %s)", d.indexOf, text, sep, d.notFound)
 	}
 	return fmt.Sprintf("%s(%s, %s)", d.minOf, offset(d.crlfLF), offset(d.lfLF))
 }
