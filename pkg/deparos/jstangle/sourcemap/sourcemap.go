@@ -42,6 +42,10 @@ const (
 	MaxSourcePaths = 20000
 	// MaxIndexedDepth bounds nesting of indexed ("sections") source maps.
 	MaxIndexedDepth = 4
+	// MaxSections caps how many entries of an indexed map's `sections` array are
+	// examined. Entries past it are dropped while the array is walked, so a
+	// hostile map cannot make the parser retain one slice header per element.
+	MaxSections = 4096
 	// MaxExternalSections caps how many external section maps one document may
 	// point at, so a hostile index cannot fan out into unbounded fetches.
 	MaxExternalSections = 16
@@ -140,7 +144,8 @@ type Document struct {
 	// including entries beyond MaxSourcePaths.
 	SourcesTotal int
 	// Truncated reports that the map carried more than the parser recovered:
-	// embedded sources skipped for a budget, or paths beyond MaxSourcePaths.
+	// embedded sources skipped for a budget, paths beyond MaxSourcePaths, or
+	// sections beyond MaxSections.
 	Truncated bool
 	// SkippedSources counts embedded sources (and unlisted paths) that were not
 	// recovered because a budget ran out.
@@ -160,6 +165,7 @@ const (
 	TruncationAggregateSize = "aggregate_bytes_limit"
 	TruncationSourceSize    = "source_size_limit"
 	TruncationSourcePaths   = "source_paths_limit"
+	TruncationSections      = "sections_limit"
 )
 
 // HasEmbeddedContent reports whether the map carried any original source text,
@@ -389,6 +395,11 @@ func parseDocument(
 		sourcesContent [][]byte
 		sectionValues  [][]byte
 		hasMappings    bool
+		// The arrays are capped while they are walked, never after: every
+		// retained element costs a slice header for as little as two input
+		// bytes. sourcesSeen keeps the true `sources` length for the totals.
+		sourcesSeen     int
+		sectionsDropped bool
 	)
 	err := walkObject(content, func(key string, value []byte) error {
 		switch key {
@@ -404,11 +415,15 @@ func parseDocument(
 			}
 		case "sources":
 			sources = nil // a repeated key replaces, as in encoding/json
+			sourcesSeen = 0
 			if value[0] != '[' {
 				return nil
 			}
 			return walkArray(value, func(_ int, item []byte) error {
-				sources = append(sources, item)
+				sourcesSeen++
+				if len(sources) < MaxSourcePaths {
+					sources = append(sources, item)
+				}
 				return nil
 			})
 		case "sourcesContent":
@@ -417,6 +432,9 @@ func parseDocument(
 				return nil
 			}
 			return walkArray(value, func(_ int, item []byte) error {
+				if len(sourcesContent) >= MaxSourcePaths {
+					return nil
+				}
 				if item[0] == '"' {
 					sourcesContent = append(sourcesContent, item)
 				} else {
@@ -432,11 +450,16 @@ func parseDocument(
 			}
 		case "sections":
 			sectionValues = nil
+			sectionsDropped = false
 			if value[0] != '[' {
 				return nil
 			}
 			return walkArray(value, func(_ int, item []byte) error {
-				sectionValues = append(sectionValues, item)
+				if len(sectionValues) < MaxSections {
+					sectionValues = append(sectionValues, item)
+				} else {
+					sectionsDropped = true
+				}
 				return nil
 			})
 		}
@@ -447,6 +470,9 @@ func parseDocument(
 	}
 	if version != 3 {
 		return fmt.Errorf("unsupported source map version %d", version)
+	}
+	if sectionsDropped {
+		markTruncated(out, TruncationSections)
 	}
 	if hasMappings {
 		out.HasMappings = true
@@ -489,16 +515,17 @@ func parseDocument(
 		out.ExternalSections = append(out.ExternalSections, sectionURL)
 	}
 
-	for index, token := range sources {
+	for index := 0; index < sourcesSeen; index++ {
 		out.SourcesTotal++
-		if len(*entries) >= MaxSourcePaths {
+		if index >= len(sources) || len(*entries) >= MaxSourcePaths {
 			// Past the path cap nothing is decoded, listed or recovered.
-			out.SourcesTotal += len(sources) - index - 1
-			skipped := len(sources) - index
-			out.SkippedSources += skipped
+			rest := sourcesSeen - index - 1
+			out.SourcesTotal += rest
+			out.SkippedSources += rest + 1
 			markTruncated(out, TruncationSourcePaths)
 			break
 		}
+		token := sources[index]
 		var rawPath string
 		if token[0] == '"' {
 			decoded, err := unquoteString(token)
