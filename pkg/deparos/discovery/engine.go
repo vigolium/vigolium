@@ -424,9 +424,22 @@ func NewEngineWithContext(parentCtx context.Context, cfg *config.Config, st stor
 		cfg.Engine.DiscoveryThreads+cfg.Engine.BruteForceThreads)
 	poolConfig.MaxIdleConns = max(poolConfig.MaxIdleConns, 2*poolConfig.MaxIdleConnsPerHost)
 
+	middleware := engineMiddleware(&cfg.Engine)
+	// Credentials issued by the start host ride only on that host's requests:
+	// the spider scope admits sibling subdomains, and they must not be handed a
+	// session cookie harvested somewhere else. Outermost, so every retry of a
+	// request carries them.
+	if len(cfg.Engine.StartHostHeaders) > 0 {
+		if start, err := url.Parse(cfg.Target.StartURL); err == nil && start.Hostname() != "" {
+			middleware = append([]pkghttp.Middleware{
+				pkghttp.HostBoundHeadersMiddleware(start.Hostname(), cfg.Engine.StartHostHeaders),
+			}, middleware...)
+		}
+	}
+
 	httpClient := pkghttp.NewClient(&pkghttp.ClientConfig{
 		PoolConfig:          poolConfig,
-		Middleware:          engineMiddleware(&cfg.Engine),
+		Middleware:          middleware,
 		RequestTimeout:      cfg.Engine.Timeout,
 		DisableAutoRedirect: true,
 		MaxRedirects:        0,

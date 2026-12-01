@@ -238,17 +238,22 @@ func (ec ExtensionConfig) EffectiveCustomList() []string {
 type EngineConfig struct {
 	CaseSensitivity         CaseSensitivityMode `json:"case_sensitivity" validate:"oneof=sensitive insensitive auto_detect"`
 	DiscoveryThreads        int                 `json:"discovery_threads" validate:"min=1,max=255"`
-	Timeout                 time.Duration       `json:"timeout" validate:"min=1s,max=300s"`               // HTTP per-request timeout
-	SkipFingerprintLearning bool                `json:"skip_fingerprint_learning"`                        // Skip 404 fingerprint learning (for tests)
-	MaxConsecutiveErrors    int                 `json:"max_consecutive_errors"`                           // Exit after N consecutive network errors (0 = disabled)
-	MaxConsecutiveWAFBlocks int                 `json:"max_consecutive_waf_blocks"`                       // Exit after N consecutive WAF/CDN blocks (0 = disabled)
-	CustomHeaders           map[string]string   `json:"custom_headers"`                                   // User-defined HTTP request headers
-	ObservedMaxItems        int                 `json:"observed_max_items"`                               // Max items per observed provider (0 = default 50000)
-	DisableSecretScan       bool                `json:"disable_secret_scan"`                              // Disable native secret scanning during discovery
-	EnableCookieJar         bool                `json:"enable_cookie_jar"`                                // Enable cookie jar for session persistence
-	ProxyURL                string              `json:"proxy_url"`                                        // HTTP proxy URL for discovery requests
-	JSTangleConcurrency     int                 `yaml:"jstangle_concurrency" json:"jstangle_concurrency"` // Deprecated: alias of jstangle.worker_count, used only when that is 0; see Config.JSTangleWorkerCount
-	PrefixBreaker           PrefixBreakerConfig `json:"prefix_breaker"`                                   // Per-prefix circuit breaker for soft-404 / trap directories
+	Timeout                 time.Duration       `json:"timeout" validate:"min=1s,max=300s"` // HTTP per-request timeout
+	SkipFingerprintLearning bool                `json:"skip_fingerprint_learning"`          // Skip 404 fingerprint learning (for tests)
+	MaxConsecutiveErrors    int                 `json:"max_consecutive_errors"`             // Exit after N consecutive network errors (0 = disabled)
+	MaxConsecutiveWAFBlocks int                 `json:"max_consecutive_waf_blocks"`         // Exit after N consecutive WAF/CDN blocks (0 = disabled)
+	CustomHeaders           map[string]string   `json:"custom_headers"`                     // User-defined HTTP request headers
+	// StartHostHeaders are attached only to requests for the start URL's
+	// host, never to another in-scope host: credentials issued by that host
+	// (a session cookie the browser crawl harvested from it, a Host override
+	// meant for it). CustomHeaders, by contrast, go to every request.
+	StartHostHeaders    map[string]string   `json:"start_host_headers"`
+	ObservedMaxItems    int                 `json:"observed_max_items"`                               // Max items per observed provider (0 = default 50000)
+	DisableSecretScan   bool                `json:"disable_secret_scan"`                              // Disable native secret scanning during discovery
+	EnableCookieJar     bool                `json:"enable_cookie_jar"`                                // Enable cookie jar for session persistence
+	ProxyURL            string              `json:"proxy_url"`                                        // HTTP proxy URL for discovery requests
+	JSTangleConcurrency int                 `yaml:"jstangle_concurrency" json:"jstangle_concurrency"` // Deprecated: alias of jstangle.worker_count, used only when that is 0; see Config.JSTangleWorkerCount
+	PrefixBreaker       PrefixBreakerConfig `json:"prefix_breaker"`                                   // Per-prefix circuit breaker for soft-404 / trap directories
 
 	// BruteForceThreads is the worker count for wordlist and FUZZ-template
 	// requests, the brute-force half of discovery. Everything else (spider,
