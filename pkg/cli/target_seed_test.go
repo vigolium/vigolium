@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/input/source"
 	"github.com/vigolium/vigolium/pkg/types"
 )
@@ -196,4 +197,58 @@ func TestSeedTargetsFromTargetFileNormalizesSchemelessLines(t *testing.T) {
 	require.NoError(t, seedTargetsFromTargetFiles(opts))
 
 	assert.Equal(t, []string{"http://example.com"}, opts.Targets)
+}
+
+// TestSeedTargetsForFileInputPromotesWhateverTheInputMode: with -i, the -I
+// format describes the -i file, so the -T file beside it is a target list under
+// every InputFileMode — including the spec/export modes that make
+// seedTargetsFromTargetFiles stand down.
+func TestSeedTargetsForFileInputPromotesWhateverTheInputMode(t *testing.T) {
+	for _, mode := range []string{"", "urls", "har", "openapi", "burpxml"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			path := writeTargetFile(t, "scope.txt", "https://app.test\nhttps://api.app.test\n")
+
+			opts := &types.Options{TargetsFilePaths: []string{path}, InputFileMode: mode}
+			require.NoError(t, seedTargetsForFileInput(opts))
+
+			assert.Equal(t, []string{"https://app.test", "https://api.app.test"}, opts.Targets)
+			assert.Empty(t, opts.TargetsFilePaths)
+			assert.True(t, opts.TargetsSeededFromFile)
+		})
+	}
+}
+
+// TestSeedTargetsForFileInputNoFiles: no -T file (or no options at all) is a
+// no-op, so a plain `scan -i capture.har` still reaches deriveFileInputScope's
+// derived scope with Options.Targets untouched.
+func TestSeedTargetsForFileInputNoFiles(t *testing.T) {
+	opts := &types.Options{}
+	require.NoError(t, seedTargetsForFileInput(opts))
+	assert.Empty(t, opts.Targets)
+	assert.Empty(t, opts.TargetsFilePaths)
+	assert.False(t, opts.TargetsSeededFromFile)
+
+	require.NoError(t, seedTargetsForFileInput(nil))
+}
+
+// TestFileInputWithTargetFileScopesToListedHosts is the regression guard for
+// `scan -i capture.har -T scope.txt`: the -T list was read for the banner and
+// then dropped, Options.Targets stayed empty, and a matcher built from no
+// targets has no origin index — it admits every host in the capture. Once the
+// list is promoted, the matcher the runner builds from Options.Targets refuses
+// a host the list does not name.
+func TestFileInputWithTargetFileScopesToListedHosts(t *testing.T) {
+	path := writeTargetFile(t, "scope.txt", "https://app.test\n")
+
+	opts := &types.Options{TargetsFilePaths: []string{path}, InputFileMode: "har"}
+	require.NoError(t, seedTargetsForFileInput(opts))
+	require.Equal(t, []string{"https://app.test"}, opts.Targets)
+
+	settings := config.DefaultSettings()
+	m := config.NewScopeMatcher(settings.Scope, opts.Targets...)
+	assert.True(t, m.HostInScope("app.test"))
+	assert.False(t, m.HostInScope("cdn.other"),
+		"a host outside the -T list must be out of scope")
+	// The pre-fix state: no targets at all admits everything.
+	assert.True(t, config.NewScopeMatcher(settings.Scope).HostInScope("cdn.other"))
 }

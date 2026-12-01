@@ -90,6 +90,60 @@ func TestExecuteNativeScanSeedsTargetsBeforeBuildingRunner(t *testing.T) {
 		"seedTargetsFromTargetFiles must run BEFORE runner.New — after it, Options is already frozen into the input source and the phases")
 }
 
+// TestRunNativeScanInputSeedsTargetFileBeforeIngest is the same structural guard
+// for the -i path. `scan -i capture.har -T scope.txt` returns into
+// runScanWithIngest before the promotion above is reached, so the -i branch
+// needs its own: seedTargetsForFileInput must be called in runNativeScanInput
+// and BEFORE runScanWithIngest, which builds the runner. Without it the -T list
+// never reaches Options.Targets, deriveFileInputScope has already stood down
+// for the -T file, and the run is scoped to nothing — every host in the capture
+// is scanned.
+func TestRunNativeScanInputSeedsTargetFileBeforeIngest(t *testing.T) {
+	path := filepath.Join(cliRepoRoot(t), "pkg", "cli", "scan_execute.go")
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	require.NoError(t, err, "parse scan_execute.go")
+
+	var body *ast.BlockStmt
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name.Name == "runNativeScanInput" && fn.Recv == nil {
+			body = fn.Body
+			break
+		}
+	}
+	require.NotNil(t, body, "runNativeScanInput not found in scan_execute.go")
+
+	seedPos, ingestPos := token.NoPos, token.NoPos
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fn, isIdent := call.Fun.(*ast.Ident)
+		if !isIdent {
+			return true
+		}
+		switch fn.Name {
+		case "seedTargetsForFileInput":
+			if !seedPos.IsValid() {
+				seedPos = call.Pos()
+			}
+		case "runScanWithIngest":
+			if !ingestPos.IsValid() {
+				ingestPos = call.Pos()
+			}
+		}
+		return true
+	})
+
+	require.True(t, seedPos.IsValid(),
+		"runNativeScanInput must call seedTargetsForFileInput, or `scan -i file -T list` drops the -T list and scans every host in the input file")
+	require.True(t, ingestPos.IsValid(), "runNativeScanInput must hand a -i scan to runScanWithIngest")
+	require.Less(t, int(seedPos), int(ingestPos),
+		"seedTargetsForFileInput must run BEFORE runScanWithIngest — that is where the runner is built and Options.Targets is frozen into its scope")
+}
+
 // TestStdinGateAdmitsEveryTargetListMode guards the same contract on the
 // piped-input side. The stdin block is what lands a piped URL list in
 // Options.Targets instead of a StdinSource the target-seeded phases never see,

@@ -76,6 +76,39 @@ func TestDeriveFileInputScope_HAR(t *testing.T) {
 	}
 }
 
+// `scan -i capture.har -T scope.txt`: the derivation stands down for the -T
+// file, and seedTargetsForFileInput is what scopes the run instead. The two
+// calls are a pair — runScanCmd makes the first, runNativeScanInput the second
+// — and this test holds them together: a stand-down with no promotion behind
+// it leaves both ScopeTargets and Targets empty, which admits every host in
+// the capture.
+func TestDeriveFileInputScope_StandsDownForTargetFile(t *testing.T) {
+	savedInput, savedMode, savedTargets, savedJSON := globalInput, globalInputMode, globalTargets, globalJSON
+	defer func() {
+		globalInput, globalInputMode, globalTargets, globalJSON = savedInput, savedMode, savedTargets, savedJSON
+	}()
+	globalInput = writeScopeHAR(t)
+	globalInputMode = "urls"
+	globalTargets = nil
+	globalJSON = true
+
+	settings := config.DefaultSettings()
+	opts := types.DefaultOptions()
+	opts.TargetsFilePaths = []string{writeTargetFile(t, "scope.txt", "https://app.test\n")}
+
+	deriveFileInputScope(settings, opts)
+	if len(opts.ScopeTargets) != 0 {
+		t.Fatalf("a -T file must stand the derivation down; ScopeTargets = %v", opts.ScopeTargets)
+	}
+
+	if err := seedTargetsForFileInput(opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.Targets) != 1 || opts.Targets[0] != "https://app.test" {
+		t.Fatalf("Targets = %v, want [https://app.test]", opts.Targets)
+	}
+}
+
 // `ingest --scan-on-receive` of a capture scans its primary host only.
 func TestIngestScanScope_HAR(t *testing.T) {
 	savedIn, savedFmt, savedTargets := ingestOpts.Input, ingestOpts.InputFormat, globalTargets
