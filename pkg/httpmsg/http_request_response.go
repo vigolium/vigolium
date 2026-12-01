@@ -432,16 +432,13 @@ func ParseRawRequest(raw string) (rr *HttpRequestResponse, err error) {
 		return nil, fmt.Errorf("failed to parse url: %w", err)
 	}
 
-	// parse host line
-	hostLine, err := protoReader.ReadLine()
+	// Find the Host header by name. It is not always the first header (browser
+	// and proxy captures often lead with Accept or User-Agent), and the space
+	// after its colon is optional.
+	hostValue, err := readHostHeader(protoReader)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read host line: %w", err)
+		return nil, err
 	}
-	sep := strings.Index(hostLine, ":")
-	if sep <= 0 || sep >= len(hostLine)-1 {
-		return nil, fmt.Errorf("invalid host line: %s", hostLine)
-	}
-	hostValue := hostLine[sep+2:]
 
 	// Build raw request with all headers, with the body reconciled against the
 	// Content-Length the request declares. ParseRawRequest is the designated
@@ -519,6 +516,36 @@ func ParseRawRequest(raw string) (rr *HttpRequestResponse, err error) {
 	}
 
 	return rr, nil
+}
+
+// readHostHeader scans the header block r is positioned at and returns the
+// trimmed value of the first Host header that has one. A request with no usable
+// Host header is an error that quotes the first header line, as it always was.
+func readHostHeader(r *textproto.Reader) (string, error) {
+	first, seen := "", false
+	for {
+		line, err := r.ReadLine()
+		if err != nil {
+			if !seen {
+				return "", fmt.Errorf("failed to read host line: %w", err)
+			}
+			break
+		}
+		if !seen {
+			first, seen = line, true
+		}
+		if line == "" {
+			break // blank line: end of the header block, the body follows
+		}
+		name, value, ok := strings.Cut(line, ":")
+		if !ok || !strings.EqualFold(name, "Host") {
+			continue
+		}
+		if v := strings.TrimSpace(value); v != "" {
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("invalid host line: %s", first)
 }
 
 // OriginRefererScheme returns the URL scheme ("http" or "https") declared by the
