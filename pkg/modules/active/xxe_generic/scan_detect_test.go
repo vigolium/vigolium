@@ -6,13 +6,18 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vigolium/vigolium/pkg/dedup"
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
+	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
 // fakeOAST is a minimal modkit.OASTProvider stub: it hands out a fixed callback
@@ -108,6 +113,72 @@ func TestScanPerRequest_DetectsXXE(t *testing.T) {
 	// The extracted marker is now the structural passwd root line (uid:gid 0:0),
 	// not a bare "root:" substring.
 	assert.Contains(t, res[0].ExtractedResults[0], "root:x:0:0:")
+	// A file read is the proof leg: it is a finding and sets no severity of its
+	// own, so it takes the module's Critical/Certain default.
+	assert.Empty(t, res[0].RecordKind)
+	assert.Equal(t, severity.Undefined, res[0].Info.Severity)
+}
+
+// TestScanPerRequest_ProofOutranksInternalEntityLead covers a parser that both
+// expands internal entities and resolves XInclude. The internal-entity payload
+// comes first in the table; the scan must keep going past that lead and report
+// the file read, alone.
+func TestScanPerRequest_ProofOutranksInternalEntityLead(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusOK)
+		switch {
+		case strings.Contains(string(body), `<!ENTITY xxe "vigolium-xxe-test-entity">`):
+			_, _ = w.Write([]byte("<result>vigolium-xxe-test-entity</result>"))
+		case strings.Contains(string(body), "xi:include"):
+			_, _ = w.Write([]byte("<result>root:x:0:0:root:/root:/bin/bash</result>"))
+		default:
+			_, _ = w.Write([]byte("<result>ok</result>"))
+		}
+	}))
+	defer srv.Close()
+
+	client := modtest.Requester(t)
+	rr := modtest.RequestMethod(t, "POST", srv.URL+"/api/orders", seedXML)
+
+	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
+	require.NoError(t, err)
+	require.Len(t, res, 1, "the proof replaces the lead, it is not reported next to it")
+	assert.Contains(t, res[0].ExtractedResults[0], "root:x:0:0:")
+	assert.Empty(t, res[0].RecordKind, "a file read is a finding, not a candidate")
+}
+
+// TestScanPerRequest_ProbesAnEndpointOnce checks the whole-request dedup: a
+// second record of the same endpoint in one scan sends no further probes.
+func TestScanPerRequest_ProbesAnEndpointOnce(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<result>order accepted</result>"))
+	}))
+	defer srv.Close()
+
+	mgr := dedup.NewManager()
+	t.Cleanup(mgr.Close)
+	sc := &modkit.ScanContext{DedupManager: mgr}
+
+	client := modtest.Requester(t)
+	rr := modtest.RequestMethod(t, "POST", srv.URL+"/api/orders", seedXML)
+	m := New()
+
+	_, err := m.ScanPerRequest(rr, client, sc)
+	require.NoError(t, err)
+	first := hits.Load()
+	require.Positive(t, first, "the first record of an endpoint is probed")
+
+	_, err = m.ScanPerRequest(rr, client, sc)
+	require.NoError(t, err)
+	assert.Equal(t, first, hits.Load(), "the same endpoint must not be probed a second time")
 }
 
 // TestScanPerRequest_NotFoundShellNotXXE reproduces the false-positive class that
@@ -166,7 +237,8 @@ func TestScanPerRequest_ReflectedPayloadNotXXE(t *testing.T) {
 // cause a false NEGATIVE: a parser that genuinely expands the internal entity
 // emits the marker where &xxe; stood — as element content, NOT as part of the
 // echoed <!ENTITY ...> definition — so it survives the payload strip and is
-// correctly reported.
+// correctly reported. An internal entity proves DTD processing only, so the
+// result is a Suspect/Tentative candidate, not an XXE finding.
 func TestScanPerRequest_DetectsInternalEntityExpansion(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -188,8 +260,12 @@ func TestScanPerRequest_DetectsInternalEntityExpansion(t *testing.T) {
 
 	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
 	require.NoError(t, err)
-	require.NotEmpty(t, res, "a genuine internal-entity expansion must still be reported")
+	require.Len(t, res, 1, "a genuine internal-entity expansion must still be reported")
 	assert.Contains(t, res[0].ExtractedResults[0], "vigolium-xxe-test-entity")
+	assert.Equal(t, severity.Suspect, res[0].Info.Severity)
+	assert.Equal(t, severity.Tentative, res[0].Info.Confidence)
+	assert.Equal(t, output.RecordKindCandidate, res[0].RecordKind)
+	assert.Equal(t, "Potential XXE: DTD processing enabled", res[0].Info.Name)
 }
 
 // TestScanPerRequest_NoFalsePositive ensures a hardened parser that never
@@ -211,8 +287,22 @@ func TestScanPerRequest_NoFalsePositive(t *testing.T) {
 	assert.Empty(t, res, "a parser that ignores external entities must not yield an XXE finding")
 }
 
-// TestCanProcess gates on XML-ish requests: XML content types, XML Accept
-// headers, or XML-looking bodies are processable; plain JSON is not.
+// browserAccept is the Accept header a browser sends on a navigation.
+const browserAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+
+// TestAcceptPrefersXML separates an Accept header that asks for XML from a
+// browser's default, which lists XML types only behind text/html.
+func TestAcceptPrefersXML(t *testing.T) {
+	t.Parallel()
+	assert.False(t, acceptPrefersXML(browserAccept), "a browser navigation is not an XML signal")
+	assert.True(t, acceptPrefersXML("application/xml"))
+	assert.True(t, acceptPrefersXML("application/soap+xml, */*"))
+	assert.False(t, acceptPrefersXML(""))
+}
+
+// TestCanProcess gates on XML-ish requests: XML content types, Accept headers
+// that ask for XML, or XML-looking bodies are processable; plain JSON and a
+// browser's default Accept are not.
 func TestCanProcess(t *testing.T) {
 	t.Parallel()
 	m := New()
@@ -222,4 +312,14 @@ func TestCanProcess(t *testing.T) {
 
 	jsonReq := modtest.RequestMethod(t, "POST", "http://example.com/api", `{"id":1}`)
 	assert.False(t, m.CanProcess(jsonReq), "a plain JSON body should not be processable")
+
+	// A form POST with no XML in it is decided by its Accept header alone.
+	withAccept := func(accept string) *httpmsg.HttpRequestResponse {
+		rr := modtest.RequestMethod(t, "POST", "http://example.com/api", "a=1")
+		raw, err := httpmsg.AddOrReplaceHeader(rr.Request().Raw(), "Accept", accept)
+		require.NoError(t, err)
+		return httpmsg.NewRequestResponseRaw(raw, rr.Service())
+	}
+	assert.False(t, m.CanProcess(withAccept(browserAccept)), "a browser's default Accept should not be processable")
+	assert.True(t, m.CanProcess(withAccept("application/xml")), "an Accept that asks for XML should be processable")
 }

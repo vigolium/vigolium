@@ -14,6 +14,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/oast/oastclass"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
@@ -75,6 +76,7 @@ type xxePayload struct {
 	markers  []string       // specific literal substrings expected on success
 	markerRe *regexp.Regexp // optional structural marker (e.g. /etc/passwd root line)
 	desc     string
+	lead     bool // proves DTD processing only, not an external read
 }
 
 var payloads = []xxePayload{
@@ -92,6 +94,7 @@ var payloads = []xxePayload{
 		payload: `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE foo [<!ENTITY xxe "vigolium-xxe-test-entity">]><root>&xxe;</root>`,
 		markers: []string{"vigolium-xxe-test-entity"},
 		desc:    "Internal entity expansion",
+		lead:    true,
 	},
 	{
 		payload:  `<foo xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include parse="text" href="file:///etc/passwd"/></foo>`,
@@ -148,8 +151,7 @@ func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
 	}
 
 	// Also check Accept header
-	accept := strings.ToLower(ctx.Request().Header("Accept"))
-	if strings.Contains(accept, "xml") {
+	if acceptPrefersXML(ctx.Request().Header("Accept")) {
 		return true
 	}
 
@@ -160,6 +162,15 @@ func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
 	}
 
 	return false
+}
+
+// acceptPrefersXML reports whether an Accept header asks for XML specifically.
+// A browser navigation (text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8)
+// lists XML types only as fallbacks behind text/html, so it is not a signal
+// that the endpoint parses XML.
+func acceptPrefersXML(accept string) bool {
+	accept = strings.ToLower(accept)
+	return strings.Contains(accept, "xml") && !strings.Contains(accept, "text/html")
 }
 
 // ScanPerRequest tests the request for XXE vulnerabilities.
@@ -177,6 +188,15 @@ func (m *Module) ScanPerRequest(
 		return nil, nil
 	}
 
+	// The probes replace the whole body, so the same endpoint is probed once per
+	// scan, whatever parameter values later records carry.
+	rhm := m.rhm.Get(scanCtx.DedupMgr())
+	if rhm != nil {
+		if !rhm.ShouldCheck(urlx, ctx.Request(), nil) {
+			return nil, nil
+		}
+	}
+
 	// Blind / out-of-band leg: plant external-entity payloads referencing unique
 	// OAST subdomains. Findings arrive asynchronously via the OAST callback
 	// (oast.classifyXXE) — a correlated hit is proof, so there is nothing to
@@ -189,7 +209,9 @@ func (m *Module) ScanPerRequest(
 		origBody = ctx.Response().BodyToString()
 	}
 
-	var results []*output.ResultEvent
+	// lead holds the internal-entity hit while the remaining payloads look for a
+	// proof. It is returned only when none of them confirms an external read.
+	var lead *output.ResultEvent
 
 	for _, p := range payloads {
 		// Replace body with XXE payload
@@ -211,7 +233,7 @@ func (m *Module) ScanPerRequest(
 		resp, _, err := httpClient.Execute(fuzzedReq, http.Options{})
 		if err != nil {
 			if errors.Is(err, hosterrors.ErrUnresponsiveHost) {
-				return results, nil
+				return leadResults(lead), nil
 			}
 			continue
 		}
@@ -233,25 +255,46 @@ func (m *Module) ScanPerRequest(
 		}
 
 		body := resp.Body().String()
-		if marker := checkXXEMarkers(body, origBody, p); marker != "" {
-			results = append(results, &output.ResultEvent{
-				URL:              urlx.String(),
-				Request:          string(modifiedRaw),
-				Response:         resp.FullResponseString(),
-				ExtractedResults: []string{marker},
-				Info: output.Info{
-					Name:        fmt.Sprintf("XXE: %s", p.desc),
-					Description: fmt.Sprintf("XXE entity expanded — marker %q found in response", marker),
-				},
-				Metadata: map[string]any{output.MetaSignal: output.SignalInband},
-			})
+		marker := checkXXEMarkers(body, origBody, p)
+		if marker == "" {
 			resp.Close()
-			return results, nil
+			continue
+		}
+		ev := &output.ResultEvent{
+			URL:              urlx.String(),
+			Request:          string(modifiedRaw),
+			Response:         resp.FullResponseString(),
+			ExtractedResults: []string{marker},
+			Info: output.Info{
+				Name:        fmt.Sprintf("XXE: %s", p.desc),
+				Description: fmt.Sprintf("XXE entity expanded — marker %q found in response", marker),
+			},
+			Metadata: map[string]any{output.MetaSignal: output.SignalInband},
 		}
 		resp.Close()
+		if !p.lead {
+			// A proof outranks any lead seen so far and ends the scan.
+			return []*output.ResultEvent{ev}, nil
+		}
+		ev.RecordKind = output.RecordKindCandidate
+		ev.EvidenceGrade = output.EvidenceGradeCandidate
+		ev.Info.Name = "Potential XXE: DTD processing enabled"
+		ev.Info.Description = fmt.Sprintf("The XML parser expanded an internal entity declared in the request's DOCTYPE (marker %q came back where the entity reference stood). That proves DTD processing is enabled. It does not prove external entities or files can be read: the file and out-of-band probes did not confirm that.", marker)
+		ev.Info.Severity = severity.Suspect
+		ev.Info.Confidence = severity.Tentative
+		lead = ev
 	}
 
-	return results, nil
+	return leadResults(lead), nil
+}
+
+// leadResults returns the remembered lead as the scan's only result, or nothing
+// when no payload matched.
+func leadResults(lead *output.ResultEvent) []*output.ResultEvent {
+	if lead == nil {
+		return nil
+	}
+	return []*output.ResultEvent{lead}
 }
 
 // scanBlindXXE plants the out-of-band external-entity payloads. Each payload gets
