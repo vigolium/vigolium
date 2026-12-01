@@ -695,6 +695,16 @@ func (h *HostRateLimiter) getOrCreateEntry(shard *hostShard, host string) *hostE
 	return entry
 }
 
+// evictable reports whether entry may be dropped: nothing in flight and no
+// throttle pause in force. Evicting a paused host loses the pause, the reduced
+// limit and the throttle streak, so the next request to it would start a fresh
+// full-concurrency burst inside the window the server asked us to stay out of.
+// A pause lasts at most maxThrottlePause, so this delays eviction by a minute
+// at worst.
+func (h *HostRateLimiter) evictable(entry *hostEntry) bool {
+	return !entry.hasInflight() && h.pauseDeadline(entry) == 0
+}
+
 // evictOldestFromShard evicts the oldest entry that has no in-flight requests
 // from a single shard. Must be called with shard.mu held for writing.
 //
@@ -715,7 +725,7 @@ func (h *HostRateLimiter) evictOldestFromShard(shard *hostShard) {
 	var victim *heapEntry
 	for _, he := range shard.evictionHeap {
 		entry, exists := shard.hosts[he.host]
-		if !exists || entry.hasInflight() {
+		if !exists || !h.evictable(entry) {
 			continue
 		}
 		if victim == nil || he.lastUsed < victim.lastUsed {
@@ -723,7 +733,7 @@ func (h *HostRateLimiter) evictOldestFromShard(shard *hostShard) {
 		}
 	}
 	if victim == nil {
-		return // every entry is busy — don't evict an in-flight host
+		return // every entry is busy or paused — don't evict an in-flight or throttled host
 	}
 
 	heap.Remove(&shard.evictionHeap, victim.index)
@@ -779,8 +789,10 @@ func (h *HostRateLimiter) evictIdle() {
 				continue
 			}
 
-			if !entry.idleSince(h.evictAfter) || entry.hasInflight() {
-				break // Oldest isn't idle yet, nothing else will be
+			if !entry.idleSince(h.evictAfter) || !h.evictable(entry) {
+				// Oldest isn't idle yet, nothing else will be. A paused entry
+				// stops the pass too: it is kept until its pause ends.
+				break
 			}
 
 			heap.Pop(&shard.evictionHeap)
