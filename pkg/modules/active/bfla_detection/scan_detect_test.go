@@ -142,7 +142,8 @@ func TestScanPerRequest_MethodSwitchNonDeterministic(t *testing.T) {
 		"<html><body>admin console landing overview page for reports</body></html>",
 	)
 
-	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
+	// Risky payloads on: the method-switch test this case exercises is gated.
+	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{AllowRiskyPayloads: true})
 	require.NoError(t, err)
 	assert.Empty(t, res, "a switched-method response that varies every request (non-reproducible) must not be flagged as a BFLA bypass")
 }
@@ -250,7 +251,8 @@ func TestScanPerRequest_CatchAllGatewayNoFalsePositive(t *testing.T) {
 		redirectShell(adminPath),
 	), "Cookie", "session=valid-session-token")
 
-	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
+	// Risky payloads on: the method-switch test this case exercises is gated.
+	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{AllowRiskyPayloads: true})
 	require.NoError(t, err)
 	assert.Empty(t, res, "a catch-all gateway returning the same response for every path/method must not be flagged as BFLA")
 }
@@ -477,7 +479,8 @@ func TestScanPerRequest_MethodSwitchEmptyBodyNoFalsePositive(t *testing.T) {
 	// No credentials (as in the report), so only the method-switching test runs.
 	rr := modtest.Response(modtest.Request(t, srv.URL+adminPath), "text/html", adminBody)
 
-	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
+	// Risky payloads on: the method-switch test this case exercises is gated.
+	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{AllowRiskyPayloads: true})
 	require.NoError(t, err)
 	assert.Empty(t, res, "a method switch returning an empty 2xx must not be flagged as BFLA")
 }
@@ -538,7 +541,8 @@ func TestScanPerRequest_MethodSwitchDetectsWithCredentials(t *testing.T) {
 		modtest.Request(t, srv.URL+adminPath), "text/html", adminBody,
 	), "Cookie", "session=valid-session-token")
 
-	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
+	// Risky payloads on: the method-switch test this case exercises is gated.
+	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{AllowRiskyPayloads: true})
 	require.NoError(t, err)
 	require.NotEmpty(t, res, "an unauthenticated POST returning the credentialed page is a real bypass")
 }
@@ -568,7 +572,8 @@ func TestScanPerRequest_MethodSwitchSameRepresentationNoFalsePositive(t *testing
 	client := modtest.Requester(t)
 	rr := modtest.Response(modtest.Request(t, srv.URL+adminPath), "text/html", adminBody)
 
-	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
+	// Risky payloads on: the method-switch test this case exercises is gated.
+	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{AllowRiskyPayloads: true})
 	require.NoError(t, err)
 	assert.Empty(t, res, "a method-agnostic public route must not be flagged as a BFLA bypass")
 }
@@ -687,6 +692,70 @@ func TestLooksCacheableStatic(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := "HTTP/1.1 200 OK\r\n" + tc.headers + "Content-Type: text/html\r\n\r\nbody"
 			assert.Equal(t, tc.want, looksCacheableStatic(httpmsg.NewHttpResponse([]byte(raw))))
+		})
+	}
+}
+
+// TestScanPerRequest_MethodSwitchNeedsRiskyPayloads pins the rule that the
+// method-switch test sends unauthenticated POST/PUT/DELETE to a privileged
+// endpoint, so it runs only when the operator allowed risky payloads
+// (--intensity deep or --allow-risky-payloads). Same server as
+// TestScanPerRequest_MethodSwitchDetectsWithCredentials: GET needs the session
+// cookie, POST is served to anyone.
+func TestScanPerRequest_MethodSwitchNeedsRiskyPayloads(t *testing.T) {
+	t.Parallel()
+	const adminPath = "/admin/config"
+	cases := []struct {
+		name       string
+		scanCtx    *modkit.ScanContext
+		wantSwitch bool
+	}{
+		{"default scan skips the method switch", &modkit.ScanContext{}, false},
+		{"allow-risky-payloads runs it", &modkit.ScanContext{AllowRiskyPayloads: true}, true},
+		{"deep scan runs it", &modkit.ScanContext{DeepScan: true}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			seen := map[string]bool{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				seen[r.Method] = true
+				mu.Unlock()
+				if r.URL.Path != adminPath {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte("not found"))
+					return
+				}
+				if r.Method == http.MethodGet && r.Header.Get("Cookie") == "" {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte("forbidden"))
+					return
+				}
+				_, _ = w.Write([]byte(adminBody))
+			}))
+			defer srv.Close()
+
+			rr := withHeader(t, modtest.Response(
+				modtest.Request(t, srv.URL+adminPath), "text/html", adminBody,
+			), "Cookie", "session=valid-session-token")
+
+			res, err := New().ScanPerRequest(rr, modtest.Requester(t), tc.scanCtx)
+			require.NoError(t, err)
+
+			mu.Lock()
+			defer mu.Unlock()
+			if tc.wantSwitch {
+				require.NotEmpty(t, res, "an unauthenticated POST returning the credentialed page is a real bypass")
+				assert.Equal(t, "method", res[0].FuzzingParameter)
+				assert.True(t, seen[http.MethodPost])
+				return
+			}
+			assert.Empty(t, res)
+			for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+				assert.False(t, seen[method], "%s must not be sent without risky payloads", method)
+			}
 		})
 	}
 }

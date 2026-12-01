@@ -197,15 +197,21 @@ func (m *Module) ScanPerRequest(
 		results = append(results, result)
 	}
 
-	// Test c) Method switching on admin paths without auth
-	methodResults, err := m.testMethodSwitching(ctx, httpClient, urlx, origStatus, origBody, hasCreds, wildcard)
-	if err != nil {
-		if errors.Is(err, hosterrors.ErrUnresponsiveHost) {
-			return nil, nil
+	// Test c) Method switching on admin paths without auth. Every method it
+	// tries (POST, PUT, DELETE) can change server state on a privileged
+	// endpoint, and a hit is re-sent to confirm it, so the whole test runs only
+	// when the operator allowed risky payloads (--intensity deep or
+	// --allow-risky-payloads). RiskyPayloadsAllowed is nil-safe.
+	if scanCtx.RiskyPayloadsAllowed() {
+		methodResults, err := m.testMethodSwitching(ctx, httpClient, urlx, origStatus, origBody, hasCreds, wildcard)
+		if err != nil {
+			if errors.Is(err, hosterrors.ErrUnresponsiveHost) {
+				return nil, nil
+			}
 		}
-	}
-	if len(methodResults) > 0 {
-		results = append(results, methodResults...)
+		if len(methodResults) > 0 {
+			results = append(results, methodResults...)
+		}
 	}
 
 	return results, nil
