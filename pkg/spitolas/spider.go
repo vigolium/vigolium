@@ -308,9 +308,11 @@ type SpiderResult struct {
 
 	// SelfRegistered reports that a signup form was completed and accepted;
 	// SelfRegisterIdentity is the identity created, which later login attempts
-	// reuse.
+	// reuse; SelfRegisterPassword is the password it was registered with, random
+	// per crawl and reported nowhere else.
 	SelfRegistered       bool
 	SelfRegisterIdentity string
+	SelfRegisterPassword string
 
 	// FollowUpPassesRun counts extra sweeps run after the first pass drained.
 	// ActionsRetried / ActionsRecovered report the end-of-crawl retry sweep.
@@ -513,6 +515,7 @@ func spiderResultFromCrawl(result *crawler.Result, recordsSaved int) *SpiderResu
 		SpeculativeLinksFetched: result.Stats.SpeculativeLinksFetched,
 		SelfRegistered:          result.Stats.SelfRegistered,
 		SelfRegisterIdentity:    result.Stats.SelfRegisterIdentity,
+		SelfRegisterPassword:    result.Stats.SelfRegisterPassword,
 		FollowUpPassesRun:       result.Stats.FollowUpPassesRun,
 		ActionsRetried:          result.Stats.ActionsRetried,
 		ActionsRecovered:        result.Stats.ActionsRecovered,

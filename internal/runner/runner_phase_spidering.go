@@ -614,9 +614,16 @@ func (r *Runner) reportSpiderCoverage(result *spitolas.SpiderResult, target stri
 	if result.SelfRegistered {
 		zap.L().Info("Spidering: registered an account to reach authenticated content",
 			zap.String("target", target), zap.String("identity", result.SelfRegisterIdentity))
+		// The password is random per crawl. It goes to the terminal line only,
+		// never to the structured log: this is the operator's one chance to keep
+		// the credentials of the account the crawl created.
+		account := terminal.Orange(result.SelfRegisterIdentity)
+		if result.SelfRegisterPassword != "" {
+			account += " (password " + terminal.Orange(result.SelfRegisterPassword) + ")"
+		}
 		r.printPhaseDetail(fmt.Sprintf("%s Registered %s on %s so the crawl could continue past the signup wall.",
 			terminal.Purple(terminal.SymbolArrow),
-			terminal.Orange(result.SelfRegisterIdentity),
+			account,
 			terminal.Gray(target)))
 	}
 	if result.FollowUpPassesRun > 0 || result.ActionsRecovered > 0 {

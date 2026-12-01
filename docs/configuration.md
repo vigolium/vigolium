@@ -657,7 +657,9 @@ click leads to. Three sources run alongside it and are on by default:
   at any later login form. It is a write, so it stays opt-in at every intensity:
   set `interaction.register_account: true` (or the legacy `self_register: true`).
   Before this policy existed `--intensity deep` turned it on implicitly; it no
-  longer does.
+  longer does. The account's password is generated at random for each crawl and
+  printed once on the terminal, next to the identity that was registered; it is
+  not written to the log or the database.
 
 **Extra sweeps.** After the action queue drains with budget left, the crawler
 re-visits known locations and re-extracts. Actions unlock state out of order — a

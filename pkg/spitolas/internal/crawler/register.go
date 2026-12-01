@@ -276,6 +276,7 @@ func (c *Crawler) attemptSelfRegistration(ctx context.Context, page *browser.Pag
 	c.mu.Lock()
 	c.stats.SelfRegistered = true
 	c.stats.SelfRegisterIdentity = identity
+	c.stats.SelfRegisterPassword = c.registeredPassword()
 	c.mu.Unlock()
 
 	// Some apps log the new account straight in; others hand back a "now sign in"
@@ -402,6 +403,17 @@ func (c *Crawler) registeredIdentity() string {
 		return e
 	}
 	return ""
+}
+
+// registeredPassword is the password the registered identity was created
+// with: the value the forms were actually filled with (a field's maxlength may
+// have shortened it), else the crawl password.
+func (c *Crawler) registeredPassword() string {
+	fc := c.formHandler.FillContext()
+	if p, ok := fc.Recall(form.SemPassword); ok {
+		return p
+	}
+	return fc.Password()
 }
 
 // claimSelfRegisterHost returns true the first time it is called for a host and

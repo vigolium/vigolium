@@ -327,9 +327,12 @@ type Stats struct {
 
 	// Self-registration. SelfRegistered is true when a signup form was completed
 	// and the app accepted it; SelfRegisterIdentity is the identity created, which
-	// the login pass then reuses.
+	// the login pass then reuses, and SelfRegisterPassword its password.
 	SelfRegistered       bool
 	SelfRegisterIdentity string
+	// SelfRegisterPassword is the password that identity was registered with.
+	// It is random per crawl; this is the only place it is reported.
+	SelfRegisterPassword string
 
 	// FollowUpPassesRun counts extra sweeps run after the first pass drained.
 	// ActionsRetried / ActionsRecovered count the end-of-crawl retry sweep and how
