@@ -161,6 +161,179 @@ func TestRoleGuard(t *testing.T) {
 }
 
 // -----------------------------------------------------------------------------
+// NoAuthBrowserGuard
+// -----------------------------------------------------------------------------
+
+// noAuthGuardCase is one request as noAuthBrowserPolicy.allows sees it.
+type noAuthGuardCase struct {
+	name         string
+	host         string
+	origin       string
+	secFetchSite string
+	apiPath      bool
+	want         bool
+}
+
+func runNoAuthGuardCases(t *testing.T, p noAuthBrowserPolicy, cases []noAuthGuardCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.allows(tc.host, tc.origin, tc.secFetchSite, tc.apiPath); got != tc.want {
+				t.Errorf("allows(host=%q, origin=%q, sec-fetch-site=%q, apiPath=%v) = %v, want %v",
+					tc.host, tc.origin, tc.secFetchSite, tc.apiPath, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNoAuthBrowserGuard_Policy(t *testing.T) {
+	const self = "127.0.0.1:9002"
+	p := newNoAuthBrowserPolicy(self, "reflect-origin")
+
+	runNoAuthGuardCases(t, p, []noAuthGuardCase{
+		// Neither header: curl, a script, a proxy plugin. The Host is not consulted.
+		{name: "non-browser client", host: self, apiPath: true, want: true},
+		{name: "non-browser client under another name", host: "vigolium.internal:9002", apiPath: true, want: true},
+
+		// The dashboard this server serves, and a UI on another local port.
+		{name: "own dashboard write", host: self, origin: "http://127.0.0.1:9002", apiPath: true, want: true},
+		{name: "own dashboard read", host: self, secFetchSite: "same-origin", apiPath: true, want: true},
+		{name: "address-bar visit to an API URL", host: self, secFetchSite: "none", apiPath: true, want: true},
+		{name: "local dev UI", host: "localhost:9002", origin: "http://localhost:5173", apiPath: true, want: true},
+		{name: "own dashboard over IPv6", host: "[::1]:9002", origin: "http://[::1]:9002", apiPath: true, want: true},
+
+		// Another site's page.
+		{name: "another site", host: self, origin: "https://other.example", apiPath: true, want: false},
+		{name: "sandboxed frame", host: self, origin: "null", apiPath: true, want: false},
+		{name: "origin that is not a serialized origin", host: self, origin: "other.example", apiPath: true, want: false},
+		{name: "cross-site request without Origin", host: self, secFetchSite: "cross-site", apiPath: true, want: false},
+		{name: "link to the dashboard", host: self, secFetchSite: "cross-site", apiPath: false, want: true},
+		{name: "browser extension", host: self, origin: "chrome-extension://abc", apiPath: true, want: true},
+
+		// DNS rebinding: same-origin to the browser, but not a name this
+		// loopback listener answers to. Pages are refused too, not just the API.
+		{name: "rebound name calling the API", host: "rebind.example:9002", origin: "http://rebind.example:9002", apiPath: true, want: false},
+		{name: "rebound name loading a page", host: "rebind.example:9002", secFetchSite: "same-origin", apiPath: false, want: false},
+	})
+}
+
+func TestNoAuthBrowserGuard_ExplicitOrigins(t *testing.T) {
+	const self = "127.0.0.1:9002"
+
+	listed := newNoAuthBrowserPolicy(self, "https://ui.example.test, https://b.example.test")
+	runNoAuthGuardCases(t, listed, []noAuthGuardCase{
+		{name: "listed origin", host: self, origin: "https://ui.example.test", apiPath: true, want: true},
+		{name: "second listed origin", host: self, origin: "https://b.example.test", apiPath: true, want: true},
+		// A reverse proxy in front of the loopback listener, under a listed name.
+		{name: "listed host", host: "ui.example.test", secFetchSite: "same-origin", apiPath: true, want: true},
+		{name: "unlisted origin", host: self, origin: "https://evil.example", apiPath: true, want: false},
+	})
+
+	// Without a known loopback bind there is no Host rule, so a page served
+	// under any name is same-origin with the API it calls.
+	unknownBind := newNoAuthBrowserPolicy("", "reflect-origin")
+	runNoAuthGuardCases(t, unknownBind, []noAuthGuardCase{
+		{name: "same origin on an unknown bind", host: "rebind.example:9002", origin: "http://rebind.example:9002", apiPath: true, want: true},
+	})
+}
+
+func TestNoAuthBrowserGuard_Middleware(t *testing.T) {
+	app := fiber.New()
+	app.Use(NoAuthBrowserGuard("127.0.0.1:9002", "reflect-origin"))
+	app.Post("/api/x", func(c fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/", func(c fiber.Ctx) error { return c.SendString("ui") })
+
+	call := func(method, path, host string, headers map[string]string) (int, string) {
+		req := httptest.NewRequest(method, path, nil)
+		req.Host = host
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	t.Run("cross-site origin refused with a JSON error", func(t *testing.T) {
+		const origin = "https://other.example"
+		status, body := call(http.MethodPost, "/api/x", "127.0.0.1:9002", map[string]string{"Origin": origin})
+		if status != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", status)
+		}
+		var e ErrorResponse
+		if err := json.Unmarshal([]byte(body), &e); err != nil {
+			t.Fatalf("body is not a JSON error: %v (%q)", err, body)
+		}
+		if e.Error == "" || e.Code != http.StatusForbidden {
+			t.Errorf("error body = %+v, want a message and code 403", e)
+		}
+		// The refusal names no one: an origin is caller-supplied text.
+		if strings.Contains(body, "other.example") {
+			t.Errorf("refusal echoes the offending origin: %q", body)
+		}
+	})
+
+	t.Run("same request without Origin passes", func(t *testing.T) {
+		if status, _ := call(http.MethodPost, "/api/x", "127.0.0.1:9002", nil); status != http.StatusOK {
+			t.Errorf("status = %d, want 200", status)
+		}
+	})
+
+	// The router matches paths case-insensitively, so another spelling of
+	// /api/ reaches the same handler and must meet the same rule.
+	t.Run("path case does not hide an API route", func(t *testing.T) {
+		if status, _ := call(http.MethodPost, "/API/x", "127.0.0.1:9002", nil); status != http.StatusOK {
+			t.Fatalf("POST /API/x without Origin = %d, want 200: the fixture no longer routes it", status)
+		}
+		status, _ := call(http.MethodPost, "/API/x", "127.0.0.1:9002", map[string]string{"Origin": "https://other.example"})
+		if status != http.StatusForbidden {
+			t.Errorf("status = %d, want 403", status)
+		}
+	})
+
+	t.Run("spoofed X-Forwarded-Host does not stand in for Host", func(t *testing.T) {
+		status, _ := call(http.MethodGet, "/", "rebind.example:9002", map[string]string{
+			"Sec-Fetch-Site":   "same-origin",
+			"X-Forwarded-Host": "127.0.0.1",
+		})
+		if status != http.StatusForbidden {
+			t.Errorf("status = %d, want 403", status)
+		}
+	})
+}
+
+// TestNoAuthBrowserGuard_OnlyInNoAuthMode: the guard stands in for the missing
+// API key and for nothing else. With authentication on, the same request is
+// the bearer check's business.
+func TestNoAuthBrowserGuard_OnlyInNoAuthMode(t *testing.T) {
+	health := func(cfg ServerConfig) int {
+		app := fiber.New()
+		registerRoutes(app, &Handlers{}, cfg)
+
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req.Host = "rebind.example:9002"
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("GET /health: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+
+	if status := health(ServerConfig{NoAuth: true, ServiceAddr: "127.0.0.1:9002"}); status != http.StatusForbidden {
+		t.Errorf("no-auth status = %d, want 403", status)
+	}
+	if status := health(ServerConfig{ServiceAddr: "127.0.0.1:9002", APIKeys: []string{"k"}}); status != http.StatusOK {
+		t.Errorf("authenticated status = %d, want 200", status)
+	}
+}
+
+// -----------------------------------------------------------------------------
 // DefaultBodyLimitMiddleware / SecurityHeadersMiddleware
 // -----------------------------------------------------------------------------
 
