@@ -468,7 +468,9 @@ func (h *Handlers) ingestCurl(c fiber.Ctx, ctx context.Context, req *IngestHTTPR
 		return respondError(c, fiber.StatusBadRequest, err)
 	}
 
-	rr, err := curl.ParseSingleCommand(content)
+	// The command text is a request body: a file it names is on the server's
+	// disk, not the caller's, so it is never read.
+	rr, _, err := curl.ParseSingleCommandWithOptions(content, curl.ParseOptions{NoLocalFiles: true})
 	if err != nil {
 		return respondError(c, fiber.StatusBadRequest, fmt.Errorf("failed to parse curl command: %w", err))
 	}
@@ -598,6 +600,9 @@ func (h *Handlers) ingestFileFormat(c fiber.Ctx, ctx context.Context, req *Inges
 		overrideHost = false
 	case *burpscope.Format:
 		overrideHost = false
+	case *curl.Format:
+		// Commands posted to the server must not read the server's own files.
+		p.SetCurlOptions(curl.Options{NoLocalFiles: true})
 	}
 
 	path, cleanup, err := writeIngestTempFile(content)
