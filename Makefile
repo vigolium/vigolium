@@ -821,7 +821,7 @@ BLOBPACK=$(GORUN) ./internal/tools/blobpack
 # Build every release helper from source and copy binaries.
 update-jstangle:
 	@echo "$(PREFIX) Building jstangle from source..."
-	cd platform/jstangle && bun install --linker isolated --ignore-scripts && bun run build:bin
+	cd platform/jstangle && bun install --linker isolated --ignore-scripts --frozen-lockfile && bun run build:bin
 	@echo "$(PREFIX) Copying jstangle binaries to $(JSTANGLE_DST_DIR)..."
 	@mkdir -p $(JSTANGLE_DST_DIR)
 	@cp -R $(JSTANGLE_SRC_DIR)/* $(JSTANGLE_DST_DIR)/
@@ -837,7 +837,7 @@ build-jstangle-current:
 	case "$$arch" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; esac; \
 	name="jstangle-$$os-$$arch"; \
 	cd platform/jstangle; \
-	bun install --linker isolated --ignore-scripts; \
+	bun install --linker isolated --ignore-scripts --frozen-lockfile; \
 	bun run build:bin:host; \
 	cd ../..; \
 	mkdir -p $(JSTANGLE_RES_DST_DIR); \
@@ -859,7 +859,7 @@ build-jstangle-target:
 	name="jstangle-$$target"; \
 	case "$$target" in windows-*) name="$$name.exe" ;; esac; \
 	cd platform/jstangle; \
-	bun install --linker isolated --ignore-scripts; \
+	bun install --linker isolated --ignore-scripts --frozen-lockfile; \
 	mkdir -p bin; \
 	bun run scripts/build-binaries.ts --target=$$target; \
 	cd ../..; \

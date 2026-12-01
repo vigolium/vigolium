@@ -56,7 +56,7 @@ jobs:
         if: steps.setup.outputs.jstangle == 'true'
         run: |
           cd platform/jstangle
-          bun install --linker isolated --ignore-scripts
+          bun install --linker isolated --ignore-scripts --frozen-lockfile
           bun run test:ci
           cd ../..
           make verify-jstangle-fresh

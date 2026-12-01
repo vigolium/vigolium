@@ -66,6 +66,8 @@ runs:
     - name: Set up Bun
       if: steps.target.outputs.available == 'true'
       uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: platform/jstangle/.bun-version
 
     # Key on the same inputs scripts/source-fingerprint.ts hashes, so a cache
     # hit means the helper's embedded sourceHash matches the tree. The host leg
