@@ -191,7 +191,10 @@ to a subdomain, a `/admin` cookie is not sent to `/` or to `/administrator`, a
 `Secure` cookie is not sent over plain http, and an expired cookie is not sent
 at all. Content discovery configures one static `Cookie` header per target, so
 it evaluates the same jar for the target's **origin** with the path ignored, and
-still drops `Secure` cookies on an http target.
+still drops `Secure` cookies on an http target. The carried cookie is sent only
+to that target's own host — sibling subdomains the discovery crawl reaches do
+not receive it — while headers set with `-H` still go to every in-scope host
+(a `Host` override excepted: it too applies only to the target's own host).
 
 Where a browser would send two same-name cookies at different paths, the carried
 session sends the more specific one: it leaves as a single flat header, and the
