@@ -305,7 +305,7 @@ func (c *Crawler) fillFormsWithInputs(page *browser.Page, inputs []*action.FormI
 		} else {
 			zap.L().Debug("Filled cached form input",
 				zap.String("selector", selector),
-				zap.String("value", value))
+				zap.String("value", form.LogValue(form.FromFormInput(formInput), value)))
 		}
 	}
 }

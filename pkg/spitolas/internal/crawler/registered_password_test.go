@@ -1,6 +1,8 @@
 package crawler
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
@@ -23,6 +25,23 @@ func TestRegisteredPassword(t *testing.T) {
 	fc.Remember(form.SemPassword, cut)
 	if got := c.registeredPassword(); got != cut {
 		t.Errorf("registeredPassword() = %q, want the value the form was filled with", got)
+	}
+}
+
+// The registered password lives in the crawl stats only to reach the terminal
+// line; marshalling the stats must leave it out.
+func TestStatsDoNotSerializeThePassword(t *testing.T) {
+	c := newTestCrawler(t, 0)
+	password := c.registeredPassword()
+	out, err := json.Marshal(Stats{SelfRegistered: true, SelfRegisterIdentity: "acme_crawl", SelfRegisterPassword: password})
+	if err != nil {
+		t.Fatalf("json.Marshal(Stats): %v", err)
+	}
+	if !strings.Contains(string(out), "acme_crawl") {
+		t.Fatal("the marshalled stats lack the identity: this test no longer shows what is serialized")
+	}
+	if strings.Contains(string(out), password) || strings.Contains(string(out), "SelfRegisterPassword") {
+		t.Error("the marshalled stats carry the registered password")
 	}
 }
 

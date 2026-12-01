@@ -137,6 +137,45 @@ func TestLengthBoundedSignupRemembersWhatItTyped(t *testing.T) {
 	}
 }
 
+// A password field's value never reaches a log line: LogValue swaps it for a
+// marker. It is a password field by its type or by what its name, id,
+// placeholder or label says. Any other field's value is logged as it is.
+func TestLogValueRedactsPasswordFields(t *testing.T) {
+	const typed = "typed-into-the-field"
+	cached := func(inputType action.InputType, how action.How, value string) *DetectedInput {
+		return FromFormInput(action.NewFormInput(inputType, action.NewIdentification(how, value)))
+	}
+	labelled := detectedInput(action.InputTypeText, "field_7")
+	labelled.Label = "Choose a password"
+
+	redacted := map[string]*DetectedInput{
+		"type=password":                              detectedInput(action.InputTypePassword, "password"),
+		"type=password with an unrelated name":       detectedInput(action.InputTypePassword, "pin"),
+		"text input named like a password":           detectedInput(action.InputTypeText, "passwd"),
+		"text input labelled as a password":          labelled,
+		"cached password input, identified by xpath": cached(action.InputTypePassword, action.HowXPath, "//form/input[2]"),
+		"cached text input with a password-like id":  cached(action.InputTypeText, action.HowID, "user_password"),
+	}
+	for name, input := range redacted {
+		if got := LogValue(input, typed); got != "<redacted>" {
+			t.Errorf("%s: LogValue = %q, want <redacted>", name, got)
+		}
+	}
+
+	shown := map[string]*DetectedInput{
+		"text input":                             detectedInput(action.InputTypeText, "city"),
+		"email input":                            detectedInput(action.InputTypeEmail, "email"),
+		"cached text input, identified by xpath": cached(action.InputTypeText, action.HowXPath, "//form/input[1]"),
+		"no input":                               nil,
+		"input without a form input":             {},
+	}
+	for name, input := range shown {
+		if got := LogValue(input, typed); got != typed {
+			t.Errorf("%s: LogValue = %q, want the value %q", name, got, typed)
+		}
+	}
+}
+
 // Tabs fill forms at the same time, each with its own handler and all with one
 // fill context. Whichever tab reaches a password field first, every tab types
 // the same password (run under -race).

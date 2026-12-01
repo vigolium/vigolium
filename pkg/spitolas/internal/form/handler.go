@@ -1116,6 +1116,25 @@ func leftUntouched(input *DetectedInput) bool {
 	}
 }
 
+// redactedLogValue stands in for a password field's value in a log line.
+const redactedLogValue = "<redacted>"
+
+// LogValue is what a log line may show for the value typed into input: the
+// value itself, or "<redacted>" when input is a password field — its type is
+// password, or its name/id/placeholder/label classifies it as one. The
+// crawl password, an operator-configured password and a trained one all pass
+// through the fill path, and none of them belongs in a log. It decides only
+// what is logged, never what is typed.
+func LogValue(input *DetectedInput, value string) string {
+	if input == nil || input.FormInput == nil {
+		return value
+	}
+	if input.Type == action.InputTypePassword || classifyField(input) == SemPassword {
+		return redactedLogValue
+	}
+	return value
+}
+
 // FillInput fills a single input based on its type and reports the outcome
 // (meaningful only when the error is nil). A disabled/readonly input is
 // FillSkipped; a file input the policy does not permit is FillUnsupported with
@@ -1154,7 +1173,7 @@ func (h *Handler) FillInput(page *browser.Page, input *DetectedInput) (FillOutco
 	zap.L().Debug("Filling input",
 		zap.String("identification", idValue),
 		zap.String("type", string(input.Type)),
-		zap.String("value", value),
+		zap.String("value", LogValue(input, value)),
 		zap.Bool("hasConfiguredValues", input.HasValues()))
 
 	if input.FormInput == nil {

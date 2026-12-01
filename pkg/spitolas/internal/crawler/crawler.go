@@ -331,8 +331,9 @@ type Stats struct {
 	SelfRegistered       bool
 	SelfRegisterIdentity string
 	// SelfRegisterPassword is the password that identity was registered with.
-	// It is random per crawl; this is the only place it is reported.
-	SelfRegisterPassword string
+	// It is random per crawl; this is the only place it is reported. Never
+	// serialized.
+	SelfRegisterPassword string `json:"-"`
 
 	// FollowUpPassesRun counts extra sweeps run after the first pass drained.
 	// ActionsRetried / ActionsRecovered count the end-of-crawl retry sweep and how

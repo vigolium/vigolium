@@ -309,10 +309,10 @@ type SpiderResult struct {
 	// SelfRegistered reports that a signup form was completed and accepted;
 	// SelfRegisterIdentity is the identity created, which later login attempts
 	// reuse; SelfRegisterPassword is the password it was registered with, random
-	// per crawl and reported nowhere else.
+	// per crawl and reported nowhere else. Never serialized.
 	SelfRegistered       bool
 	SelfRegisterIdentity string
-	SelfRegisterPassword string
+	SelfRegisterPassword string `json:"-"`
 
 	// FollowUpPassesRun counts extra sweeps run after the first pass drained.
 	// ActionsRetried / ActionsRecovered report the end-of-crawl retry sweep.
