@@ -78,6 +78,9 @@ type Capture struct {
 	// waf.ClassifyResponse calls a block or a challenge page (a 200/202
 	// challenge included), with its host. Same goroutine and cost rule.
 	OnBlock func(host string, status int, block *waf.BlockResult)
+	// observers holds the per-crawl response hooks installed with SetObservers.
+	// When set they take precedence over OnResponse / OnBlock.
+	observers atomic.Pointer[responseObservers]
 	// workerSessions holds the CDP sessionIDs of attached service-worker targets.
 	// Worker sessions are not page targets, so they never appear in Browser.Pages();
 	// tracking them lets isSessionValid accept them and fetchResponseBody pull their
@@ -1489,7 +1492,11 @@ func (c *Capture) BodiesFailed() int {
 // observeResponse hands a completed in-scope document/XHR/fetch response to
 // OnResponse, and to OnBlock when it classifies as a block or challenge.
 func (c *Capture) observeResponse(entry *TrafficEntry) {
-	if (c.OnResponse == nil && c.OnBlock == nil) || entry == nil || entry.Response == nil {
+	onResponse, onBlock := c.OnResponse, c.OnBlock
+	if o := c.observers.Load(); o != nil {
+		onResponse, onBlock = o.onResponse, o.onBlock
+	}
+	if (onResponse == nil && onBlock == nil) || entry == nil || entry.Response == nil {
 		return
 	}
 	switch strings.ToLower(entry.ResourceType) {
@@ -1504,17 +1511,17 @@ func (c *Capture) observeResponse(entry *TrafficEntry) {
 	if c.ScopeFilter != nil && !c.ScopeFilter(u.Hostname(), u.Path) {
 		return
 	}
-	if c.OnResponse != nil {
-		c.OnResponse(entry)
+	if onResponse != nil {
+		onResponse(entry)
 	}
-	if c.OnBlock != nil {
-		c.observeBlock(u.Hostname(), entry.Response)
+	if onBlock != nil {
+		c.observeBlock(u.Hostname(), entry.Response, onBlock)
 	}
 }
 
 // observeBlock classifies one captured response with the scan's shared
-// classifier and reports a block or challenge to OnBlock.
-func (c *Capture) observeBlock(host string, resp *ResponseData) {
+// classifier and reports a block or challenge to the hook it is handed.
+func (c *Capture) observeBlock(host string, resp *ResponseData, onBlock func(host string, status int, block *waf.BlockResult)) {
 	if host == "" || !waf.IsCandidateStatusCode(resp.Status) {
 		return
 	}
@@ -1523,6 +1530,26 @@ func (c *Capture) observeBlock(host string, resp *ResponseData) {
 		header.Set(k, v)
 	}
 	if block := waf.ClassifyResponse(resp.Status, header, resp.Body); block != nil {
-		c.OnBlock(host, resp.Status, block)
+		onBlock(host, resp.Status, block)
 	}
+}
+
+// responseObservers is the pair of response hooks one crawl installs. They are
+// swapped as a unit so a reader never pairs one crawl's OnResponse with
+// another's OnBlock.
+type responseObservers struct {
+	onResponse func(entry *TrafficEntry)
+	onBlock    func(host string, status int, block *waf.BlockResult)
+}
+
+// SetObservers installs the response hooks for one crawl and returns the
+// function that removes them. Unlike assigning OnResponse / OnBlock, it is safe
+// while the capture is running: a session's capture outlives each seed's
+// crawler, so the hooks have to change between seeds. While installed they take
+// precedence over the fields. The returned function removes only the hooks this
+// call installed, so a late release cannot clear a later crawl's.
+func (c *Capture) SetObservers(onResponse func(entry *TrafficEntry), onBlock func(host string, status int, block *waf.BlockResult)) (release func()) {
+	o := &responseObservers{onResponse: onResponse, onBlock: onBlock}
+	c.observers.Store(o)
+	return func() { c.observers.CompareAndSwap(o, nil) }
 }
