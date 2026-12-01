@@ -25,6 +25,20 @@ var (
 	cookielessSessRe  = regexp.MustCompile(`/\(S\([a-zA-Z0-9_-]+\)\)/`)
 )
 
+// viewstateLiteral and cookielessLiteral are literals viewstateRe and
+// cookielessSessRe each require, so a plain substring test rules a body out
+// before the regexp runs.
+const (
+	viewstateLiteral  = `name="__VIEWSTATE"`
+	cookielessLiteral = "/(S("
+)
+
+// hasCookielessSession reports whether s carries an ASP.NET cookieless session
+// segment such as "/(S(abc123))/".
+func hasCookielessSession(s string) bool {
+	return strings.Contains(s, cookielessLiteral) && cookielessSessRe.MatchString(s)
+}
+
 type Module struct {
 	modkit.BaseActiveModule
 	ds dedup.Lazy[dedup.DiskSet]
@@ -82,8 +96,11 @@ func (m *Module) ScanPerRequest(
 	if err != nil {
 		return nil, nil
 	}
-	cookieless := cookielessSessRe.MatchString(urlx.String()) || cookielessSessRe.MatchString(body)
-	vsMatch := viewstateRe.FindStringSubmatch(body)
+	cookieless := hasCookielessSession(urlx.String()) || hasCookielessSession(body)
+	var vsMatch []string
+	if strings.Contains(body, viewstateLiteral) { // a literal viewstateRe requires
+		vsMatch = viewstateRe.FindStringSubmatch(body)
+	}
 	hasViewState := len(vsMatch) >= 2 && len(vsMatch[1]) >= 20
 	if !cookieless && !hasViewState {
 		// Nothing ASP.NET-specific on this record: leave the host unclaimed so a
