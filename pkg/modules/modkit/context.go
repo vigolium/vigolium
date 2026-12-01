@@ -240,8 +240,15 @@ type ScanContext struct {
 	// AllowRiskyPayloads is the operator's opt-in (--allow-risky-payloads or
 	// config dynamic-assessment.allow_risky_payloads) to payloads that can
 	// multiply work per row or append statements to a write query, below deep.
-	// Modules should read RiskyPayloadsAllowed, which also honors DeepScan.
+	// Modules should read RiskyPayloadsAllowed, which also honors DeepScan and
+	// RiskyPayloadsDenied.
 	AllowRiskyPayloads bool
+
+	// RiskyPayloadsDenied is --safe's veto: no risk:high payload is sent,
+	// whatever DeepScan and AllowRiskyPayloads say. DeepScan cannot carry it,
+	// because a --safe scan at --intensity deep still wants deep's broader,
+	// read-only probing.
+	RiskyPayloadsDenied bool
 
 	baselineOnce   sync.Once
 	baselineCache  *lru.Cache[string, *BaselineEntry]
@@ -319,9 +326,10 @@ func (sc *ScanContext) DedupMgr() *dedup.Manager {
 
 // RiskyPayloadsAllowed reports whether modules may send payloads marked
 // risk:high (per-row OR delays, stacked statements): true at --intensity deep
-// or when the operator opted in via AllowRiskyPayloads. nil-safe (false).
+// or when the operator opted in via AllowRiskyPayloads, and never under --safe
+// (RiskyPayloadsDenied). nil-safe (false).
 func (sc *ScanContext) RiskyPayloadsAllowed() bool {
-	return sc != nil && (sc.DeepScan || sc.AllowRiskyPayloads)
+	return sc != nil && !sc.RiskyPayloadsDenied && (sc.DeepScan || sc.AllowRiskyPayloads)
 }
 
 // OASTProv returns the OASTProvider or nil safely.
