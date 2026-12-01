@@ -16,8 +16,11 @@ import (
 // getFormSubmitURLsScript enumerates the GET forms in the live DOM and, for each,
 // builds the exact URL the browser would navigate to on submit from the form's
 // resolved action plus its currently-filled successful controls — i.e. the same
-// serialization a real GET submit performs. It returns a JSON array of absolute,
-// same-origin URLs (deduped, only forms that produce at least one query value).
+// serialization a real GET submit performs. It returns a JSON array of
+// {href, label} objects: href is the absolute, same-origin URL (deduped, only
+// forms that produce at least one query value) and label is what the form's
+// submit controls read as, so the destructive-control guard can refuse a form
+// whose button says "Remove" although its action looks neutral.
 //
 // This is what makes a search/filter box discoverable: the interaction crawl only
 // submits a form when its submit control happens to be clicked as an ordinary
@@ -37,11 +40,17 @@ const getFormSubmitURLsScript = `(() => {
     if (action.origin !== location.origin) continue;
     const params = new URLSearchParams();
     let named = 0;
+    // What the form's submit controls read as, for the destructive-control
+    // guard.
+    let label = '';
     let els; try { els = form.elements; } catch (e) { els = []; }
     for (const el of els) {
+      const type = (el.type || '').toLowerCase();
+      if (type === 'submit' || type === 'image' || type === 'button') {
+        label += ' ' + (el.value || '') + ' ' + (el.textContent || '');
+      }
       const name = el.name;
       if (!name || el.disabled) continue;
-      const type = (el.type || '').toLowerCase();
       // Skip non-successful / non-serialized controls and never leak a password
       // or upload into a URL.
       if (type === 'submit' || type === 'button' || type === 'reset' ||
@@ -61,7 +70,7 @@ const getFormSubmitURLsScript = `(() => {
     const href = action.href;
     if (seen.has(href)) continue;
     seen.add(href);
-    out.push(href);
+    out.push({href: href, label: label.replace(/\s+/g, ' ').trim().slice(0, 200)});
   }
   return JSON.stringify(out);
 })()`
@@ -100,8 +109,8 @@ func (c *Crawler) submitGetForms(ctx context.Context, page *browser.Page, alread
 	if !ok || jsonStr == "" || jsonStr == "<nil>" {
 		return
 	}
-	var discovered []string
-	if err := parseJSONLinks(jsonStr, &discovered); err != nil || len(discovered) == 0 {
+	discovered := c.undeniedLinks(parseLabelledURLs(jsonStr), pageURLFunc(page))
+	if len(discovered) == 0 {
 		return
 	}
 

@@ -2,7 +2,10 @@ package crawler
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/grafana/sobek"
 
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/config"
 )
@@ -84,5 +87,67 @@ func TestExtraSeedsPassTheDestructiveGuard(t *testing.T) {
 	}
 	if n := c.extractor.SkippedDestructive(); n != 1 {
 		t.Errorf("SkippedDestructive = %d, want 1", n)
+	}
+}
+
+// TestPrimerScriptsParse: the two primer scripts that report a control's label
+// only run in a browser, where a syntax error (a duplicated const, say) would
+// silently disable the primer. Parsing them here catches that, and the shape
+// checks pin what the Go side decodes.
+func TestPrimerScriptsParse(t *testing.T) {
+	for name, script := range map[string]string{
+		"anchorLinkDiscoverScript": anchorLinkDiscoverScript,
+		"getFormSubmitURLsScript":  getFormSubmitURLsScript,
+	} {
+		if _, err := sobek.Compile(name, script, false); err != nil {
+			t.Errorf("%s does not parse: %v", name, err)
+		}
+		if !strings.Contains(script, "label:") {
+			t.Errorf("%s must report each control's label", name)
+		}
+		if strings.Contains(script, "`") {
+			t.Errorf("%s contains a backtick; it is embedded as a Go raw string", name)
+		}
+	}
+	if n := strings.Count(getFormSubmitURLsScript, "const type"); n != 1 {
+		t.Errorf("getFormSubmitURLsScript declares const type %d times, want 1", n)
+	}
+}
+
+// TestParseLabelledURLs: a primer result decodes into href/label pairs, and
+// anything that is not such an array yields nothing.
+func TestParseLabelledURLs(t *testing.T) {
+	got := parseLabelledURLs(`[{"href":"https://app.example.com/a?x=1","label":"Open"},{"href":"https://app.example.com/b?y=2","label":""}]`)
+	want := []labelledURL{
+		{Href: "https://app.example.com/a?x=1", Label: "Open"},
+		{Href: "https://app.example.com/b?y=2", Label: ""},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("parseLabelledURLs = %+v, want %+v", got, want)
+	}
+	for _, in := range []string{"[]", "", "not json"} {
+		if got := parseLabelledURLs(in); len(got) != 0 {
+			t.Errorf("parseLabelledURLs(%q) = %+v, want nothing", in, got)
+		}
+	}
+}
+
+// TestUndeniedLinksUsesTheLabel: a primed link is judged by what it reads as
+// on the page as well as by its URL, and each refusal is counted with the
+// refused clicks.
+func TestUndeniedLinksUsesTheLabel(t *testing.T) {
+	c := newGuardTestCrawler(t, nil)
+	links := []labelledURL{
+		{Href: "https://app.example.com/catalog?category=Books", Label: "Books"},
+		{Href: "https://app.example.com/item?id=7", Label: "Delete"},
+		{Href: "https://app.example.com/index.php?action=logout", Label: "Account"},
+		{Href: "https://app.example.com/export?fmt=csv", Label: ""},
+	}
+	want := []string{"https://app.example.com/catalog?category=Books", "https://app.example.com/export?fmt=csv"}
+	if got := c.undeniedLinks(links, pageURLFunc(nil)); !slices.Equal(got, want) {
+		t.Errorf("kept %v, want %v", got, want)
+	}
+	if n := c.extractor.SkippedDestructive(); n != 2 {
+		t.Errorf("SkippedDestructive = %d, want 2", n)
 	}
 }

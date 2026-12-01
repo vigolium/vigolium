@@ -12,12 +12,15 @@ import (
 
 // anchorLinkDiscoverScript enumerates same-origin <a href> links in the live,
 // post-render DOM that carry a query string, and returns them (absolute,
-// deduped) as a JSON array. It targets parameterized links a framework renders
-// client-side — e.g. ginandjuice's React category filter mounts
-// <a href="/catalog?category=Books"> into #react-container — which the served
-// HTML never contained. Path-only links are left to the ordinary interaction
-// crawl; only query-bearing links (category/filter/pagination/detail) are
-// primed here. No backticks: embedded as a Go raw string.
+// deduped) as a JSON array of {href, label} objects. label is what the link
+// reads as on the page (its text, aria-label and title), so the
+// destructive-control guard can judge the link as it would a click. It targets
+// parameterized links a framework renders client-side — e.g. ginandjuice's
+// React category filter mounts <a href="/catalog?category=Books"> into
+// #react-container — which the served HTML never contained. Path-only links
+// are left to the ordinary interaction crawl; only query-bearing links
+// (category/filter/pagination/detail) are primed here. No backticks: embedded
+// as a Go raw string.
 const anchorLinkDiscoverScript = `(() => {
   const out = [];
   const seen = new Set();
@@ -35,7 +38,11 @@ const anchorLinkDiscoverScript = `(() => {
     const href = u.href;
     if (seen.has(href)) continue;
     seen.add(href);
-    out.push(href);
+    // What the link reads as, for the destructive-control guard: a link
+    // labelled "Delete" must not be fetched because its href looks neutral.
+    const label = ((a.textContent || '') + ' ' + (a.getAttribute('aria-label') || '') + ' ' +
+                   (a.getAttribute('title') || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+    out.push({href: href, label: label});
   }
   return JSON.stringify(out);
 })()`
@@ -65,8 +72,8 @@ func (c *Crawler) primeAnchorLinks(ctx context.Context, page *browser.Page) {
 	if !ok || jsonStr == "" || jsonStr == "<nil>" {
 		return
 	}
-	var discovered []string
-	if err := parseJSONLinks(jsonStr, &discovered); err != nil || len(discovered) == 0 {
+	discovered := c.undeniedLinks(parseLabelledURLs(jsonStr), pageURLFunc(page))
+	if len(discovered) == 0 {
 		return
 	}
 

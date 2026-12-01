@@ -66,6 +66,37 @@ func (c *Crawler) withoutDeniedRequests(urls []string, pageURL func() string) []
 	return kept
 }
 
+// labelledURL is a URL an in-page primer found together with what its control
+// reads as on the page (link text, submit label).
+type labelledURL struct {
+	Href  string `json:"href"`
+	Label string `json:"label"`
+}
+
+// parseLabelledURLs decodes a primer script's [{href, label}, …] result; a
+// result that does not decode yields nothing.
+func parseLabelledURLs(jsonStr string) []labelledURL {
+	var links []labelledURL
+	if err := json.Unmarshal([]byte(jsonStr), &links); err != nil {
+		return nil
+	}
+	return links
+}
+
+// undeniedLinks returns the hrefs of links the click guard would let the crawl
+// request, in order. A link labelled "Delete" is refused whatever its href
+// looks like.
+func (c *Crawler) undeniedLinks(links []labelledURL, pageURL func() string) []string {
+	out := make([]string, 0, len(links))
+	for _, l := range links {
+		if l.Href == "" || c.extractor.DeniesAutoRequest(l.Href, l.Label, pageURL) {
+			continue
+		}
+		out = append(out, l.Href)
+	}
+	return out
+}
+
 // inPageFetchScript fetches a Go-supplied JSON array of same-origin URLs from the
 // page (with credentials, following redirects) so the browser's network capture
 // records each one. The %s is replaced with the JSON array. Bounded concurrency
