@@ -169,8 +169,13 @@ func (c *Crawler) execute(ctx context.Context, w *tabWorker, crawlTask *state.St
 		if w.crawlPath != nil {
 			w.crawlPath.MarkFailed()
 		}
+		// A cancelled crawl is not a failing target.
+		if ctx.Err() == nil {
+			c.noteResetFailure(ctx, w.id, err)
+		}
 		return
 	}
+	c.resetFails.Store(0)
 	zap.L().Debug("Reset completed")
 
 	if c.shouldTerminate(ctx) {
@@ -851,6 +856,49 @@ func (c *Crawler) shouldTerminate(ctx context.Context) bool {
 	}
 
 	return false
+}
+
+// A reset is the return to the start URL before a state is crawled. When it
+// fails the target, the tab or the browser is gone, and the state goes straight
+// back to the queue: without a pause the loop would retry at the speed of the
+// browser protocol until the crawl deadline.
+const (
+	resetFailureBackoffBase = 250 * time.Millisecond
+	resetFailureBackoffMax  = 5 * time.Second
+	// resetFailureWarnEvery spaces the operator warning: the first failure of a
+	// streak, then every tenth.
+	resetFailureWarnEvery = 10
+)
+
+// resetFailureBackoff is the pause after the n-th consecutive failed reset:
+// 250ms, doubling, capped at 5s.
+func resetFailureBackoff(n int) time.Duration {
+	d := resetFailureBackoffBase
+	for i := 1; i < n && d < resetFailureBackoffMax; i++ {
+		d *= 2
+	}
+	return min(d, resetFailureBackoffMax)
+}
+
+// noteResetFailure records one failed reset and pauses before the caller hands
+// the state back to the queue. The failure extends the crawl-wide failure
+// streak, so MaxConsecutiveFails ends a crawl whose target or browser is gone
+// instead of letting it spin to the deadline. The pause ends early when ctx
+// does.
+func (c *Crawler) noteResetFailure(ctx context.Context, tab int, err error) {
+	n := int(c.resetFails.Add(1))
+	c.consecutiveFails.Add(1)
+	c.mu.Lock()
+	c.stats.ResetFailures++
+	c.mu.Unlock()
+
+	backoff := resetFailureBackoff(n)
+	if n == 1 || n%resetFailureWarnEvery == 0 {
+		zap.L().Warn("Spidering: could not return to the start URL; the target, the tab or the browser may be gone",
+			zap.Int("tab", tab), zap.Int("consecutive_reset_failures", n),
+			zap.Duration("backoff", backoff), zap.Error(err))
+	}
+	_ = sleepWithContext(ctx, backoff)
 }
 
 // sleepWithContext sleeps for duration d but returns early if ctx is cancelled.

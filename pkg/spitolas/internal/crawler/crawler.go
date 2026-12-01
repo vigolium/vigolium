@@ -85,6 +85,10 @@ type Crawler struct {
 	// failure extends it, any tab's success resets it), checked against
 	// MaxConsecutiveFails. Mirrored into Stats.ConsecutiveFailures on read.
 	consecutiveFails atomic.Int32
+	// resetFails is the crawl-wide streak of failed resets (returns to the
+	// start URL). It sets the backoff and is cleared by the next reset that
+	// succeeds.
+	resetFails atomic.Int32
 
 	// Metrics collector for benchmark tracking (optional)
 	metricsCollector *metrics.Collector
@@ -240,6 +244,9 @@ type Stats struct {
 	ActionsExecuted     int
 	ActionsFailed       int
 	ConsecutiveFailures int // Current streak of consecutive failures (across tabs)
+	// ResetFailures counts failed returns to the start URL. Each one also
+	// extends ConsecutiveFailures.
+	ResetFailures int
 	// FormsSubmitted counts form submissions dispatched by every mechanism
 	// (see submitMechanisms); written only by countSubmitDispatched.
 	// FormSubmitsPrevented counts submissions the interaction policy refused at
