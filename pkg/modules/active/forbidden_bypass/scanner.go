@@ -575,6 +575,16 @@ func stillForbiddenWithoutHeaders(httpClient *http.Requester, service *httpmsg.S
 // bypassMethods are HTTP methods to test for method tampering bypass.
 var bypassMethods = []string{"PUT", "PATCH", "DELETE", "TRACE", "PROPFIND", "CONNECT"}
 
+// isStateChangingMethod reports whether a bypassMethods entry can modify or
+// delete the resource it is sent to. TRACE, PROPFIND and CONNECT are read-only.
+func isStateChangingMethod(method string) bool {
+	switch strings.ToUpper(method) {
+	case "PUT", "PATCH", "DELETE":
+		return true
+	}
+	return false
+}
+
 // methodOverrideHeaders are headers that can override the HTTP method at the server level.
 var methodOverrideHeaders = []string{
 	"X-HTTP-Method-Override",
@@ -590,8 +600,17 @@ func bypassMethod(
 ) ([]*output.ResultEvent, error) {
 	var results []*output.ResultEvent
 
+	// PUT, PATCH and DELETE overwrite or delete the forbidden resource when the
+	// bypass works, and a hit is replayed twice more to confirm it. They are sent
+	// only when the operator allowed risky payloads (--intensity deep or
+	// --allow-risky-payloads). RiskyPayloadsAllowed is nil-safe.
+	riskyAllowed := scanCtx.RiskyPayloadsAllowed()
+
 	// Phase 1: Try different HTTP methods directly
 	for _, method := range bypassMethods {
+		if isStateChangingMethod(method) && !riskyAllowed {
+			continue
+		}
 		modifiedRaw, err := httpmsg.SetMethod(ctx.Request().Raw(), method)
 		if err != nil {
 			continue

@@ -405,3 +405,92 @@ func TestScanPerRequest_NoFalsePositive_TransientBypass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, res, "a one-shot transient 200 that does not reproduce must not be reported")
 }
+
+// methodLog records the HTTP methods a test server received.
+type methodLog struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (l *methodLog) add(method string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seen = append(l.seen, method)
+}
+
+func (l *methodLog) has(method string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, m := range l.seen {
+		if m == method {
+			return true
+		}
+	}
+	return false
+}
+
+// newPutBypassServer forbids /admin for every method except PUT, which serves
+// the protected content, and 404s every other path. PUT /admin is therefore a
+// genuine method bypass that also passes the module's catch-all controls.
+func newPutBypassServer(t *testing.T, log *methodLog) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.add(r.Method)
+		if r.URL.Path != "/admin" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("not found"))
+			return
+		}
+		if r.Method == http.MethodPut {
+			_, _ = w.Write([]byte("<html><body>SECRET ADMIN PANEL</body></html>"))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("Forbidden"))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestBypassMethod_WriteVerbsNeedRiskyPayloads pins the rule that PUT, PATCH
+// and DELETE can change the forbidden resource, so they are sent only when the
+// operator allowed risky payloads (--intensity deep or --allow-risky-payloads).
+// The read-only methods are always probed.
+func TestBypassMethod_WriteVerbsNeedRiskyPayloads(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		scanCtx   *modkit.ScanContext
+		wantWrite bool
+	}{
+		{"default scan withholds write verbs", &modkit.ScanContext{}, false},
+		{"nil scan context withholds write verbs", nil, false},
+		{"allow-risky-payloads sends them", &modkit.ScanContext{AllowRiskyPayloads: true}, true},
+		{"deep scan sends them", &modkit.ScanContext{DeepScan: true}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log := &methodLog{}
+			srv := newPutBypassServer(t, log)
+			rr := seed403(t, srv.URL+"/admin")
+			urlx, err := rr.URL()
+			require.NoError(t, err)
+
+			res, err := bypassMethod(urlx, rr, modtest.Requester(t), tc.scanCtx)
+			require.NoError(t, err)
+
+			if tc.wantWrite {
+				require.Len(t, res, 1, "PUT /admin is a real method bypass and must be reported")
+				assert.Equal(t, []string{"PUT"}, res[0].ExtractedResults)
+				assert.True(t, log.has("PUT"))
+				return
+			}
+			assert.Empty(t, res, "no write verb was sent, so no method bypass can be reported")
+			for _, method := range []string{"PUT", "PATCH", "DELETE"} {
+				assert.False(t, log.has(method), "%s must not be sent without risky payloads", method)
+			}
+			assert.True(t, log.has("PROPFIND"), "read-only methods are still probed")
+		})
+	}
+}
