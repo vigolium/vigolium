@@ -187,7 +187,7 @@ Modules should keep useful security patterns visible while assigning the result 
 | Bypass behavior | `candidate` unless impact is direct | `E3` | Authorization or validation behavior changes under a controlled probe |
 | Demonstrated impact | `finding` | `E4` | Unauthorized read/write, execution, durable state, OAST, or cross-user replay |
 
-The zero value remains a finding for backward compatibility. New heuristic modules should set `RecordKind` and `EvidenceGrade` explicitly. Status codes, generic strings, feature presence, or client-side code alone should not become findings. Active confirmation should use fresh canaries, clean and malformed controls, cache bypass, isolated credential-free clients, and repeated replay as appropriate.
+The zero value is a finding, with one exception: a result emitted at `Suspect` severity with `Tentative` confidence and no `RecordKind` is recorded as a `candidate` (grade `E1` unless set), because that tier is an unproven lead by definition. Set `RecordKind` explicitly to override. New heuristic modules should set `RecordKind` and `EvidenceGrade` explicitly. Status codes, generic strings, feature presence, or client-side code alone should not become findings. Active confirmation should use fresh canaries, clean and malformed controls, cache bypass, isolated credential-free clients, and repeated replay as appropriate.
 
 Candidates and observations are persisted and queryable, but the executor excludes them from confirmed-finding totals, notifications, finding caps, and cross-module confirmed-result suppression. This lets a stronger module continue toward impact proof without discarding reconnaissance.
 
