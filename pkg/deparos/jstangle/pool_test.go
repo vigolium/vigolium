@@ -13,6 +13,7 @@ import (
 
 func newRealWorkerService(t *testing.T, maxJobs int) (*Service, *WorkerPool) {
 	t.Helper()
+	requireHelper(t)
 	service, err := NewService(&ServiceConfig{
 		MemoryBudgetBytes: 512 * 1024 * 1024,
 		MaxWeight:         4,

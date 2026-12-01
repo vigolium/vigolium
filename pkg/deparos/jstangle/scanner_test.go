@@ -14,6 +14,7 @@ import (
 
 func newScanService(t *testing.T) *Service {
 	t.Helper()
+	requireHelper(t)
 	svc, err := NewService(nil)
 	if err != nil {
 		t.Fatalf("NewService failed: %v", err)
