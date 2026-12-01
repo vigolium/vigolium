@@ -19,6 +19,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
 // RunOptions configures Run.
@@ -262,7 +263,7 @@ func (p *Plan) matches(r *output.ResultEvent) bool {
 	if r == nil || r.ModuleID != f.ModuleID {
 		return false
 	}
-	if kind := f.RecordKind; kind != "" && string(r.EffectiveRecordKind()) != kind {
+	if kind := f.RecordKind; kind != "" && string(r.EffectiveRecordKind()) != kind && !leadReclassified(kind, r) {
 		return false
 	}
 	if r.ID() == f.FindingHash {
@@ -277,4 +278,14 @@ func (p *Plan) matches(r *output.ResultEvent) bool {
 	want := modkit.ParamFindingKeyFromResult(&output.ResultEvent{URL: f.URL, Request: f.Request})
 	got := modkit.ParamFindingKeyFromResult(r)
 	return want == "" || got == "" || want == got
+}
+
+// leadReclassified reports whether a kind mismatch is only the reclassification
+// of a lead: a Suspect/Tentative result stored as a finding by an older version
+// re-runs as a candidate. It is the same lead, so the kinds are treated as
+// compatible and the remaining location checks decide.
+func leadReclassified(storedKind string, r *output.ResultEvent) bool {
+	return storedKind == database.RecordKindFinding &&
+		r.EffectiveRecordKind() == output.RecordKindCandidate &&
+		r.Info.Severity == severity.Suspect && r.Info.Confidence == severity.Tentative
 }
