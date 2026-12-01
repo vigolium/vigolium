@@ -34,6 +34,20 @@ var scanFailOnPartial bool
 // partial (its reasons, comma-joined); "" when complete or unknown.
 var partialGateReason string
 
+// gateEvalErr is the first error met while evaluating a gate this run. A
+// gate that could not be evaluated must not read as a pass: failOnGateError
+// returns it (exit 1) when no gate tripped.
+var gateEvalErr error
+
+// noteGateEvalError records a gate evaluation failure, keeping the first.
+func noteGateEvalError(what string, err error) {
+	if err == nil || gateEvalErr != nil {
+		return
+	}
+	//vigolium:not-usage evaluation failure (exit 1), not a rejected flag
+	gateEvalErr = fmt.Errorf("%s could not be evaluated: %w", what, err)
+}
+
 // notePartialCompletion records a partial completion for the partial gate.
 func notePartialCompletion(scanUUID string, reasons []string) {
 	reason := strings.Join(reasons, ", ")
@@ -59,7 +73,11 @@ func evaluatePartialGate(repo *database.Repository, scanUUID string) {
 		return
 	}
 	scan, err := repo.GetScanByUUID(context.Background(), scanUUID)
-	if err != nil || scan == nil || scan.Completeness != database.CompletenessPartial {
+	if err != nil {
+		noteGateEvalError("the partial-coverage gate", err)
+		return
+	}
+	if scan == nil || scan.Completeness != database.CompletenessPartial {
 		return
 	}
 	notePartialCompletion(scanUUID, unionPhaseReasons(scan.PhaseOutcomes))
@@ -71,6 +89,7 @@ func resetFailOnGate() error {
 	failOnGateTriggered = false
 	noteScanStopRequest("")
 	partialGateReason = ""
+	gateEvalErr = nil
 	baselineGate.baseline, baselineGate.ignore, baselineGate.counts = nil, nil, nil
 	if err := prepareBaselineGate(context.Background()); err != nil {
 		return err
@@ -107,7 +126,11 @@ func evaluateFailOnGate(repo *database.Repository, projectUUID, scanUUID string,
 		Severity:        wanted,
 		ExcludeStatuses: database.DismissedFindingStatuses,
 	}).Count(context.Background())
-	if err != nil || n == 0 {
+	if err != nil {
+		noteGateEvalError("the --fail-on gate", err)
+		return
+	}
+	if n == 0 {
 		return
 	}
 	markFailOnTriggered(int(n), silent)
@@ -128,7 +151,10 @@ func evaluateBaselineGate(repo *database.Repository, projectUUID, scanUUID strin
 		ExcludeStatuses: database.DismissedFindingStatuses,
 	}).Execute(context.Background())
 	if err != nil {
-		return false
+		// The gate was attempted: returning false would fall through to the
+		// plain gate, whose second query could mask this failure.
+		noteGateEvalError("the --fail-on baseline gate", err)
+		return true
 	}
 	current := make([]gateFinding, 0, len(findings))
 	for _, f := range findings {
@@ -236,6 +262,11 @@ func failOnGateError() error {
 	if failOnGateTriggered {
 		//vigolium:not-usage gate result (exit 4), not a usage error
 		return gateError{err: fmt.Errorf("--fail-on %s: matching findings were found", scanFailOn)}
+	}
+	// A gate that tripped is a definite answer and stays first; one that could
+	// not be evaluated is a failure (exit 1), never a silent pass.
+	if gateEvalErr != nil {
+		return gateEvalErr
 	}
 	return nil
 }

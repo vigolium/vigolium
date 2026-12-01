@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/vigolium/vigolium/pkg/apicontract"
@@ -120,5 +121,95 @@ func TestWithFailOnGateInterrupted(t *testing.T) {
 	directScanInterrupted.Store(true)
 	if err := withFailOnGate(nil); classifyErrorCode(err, classifyExitCode(err)) != apicontract.CodeInterrupted {
 		t.Errorf("direct path interrupt: %v", err)
+	}
+}
+
+// resetGateEvalState restores the gate state the evaluation-error tests touch.
+func resetGateEvalState(t *testing.T) {
+	t.Helper()
+	prevFailOn, prevTriggered, prevEvalErr := scanFailOn, failOnGateTriggered, gateEvalErr
+	t.Cleanup(func() {
+		scanFailOn, failOnGateTriggered, gateEvalErr = prevFailOn, prevTriggered, prevEvalErr
+	})
+	scanFailOn, failOnGateTriggered, gateEvalErr = "", false, nil
+}
+
+// A gate whose query failed (a locked store, say) must fail the run with exit
+// 1; it used to return silently, so the scan exited 0 with the gate unchecked.
+func TestFailOnGateEvaluationErrorFailsTheRun(t *testing.T) {
+	resetGateEvalState(t)
+
+	scanFailOn = "high"
+	noteGateEvalError("the --fail-on gate", errors.New("database is locked"))
+
+	err := withFailOnGate(nil)
+	if err == nil {
+		t.Fatalf("a gate that could not be evaluated must not read as a pass")
+	}
+	for _, want := range []string{"could not be evaluated", "database is locked"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	}
+	if got := classifyExitCode(err); got != ExitError {
+		t.Errorf("an evaluation failure is exit %d, got %d", ExitError, got)
+	}
+
+	// The first failure is the one reported.
+	noteGateEvalError("the partial-coverage gate", errors.New("later failure"))
+	if got := withFailOnGate(nil); got == nil || strings.Contains(got.Error(), "later failure") {
+		t.Errorf("the first evaluation error must be kept: %v", got)
+	}
+}
+
+// A gate that tripped is a definite answer (exit 4) and outranks an evaluation
+// failure met alongside it.
+func TestTrippedGateOutranksEvaluationError(t *testing.T) {
+	resetGateEvalState(t)
+
+	scanFailOn = "high"
+	failOnGateTriggered = true
+	noteGateEvalError("the partial-coverage gate", errors.New("database is locked"))
+
+	if got := classifyExitCode(withFailOnGate(nil)); got != ExitFailOnGate {
+		t.Fatalf("a tripped gate must win over an evaluation error: exit %d", got)
+	}
+}
+
+func TestResetFailOnGateClearsEvaluationError(t *testing.T) {
+	resetGateEvalState(t)
+
+	noteGateEvalError("the --fail-on gate", errors.New("database is locked"))
+	if gateEvalErr == nil {
+		t.Fatalf("the evaluation error was not recorded")
+	}
+	scanFailOn = ""
+	if err := resetFailOnGate(); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if gateEvalErr != nil {
+		t.Fatalf("reset must clear the evaluation error, got %v", gateEvalErr)
+	}
+}
+
+// The DB-path gate records a failed count query instead of swallowing it.
+func TestEvaluateFailOnGateRecordsQueryError(t *testing.T) {
+	resetGateEvalState(t)
+
+	_, repo := writeBaselineStore(t, "scan-x")
+	if err := repo.DB().Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	scanFailOn = "high"
+	evaluateFailOnGate(repo, "", "scan-x", true)
+	if gateEvalErr == nil {
+		t.Fatalf("a failed findings count must be recorded as a gate evaluation error")
+	}
+	if failOnGateTriggered {
+		t.Errorf("a failed count is not a tripped gate")
+	}
+	if got := classifyExitCode(withFailOnGate(nil)); got != ExitError {
+		t.Errorf("the run must fail with exit %d, got %d", ExitError, got)
 	}
 }
