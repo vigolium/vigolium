@@ -896,3 +896,28 @@ func TestDefaultServiceLogsWhenTheHelperIsUnavailable(t *testing.T) {
 		t.Fatalf("helper-unavailable warnings = %d, want exactly 1 across two calls", got)
 	}
 }
+
+// largeDocumentBackend answers every job with two documents of docBytes each.
+func largeDocumentBackend(docBytes int) *fakeServiceBackend {
+	document := strings.Repeat("a", docBytes)
+	return &fakeServiceBackend{scan: func(context.Context, []byte, ScanOptions) (*ScanResult, error) {
+		return &ScanResult{
+			Requests:   []ExtractedRequest{{URL: "/api/x", Method: "GET"}},
+			Code:       &CodeRecord{Filename: "a.js", Content: document},
+			Beautified: &BeautifiedCode{Filename: "a.js", Changed: true, Content: document},
+			Analysis:   &AnalysisResultV2{SchemaVersion: 2},
+		}, nil
+	}}
+}
+
+func BenchmarkServiceCacheMiss(b *testing.B) {
+	service := testService(largeDocumentBackend(2<<20), 4, 64<<20)
+	defer func() { _ = service.Close() }()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		content := []byte(fmt.Sprintf("fetch('/api/%d')", i))
+		if _, err := service.ScanWithOptions(context.Background(), content, ScanOptions{Profile: ProfileFull}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
