@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -235,13 +236,25 @@ func verifyCachedBinary(path string, pin helperblob.Pin) bool {
 	return strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), pin.SHA256)
 }
 
-// isBinaryValid checks if a binary file exists and is executable.
+// binaryModeOK reports whether a file with this mode can be the helper on
+// goos: a regular file and, on the unixes, one with an execute bit. Windows has
+// no execute bit — Go reports every regular file there as 0666 or 0444 — so
+// requiring one made the cached helper look invalid on every lookup, and the
+// whole helper (over 100 MiB) was decompressed and rewritten each time.
+func binaryModeOK(mode fs.FileMode, goos string) bool {
+	if !mode.IsRegular() {
+		return false
+	}
+	return goos == "windows" || mode.Perm()&0o111 != 0
+}
+
+// isBinaryValid checks if a binary file exists and can be executed.
 func (e *Extractor) isBinaryValid(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil {
 		return false
 	}
-	return info.Mode().IsRegular() && (info.Mode().Perm()&0111) != 0
+	return binaryModeOK(info.Mode(), runtime.GOOS)
 }
 
 // splitLines splits a string into lines, trimming whitespace.

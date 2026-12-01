@@ -2,12 +2,39 @@ package jstangle
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 )
+
+// The cached helper must be a regular file, with an execute bit only where the
+// platform has one. The windows rows are the regression: Go reports every
+// regular file there as 0666 or 0444, so requiring the bit re-extracted the
+// helper on every lookup.
+func TestBinaryModeOK(t *testing.T) {
+	cases := []struct {
+		mode fs.FileMode
+		goos string
+		want bool
+	}{
+		{mode: 0o755, goos: "linux", want: true},
+		{mode: 0o644, goos: "linux", want: false},
+		{mode: 0o644, goos: "darwin", want: false},
+		{mode: 0o666, goos: "windows", want: true},
+		{mode: 0o444, goos: "windows", want: true},
+		{mode: fs.ModeDir | 0o755, goos: "windows", want: false},
+		{mode: fs.ModeDir | 0o755, goos: "linux", want: false},
+		{mode: fs.ModeSymlink | 0o777, goos: "linux", want: false},
+	}
+	for _, tc := range cases {
+		if got := binaryModeOK(tc.mode, tc.goos); got != tc.want {
+			t.Errorf("binaryModeOK(%v, %q) = %v, want %v", tc.mode, tc.goos, got, tc.want)
+		}
+	}
+}
 
 func TestNewExtractor_WithNilConfig(t *testing.T) {
 	if !isEmbeddedBinaryValid() {
