@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/internal/runner"
+	"github.com/vigolium/vigolium/internal/textinput"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/input/formats/burpscope"
 	"github.com/vigolium/vigolium/pkg/input/formats/urls"
@@ -266,7 +267,7 @@ func isTargetLine(line string) bool {
 // targetLinesFrom splits target-list content into targets under isTargetLine.
 func targetLinesFrom(content string) []string {
 	var lines []string
-	for _, line := range strings.Split(content, "\n") {
+	for _, line := range strings.Split(textinput.String(content), "\n") {
 		if line = strings.TrimSpace(line); isTargetLine(line) {
 			lines = append(lines, line)
 		}
@@ -286,7 +287,7 @@ func parseTargetFileLines(path string) ([]string, error) {
 	defer func() { _ = f.Close() }()
 
 	var lines []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(textinput.NewReader(f))
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		if line := strings.TrimSpace(scanner.Text()); isTargetLine(line) {

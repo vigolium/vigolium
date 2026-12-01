@@ -42,6 +42,26 @@ func TestParse_MultipleURLs(t *testing.T) {
 	assert.Contains(t, string(results[2].Request().Raw()), "/c")
 }
 
+func TestParse_UTF8BOM(t *testing.T) {
+	content := "\xef\xbb\xbfhttp://example.com/a\nhttp://example.com/b\n"
+	tmpFile := writeTestFile(t, content)
+
+	f := New()
+	var results []*httpmsg.HttpRequestResponse
+	err := f.Parse(tmpFile, func(rr *httpmsg.HttpRequestResponse) bool {
+		results = append(results, rr)
+		return true
+	})
+
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, "example.com", results[0].Service().Host())
+
+	count, err := f.Count(tmpFile)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), count)
+}
+
 func TestParse_BlankLinesSkipped(t *testing.T) {
 	content := "\nhttp://example.com/a\n\n   \nhttp://example.com/b\n\n"
 	tmpFile := writeTestFile(t, content)

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"github.com/vigolium/vigolium/internal/textinput"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/input/formats"
 	"go.uber.org/zap"
@@ -48,7 +49,7 @@ func (j *URLListFormat) Parse(input string, resultsCb formats.ParseReqRespCallba
 		return errors.Wrap(err, "could not open URL list")
 	}
 	defer func() { _ = file.Close() }()
-	sc := bufio.NewScanner(file)
+	sc := bufio.NewScanner(textinput.NewReader(file))
 	// Grow the token buffer beyond bufio's 64 KiB default so a long URL line
 	// (data: URLs, big query strings) doesn't silently truncate the scan.
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -86,7 +87,7 @@ func (j *URLListFormat) Count(input string) (int64, error) {
 	defer func() { _ = file.Close() }()
 
 	var count int64
-	sc := bufio.NewScanner(file)
+	sc := bufio.NewScanner(textinput.NewReader(file))
 	// Match Parse's larger token buffer so Count and Parse agree on long lines.
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {

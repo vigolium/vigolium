@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/vigolium/vigolium/internal/textinput"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/work"
 )
@@ -22,7 +23,7 @@ type StdinSource struct {
 // NewStdinSource creates a StdinSource from an io.Reader.
 func NewStdinSource(reader io.Reader, enableModules []string) *StdinSource {
 	return &StdinSource{
-		scanner:       bufio.NewScanner(reader),
+		scanner:       bufio.NewScanner(textinput.NewReader(reader)),
 		enableModules: enableModules,
 	}
 }
