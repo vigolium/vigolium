@@ -199,6 +199,12 @@ func isAbsoluteFormTarget(target string) bool {
 		len(target) >= 8 && strings.EqualFold(target[:8], "https://")
 }
 
+// IsAbsoluteFormTarget reports whether a request-line target is in absolute
+// form. Exported for the requester, which must judge such a request by the
+// URL it names: GetURLFromService builds the dialed URL from the target and
+// ignores the Service for it.
+func IsAbsoluteFormTarget(target string) bool { return isAbsoluteFormTarget(target) }
+
 // lowercaseScheme lowercases only the scheme prefix (up to and including "://")
 // of an absolute-form URL, leaving host, path, and query untouched. It returns
 // the input unchanged when there is no "://" separator.

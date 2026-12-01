@@ -1346,21 +1346,18 @@ func (r *Requester) executeContext(ctx context.Context, input *httpmsg.HttpReque
 		r.noteStat(func(c *CallStats) { c.Refused.Add(1) })
 		return nil, 0, r.offline
 	}
-	if r.hostFilter != nil {
-		if svc := input.Service(); svc != nil && svc.Host() != "" && !r.hostFilter(svc.Host()) {
-			r.noteStat(func(c *CallStats) { c.Refused.Add(1) })
-			return nil, 0, ErrHostOutOfScope
-		}
+	// The destination this request will be dialed at (see dialTarget): the
+	// Service, or the URL an absolute-form request line names.
+	dest := dialTargetOf(input)
+	if r.hostFilter != nil && dest.host != "" && !r.hostFilter(dest.host) {
+		r.noteStat(func(c *CallStats) { c.Refused.Add(1) })
+		return nil, 0, ErrHostOutOfScope
 	}
 	// Send-time scope: host, port, explicit path exclusions, address rules.
 	// Before the clusterer, so a refused request neither sends nor joins a
 	// group that does.
-	if svc := input.Service(); svc != nil && svc.Host() != "" {
-		path := ""
-		if req := input.Request(); req != nil {
-			path = req.Path()
-		}
-		if err := r.guard.check(svc.Host(), svc.Port(), path, true); err != nil {
+	if dest.host != "" {
+		if err := r.guard.check(dest.host, dest.port, dest.path, true); err != nil {
 			r.noteStat(func(c *CallStats) { c.Refused.Add(1) })
 			return nil, 0, err
 		}
@@ -1446,9 +1443,9 @@ func (r *Requester) Clusterer() *RequestClusterer {
 func (r *Requester) executeDirectly(ctx context.Context, input *httpmsg.HttpRequestResponse, opts Options) (*httpUtils.ResponseChain, time.Duration, error) {
 	host := ""
 	hostPort := ""
-	if svc := input.Service(); svc != nil && svc.Host() != "" {
-		host = svc.Host()
-		hostPort = net.JoinHostPort(host, strconv.Itoa(svc.Port()))
+	if dest := dialTargetOf(input); dest.host != "" {
+		host = dest.host
+		hostPort = net.JoinHostPort(host, strconv.Itoa(dest.port))
 	}
 
 	// wrote is set by the per-attempt WroteRequest trace hook, so the retry

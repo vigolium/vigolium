@@ -122,6 +122,75 @@ func (g *sendGuard) checkURL(u *url.URL, hostRule bool) error {
 	return g.check(u.Hostname(), port, u.EscapedPath(), hostRule)
 }
 
+// dialTarget is the destination a request will be dialed at, as the host
+// filter, the send guard and the egress gate must judge it.
+//
+// For the usual origin-form request line that is the request's Service, and
+// path is the request-target as written. An absolute-form request line
+// ("GET http://host/path HTTP/1.1") is dialed at the URL it names — the Service
+// is ignored for it — so that URL is the destination: judging the Service
+// there let a request whose line and Host header disagree be scope-checked,
+// slotted and budgeted as one host and sent to another. Its path is reduced to
+// origin form so the path rules see "/path?query", not a whole URL.
+type dialTarget struct {
+	host string
+	port int
+	path string
+}
+
+func dialTargetOf(input *httpmsg.HttpRequestResponse) dialTarget {
+	var t dialTarget
+	if input == nil {
+		return t
+	}
+	if svc := input.Service(); svc != nil {
+		t.host, t.port = svc.Host(), svc.Port()
+	}
+	req := input.Request()
+	if req == nil {
+		return t
+	}
+	t.path = req.Path()
+	if !httpmsg.IsAbsoluteFormTarget(t.path) {
+		return t
+	}
+	t.path = originFormOf(t.path)
+	u, err := input.URL()
+	if err != nil || u == nil || u.URL == nil || u.Hostname() == "" {
+		// Unparseable: the send fails to build and nothing leaves the process.
+		return t
+	}
+	port, _ := strconv.Atoi(u.Port())
+	if port == 0 {
+		port = httpmsg.GetDefaultPort(strings.ToLower(u.Scheme))
+	}
+	// When the line and the Service name the same destination, keep the
+	// Service's own spelling so limiter and breaker keys do not change.
+	if !strings.EqualFold(u.Hostname(), t.host) || port != t.port {
+		t.host, t.port = u.Hostname(), port
+	}
+	return t
+}
+
+// originFormOf is the origin-form ("/path?query") of an absolute-form
+// request-target: everything after the authority, "/" when there is nothing.
+func originFormOf(target string) string {
+	i := strings.Index(target, "://")
+	if i < 0 {
+		return target
+	}
+	rest := target[i+3:]
+	j := strings.IndexAny(rest, "/?#")
+	switch {
+	case j < 0:
+		return "/"
+	case rest[j] == '/':
+		return rest[j:]
+	default:
+		return "/" + rest[j:]
+	}
+}
+
 // addresses is host's resolved addresses, cached; an IP literal is judged
 // as itself by RejectAddress and is not resolved.
 func (g *sendGuard) addresses(host string) []netip.Addr {
