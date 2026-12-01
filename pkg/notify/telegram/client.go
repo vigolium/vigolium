@@ -16,6 +16,8 @@ import (
 	"github.com/projectdiscovery/ratelimit"
 	stringsutil "github.com/projectdiscovery/utils/strings"
 	tele "gopkg.in/telebot.v3"
+
+	"github.com/vigolium/vigolium/internal/redact"
 )
 
 // Client is a Telegram notification client.
@@ -144,6 +146,9 @@ func (c *Client) sendSingleMessage(msg string) error {
 				ParseMode: tele.ModeMarkdownV2,
 			},
 		)
+		// The bot token is part of the API URL path, and net/http puts the
+		// whole URL in a transport error.
+		err = redact.URLError(err)
 
 		if err == nil {
 			return nil
@@ -195,6 +200,7 @@ func (c *Client) SendFileWithCaption(filePath string, caption string) error {
 				ParseMode: tele.ModeMarkdownV2,
 			},
 		)
+		err = redact.URLError(err)
 
 		if err == nil {
 			return nil
@@ -268,6 +274,7 @@ func (c *Client) sendReaderAsFileWithCaption(reader io.Reader, filename string, 
 					ParseMode: tele.ModeMarkdownV2,
 				},
 			)
+			err = redact.URLError(err)
 
 			if err == nil {
 				return nil

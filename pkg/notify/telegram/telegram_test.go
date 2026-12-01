@@ -364,6 +364,49 @@ func TestClient_Send_ErrorFromAPI(t *testing.T) {
 	}
 }
 
+// TestClient_Send_TransportErrorRedactsToken guards the bot token: the Bot API
+// URL is /bot<token>/<method>, net/http puts the whole URL in a transport
+// error, and telebot hands that error back with the URL intact.
+func TestClient_Send_TransportErrorRedactsToken(t *testing.T) {
+	// A server that is closed before use -> connection refused, no API reply.
+	srv := httptest.NewServer(newTelegramHandler())
+	closedURL := srv.URL
+	srv.Close()
+
+	cfg := testConfig()
+	cfg.BotToken = "FAKE-BOT-TOKEN-0001"
+	c := newTestClient(t, closedURL, cfg)
+
+	onDisk := filepath.Join(t.TempDir(), "data.txt")
+	if err := os.WriteFile(onDisk, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		send func() error
+	}{
+		{"text", func() error { return c.Send("hello") }},
+		{"file from disk", func() error { return c.SendFile(onDisk) }},
+		{"file from reader", func() error { return c.SendStringAsFile("contents", "file.txt") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.send()
+			if err == nil {
+				t.Fatal("expected a transport error against a closed server")
+			}
+			if strings.Contains(err.Error(), "FAKE-BOT-TOKEN-0001") {
+				t.Errorf("error leaks the bot token: %v", err)
+			}
+			// The host stays visible so an operator can tell which upstream failed.
+			if !strings.Contains(err.Error(), "127.0.0.1") {
+				t.Errorf("error should keep the host: %v", err)
+			}
+		})
+	}
+}
+
 func TestClient_Send_RetryThenSucceed(t *testing.T) {
 	h := newTelegramHandler()
 	h.statusFn = func(call int32) (int, string) {
