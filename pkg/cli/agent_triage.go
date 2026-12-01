@@ -158,6 +158,11 @@ func runAgentTriage(cmd *cobra.Command, args []string) error {
 	startedAt := time.Now()
 	if !agentTriageDryRun {
 		runUUID = pinnedOrNewUUID(globalScanUUID)
+		if globalScanUUID != "" {
+			if err := claimPinnedAgentRun(ctx, repo, runUUID, finding.ProjectUUID, "triage"); err != nil {
+				return err
+			}
+		}
 		var sdErr error
 		sessionDir, sdErr = agent.EnsureSessionDir(settings.Agent.EffectiveSessionsDir(), runUUID)
 		if sdErr != nil {
@@ -201,7 +206,7 @@ func runAgentTriage(cmd *cobra.Command, args []string) error {
 	result, err := engine.Run(runCtx, opts)
 	if err != nil {
 		timedOut := errors.Is(err, context.DeadlineExceeded) || errors.Is(runCtx.Err(), context.DeadlineExceeded)
-		finishTriageRow(repo, runUUID, startedAt, result, err, timedOut, 0, errors.Is(runCtx.Err(), context.Canceled))
+		finishTriageRow(repo, runUUID, finding.ProjectUUID, startedAt, result, err, timedOut, 0, errors.Is(runCtx.Err(), context.Canceled))
 		if timedOut {
 			return incompleteErrorf(apicontract.CodeTimedOut, "agent timed out after %s (use --max-duration to adjust or set to 0 to disable)", agentTriageMaxDuration)
 		}
@@ -228,18 +233,18 @@ func runAgentTriage(cmd *cobra.Command, args []string) error {
 
 	verdict, err := agent.ParseTriageConfirmResult(result.RawOutput)
 	if err != nil {
-		finishTriageRow(repo, runUUID, startedAt, result, err, false, 0)
+		finishTriageRow(repo, runUUID, finding.ProjectUUID, startedAt, result, err, false, 0)
 		return fmt.Errorf("failed to parse triage verdict from agent output: %w\n\n%s", err, result.RawOutput)
 	}
 
 	outcome := planTriageWrite(finding, verdict, agentTriageNoWrite)
 	if outcome.Written {
 		if err := applyTriageVerdict(ctx, repo, projectUUID, finding, verdict); err != nil {
-			finishTriageRow(repo, runUUID, startedAt, result, err, false, 0)
+			finishTriageRow(repo, runUUID, finding.ProjectUUID, startedAt, result, err, false, 0)
 			return fmt.Errorf("failed to persist triage verdict: %w", err)
 		}
 	}
-	finishTriageRow(repo, runUUID, startedAt, result, nil, false, 1)
+	finishTriageRow(repo, runUUID, finding.ProjectUUID, startedAt, result, nil, false, 1)
 	outcome.AgenticScanUUID = runUUID
 
 	if globalJSON {
@@ -306,7 +311,7 @@ func planTriageWrite(finding *database.Finding, verdict *agent.TriageConfirmResu
 }
 
 // finishTriageRow closes the triage run's agentic_scans row.
-func finishTriageRow(repo *database.Repository, uuid string, startedAt time.Time, result *agent.Result, runErr error, timedOut bool, findings int, cancelled ...bool) {
+func finishTriageRow(repo *database.Repository, uuid, projectUUID string, startedAt time.Time, result *agent.Result, runErr error, timedOut bool, findings int, cancelled ...bool) {
 	if uuid == "" {
 		return
 	}
@@ -315,7 +320,7 @@ func finishTriageRow(repo *database.Repository, uuid string, startedAt time.Time
 		end.Err = nil
 	}
 	dbStatus, _ := agentRunStatus(end)
-	fin := agenticScanRowFinish{Status: dbStatus, FindingCount: findings}
+	fin := agenticScanRowFinish{Status: dbStatus, FindingCount: findings, ProjectUUID: projectUUID}
 	if runErr != nil {
 		fin.ErrorMessage = runErr.Error()
 	}
