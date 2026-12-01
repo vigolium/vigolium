@@ -10,6 +10,7 @@ import (
 
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
+	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
 )
 
@@ -157,7 +158,9 @@ func TestIsVersionAffected(t *testing.T) {
 	assert.False(t, isVersionAffected("bad", "11.0.0", "15.2.3"))
 }
 
-// TestCanProcess covers the custom CanProcess gate: a request needs a response.
+// TestCanProcess covers the custom CanProcess gate: a request needs a response
+// that looks like Next.js. The executor takes its once-per-origin claim after
+// CanProcess passes, so an unrelated record must be refused here.
 func TestCanProcess(t *testing.T) {
 	t.Parallel()
 	m := New()
@@ -166,6 +169,16 @@ func TestCanProcess(t *testing.T) {
 	rr := modtest.Request(t, "http://example.com/")
 	assert.False(t, m.CanProcess(rr), "no baseline response means not processable")
 
-	withResp := modtest.Response(rr, "text/html", "ok")
-	assert.True(t, m.CanProcess(withResp))
+	assert.False(t, m.CanProcess(modtest.Response(rr, "text/html", "ok")),
+		"a response without Next.js markers must not spend the origin's run")
+
+	assert.True(t, m.CanProcess(modtest.Response(rr, "text/html", `<script src="/_next/static/x.js"></script>`)),
+		"a response carrying Next.js markers is processable")
+
+	// A host the passive fingerprint already marked as Next.js is processable
+	// whatever the body. The fingerprint is stored under the registry host key
+	// (host:port for a non-default port), not the bare hostname.
+	fingerprinted := modtest.Response(modtest.Request(t, "http://nextjs-key-version-audit.test:3000/"), "text/html", "ok")
+	jsframework.Set(modkit.RegistryHostKey(fingerprinted), &jsframework.HostFingerprint{Framework: jsframework.NextJS})
+	assert.True(t, m.CanProcess(fingerprinted), "the fingerprint must be found under host:port")
 }

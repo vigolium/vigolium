@@ -57,7 +57,13 @@ func New() *Module {
 func (m *Module) IncludesBaseCanProcess() bool { return false }
 
 func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
-	return ctx != nil && ctx.Request() != nil && ctx.Response() != nil
+	if ctx == nil || ctx.Request() == nil || ctx.Response() == nil {
+		return false
+	}
+	// The executor takes its once-per-origin claim after CanProcess passes, so a
+	// record that does not look like Next.js must be refused here or it spends
+	// the origin's only run.
+	return jsframework.LooksLikeNextJS(modkit.RegistryHostKey(ctx), ctx.Response().BodyToString())
 }
 
 func (m *Module) ScanPerHost(
@@ -70,7 +76,7 @@ func (m *Module) ScanPerHost(
 		return nil, nil
 	}
 	host := service.Host()
-	if !jsframework.LooksLikeNextJS(host, ctx.Response().BodyToString()) {
+	if !jsframework.LooksLikeNextJS(modkit.RegistryHostKey(ctx), ctx.Response().BodyToString()) {
 		return nil, nil
 	}
 	if !modkit.BeginHostProbeFor(scanCtx, httpClient, &m.ds, ctx) {
@@ -141,7 +147,7 @@ func (m *Module) ScanPerHost(
 }
 
 func (m *Module) probeForVersion(ctx *httpmsg.HttpRequestResponse, httpClient *http.Requester) versionEvidence {
-	buildID := jsframework.GetBuildID(ctx.Service().Host())
+	buildID := jsframework.GetBuildID(modkit.RegistryHostKey(ctx))
 	probePaths := []string{
 		"/_next/static/chunks/main.js",
 		"/_next/static/chunks/framework.js",

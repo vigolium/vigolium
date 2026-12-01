@@ -111,9 +111,15 @@ func New() *Module {
 // IncludesBaseCanProcess returns false because this module uses a custom CanProcess.
 func (m *Module) IncludesBaseCanProcess() bool { return false }
 
-// CanProcess returns true if the request has a response.
+// CanProcess returns true if the request has a response that looks like Next.js.
 func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
-	return ctx != nil && ctx.Request() != nil && ctx.Response() != nil
+	if ctx == nil || ctx.Request() == nil || ctx.Response() == nil {
+		return false
+	}
+	// The executor takes its once-per-origin claim after CanProcess passes, so a
+	// record that does not look like Next.js must be refused here or it spends
+	// the origin's only run.
+	return jsframework.LooksLikeNextJS(modkit.RegistryHostKey(ctx), ctx.Response().BodyToString())
 }
 
 // ScanPerHost tests the Next.js image optimizer for SSRF once per host.
@@ -130,7 +136,7 @@ func (m *Module) ScanPerHost(
 	host := service.Host()
 
 	// Check if this is a Next.js host
-	if !jsframework.LooksLikeNextJS(host, ctx.Response().BodyToString()) {
+	if !jsframework.LooksLikeNextJS(modkit.RegistryHostKey(ctx), ctx.Response().BodyToString()) {
 		return nil, nil
 	}
 
