@@ -46,6 +46,7 @@ Some probes can do more than measure: an `OR`-guarded delay runs once per scanne
 
 - `sqli-time-blind` keeps running at quick/balanced with its AND-guarded MySQL payload and the PostgreSQL scalar `::text` form; the `OR`-per-row (MySQL `OR SLEEP`, Oracle `OR 1=DBMS_PIPE…`) and stacked (`; SELECT pg_sleep`, `; WAITFOR DELAY`) templates are withheld. MSSQL has no non-stacked `WAITFOR`, so **MSSQL time-blind is deep-only**, and so are Oracle and numeric-context PostgreSQL.
 - A whole module tagged `risk:high` (state-changing or target-degrading checks) is dropped from a broad selection. Naming it with `-m` / `--module-id` / `--module-tag` still runs it. Current `risk:high` modules: `password-reset-poisoning` (each replay sends a real reset email; one replay per endpoint per scan) and `redos-probe` (a vulnerable pattern pins a server worker per probe).
+- `forbidden-bypass` and `bfla-detection` keep running at quick/balanced without their state-changing requests: `forbidden-bypass` withholds its `PUT`/`PATCH`/`DELETE` method-tampering probes (its path, header, `TRACE`/`PROPFIND`/`CONNECT` and method-override probes still run), and `bfla-detection` withholds its unauthenticated `POST`/`PUT`/`DELETE` method-switch test (its credential-strip and downgraded-token tests still run).
 
 To allow them without the rest of deep:
 
