@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/vigolium/vigolium/internal/atomicfile"
+	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/pkg/storage"
 	"github.com/vigolium/vigolium/pkg/terminal"
 )
@@ -57,16 +60,8 @@ func runStorageResults(cmd *cobra.Command, args []string) error {
 		}
 		defer func() { _ = reader.Close() }()
 
-		f, err := os.Create(output)
-		if err != nil {
-			return fmt.Errorf("failed to create %s: %w", output, err)
-		}
-		if _, err := io.Copy(f, reader); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("failed to write %s: %w", output, err)
-		}
-		if err := f.Close(); err != nil {
-			return err
+		if err := writeDownloadedFile(output, reader); err != nil {
+			return codedErrorf(apicontract.CodeExportFailed, "write %s: %w", output, err)
 		}
 
 		abs, _ := filepath.Abs(output)
@@ -91,4 +86,14 @@ func runStorageResults(cmd *cobra.Command, args []string) error {
 		lastErr = errors.New("not found")
 	}
 	return fmt.Errorf("no results found for scan %s: %w", scanUUID, lastErr)
+}
+
+// writeDownloadedFile stages r beside dst and renames it into place, so a
+// download that fails part-way leaves whatever was at dst untouched instead of
+// a truncated archive.
+func writeDownloadedFile(dst string, r io.Reader) error {
+	return atomicfile.WriteFile(dst, 0o666, func(w *bufio.Writer) error {
+		_, err := io.Copy(w, r)
+		return err
+	})
 }
