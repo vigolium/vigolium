@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Readable, Writable } from 'node:stream';
 import { isRewriteLevel, jstangle } from './index';
 import {
+  artifactFailureDiagnostic,
   buildAnalysisResultV2,
   fitEnvelope,
   getCapabilities,
@@ -97,10 +98,7 @@ async function analyzeJob(request: WorkerAnalyzeRequest, content: Buffer): Promi
       ));
     }
   } catch (error) {
-    artifactDiagnostics.push({
-      type: 'diagnostic', severity: 'warning', stage: 'artifacts', code: 'artifact_write_failed',
-      message: error instanceof Error ? error.message : String(error), recoverable: true,
-    });
+    artifactDiagnostics.push(artifactFailureDiagnostic(error));
   }
 
   const envelope = buildAnalysisResultV2(result, result.analysisContext, {
