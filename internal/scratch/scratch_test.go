@@ -440,3 +440,118 @@ func TestConcurrentAcquireReleaseSweep(t *testing.T) {
 	require.NoError(t, err)
 	assert.DirExists(t, dir)
 }
+
+// `kit tmp-clean --max-age 0` is documented as "collect everything not
+// currently held"; a zero age used to be read as "use the default", so it
+// silently kept everything younger than six hours.
+func TestSweepDirZeroMaxAgeCollectsYoungAbandonedScratch(t *testing.T) {
+	dir := t.TempDir()
+	young := mkdirAged(t, dir, "p"+strconv.Itoa(deadPID(t))+"-0a0a0a0a", time.Minute)
+
+	removed, err := sweepDir(dir, DefaultMaxAge, farFuture(), nil)
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	assert.DirExists(t, young)
+
+	removed, err = sweepDir(dir, 0, farFuture(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+	assert.NoDirExists(t, young)
+}
+
+func TestSweepDirNegativeMaxAgeFallsBackToTheDefault(t *testing.T) {
+	dir := t.TempDir()
+	young := mkdirAged(t, dir, "p"+strconv.Itoa(deadPID(t))+"-0a0a0a0b", time.Minute)
+
+	removed, err := sweepDir(dir, -time.Second, farFuture(), nil)
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	assert.DirExists(t, young)
+}
+
+// A zero age is only safe because the liveness checks still run first.
+func TestSweepDirZeroMaxAgeStillSparesALiveOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no signal-0 liveness probe on windows")
+	}
+	dir := t.TempDir()
+	live := mkdirAged(t, dir, "p"+strconv.Itoa(os.Getpid())+"-feedf00d", time.Minute)
+
+	removed, err := sweepDir(dir, 0, farFuture(), nil)
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	assert.DirExists(t, live, "a running owner's scratch must survive a zero max age")
+}
+
+func TestSweepWalkListsWithoutRemoving(t *testing.T) {
+	dir := t.TempDir()
+	want := []string{
+		mkdirAged(t, dir, "p"+strconv.Itoa(deadPID(t))+"-0c0c0c0a", 48*time.Hour),
+		mkdirAged(t, dir, "p"+strconv.Itoa(deadPID(t))+"-0c0c0c0b", 48*time.Hour),
+	}
+
+	var got []string
+	n, err := sweepWalk(dir, 0, farFuture(), nil, func(path string) bool {
+		got = append(got, path)
+		return true
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.ElementsMatch(t, want, got)
+	for _, p := range want {
+		assert.DirExists(t, p)
+	}
+}
+
+func TestPlanRootAndPlanLegacyRemoveNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the temp directory is not taken from TMPDIR on windows")
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	require.NoError(t, os.Mkdir(Root(), 0o700))
+	proc := mkdirAged(t, Root(), "p"+strconv.Itoa(deadPID(t))+"-0b0b0b0b", 48*time.Hour)
+	legacy := mkdirAged(t, tmp, LegacyPrefixes[0]+"x1", 48*time.Hour)
+
+	rootPlan, err := PlanRoot(time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, []string{proc}, rootPlan)
+
+	legacyPlan, err := PlanLegacy(time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, []string{legacy}, legacyPlan)
+
+	assert.DirExists(t, proc)
+	assert.DirExists(t, legacy)
+
+	// The plan and the sweep agree.
+	removed, err := SweepRoot(time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+	removed, err = SweepLegacy(time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+	assert.NoDirExists(t, proc)
+	assert.NoDirExists(t, legacy)
+}
+
+// A dry run must not report what the real sweep would refuse to touch.
+func TestPlanRootListsNothingUnderAnUntrustedRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no root trust check on windows")
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	require.NoError(t, os.Mkdir(Root(), 0o700))
+	require.NoError(t, os.Chmod(Root(), 0o777))
+	proc := mkdirAged(t, Root(), "p"+strconv.Itoa(deadPID(t))+"-0d0d0d0d", 48*time.Hour)
+
+	paths, err := PlanRoot(0)
+	require.NoError(t, err)
+	assert.Empty(t, paths)
+
+	removed, err := SweepRoot(0)
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	assert.DirExists(t, proc)
+}
