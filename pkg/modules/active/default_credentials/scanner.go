@@ -61,7 +61,12 @@ func New() *Module {
 // IncludesBaseCanProcess returns false because this module uses custom CanProcess.
 func (m *Module) IncludesBaseCanProcess() bool { return false }
 
-// CanProcess returns true only for POST requests with form-encoded or JSON bodies.
+// CanProcess returns true only for POST requests with form-encoded or JSON
+// bodies that describe a login (see loginCandidate).
+//
+// The executor takes its once-per-origin claim after CanProcess passes, so a
+// POST that is not a login must be refused here or it spends the origin's only
+// run.
 func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
 	if ctx == nil || ctx.Request() == nil {
 		return false
@@ -73,8 +78,24 @@ func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
 	}
 
 	ct := strings.ToLower(ctx.Request().Header("Content-Type"))
-	return strings.Contains(ct, "application/x-www-form-urlencoded") ||
-		strings.Contains(ct, "application/json")
+	if !strings.Contains(ct, "application/x-www-form-urlencoded") &&
+		!strings.Contains(ct, "application/json") {
+		return false
+	}
+	return loginCandidate(ctx) != nil
+}
+
+// loginCandidate returns the login endpoint ctx describes, or nil when ctx is
+// not a login request or its observed response already shows a CAPTCHA.
+func loginCandidate(ctx *httpmsg.HttpRequestResponse) *loginEndpoint {
+	endpoint := detectLoginEndpoint(ctx)
+	if endpoint == nil {
+		return nil
+	}
+	if ctx.Response() != nil && hasCAPTCHA(ctx.Response().BodyToString()) {
+		return nil
+	}
+	return endpoint
 }
 
 // ScanPerHost tests default credentials on detected login endpoints.
@@ -88,23 +109,17 @@ func (m *Module) ScanPerHost(
 		return nil, nil
 	}
 
-	// Dedup by host
-	if !modkit.BeginHostProbeFor(scanCtx, httpClient, &m.ds, ctx) {
-		return nil, nil
-	}
-
-	// Detect login endpoint
-	endpoint := detectLoginEndpoint(ctx)
+	// Check the record before any claim is taken: a record that is not a login
+	// request (or already shows a CAPTCHA) must leave the origin open for a later
+	// one. CanProcess applies the same gate for the executor's own claim.
+	endpoint := loginCandidate(ctx)
 	if endpoint == nil {
 		return nil, nil
 	}
 
-	// Check for CAPTCHA in original response
-	if ctx.Response() != nil {
-		origBody := ctx.Response().BodyToString()
-		if hasCAPTCHA(origBody) {
-			return nil, nil
-		}
+	// Dedup by origin
+	if !modkit.BeginHostProbeFor(scanCtx, httpClient, &m.ds, ctx) {
+		return nil, nil
 	}
 
 	// Establish a failed-login baseline from TWO independent invalid-credential

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
 )
@@ -41,6 +42,43 @@ func TestScanPerHost_TruePositive_DefaultCreds(t *testing.T) {
 	res, err := New().ScanPerHost(rr, client, &modkit.ScanContext{})
 	require.NoError(t, err)
 	require.NotEmpty(t, res, "a genuine admin/admin default credential must still be reported")
+	require.Contains(t, res[0].ExtractedResults, "Username: admin")
+}
+
+// TestScanPerHost_NonLoginRecordDoesNotSpendHostClaim covers the claim order:
+// the first record seen for an origin is often not its login request. It must
+// not take the once-per-origin claim, or the login POST that arrives later is
+// never tested.
+func TestScanPerHost_NonLoginRecordDoesNotSpendHostClaim(t *testing.T) {
+	t.Parallel()
+	dash := "<html>Welcome to your dashboard, admin! " + strings.Repeat("account settings ", 30) + "</html>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		w.Header().Set("Set-Cookie", "session=abc")
+		if r.PostFormValue("username") == "admin" && r.PostFormValue("password") == "admin" {
+			_, _ = fmt.Fprint(w, dash)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, "<html>Invalid credentials</html>")
+	}))
+	defer srv.Close()
+
+	mgr := dedup.NewManager()
+	t.Cleanup(mgr.Close)
+	scanCtx := &modkit.ScanContext{DedupManager: mgr}
+	client := modtest.Requester(t)
+	m := New()
+
+	search := modtest.RequestMethod(t, "POST", srv.URL+"/api/search", "query=test&page=1")
+	res, err := m.ScanPerHost(search, client, scanCtx)
+	require.NoError(t, err)
+	require.Empty(t, res, "a non-login POST has nothing to test")
+
+	login := modtest.RequestMethod(t, "POST", srv.URL+"/login", loginFormBody)
+	res, err = m.ScanPerHost(login, client, scanCtx)
+	require.NoError(t, err)
+	require.NotEmpty(t, res, "the login request must still be tested after a non-login record of the same origin")
 	require.Contains(t, res[0].ExtractedResults, "Username: admin")
 }
 

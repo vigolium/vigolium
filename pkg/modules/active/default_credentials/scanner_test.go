@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/vigolium/vigolium/pkg/httpmsg"
+	"github.com/vigolium/vigolium/pkg/modules/modtest"
 )
 
 func TestDetectLoginEndpoint_FormEncoded(t *testing.T) {
@@ -92,6 +93,53 @@ func TestDetectLoginEndpoint_WrongContentType(t *testing.T) {
 	endpoint := detectLoginEndpoint(ctx)
 	if endpoint != nil {
 		t.Error("expected nil for wrong content type")
+	}
+}
+
+// TestCanProcess_OnlyLoginRequests pins the record gate the executor relies on.
+// It takes its once-per-origin claim after CanProcess passes, so a POST that is
+// not a login (or whose observed response already shows a CAPTCHA) must be
+// refused here or it spends the origin's only run.
+func TestCanProcess_OnlyLoginRequests(t *testing.T) {
+	parse := func(t *testing.T, raw string) *httpmsg.HttpRequestResponse {
+		t.Helper()
+		ctx, err := httpmsg.ParseRawRequest(raw)
+		if err != nil {
+			t.Fatalf("ParseRawRequest: %v", err)
+		}
+		return ctx
+	}
+
+	const loginRaw = "POST /login HTTP/1.1\r\n" +
+		"Host: example.com\r\n" +
+		"Content-Type: application/x-www-form-urlencoded\r\n\r\n" +
+		"username=admin&password=secret"
+
+	m := New()
+
+	search := parse(t, "POST /api/search HTTP/1.1\r\n"+
+		"Host: example.com\r\n"+
+		"Content-Type: application/x-www-form-urlencoded\r\n\r\n"+
+		"query=test&page=1")
+	if m.CanProcess(search) {
+		t.Error("a form POST that is not a login must not be processable")
+	}
+
+	login := parse(t, loginRaw)
+	if !m.CanProcess(login) {
+		t.Error("a login form POST must be processable")
+	}
+
+	captcha := modtest.Response(parse(t, loginRaw), "text/html",
+		`<div class="g-recaptcha" data-sitekey="key"></div>`)
+	if m.CanProcess(captcha) {
+		t.Error("a login whose observed response shows a CAPTCHA must not be processable")
+	}
+
+	get := parse(t, "GET /login?username=admin&password=secret HTTP/1.1\r\n"+
+		"Host: example.com\r\n\r\n")
+	if m.CanProcess(get) {
+		t.Error("a GET must not be processable")
 	}
 }
 
