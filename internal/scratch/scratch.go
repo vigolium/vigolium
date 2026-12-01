@@ -248,14 +248,20 @@ func reprovision() (string, error) {
 	// The old lease belongs to a directory we are abandoning, and holding it
 	// would keep another sweeper from collecting that directory forever.
 	releaseLeaseLocked()
+	dropPrivateRootLocked()
+	dirPath = ""
+	return ensureLocked()
+}
+
+// dropPrivateRootLocked removes this process's private root, if it has one,
+// and forgets it. The root is ours alone, so no sweep will ever collect it.
+// Remove only takes an empty directory, so holders still writing there keep
+// what they have. Callers hold mu.
+func dropPrivateRootLocked() {
 	if privateRoot != "" {
-		// Ours alone; no sweep will ever collect it. Remove only takes an empty
-		// directory, so holders still writing there keep what they have.
 		_ = os.Remove(privateRoot)
 		privateRoot = ""
 	}
-	dirPath = ""
-	return ensureLocked()
 }
 
 // MkdirTemp allocates a scratch directory for this process, with the same
@@ -308,11 +314,7 @@ func Release() bool {
 	}
 	releaseLeaseLocked()
 	err := os.RemoveAll(dirPath)
-	if privateRoot != "" {
-		// Ours alone and now empty; no sweep will ever collect it.
-		_ = os.Remove(privateRoot)
-		privateRoot = ""
-	}
+	dropPrivateRootLocked()
 	dirPath = ""
 	return err == nil
 }
