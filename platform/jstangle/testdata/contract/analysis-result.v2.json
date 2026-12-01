@@ -1,0 +1,808 @@
+{
+  "type": "analysisResult",
+  "schemaVersion": 2,
+  "jobId": "contract-fixture",
+  "profile": "full",
+  "tool": {
+    "version": "contract",
+    "sourceHash": "contract"
+  },
+  "source": {
+    "contentSha256": "f98a32b58fe432bc73e6b8cc103afee1d2549bd072ef868396809f17b7a8cf19",
+    "byteLength": 1324,
+    "url": "https://contract.test/app.js",
+    "filename": "app.js"
+  },
+  "stats": {
+    "status": "complete",
+    "inputBytes": 1324,
+    "durationMs": 0,
+    "recordCounts": {
+      "httpRequest": 5,
+      "domFlow": 2,
+      "assetReference": 2,
+      "graphqlOperation": 2,
+      "websocket": 1,
+      "eventSource": 1,
+      "clientRoute": 3,
+      "browserSecurityFlow": 2,
+      "pathLiteral": 1
+    },
+    "stageMetrics": [
+      {
+        "stage": "parse",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": false
+      },
+      {
+        "stage": "domFlows",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": false
+      },
+      {
+        "stage": "deobfuscate",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": true
+      },
+      {
+        "stage": "staticEval",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": true
+      },
+      {
+        "stage": "structuralIndex",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": false
+      },
+      {
+        "stage": "functionMapping",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": false
+      },
+      {
+        "stage": "valueTracking",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": false
+      },
+      {
+        "stage": "assetDiscovery",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "light",
+        "mutatesAst": false
+      },
+      {
+        "stage": "capabilityPacks",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": false
+      },
+      {
+        "stage": "requestClients",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "medium",
+        "mutatesAst": false
+      },
+      {
+        "stage": "requestFallbacks",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "heavy",
+        "mutatesAst": false
+      },
+      {
+        "stage": "requestAuth",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "light",
+        "mutatesAst": false
+      },
+      {
+        "stage": "pathLiterals",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "light",
+        "mutatesAst": false
+      },
+      {
+        "stage": "bundleModuleScan",
+        "durationMs": 0,
+        "status": "skipped",
+        "costClass": "heavy",
+        "mutatesAst": false
+      },
+      {
+        "stage": "generateCode",
+        "durationMs": 0,
+        "status": "complete",
+        "costClass": "heavy",
+        "mutatesAst": false
+      },
+      {
+        "stage": "beautify",
+        "durationMs": 0,
+        "status": "skipped",
+        "costClass": "heavy",
+        "mutatesAst": false
+      }
+    ]
+  },
+  "diagnostics": [],
+  "records": [
+    {
+      "kind": "httpRequest",
+      "id": "http-e4cb26cf3468031766c2",
+      "url": {
+        "rendered": "/api/v1/users",
+        "static": true,
+        "variables": []
+      },
+      "method": {
+        "rendered": "POST",
+        "static": true,
+        "variables": []
+      },
+      "query": [
+        {
+          "name": {
+            "rendered": "page",
+            "static": true,
+            "variables": []
+          },
+          "value": {
+            "rendered": "1",
+            "static": true,
+            "variables": []
+          }
+        }
+      ],
+      "headers": [
+        {
+          "name": {
+            "rendered": "Content-Type",
+            "static": true,
+            "variables": []
+          },
+          "value": {
+            "rendered": "application/json",
+            "static": true,
+            "variables": []
+          }
+        },
+        {
+          "name": {
+            "rendered": "Authorization",
+            "static": true,
+            "variables": []
+          },
+          "value": {
+            "rendered": "Bearer ${token}",
+            "static": false,
+            "variables": [
+              {
+                "name": "token",
+                "placeholder": "${token}"
+              }
+            ]
+          },
+          "sensitive": true
+        }
+      ],
+      "cookies": [],
+      "body": {
+        "kind": "json",
+        "value": {
+          "rendered": "{\"name\":\"x\"}",
+          "static": true,
+          "variables": []
+        },
+        "contentType": "application/json"
+      },
+      "client": "fetch",
+      "provenance": {
+        "extractor": "fetch",
+        "confidence": "high",
+        "start": {
+          "line": 4,
+          "column": 0,
+          "offset": 141
+        },
+        "end": {
+          "line": 4,
+          "column": 168,
+          "offset": 309
+        }
+      },
+      "auth": {
+        "kind": "bearer",
+        "header": "Authorization",
+        "scheme": "Bearer",
+        "source": "localStorage:jwt",
+        "sourceKind": "localStorage"
+      },
+      "callSite": "cs-06ae43a2e8b82f65"
+    },
+    {
+      "kind": "httpRequest",
+      "id": "http-a5798bcf6bda2f503322",
+      "url": {
+        "rendered": "/graphql",
+        "static": true,
+        "variables": []
+      },
+      "method": {
+        "rendered": "POST",
+        "static": true,
+        "variables": []
+      },
+      "query": [],
+      "headers": [],
+      "cookies": [],
+      "body": {
+        "kind": "json",
+        "value": {
+          "rendered": "{\"query\":\"${GetUser}\",\"variables\":{\"id\":\"123\"}}",
+          "static": false,
+          "variables": [
+            {
+              "name": "GetUser",
+              "placeholder": "${GetUser}"
+            }
+          ]
+        }
+      },
+      "client": "fetch",
+      "provenance": {
+        "extractor": "fetch",
+        "confidence": "high",
+        "start": {
+          "line": 6,
+          "column": 0,
+          "offset": 387
+        },
+        "end": {
+          "line": 6,
+          "column": 105,
+          "offset": 492
+        }
+      },
+      "callSite": "cs-a4043544de89cb35"
+    },
+    {
+      "kind": "httpRequest",
+      "id": "http-8b172245bdb947f777c0",
+      "url": {
+        "rendered": "wss://contract.test/socket",
+        "static": true,
+        "variables": []
+      },
+      "method": {
+        "rendered": "WS",
+        "static": true,
+        "variables": []
+      },
+      "query": [],
+      "headers": [],
+      "cookies": [],
+      "client": "protocol",
+      "provenance": {
+        "extractor": "browser-protocol",
+        "confidence": "high",
+        "start": {
+          "line": 7,
+          "column": 11,
+          "offset": 505
+        },
+        "end": {
+          "line": 7,
+          "column": 64,
+          "offset": 558
+        }
+      },
+      "callSite": "cs-f9dcde8f10d5836f"
+    },
+    {
+      "kind": "httpRequest",
+      "id": "http-1387e2a545f872276d29",
+      "url": {
+        "rendered": "/events",
+        "static": true,
+        "variables": []
+      },
+      "method": {
+        "rendered": "SSE",
+        "static": true,
+        "variables": []
+      },
+      "query": [],
+      "headers": [],
+      "cookies": [],
+      "client": "protocol",
+      "provenance": {
+        "extractor": "browser-protocol",
+        "confidence": "high",
+        "start": {
+          "line": 10,
+          "column": 15,
+          "offset": 675
+        },
+        "end": {
+          "line": 10,
+          "column": 68,
+          "offset": 728
+        }
+      },
+      "callSite": "cs-1cc09ec7e60d0bc0"
+    },
+    {
+      "kind": "httpRequest",
+      "id": "http-55fff1c2d1ec7e11f5b3",
+      "url": {
+        "rendered": "/api/v1",
+        "static": true,
+        "variables": []
+      },
+      "method": {
+        "rendered": "GET",
+        "static": true,
+        "variables": []
+      },
+      "query": [],
+      "headers": [],
+      "cookies": [],
+      "client": "generic",
+      "provenance": {
+        "extractor": "url-variable-fallback",
+        "confidence": "low",
+        "start": {
+          "line": 2,
+          "column": 6,
+          "offset": 81
+        },
+        "end": {
+          "line": 2,
+          "column": 21,
+          "offset": 96
+        }
+      },
+      "callSite": "cs-bd8a26292765c0fe"
+    },
+    {
+      "kind": "domFlow",
+      "id": "dom-2c2fcc41c1a966b81396",
+      "source": "location.hash",
+      "sink": "innerHTML",
+      "snippet": "document.getElementById('out').innerHTML = location.hash",
+      "line": 18,
+      "confidence": "high",
+      "provenance": {
+        "extractor": "dom-taint-v2",
+        "confidence": "high",
+        "start": {
+          "line": 18
+        },
+        "evidence": "document.getElementById('out').innerHTML = location.hash"
+      },
+      "path": [
+        {
+          "kind": "source",
+          "label": "location.hash",
+          "location": {
+            "line": 18,
+            "column": 43,
+            "offset": 1172
+          }
+        },
+        {
+          "kind": "sink",
+          "label": "innerHTML",
+          "location": {
+            "line": 18,
+            "column": 0,
+            "offset": 1129
+          }
+        }
+      ],
+      "flowType": "domXss"
+    },
+    {
+      "kind": "domFlow",
+      "id": "dom-3b775e981500254a663b",
+      "source": "location.search",
+      "sink": "location.href",
+      "snippet": "location.href = location.search",
+      "line": 19,
+      "confidence": "high",
+      "provenance": {
+        "extractor": "dom-taint-v2",
+        "confidence": "high",
+        "start": {
+          "line": 19
+        },
+        "evidence": "location.href = location.search"
+      },
+      "path": [
+        {
+          "kind": "source",
+          "label": "location.search",
+          "location": {
+            "line": 19,
+            "column": 16,
+            "offset": 1203
+          }
+        },
+        {
+          "kind": "sink",
+          "label": "location.href",
+          "location": {
+            "line": 19,
+            "column": 0,
+            "offset": 1187
+          }
+        }
+      ],
+      "flowType": "openRedirect"
+    },
+    {
+      "kind": "assetReference",
+      "id": "asset-1a3d5594857a28f1c827",
+      "assetType": "source-map",
+      "url": {
+        "rendered": "app.js.map",
+        "static": true,
+        "variables": []
+      },
+      "parentSourceUrl": "https://contract.test/app.js",
+      "eager": false,
+      "provenance": {
+        "extractor": "source-map-comment",
+        "confidence": "high",
+        "start": {
+          "offset": 1292
+        },
+        "evidence": "//# sourceMappingURL=app.js.map"
+      }
+    },
+    {
+      "kind": "assetReference",
+      "id": "asset-4e0be7ec95486cf0acee",
+      "assetType": "dynamic-import",
+      "url": {
+        "rendered": "./reports.routes.js",
+        "static": true,
+        "variables": []
+      },
+      "parentSourceUrl": "https://contract.test/app.js",
+      "eager": false,
+      "provenance": {
+        "extractor": "dynamic-import",
+        "confidence": "high",
+        "functionName": "loadChildren",
+        "start": {
+          "line": 15,
+          "column": 42,
+          "offset": 1010
+        },
+        "end": {
+          "line": 15,
+          "column": 71,
+          "offset": 1039
+        },
+        "evidence": "import('./reports.routes.js')"
+      }
+    },
+    {
+      "kind": "graphqlOperation",
+      "id": "graphql-4b3abf5ee993f5fa103c",
+      "operationType": "query",
+      "operationName": "GetUser",
+      "document": "query GetUser($id:ID!){user(id:$id){id name}}",
+      "variables": [
+        {
+          "name": "id",
+          "type": "ID!",
+          "required": true
+        }
+      ],
+      "transport": "unknown",
+      "provenance": {
+        "extractor": "graphql-document",
+        "confidence": "medium",
+        "start": {
+          "line": 5,
+          "column": 6,
+          "offset": 317
+        },
+        "evidence": "GetUser = gql`query GetUser($id: ID!) { user(id: $id) { id name } }`"
+      }
+    },
+    {
+      "kind": "graphqlOperation",
+      "id": "graphql-35262bd67df35bb1da65",
+      "endpoint": {
+        "rendered": "/graphql",
+        "static": true,
+        "variables": []
+      },
+      "operationType": "query",
+      "operationName": "GetUser",
+      "document": "query GetUser($id:ID!){user(id:$id){id name}}",
+      "variables": [
+        {
+          "name": "id",
+          "type": "ID!",
+          "required": true,
+          "value": {
+            "rendered": "'123'",
+            "static": true,
+            "variables": []
+          }
+        }
+      ],
+      "transport": "http",
+      "provenance": {
+        "extractor": "graphql-document",
+        "confidence": "high",
+        "start": {
+          "line": 6,
+          "column": 0,
+          "offset": 387
+        },
+        "evidence": "fetch('/graphql', { method: 'POST', body: JSON.stringify({ query: GetUser, variables: { id: '123' } }) })"
+      }
+    },
+    {
+      "kind": "websocket",
+      "id": "websocket-364d6f494ee471d56fa7",
+      "url": {
+        "rendered": "wss://contract.test/socket",
+        "static": true,
+        "variables": []
+      },
+      "subprotocols": [
+        "chat"
+      ],
+      "outboundMessages": [
+        {
+          "kind": "text",
+          "value": {
+            "rendered": "JSON.stringify({\n  type: 'subscribe',\n  id: '1'\n})",
+            "static": true,
+            "variables": []
+          }
+        }
+      ],
+      "inboundEventNames": [
+        "message"
+      ],
+      "library": "native",
+      "provenance": {
+        "extractor": "native-websocket",
+        "confidence": "high",
+        "start": {
+          "line": 7,
+          "column": 11,
+          "offset": 505
+        },
+        "evidence": "new WebSocket('wss://contract.test/socket', ['chat'])"
+      }
+    },
+    {
+      "kind": "eventSource",
+      "id": "eventsource-417baafa3f2581567a83",
+      "url": {
+        "rendered": "/events",
+        "static": true,
+        "variables": []
+      },
+      "withCredentials": true,
+      "eventNames": [
+        "deployment"
+      ],
+      "library": "native",
+      "provenance": {
+        "extractor": "native-eventsource",
+        "confidence": "high",
+        "start": {
+          "line": 10,
+          "column": 15,
+          "offset": 675
+        },
+        "evidence": "new EventSource('/events', { withCredentials: true })"
+      }
+    },
+    {
+      "kind": "clientRoute",
+      "id": "route-1d9593800ee3822e37d8",
+      "path": {
+        "rendered": "/admin",
+        "static": true,
+        "variables": []
+      },
+      "routeType": "page",
+      "guards": [
+        "requireAdmin"
+      ],
+      "meta": {
+        "requiresAuth": true,
+        "roles": [
+          "admin"
+        ]
+      },
+      "fullPath": {
+        "rendered": "/admin",
+        "static": true,
+        "variables": []
+      },
+      "provenance": {
+        "extractor": "router-config",
+        "confidence": "high",
+        "start": {
+          "line": 13,
+          "column": 2,
+          "offset": 802
+        },
+        "evidence": "{ path: '/admin', component: Admin, meta: { requiresAuth: true, roles: ['admin'] }, beforeEnter: requireAdmin,\n    children: [{ path: 'users', component: Users }] }"
+      }
+    },
+    {
+      "kind": "clientRoute",
+      "id": "route-2e9c0b5a1b8355251e20",
+      "path": {
+        "rendered": "users",
+        "static": true,
+        "variables": []
+      },
+      "routeType": "page",
+      "fullPath": {
+        "rendered": "/admin/users",
+        "static": true,
+        "variables": []
+      },
+      "parentId": "route-1d9593800ee3822e37d8",
+      "provenance": {
+        "extractor": "router-config",
+        "confidence": "high",
+        "start": {
+          "line": 14,
+          "column": 15,
+          "offset": 928
+        },
+        "evidence": "{ path: 'users', component: Users }"
+      }
+    },
+    {
+      "kind": "clientRoute",
+      "id": "route-b1c1846d889296c04060",
+      "path": {
+        "rendered": "/reports",
+        "static": true,
+        "variables": []
+      },
+      "routeType": "lazy",
+      "guards": [
+        "AuthGuard"
+      ],
+      "lazyAsset": {
+        "rendered": "./reports.routes.js",
+        "static": true,
+        "variables": []
+      },
+      "fullPath": {
+        "rendered": "/reports",
+        "static": true,
+        "variables": []
+      },
+      "provenance": {
+        "extractor": "router-config",
+        "confidence": "high",
+        "start": {
+          "line": 15,
+          "column": 2,
+          "offset": 970
+        },
+        "evidence": "{ path: '/reports', loadChildren: () => import('./reports.routes.js'), canActivate: [AuthGuard] }"
+      }
+    },
+    {
+      "kind": "browserSecurityFlow",
+      "id": "browser-flow-7a84b7e5a4adcf75f5db",
+      "flowType": "openRedirect",
+      "source": "location.search",
+      "sink": "location.href",
+      "confidence": "high",
+      "evidence": "location.href = location.search",
+      "path": [
+        {
+          "kind": "source",
+          "label": "location.search",
+          "location": {
+            "line": 19,
+            "column": 16,
+            "offset": 1203
+          }
+        },
+        {
+          "kind": "sink",
+          "label": "location.href",
+          "location": {
+            "line": 19,
+            "column": 0,
+            "offset": 1187
+          }
+        }
+      ],
+      "provenance": {
+        "extractor": "binding-aware-browser-taint",
+        "confidence": "high",
+        "start": {
+          "line": 19
+        },
+        "evidence": "location.href = location.search"
+      }
+    },
+    {
+      "kind": "browserSecurityFlow",
+      "id": "browser-flow-f885684f145e4aeb3028",
+      "flowType": "unsafePostMessage",
+      "source": "event.data",
+      "sink": "message handler without origin/source validation",
+      "confidence": "high",
+      "evidence": "event => {\n  render(event.data);\n}",
+      "path": [],
+      "provenance": {
+        "extractor": "postmessage-handler-policy",
+        "confidence": "high",
+        "start": {
+          "line": 20,
+          "column": 0,
+          "offset": 1220
+        },
+        "evidence": "window.addEventListener('message', (event) => { render(event.data); })"
+      }
+    },
+    {
+      "kind": "pathLiteral",
+      "id": "path-c1eef8cc91f72681960a",
+      "value": {
+        "rendered": "/internal/export/csv",
+        "static": true,
+        "variables": []
+      },
+      "reason": "object-value",
+      "key": "exportPath",
+      "provenance": {
+        "extractor": "path-literal",
+        "confidence": "low",
+        "start": {
+          "line": 17,
+          "column": 31,
+          "offset": 1103
+        },
+        "end": {
+          "line": 17,
+          "column": 53,
+          "offset": 1125
+        },
+        "evidence": "'/internal/export/csv'"
+      }
+    }
+  ],
+  "artifacts": []
+}
