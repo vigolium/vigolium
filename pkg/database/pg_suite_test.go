@@ -89,6 +89,9 @@ var coreRepositoryScenarios = []struct {
 	{"ScanRowAndHeartbeat", scenarioScanRow},
 	{"ScopesAndHostObservations", scenarioBoolColumns},
 	{"ProjectIsolation", scenarioProjectIsolation},
+	{"SearchRawCorpus", scenarioSearchRawCorpus},
+	{"FindingAndSoftDedup", scenarioFindingAndSoftDedup},
+	{"SoftNotFoundFilter", scenarioSoftNotFoundFilter},
 }
 
 func TestCoreRepository_SQLite(t *testing.T) {
@@ -314,6 +317,161 @@ func scenarioProjectIsolation(t *testing.T, db *DB) {
 		if err != nil || total != 1 {
 			t.Errorf("project %s findings = %d, %v; want 1", project, total, err)
 		}
+	}
+}
+
+// scenarioSearchRawCorpus: the content searches read raw_request/raw_response
+// as text. A BYTEA column cast to text is its hex form, so on Postgres every
+// one of these matched nothing (and the excludes, being negated, kept
+// everything) until the raw columns were rendered per driver.
+func scenarioSearchRawCorpus(t *testing.T, db *DB) {
+	ctx := context.Background()
+	repo := NewRepository(db)
+
+	// Lowercase and in neither url nor path, so only the raw corpus can match,
+	// and so LIKE's case rule (which differs by driver) plays no part.
+	const headerMarker, bodyMarker = "hdrmarker7f3a", "bodymarker9c1e"
+	marked := &HTTPRecord{
+		UUID: uuid.NewString(), ProjectUUID: DefaultProjectUUID,
+		Scheme: "https", Hostname: "search.example", Port: 443, Method: "GET", Path: "/marked", URL: "https://search.example/marked",
+		HTTPVersion: "HTTP/1.1", RequestHash: "search-marked",
+		RawRequest:  []byte("GET /marked HTTP/1.1\r\nHost: search.example\r\n\r\n"),
+		RawResponse: []byte("HTTP/1.1 200 OK\r\nX-Trace: " + headerMarker + "\r\n\r\n<p>" + bodyMarker + "</p>"),
+		StatusCode:  200, HasResponse: true,
+	}
+	plain := &HTTPRecord{
+		UUID: uuid.NewString(), ProjectUUID: DefaultProjectUUID,
+		Scheme: "https", Hostname: "search.example", Port: 443, Method: "GET", Path: "/plain", URL: "https://search.example/plain",
+		HTTPVersion: "HTTP/1.1", RequestHash: "search-plain",
+		RawRequest:  []byte("GET /plain HTTP/1.1\r\nHost: search.example\r\n\r\n"),
+		RawResponse: []byte("HTTP/1.1 200 OK\r\nX-Trace: none\r\n\r\n<p>nothing</p>"),
+		StatusCode:  200, HasResponse: true,
+	}
+	if _, err := repo.SaveRecordsBatch(ctx, []*HTTPRecord{marked, plain}); err != nil {
+		t.Fatalf("SaveRecordsBatch: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		filters QueryFilters
+		want    []string // uuids, in any order
+	}{
+		{"search finds the body", QueryFilters{SearchTerms: []string{bodyMarker}}, []string{marked.UUID}},
+		{"search finds the headers", QueryFilters{SearchTerms: []string{headerMarker}}, []string{marked.UUID}},
+		{"body search", QueryFilters{BodySearch: bodyMarker}, []string{marked.UUID}},
+		{"body search skips headers", QueryFilters{BodySearch: headerMarker}, nil},
+		{"header search", QueryFilters{HeaderSearch: headerMarker}, []string{marked.UUID}},
+		{"header search skips the body", QueryFilters{HeaderSearch: bodyMarker}, nil},
+		{"exclude body search", QueryFilters{ExcludeBodySearch: bodyMarker}, []string{plain.UUID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.filters.ProjectUUID = DefaultProjectUUID
+			tc.filters.Limit = 10
+			recs, total, err := NewQueryBuilder(db, tc.filters).ExecuteWithCount(ctx)
+			if err != nil {
+				t.Fatalf("query: %v", err)
+			}
+			got := make([]string, 0, len(recs))
+			for _, r := range recs {
+				got = append(got, r.UUID)
+			}
+			if int(total) != len(tc.want) || !slices.Equal(got, tc.want) {
+				t.Errorf("matched %v (total %d), want %v", got, total, tc.want)
+			}
+		})
+	}
+}
+
+// scenarioFindingAndSoftDedup: both dedup passes run their grouping SQL on the
+// driver (the matched_at JSON accessor, the path-prefix substring search) and
+// collapse one duplicate group each.
+func scenarioFindingAndSoftDedup(t *testing.T, db *DB) {
+	ctx := context.Background()
+	repo := NewRepository(db)
+
+	// Three findings of one module at one URL, and one at another URL.
+	insertFinding := func(matchedURL string) {
+		mustExec(t, db, `INSERT INTO findings (project_uuid, scan_uuid, module_id, module_name,
+				finding_hash, severity, confidence, http_record_uuids, matched_at)
+			VALUES (?, 'scan1', 'input-behavior-probe', 'input-behavior-probe', ?, 'info', 'firm', '[]', ?)`,
+			DefaultProjectUUID, uuid.NewString(), `["`+matchedURL+`"]`)
+	}
+	for range 3 {
+		insertFinding("http://dedup.example/ftp/eastere.gg")
+	}
+	insertFinding("http://dedup.example/api/users")
+
+	deleted, grouped, err := repo.DeduplicateFindings(ctx, DefaultProjectUUID)
+	if err != nil {
+		t.Fatalf("DeduplicateFindings: %v", err)
+	}
+	if deleted != 2 || grouped != 1 {
+		t.Errorf("DeduplicateFindings = %d deleted, %d grouped; want 2 and 1", deleted, grouped)
+	}
+	if n := scalarInt(t, db, "SELECT COUNT(*) FROM findings WHERE project_uuid = ?", DefaultProjectUUID); n != 2 {
+		t.Errorf("findings left = %d, want 2", n)
+	}
+
+	// Three discovery records answering alike under one two-segment prefix
+	// (collapsed to the shortest path), and one under another prefix.
+	var recs []*HTTPRecord
+	for _, path := range []string{"/ftp/quarantine/", "/ftp/quarantine/abc.zip", "/ftp/quarantine/ghi/nested", "/static/css/main.css"} {
+		id := uuid.NewString()
+		recs = append(recs, &HTTPRecord{
+			UUID: id, ProjectUUID: DefaultProjectUUID,
+			Scheme: "https", Hostname: "dedup.example", Port: 443, Method: "GET", Path: path, URL: "https://dedup.example" + path,
+			HTTPVersion: "HTTP/1.1", RequestHash: id, ResponseHash: id,
+			StatusCode: 405, ResponseWords: 28, ResponseContentType: "text/html",
+			HasResponse: true, Source: "deparos",
+		})
+	}
+	if _, err := repo.SaveRecordsBatch(ctx, recs); err != nil {
+		t.Fatalf("SaveRecordsBatch: %v", err)
+	}
+	cleanup, err := repo.DeduplicateSoftDeparosRecords(ctx, DefaultProjectUUID)
+	if err != nil {
+		t.Fatalf("DeduplicateSoftDeparosRecords: %v", err)
+	}
+	if cleanup.Deleted != 2 {
+		t.Errorf("DeduplicateSoftDeparosRecords deleted %d, want 2", cleanup.Deleted)
+	}
+	var left []string
+	if err := db.NewSelect().Model((*HTTPRecord)(nil)).Column("path").
+		Where("project_uuid = ?", DefaultProjectUUID).Order("path").Scan(ctx, &left); err != nil {
+		t.Fatalf("select survivors: %v", err)
+	}
+	if want := []string{"/ftp/quarantine/", "/static/css/main.css"}; !slices.Equal(left, want) {
+		t.Errorf("surviving paths = %v, want %v", left, want)
+	}
+}
+
+// scenarioSoftNotFoundFilter: the soft-not-found filter reads a key out of the
+// not_found JSON, which is a TEXT column on both drivers.
+func scenarioSoftNotFoundFilter(t *testing.T, db *DB) {
+	ctx := context.Background()
+	repo := NewRepository(db)
+
+	in := []HostObservationInput{
+		{Hostname: "soft.example", Port: 443, NotFound: &NotFoundBaseline{Status: 200, SoftNotFound: true}},
+		{Hostname: "hard.example", Port: 443, NotFound: &NotFoundBaseline{Status: 404}},
+	}
+	if err := repo.SaveHostObservations(ctx, DefaultProjectUUID, "scan-nf", in); err != nil {
+		t.Fatalf("SaveHostObservations: %v", err)
+	}
+	rows, total, err := repo.ListHostObservationsWithCount(ctx, HostObservationQuery{ProjectUUID: DefaultProjectUUID, SoftNotFound: true})
+	if err != nil {
+		t.Fatalf("ListHostObservationsWithCount: %v", err)
+	}
+	if total != 1 || len(rows) != 1 || rows[0].Hostname != "soft.example" {
+		hosts := make([]string, 0, len(rows))
+		for _, r := range rows {
+			hosts = append(hosts, r.Hostname)
+		}
+		t.Errorf("soft-not-found hosts = %v (total %d), want [soft.example]", hosts, total)
+	}
+	// Without the filter both observations are listed.
+	if _, total, err := repo.ListHostObservationsWithCount(ctx, HostObservationQuery{ProjectUUID: DefaultProjectUUID}); err != nil || total != 2 {
+		t.Errorf("unfiltered observations = %d, %v; want 2", total, err)
 	}
 }
 
