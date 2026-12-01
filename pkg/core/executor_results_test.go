@@ -207,6 +207,34 @@ func TestProcessResults_CoordinationUsesPostHookEvent(t *testing.T) {
 	assert.False(t, e.scanCtx.ParamFindings.HasFinding("https://example.com/before", "before", "xss"), "pre-hook coordinates must not suppress unrelated work")
 }
 
+// A Suspect + Tentative lead with no record kind is a candidate, so it must
+// not mark its parameter found: a later module of the same vulnerability class
+// that could prove the issue still has to test that parameter.
+func TestProcessResults_LeadDoesNotMarkParamFound(t *testing.T) {
+	e := &Executor{
+		scanCtx: &modkit.ScanContext{
+			ParamFindings: &modkit.ParameterFindingRegistry{},
+		},
+	}
+	mod := &classifiedPassiveModule{trackingPassiveModule: &trackingPassiveModule{id: "lead-module"}}
+
+	e.processResults(context.Background(), []*output.ResultEvent{
+		{
+			URL:              "https://example.com/lead?id=1",
+			FuzzingParameter: "lead",
+			Info:             output.Info{Severity: severity.Suspect, Confidence: severity.Tentative},
+		},
+		{
+			URL:              "https://example.com/proof?id=1",
+			FuzzingParameter: "proof",
+			Info:             output.Info{Severity: severity.High, Confidence: severity.Firm},
+		},
+	}, mod, nil, nil)
+
+	assert.True(t, e.scanCtx.ParamFindings.HasFinding("https://example.com/proof", "proof", "xss"), "a proven finding marks its parameter found")
+	assert.False(t, e.scanCtx.ParamFindings.HasFinding("https://example.com/lead", "lead", "xss"), "an unproven lead must not stop later modules of the same class")
+}
+
 func TestProcessResults_DuplicateFindingDoesNotConsumeCap(t *testing.T) {
 	e, db := newRepoExecutor(t)
 	e.cfg.MaxFindingsPerModule = 2

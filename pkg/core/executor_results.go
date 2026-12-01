@@ -289,7 +289,19 @@ func (e *Executor) emitResult(ctx context.Context, result *output.ResultEvent, b
 		result = hooked
 	}
 
+	// The lead tier is a candidate by definition: a module that files Suspect +
+	// Tentative without naming a record kind has an unproven oracle, and filing
+	// it as a finding would count it in totals, notify on it, and mark its
+	// parameter found so that a later proof-capable module skips it. An
+	// explicit kind always wins.
+	kindUnset := result.RecordKind == ""
 	result.RecordKind = result.EffectiveRecordKind()
+	if kindUnset && isUnprovenLead(result) {
+		result.RecordKind = output.RecordKindCandidate
+		if result.EvidenceGrade == "" {
+			result.EvidenceGrade = output.EvidenceGradeCandidate
+		}
+	}
 	if result.IsFinding() {
 		clampTentativeSeverity(result)
 	}
@@ -602,6 +614,15 @@ func clampTentativeSeverity(result *output.ResultEvent) {
 		result.Metadata["claimed_severity"] = result.Info.Severity.String()
 	}
 	result.Info.Severity = severity.Suspect
+}
+
+// isUnprovenLead reports whether the result carries the lead tier exactly as
+// its module asked for it: Suspect severity with Tentative confidence. It is
+// read BEFORE clampTentativeSeverity on purpose, so a result that asked for a
+// higher severity and is merely clamped to Suspect stays a finding (it keeps
+// Metadata["claimed_severity"]).
+func isUnprovenLead(result *output.ResultEvent) bool {
+	return result != nil && result.Info.Severity == severity.Suspect && result.Info.Confidence == severity.Tentative
 }
 
 // sendFindingNotification forwards a finding to the operator notifier.
