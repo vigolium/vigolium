@@ -60,7 +60,8 @@ type Result struct {
 }
 
 // Run executes a reconstructed plan and returns the verdict. It writes
-// nothing.
+// nothing. A run the target throttled, the header gate refused or the traffic
+// policy kept out of the active stage is inconclusive, not not_reproduced.
 func Run(ctx context.Context, p *Plan, opts RunOptions) *Result {
 	res := &Result{ID: p.FindingID, FindingHash: p.FindingHash, ModuleID: p.ModuleID, Plan: p}
 	if p.Verdict != "" {
@@ -138,6 +139,10 @@ func Run(ctx context.Context, p *Plan, opts RunOptions) *Result {
 		}
 	}
 
+	// A throttled, header-gated or policy-refused run is inconclusive: the
+	// module was kept off the point, so its negative says nothing about the
+	// finding.
+	skipReason := inconclusiveSkip(exec.ModuleSkips()[p.ModuleID], exec.MethodPolicySkips())
 	switch {
 	case res.Matched > 0:
 		res.Verdict = database.VerdictConfirmed
@@ -156,6 +161,8 @@ func Run(ctx context.Context, p *Plan, opts RunOptions) *Result {
 		res.Verdict, res.Reason = database.VerdictInconclusive, "the module timed out"
 	case moduleErrors(exec, p.ModuleID) > 0:
 		res.Verdict, res.Reason = database.VerdictInconclusive, "the module returned an error"
+	case skipReason != "":
+		res.Verdict, res.Reason = database.VerdictInconclusive, skipReason
 	default:
 		res.Verdict = database.VerdictNotReproduced
 		res.Reason = fmt.Sprintf("%s ran clean against the baseline", p.ModuleID)
@@ -195,6 +202,22 @@ func (p *Plan) executorConfig(opts RunOptions, svc *services.Services, skipBasel
 		cfg.PassiveModuleTimeout = opts.Timeout
 	}
 	return cfg
+}
+
+// inconclusiveSkip names why a module's clean run says nothing about the
+// finding, "" when it does. skips is the executor's skip ledger for the
+// module (reason → count); methodPolicySkips counts records the traffic
+// policy kept out of the active stage.
+func inconclusiveSkip(skips map[string]int64, methodPolicySkips int64) string {
+	switch {
+	case skips[core.SkipReasonInconclusiveThrottled] > 0:
+		return "the target throttled the re-run (429/503), so a clean result is not reliable; retry later"
+	case skips[core.SkipReasonHeaderGated] > 0:
+		return "the header gate kept the module off this insertion point"
+	case methodPolicySkips > 0:
+		return "the traffic policy (scope.methods) refuses this request's method, so the module did not run"
+	}
+	return ""
 }
 
 func unreachableReason(exec *core.Executor) string {
