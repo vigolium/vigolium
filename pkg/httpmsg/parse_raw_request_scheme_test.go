@@ -159,6 +159,18 @@ func TestParseRawRequestFindsHostHeaderByName(t *testing.T) {
 			wantHost: "example.com", wantPort: 443, wantURL: "https://example.com/a",
 		},
 		{
+			// Whitespace before the colon is not valid HTTP, but an operator may feed
+			// the scanner exactly such a request, and it was always accepted.
+			name:     "space before the colon",
+			raw:      "GET /a HTTP/1.1\r\nHost : example.com\r\n\r\n",
+			wantHost: "example.com", wantPort: 443, wantURL: "https://example.com/a",
+		},
+		{
+			name:     "tab before the colon",
+			raw:      "GET /a HTTP/1.1\r\nHost\t: example.com\r\n\r\n",
+			wantHost: "example.com", wantPort: 443, wantURL: "https://example.com/a",
+		},
+		{
 			name:     "lower-case header name",
 			raw:      "GET /a HTTP/1.1\r\nhost: example.com:8443\r\n\r\n",
 			wantHost: "example.com", wantPort: 8443, wantURL: "https://example.com:8443/a",

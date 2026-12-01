@@ -538,7 +538,8 @@ func readHostHeader(r *textproto.Reader) (string, error) {
 			break // blank line: end of the header block, the body follows
 		}
 		name, value, ok := strings.Cut(line, ":")
-		if !ok || !strings.EqualFold(name, "Host") {
+		// "Host : x" is invalid HTTP but was always accepted here; a leading space is a folded line.
+		if !ok || !strings.EqualFold(strings.TrimRight(name, " \t"), "Host") {
 			continue
 		}
 		if v := strings.TrimSpace(value); v != "" {
