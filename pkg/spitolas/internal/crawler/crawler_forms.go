@@ -154,6 +154,8 @@ func (c *Crawler) handleInputElements(w *tabWorker, page *browser.Page, eventabl
 // fillFormsIfPresent detects and fills forms on the page.
 // If actionID is provided, caches the form inputs for reuse.
 func (c *Crawler) fillFormsIfPresent(page *browser.Page, actionID string) []*action.FormInput {
+	h := c.formHandlerFor(page)
+
 	// Check if we have cached inputs for this action
 	if actionID != "" {
 		c.formCacheMu.Lock()
@@ -161,7 +163,7 @@ func (c *Crawler) fillFormsIfPresent(page *browser.Page, actionID string) []*act
 		c.formCacheMu.Unlock()
 		if ok && len(cached) > 0 {
 			zap.L().Debug("Using cached form inputs for action", zap.String("action_id", actionID))
-			result := c.formHandler.FillInputs(page, cached)
+			result := h.FillInputs(page, cached)
 			if result.HasErrors() {
 				zap.L().Debug("Form fill had failures", zap.Int("failed", result.Failed), zap.Int("total", len(cached)))
 			}
@@ -170,7 +172,7 @@ func (c *Crawler) fillFormsIfPresent(page *browser.Page, actionID string) []*act
 		}
 	}
 
-	inputs, err := c.formHandler.DetectInputs(page)
+	inputs, err := h.DetectInputs(page)
 	if err != nil {
 		return nil
 	}
@@ -202,14 +204,14 @@ func (c *Crawler) fillFormsIfPresent(page *browser.Page, actionID string) []*act
 		zap.L().Debug("Found form inputs, filling...", zap.Int("count", len(inputs)))
 
 		// This returns list with XPath-based identification for backtracking
-		handled := c.formHandler.HandleFormElements(page, inputs)
+		handled := h.HandleFormElements(page, inputs)
 
 		// Check if we have failures by comparing handled vs inputs
 		if len(handled) < len(inputs) {
 			zap.L().Debug("Normal form fill had failures, trying pairwise",
 				zap.Int("handled", len(handled)),
 				zap.Int("total", len(inputs)))
-			success, worked := c.formHandler.FillInputsPairwise(page, inputs)
+			success, worked := h.FillInputsPairwise(page, inputs)
 			if success && len(worked) > 0 {
 				zap.L().Debug("Pairwise form fill succeeded", zap.Int("worked", len(worked)))
 				// Update inputs with worked inputs for caching
@@ -306,6 +308,25 @@ func (c *Crawler) fillFormsWithInputs(page *browser.Page, inputs []*action.FormI
 				zap.String("value", value))
 		}
 	}
+}
+
+// formHandlerFor returns the form handler of the tab that owns page. Each tab
+// has its own handler because a handler's random source is not safe for
+// concurrent use; filling an extra tab's page through the primary handler
+// raced with the primary tab. A page that belongs to no extra tab — the
+// primary's, or one seen before the extra tabs opened — gets the primary
+// handler.
+func (c *Crawler) formHandlerFor(page *browser.Page) *form.Handler {
+	if page != nil {
+		c.tabsMu.Lock()
+		defer c.tabsMu.Unlock()
+		for _, w := range c.extraTabs {
+			if w.page == page && w.formHandler != nil {
+				return w.formHandler
+			}
+		}
+	}
+	return c.formHandler
 }
 
 // formHandlerAdapter adapts EventableConditionChecker to action.FormHandler interface.
