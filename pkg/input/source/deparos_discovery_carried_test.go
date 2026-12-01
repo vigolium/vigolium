@@ -1,6 +1,8 @@
 package source
 
 import (
+	"context"
+	"reflect"
 	"testing"
 
 	"github.com/vigolium/vigolium/pkg/httpmsg"
@@ -127,5 +129,89 @@ func TestBuildDiscoveryHeaders_UnparseableTarget(t *testing.T) {
 	}}
 	if headers := d.buildDiscoveryHeaders("::not a url::"); headers != nil {
 		t.Errorf("expected nil headers for an unparseable target, got %v", headers)
+	}
+}
+
+// TestSplitStartHostHeaders pins which headers stay on the target's own host:
+// the cookie the browser crawl harvested there and a Host override. Everything
+// the operator configured, a Cookie included, still spans the scope.
+func TestSplitStartHostHeaders(t *testing.T) {
+	tests := []struct {
+		name          string
+		all           map[string]string
+		operator      map[string]string
+		wantSpanning  map[string]string
+		wantStartHost map[string]string
+	}{
+		{
+			name:          "harvested cookie is bound, harvested User-Agent spans",
+			all:           map[string]string{"Cookie": "sid=abc", "User-Agent": "PinnedUA/1.0"},
+			operator:      nil,
+			wantSpanning:  map[string]string{"User-Agent": "PinnedUA/1.0"},
+			wantStartHost: map[string]string{"Cookie": "sid=abc"},
+		},
+		{
+			// Lowercase on purpose: the operator's cookie is recognised under any
+			// case, and it is the only Cookie buildDiscoveryHeaders emits then.
+			name:          "operator cookie spans",
+			all:           map[string]string{"cookie": "operator=1", "User-Agent": "PinnedUA/1.0"},
+			operator:      map[string]string{"cookie": "operator=1"},
+			wantSpanning:  map[string]string{"cookie": "operator=1", "User-Agent": "PinnedUA/1.0"},
+			wantStartHost: nil,
+		},
+		{
+			name:          "Host override is bound, operator Authorization spans",
+			all:           map[string]string{"Host": "vhost.internal", "Authorization": "Bearer op"},
+			operator:      map[string]string{"Host": "vhost.internal", "Authorization": "Bearer op"},
+			wantSpanning:  map[string]string{"Authorization": "Bearer op"},
+			wantStartHost: map[string]string{"Host": "vhost.internal"},
+		},
+		{
+			name:          "nothing in, nothing out",
+			all:           nil,
+			operator:      nil,
+			wantSpanning:  nil,
+			wantStartHost: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spanning, startHost := splitStartHostHeaders(tt.all, tt.operator)
+			// DeepEqual tells a nil map from an empty one, which is the contract:
+			// an empty result is nil, so the engine sees "no headers" as before.
+			if !reflect.DeepEqual(spanning, tt.wantSpanning) {
+				t.Errorf("spanning = %#v, want %#v", spanning, tt.wantSpanning)
+			}
+			if !reflect.DeepEqual(startHost, tt.wantStartHost) {
+				t.Errorf("startHost = %#v, want %#v", startHost, tt.wantStartHost)
+			}
+		})
+	}
+}
+
+// TestBuildDeparosConfig_BindsHarvestedCookieToStartHost pins the call site:
+// the engine config gets the harvested cookie as a start-host header, not as a
+// header every in-scope host receives, while the operator's own header spans.
+func TestBuildDeparosConfig_BindsHarvestedCookieToStartHost(t *testing.T) {
+	d, err := NewDeparosDiscoverySource(context.Background(), DeparosDiscoveryConfig{
+		Targets:       []string{"https://example.com"},
+		CustomHeaders: map[string]string{"Authorization": "Bearer op"},
+		BrowserSessions: map[string]httpmsg.CarriedSession{
+			"example.com": {CookieHeader: "sid=abc"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("construct source: %v", err)
+	}
+
+	cfg := d.buildDeparosConfig("https://example.com/app")
+	if got := cfg.Engine.CustomHeaders["Authorization"]; got != "Bearer op" {
+		t.Errorf("spanning Authorization = %q, want the operator's header", got)
+	}
+	if hasHeaderCI(cfg.Engine.CustomHeaders, "Cookie") {
+		t.Errorf("the harvested cookie is in the headers sent to every host: %v", cfg.Engine.CustomHeaders)
+	}
+	if got := cfg.Engine.StartHostHeaders["Cookie"]; got != "sid=abc" {
+		t.Errorf("start-host Cookie = %q, want the harvested cookie", got)
 	}
 }

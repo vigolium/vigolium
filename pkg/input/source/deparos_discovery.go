@@ -814,6 +814,34 @@ func hasHeaderCI(m map[string]string, name string) bool {
 	return false
 }
 
+// splitStartHostHeaders separates the headers that must stay on the target's
+// own host from the ones that go to every in-scope host. all is what
+// buildDiscoveryHeaders produced; operator is the operator's own header set.
+//
+// Two entries are bound to the start host: a Cookie the operator did not
+// configure (it can only be the session the browser crawl harvested from this
+// host), and a Host override (the wrong virtual host anywhere else). Every
+// other header — including an operator Cookie or Authorization — spans the
+// scope, as before. Empty results are nil.
+func splitStartHostHeaders(all, operator map[string]string) (spanning, startHost map[string]string) {
+	for k, v := range all {
+		bound := strings.EqualFold(k, "Host") ||
+			(strings.EqualFold(k, "Cookie") && !hasHeaderCI(operator, "Cookie"))
+		if bound {
+			if startHost == nil {
+				startHost = make(map[string]string, 2)
+			}
+			startHost[k] = v
+			continue
+		}
+		if spanning == nil {
+			spanning = make(map[string]string, len(all))
+		}
+		spanning[k] = v
+	}
+	return spanning, startHost
+}
+
 func (d *DeparosDiscoverySource) buildDeparosConfig(target string) *deparosconfig.Config {
 	cfg := deparosconfig.NewDefaultConfig()
 	cfg.Target.StartURL = target
@@ -916,7 +944,8 @@ func (d *DeparosDiscoverySource) buildDeparosConfig(target string) *deparosconfi
 	if d.cfg.EngineTimeout > 0 {
 		cfg.Engine.Timeout = d.cfg.EngineTimeout
 	}
-	cfg.Engine.CustomHeaders = d.buildDiscoveryHeaders(target)
+	cfg.Engine.CustomHeaders, cfg.Engine.StartHostHeaders = splitStartHostHeaders(
+		d.buildDiscoveryHeaders(target), d.cfg.CustomHeaders)
 	cfg.Engine.EnableCookieJar = d.cfg.EnableCookieJar
 	if d.cfg.ProxyURL != "" {
 		cfg.Engine.ProxyURL = d.cfg.ProxyURL
