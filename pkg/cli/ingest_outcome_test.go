@@ -223,3 +223,55 @@ func TestReportIngestSucceedsWhenRecordsWereOnlySkipped(t *testing.T) {
 
 	assert.NoError(t, reportIngest(ingestOutcome{Stored: 4, Skipped: 26}, false, 0, 1, 0))
 }
+
+// Remote mode counts submissions: a server that refused every one (a wrong API
+// key, a dead server) is a failure, and one that refused some is partial.
+func TestReportRemoteIngestExitCodes(t *testing.T) {
+	origSilent, origJSON := globalSilent, globalJSON
+	t.Cleanup(func() { globalSilent, globalJSON = origSilent, origJSON })
+	globalSilent, globalJSON = true, false
+
+	cases := []struct {
+		name     string
+		outcome  ingestOutcome
+		wantExit int
+		wantCode apicontract.ErrorCode
+		wantMsg  string
+	}{
+		{name: "all accepted", outcome: ingestOutcome{Submitted: 3}},
+		{name: "nothing sent", outcome: ingestOutcome{}},
+		{name: "all refused", outcome: ingestOutcome{Errors: 4},
+			wantExit: ExitError, wantCode: apicontract.CodeIngestIncomplete, wantMsg: "none of 4"},
+		{name: "some refused", outcome: ingestOutcome{Submitted: 3, Errors: 1},
+			wantExit: ExitIncomplete, wantCode: apicontract.CodePartial, wantMsg: "1 of 4"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			captureStdout(t, func() { err = reportIngest(tc.outcome, true, 0, 1, 0) })
+			if tc.wantExit == 0 {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, tc.wantExit, classifyExitCode(err))
+			assert.Equal(t, tc.wantCode, classifyErrorCode(err, tc.wantExit))
+			assert.Contains(t, err.Error(), tc.wantMsg)
+		})
+	}
+}
+
+// The failure is returned after the document was written, so -j still prints
+// the counters the root command stamps the error onto.
+func TestReportRemoteIngestStillWritesItsDocument(t *testing.T) {
+	withMachineDocumentState(t)
+	globalJSON = true
+
+	var err error
+	out := captureStdout(t, func() { err = reportIngest(ingestOutcome{Errors: 2}, true, 0, 1, 0) })
+	require.Error(t, err)
+	docs := decodeStdoutDocuments(t, out)
+	require.Len(t, docs, 1)
+	assert.EqualValues(t, 0, docs[0]["records_submitted"])
+	assert.EqualValues(t, 2, docs[0]["errors"])
+}

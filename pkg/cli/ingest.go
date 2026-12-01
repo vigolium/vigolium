@@ -428,7 +428,8 @@ func ingestSummaryLine(out ingestOutcome, elapsed time.Duration) string {
 
 // reportRemoteIngest keeps remote mode's established output shape — it counts
 // HTTP submissions, not rows, because the server owns the store — while still
-// emitting exactly one document for the whole invocation.
+// emitting exactly one document for the whole invocation. Failed submissions
+// decide the exit code: all failed is exit 1, some failed is exit 5.
 func reportRemoteIngest(out ingestOutcome, failedSources, totalSources int, elapsed time.Duration) error {
 	if globalJSON {
 		// The envelope around the counters remote mode always reported: total is
@@ -452,7 +453,29 @@ func reportRemoteIngest(out ingestOutcome, failedSources, totalSources int, elap
 	if failedSources > 0 {
 		return fmt.Errorf("%d of %d ingest source(s) failed", failedSources, totalSources)
 	}
-	return nil
+	return remoteIngestOutcomeError(out.Submitted, out.Errors)
+}
+
+// remoteIngestOutcomeError is a remote (-s) ingest's exit status, decided from
+// its submission counters after the document was written. It mirrors
+// sendOutcomeError: none failed is success, some failed is partial (exit 5),
+// all failed is exit 1. The all-failed case is ingest_incomplete rather than
+// no_targets_reachable because its usual causes are a refused API key or a
+// wrong --server path, where the server did answer.
+func remoteIngestOutcomeError(submitted, failed int64) error {
+	switch {
+	case failed <= 0:
+		return nil
+	case submitted <= 0:
+		return clicommon.CLIError{
+			Err:  fmt.Errorf("the server accepted none of %d submission(s)", failed),
+			Code: errCodeIngestIncomplete,
+			Hint: "Check the server URL and VIGOLIUM_API_KEY; --debug logs each failed submission",
+		}
+	default:
+		return incompleteErrorf(apicontract.CodePartial,
+			"%d of %d submission(s) failed; the server accepted the rest", failed, submitted+failed)
+	}
 }
 
 // runRemoteIngest sends requests to a remote vigolium server (existing behavior).

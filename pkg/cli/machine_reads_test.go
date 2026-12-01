@@ -241,13 +241,13 @@ func TestJSEvalJSONEnvelope(t *testing.T) {
 
 func TestIngestJSONIsMutation(t *testing.T) {
 	doc := emitCaptured(t, func() error {
-		return reportIngest(ingestOutcome{Submitted: 3, Errors: 1}, true, 0, 1, time.Second)
+		return reportIngest(ingestOutcome{Submitted: 3}, true, 0, 1, time.Second)
 	})
 	requireEnvelope(t, doc, "ingest", "mutation")
 	require.Equal(t, true, doc["changed"])
 	require.Equal(t, "submit", doc["action"])
 	require.EqualValues(t, 3, doc["records_submitted"], "remote counters stay at the top level")
-	require.EqualValues(t, 1, doc["errors"])
+	require.EqualValues(t, 0, doc["errors"])
 
 	doc = emitCaptured(t, func() error {
 		return reportIngest(ingestOutcome{Stored: 2}, false, 0, 1, time.Second)
