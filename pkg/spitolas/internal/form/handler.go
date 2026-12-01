@@ -882,7 +882,7 @@ func (h *Handler) HandleFormElements(page *browser.Page, formInputs []*DetectedI
 		}
 		zap.L().Debug("Filling in", zap.String("identification", idValue))
 
-		if !input.CanInteract() {
+		if !input.CanInteract() || leftUntouched(input) {
 			handled = append(handled, input.FormInput)
 			failing = nil
 			continue
@@ -1074,6 +1074,33 @@ func (h *Handler) uploadsPermitted() bool {
 	return h.config != nil && h.config.Policy.UploadFiles
 }
 
+// leftUntouched reports whether the crawl must not write into an enabled
+// control:
+//   - type=hidden: its value is the page's own state (an id, a CSRF or reset
+//     token), not something a user types;
+//   - a checkbox or radio the page hides: it cannot be clicked the way a user
+//     would, and the attempt costs a full element timeout;
+//   - a text-entry control the page hides and does not require: the shape of a
+//     honeypot.
+//
+// A hidden select or file input is still filled (custom dropdowns and upload
+// buttons hide the native control). An operator-configured value always wins.
+func leftUntouched(input *DetectedInput) bool {
+	if input == nil || input.FormInput == nil || input.HasValues() {
+		return false
+	}
+	switch input.Type {
+	case action.InputTypeHidden:
+		return true
+	case action.InputTypeCheckbox, action.InputTypeRadio:
+		return input.Hidden
+	case action.InputTypeSelect, action.InputTypeFile:
+		return false
+	default:
+		return input.Hidden && !input.Required
+	}
+}
+
 // FillInput fills a single input based on its type and reports the outcome
 // (meaningful only when the error is nil). A disabled/readonly input is
 // FillSkipped; a file input the policy does not permit is FillUnsupported with
@@ -1089,6 +1116,11 @@ func (h *Handler) FillInput(page *browser.Page, input *DetectedInput) (FillOutco
 			zap.String("identification", idValue),
 			zap.Bool("disabled", input.Disabled),
 			zap.Bool("readonly", input.ReadOnly))
+		return FillSkipped, nil
+	}
+	if leftUntouched(input) {
+		zap.L().Debug("Input left untouched: hidden from the user",
+			zap.String("identification", idValue), zap.String("type", string(input.Type)))
 		return FillSkipped, nil
 	}
 
@@ -1142,11 +1174,34 @@ func (h *Handler) FillInput(page *browser.Page, input *DetectedInput) (FillOutco
 }
 
 // getValueForInput returns the appropriate value for an input.
-// Priority: 1) Configured value, 2) Constraint-aware, 3) Smart detection, 4) Random/Default
+// Priority: 1) Configured value, 1.5) File/checkbox/radio take a fixed
+// type-level value and never one derived from the page, 2) Constraint-aware,
+// 3) Smart detection, 4) Random/Default
 func (h *Handler) getValueForInput(input *DetectedInput) string {
 	// 1. Use configured value if available (highest priority)
 	if input.HasValues() {
 		return input.NextValue()
+	}
+
+	// 1.5 Controls whose value is not free text never take a value derived
+	// from the page (pattern, value=, datalist, placeholder) or an identity
+	// value.
+	if input.FormInput != nil {
+		switch input.Type {
+		case action.InputTypeFile:
+			// The value of a file input is a path on the machine running the
+			// crawl. Only an operator-configured value (step 1) may name one;
+			// "" makes the callers attach a generated fixture.
+			return ""
+		case action.InputTypeCheckbox, action.InputTypeRadio:
+			// A tick decision, not text: the type's own default. Before this
+			// the name-based fallback ("a") reached these controls first, so no
+			// checkbox was ever ticked.
+			if h.config.FormFillMode == config.FormFillRandom {
+				return h.generateRandomValue(input)
+			}
+			return h.getDefaultValue(input)
+		}
 	}
 
 	// 2. Constraint-aware generation from HTML5 validation attributes
@@ -1179,6 +1234,9 @@ func (h *Handler) getValueForInput(input *DetectedInput) string {
 	// Random option selection is handled in FillInput instead
 	if input.FormInput != nil && input.Type != action.InputTypeSelect && input.Type != action.InputTypeFile {
 		if smartValue := h.getSmartValue(input); smartValue != "" {
+			if sem := classifyField(input); isCredentialSemantic(sem) {
+				smartValue = fitIdentityLength(sem, smartValue, input.MinLength, input.MaxLength)
+			}
 			return smartValue
 		}
 	}
@@ -1275,8 +1333,11 @@ func (h *Handler) generateConstrainedValue(input *DetectedInput) string {
 		}
 	}
 
-	// String length constraints (only for text-like inputs without pattern)
-	if input.FormInput != nil && input.IsTextLike() && (input.MinLength > 0 || input.MaxLength > 0) {
+	// String length constraints (only for text-like inputs without pattern).
+	// Credential fields are excluded: their value must stay the same across the
+	// crawl, so getValueForInput resolves it and fits it to the bounds instead.
+	if input.FormInput != nil && input.IsTextLike() && (input.MinLength > 0 || input.MaxLength > 0) &&
+		!isCredentialSemantic(classifyField(input)) {
 		return h.generateStringWithLength(input.MinLength, input.MaxLength)
 	}
 
@@ -1437,7 +1498,7 @@ func (h *Handler) responseAwareValue(input *DetectedInput) (string, bool) {
 	if sem == SemUnknown {
 		// Generic field: use a concrete value the page offers (value=/datalist/
 		// example placeholder); otherwise defer to the existing logic.
-		if v := exampleValue(input); v != "" {
+		if v := pageExample(input); v != "" {
 			return v, true
 		}
 		return "", false
@@ -1446,9 +1507,10 @@ func (h *Handler) responseAwareValue(input *DetectedInput) (string, bool) {
 	// Identity field: reuse the value chosen earlier this crawl so a signup and a
 	// later login carry the same identity, else derive and remember one.
 	if v, ok := fc.Recall(sem); ok {
-		return v, true
+		return fitIdentityLength(sem, v, input.MinLength, input.MaxLength), true
 	}
 	if v := h.deriveIdentityValue(sem, input); v != "" {
+		v = fitIdentityLength(sem, v, input.MinLength, input.MaxLength)
 		fc.Remember(sem, v)
 		return v, true
 	}
@@ -1466,14 +1528,14 @@ func (h *Handler) deriveIdentityValue(sem FieldSemantic, input *DetectedInput) s
 		// Never take a password from the page; keep the strong fixed value.
 		return h.getSmartValue(input)
 	case SemEmail:
-		if ex := exampleValue(input); ex != "" && strings.Contains(ex, "@") {
+		if ex := pageExample(input); ex != "" && strings.Contains(ex, "@") {
 			return ex
 		}
 		// Never the target's own domain: that is plausible real mail at the
 		// customer's domain. See config.DefaultIdentityEmailDomain.
 		return crawlLocalPart + "@" + h.identityEmailDomain()
 	case SemUsername:
-		if ex := exampleValue(input); ex != "" && !strings.ContainsAny(ex, " @") {
+		if ex := pageExample(input); ex != "" && !strings.ContainsAny(ex, " @") {
 			return ex
 		}
 		if u := h.fillCtx.UsernameFromDomain(); u != "" {
@@ -1481,7 +1543,7 @@ func (h *Handler) deriveIdentityValue(sem FieldSemantic, input *DetectedInput) s
 		}
 		return h.getSmartValue(input)
 	default: // name, phone
-		if ex := exampleValue(input); ex != "" {
+		if ex := pageExample(input); ex != "" {
 			return ex
 		}
 		return h.getSmartValue(input)

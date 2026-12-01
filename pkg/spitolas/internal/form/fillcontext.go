@@ -196,6 +196,48 @@ func exampleValue(input *DetectedInput) string {
 	return exampleFromPlaceholder(input.Placeholder)
 }
 
+// pageExample is exampleValue for a control the user can see. A value sitting
+// in an invisible control (type=hidden, display:none, zero-size) is page state
+// — an id, a token, a honeypot trap — not a suggestion to the user, so it is
+// never used as a fill value and never becomes the crawl's remembered identity.
+func pageExample(input *DetectedInput) string {
+	if input == nil || input.Hidden {
+		return ""
+	}
+	return exampleValue(input)
+}
+
+// isCredentialSemantic reports the semantics whose value must stay identical
+// across the crawl: a signup and a later login must carry the same email,
+// username and password, and password must equal confirm-password.
+func isCredentialSemantic(sem FieldSemantic) bool {
+	return sem == SemEmail || sem == SemUsername || sem == SemPassword
+}
+
+// fitIdentityLength makes an identity value satisfy a field's minlength and
+// maxlength without changing what it is. It is deterministic, so the same
+// field always gets the same value. A bound that is zero or negative is
+// absent. An email is shortened or padded in its local part so it keeps its
+// domain.
+func fitIdentityLength(sem FieldSemantic, v string, minLen, maxLen int) string {
+	if maxLen > 0 && len(v) > maxLen {
+		if at := strings.LastIndexByte(v, '@'); sem == SemEmail && at > 0 {
+			if keep := maxLen - len(v[at:]); keep >= 1 {
+				return v[:keep] + v[at:]
+			}
+		}
+		v = v[:maxLen]
+	}
+	if minLen > 0 && len(v) < minLen && (maxLen <= 0 || minLen <= maxLen) {
+		pad := strings.Repeat("x", minLen-len(v))
+		if at := strings.LastIndexByte(v, '@'); sem == SemEmail && at > 0 {
+			return v[:at] + pad + v[at:]
+		}
+		v += pad
+	}
+	return v
+}
+
 // placeholderInstructionWords mark a placeholder as an instruction ("Enter your
 // email") rather than a concrete example value, so it is not used verbatim.
 var placeholderInstructionWords = []string{
