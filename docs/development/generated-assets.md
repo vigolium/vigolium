@@ -63,6 +63,4 @@ embedded via `//go:embed`), which is why CI runs it before any `go build`.
 ## Linting
 
 Generated files are excluded from `golangci-lint` via the `exclusions.generated:
-lax` setting in `.golangci.yml`, plus an explicit skip for the vendored
-`pkg/spitolas/rod/` browser-automation package (which is also excluded from
-`go vet`/tests in the Makefile and CI).
+lax` setting in `.golangci.yml`.

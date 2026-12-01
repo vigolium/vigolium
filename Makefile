@@ -19,13 +19,13 @@ BINARY_NAME=vigolium
 BINARY_DIR=bin
 
 # Package-selection filter shared by test/vet/race/fmt/govulncheck (here and in
-# .github/workflows/ci.yml). Excludes vendored rod browser tests and everything
-# under platform/ (external tooling). platform/ harbours node_modules trees that
-# can contain stray buildable Go packages (e.g. flatted/golang) which would
-# otherwise be discovered by `go list ./...`; /node_modules/ is listed too as
-# defence in depth. Used inline as `$$(go list ./... | grep -Ev '$(GOLIST_EXCLUDE)')`
+# .github/workflows/ci.yml). Excludes everything under platform/ (external
+# tooling). platform/ harbours node_modules trees that can contain stray
+# buildable Go packages (e.g. flatted/golang) which would otherwise be
+# discovered by `go list ./...`; /node_modules/ is listed too as defence in
+# depth. Used inline as `$$(go list ./... | grep -Ev '$(GOLIST_EXCLUDE)')`
 # so `go list` stays lazy (it needs generated embeds present).
-GOLIST_EXCLUDE=/pkg/spitolas/rod|/platform/|/node_modules/
+GOLIST_EXCLUDE=/platform/|/node_modules/
 
 # Minimum total statement coverage enforced by `coverage-gate` (used by
 # test-ci and test-coverage-check). A regression tripwire held at/just below the

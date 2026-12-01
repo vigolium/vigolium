@@ -53,7 +53,7 @@ Makefile             Build & test workflows (always build via make — see build
 | Path | Responsibility |
 |------|----------------|
 | `pkg/deparos/` | Spider & discovery engine: crawling, JS analysis (`jstangle/`), fingerprinting, Wayback, scope, WAF detection, storage |
-| `pkg/spitolas/` | Chromium/CDP browser-driven crawler (vendored `rod` lives under `pkg/spitolas/rod`, excluded from lint/test) |
+| `pkg/spitolas/` | Chromium/CDP browser-driven crawler (built on the `github.com/go-rod/rod` module) |
 | `pkg/harvester/` | Endpoint/secret harvesting helpers |
 | `pkg/jsext/` | JavaScript extension engine (Sobek) exposing the `vigolium.*` API; TS defs in `vigolium.d.ts` |
 

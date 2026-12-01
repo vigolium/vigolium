@@ -31,9 +31,8 @@ env:
   GOFLAGS: -mod=readonly
 
 # Package selection used by every vet/test step mirrors GOLIST_EXCLUDE in the
-# Makefile: drop vendored rod browser tests and external tooling under
-# platform/ (incl. node_modules trees that can hold stray buildable Go
-# packages).
+# Makefile: drop external tooling under platform/ (incl. node_modules trees
+# that can hold stray buildable Go packages).
 #
 # Shared setup lives in .github/actions/setup-vigolium (Go, Bun, and the
 # embedded jstangle helper restored from cache).
@@ -65,7 +64,7 @@ jobs:
         run: make verify-generated
 
       - name: go vet
-        run: go vet $(go list ./... | grep -Ev '/pkg/spitolas/rod|/platform/|/node_modules/')
+        run: go vet $(go list ./... | grep -Ev '/platform/|/node_modules/')
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
@@ -82,7 +81,7 @@ jobs:
         uses: ./.github/actions/setup-vigolium
 
       - name: Unit tests
-        run: go test -short -coverprofile=coverage.out $(go list ./... | grep -Ev '/pkg/spitolas/rod|/platform/|/node_modules/')
+        run: go test -short -coverprofile=coverage.out $(go list ./... | grep -Ev '/platform/|/node_modules/')
 
       # Enforce the coverage floor against the profile produced above (no second
       # test run). Reuses the same COVERAGE_MIN gate as `make test-ci`.
@@ -106,7 +105,7 @@ jobs:
       - name: Unit tests with -race
         env:
           GORACE: halt_on_error=1
-        run: go test -short -race -p 4 $(go list ./... | grep -Ev '/pkg/spitolas/rod|/platform/|/node_modules/')
+        run: go test -short -race -p 4 $(go list ./... | grep -Ev '/platform/|/node_modules/')
 
   postgres:
     name: PostgreSQL e2e
@@ -192,7 +191,7 @@ jobs:
         uses: ./.github/actions/setup-vigolium
 
       - name: go vet
-        run: go vet $(go list ./... | grep -Ev '/pkg/spitolas/rod|/platform/|/node_modules/')
+        run: go vet $(go list ./... | grep -Ev '/platform/|/node_modules/')
 
       # The darwin-sensitive half of the tree: OS build tags, update re-exec,
       # cache/config dir resolution, transport.
@@ -246,7 +245,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          go vet $(go list ./... | grep -Ev '/pkg/spitolas/rod|/platform/|/node_modules/')
+          go vet $(go list ./... | grep -Ev '/platform/|/node_modules/')
           go build -o vigolium-${{ matrix.goos }}-${{ matrix.goarch }}.exe ./cmd/vigolium
 
       - name: Upload binary for the runtime smoke test
@@ -338,7 +337,7 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
 
       - name: Run govulncheck
-        run: govulncheck $(go list ./... | grep -Ev '/pkg/spitolas/rod|/platform/|/node_modules/')
+        run: govulncheck $(go list ./... | grep -Ev '/platform/|/node_modules/')
 
   sbom:
     name: SBOM (CycloneDX)
