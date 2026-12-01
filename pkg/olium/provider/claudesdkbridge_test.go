@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -16,15 +17,27 @@ import (
 // verbatim, then exits 0. Returns the script path.
 func writeFakeBridge(t *testing.T, argvFile, stdoutBody string) string {
 	t.Helper()
+	return writeFakeBridgeEnv(t, argvFile, "", stdoutBody)
+}
+
+// writeFakeBridgeEnv is writeFakeBridge that also records the stub's
+// environment to envFile (one KEY=VALUE per line) when envFile is set.
+func writeFakeBridgeEnv(t *testing.T, argvFile, envFile, stdoutBody string) string {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bridge uses a POSIX shell script")
 	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "vigolium-audit")
+	recordEnv := ""
+	if envFile != "" {
+		recordEnv = "env > \"" + envFile + "\"\n"
+	}
 	// Single-quote the heredoc terminator so the body is emitted literally
 	// (no shell expansion of the JSON braces/dollar signs).
 	body := "#!/usr/bin/env bash\n" +
 		"printf '%s\\n' \"$@\" > \"" + argvFile + "\"\n" +
+		recordEnv +
 		"cat <<'BRIDGE_EOF'\n" +
 		stdoutBody +
 		"\nBRIDGE_EOF\n"
@@ -212,21 +225,129 @@ func TestClaudeSDKBridge_FatalLine(t *testing.T) {
 	}
 }
 
-// TestClaudeSDKBridge_AuthForwarding asserts explicit credentials become the
-// corresponding bridge flags.
+// TestClaudeSDKBridge_AuthForwarding asserts explicit credentials reach the
+// bridge through its environment and never through argv, which every local
+// user can read: the API key under the agent's variable, the OAuth token
+// under CLAUDE_CODE_OAUTH_TOKEN, each replacing an inherited value.
 func TestClaudeSDKBridge_AuthForwarding(t *testing.T) {
+	// Placeholders over every variable the bridge may set, so the stub's
+	// recorded environment never holds a real credential.
+	t.Setenv(bridgeEnvAnthropicAPIKey, "FAKE-INHERITED-ANTHROPIC")
+	t.Setenv(bridgeEnvOpenAIAPIKey, "FAKE-INHERITED-OPENAI")
+	t.Setenv(bridgeEnvClaudeOAuth, "FAKE-INHERITED-OAUTH")
+	watched := map[string]bool{bridgeEnvAnthropicAPIKey: true, bridgeEnvOpenAIAPIKey: true, bridgeEnvClaudeOAuth: true}
+
+	const apiKey, oauthToken = "FAKE-API-KEY-0001", "FAKE-OAUTH-TOKEN-0001"
+	cases := []struct {
+		name    string
+		agent   string
+		auth    BridgeAuth
+		wantEnv map[string]string // variable → the one value the child must see
+	}{
+		{"claude api key", "claude", BridgeAuth{APIKey: apiKey}, map[string]string{
+			bridgeEnvAnthropicAPIKey: apiKey,
+			bridgeEnvOpenAIAPIKey:    "FAKE-INHERITED-OPENAI",
+			bridgeEnvClaudeOAuth:     "FAKE-INHERITED-OAUTH",
+		}},
+		{"codex api key", "codex", BridgeAuth{APIKey: apiKey}, map[string]string{
+			bridgeEnvOpenAIAPIKey:    apiKey,
+			bridgeEnvAnthropicAPIKey: "FAKE-INHERITED-ANTHROPIC",
+			bridgeEnvClaudeOAuth:     "FAKE-INHERITED-OAUTH",
+		}},
+		{"claude oauth token", "claude", BridgeAuth{OAuthToken: oauthToken}, map[string]string{
+			bridgeEnvClaudeOAuth:     oauthToken,
+			bridgeEnvAnthropicAPIKey: "FAKE-INHERITED-ANTHROPIC",
+		}},
+		{"claude api key and oauth token", "claude", BridgeAuth{APIKey: apiKey, OAuthToken: oauthToken}, map[string]string{
+			bridgeEnvAnthropicAPIKey: apiKey,
+			bridgeEnvClaudeOAuth:     oauthToken,
+		}},
+	}
+	ndjson := `{"kind":"result","result":{"ok":true,"outputRaw":"ok","tokens":{"input":1,"output":1}}}`
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			argvFile, envFile := filepath.Join(dir, "argv"), filepath.Join(dir, "env")
+			bin := writeFakeBridgeEnv(t, argvFile, envFile, ndjson)
+			p := NewClaudeSDKBridge(bin, "", tc.agent, tc.auth)
+			_ = drainBridge(t, p, Request{Messages: []Message{{Role: RoleUser, Text: "x"}}})
+
+			raw, err := os.ReadFile(argvFile)
+			if err != nil {
+				t.Fatalf("read argv: %v", err)
+			}
+			argv := string(raw)
+			for _, unwanted := range []string{apiKey, oauthToken, "--api-key", "--oauth-token"} {
+				if strings.Contains(argv, unwanted) {
+					t.Errorf("argv contains %q; secrets must not reach the command line\ngot:\n%s", unwanted, argv)
+				}
+			}
+
+			raw, err = os.ReadFile(envFile)
+			if err != nil {
+				t.Fatalf("read env: %v", err)
+			}
+			seen := map[string][]string{}
+			for _, line := range strings.Split(string(raw), "\n") {
+				if k, v, ok := strings.Cut(line, "="); ok && watched[k] {
+					seen[k] = append(seen[k], v)
+				}
+			}
+			for k, want := range tc.wantEnv {
+				if got := seen[k]; len(got) != 1 || got[0] != want {
+					t.Errorf("child %s = %q, want exactly [%q]", k, got, want)
+				}
+			}
+		})
+	}
+
+	// The parent's own environment is untouched.
+	for k, want := range map[string]string{
+		bridgeEnvAnthropicAPIKey: "FAKE-INHERITED-ANTHROPIC",
+		bridgeEnvOpenAIAPIKey:    "FAKE-INHERITED-OPENAI",
+		bridgeEnvClaudeOAuth:     "FAKE-INHERITED-OAUTH",
+	} {
+		if got := os.Getenv(k); got != want {
+			t.Errorf("parent %s changed to %q", k, got)
+		}
+	}
+}
+
+// TestClaudeSDKBridge_CredFileStaysFlag pins that the cred file, a path, is
+// still passed as --oauth-cred-file.
+func TestClaudeSDKBridge_CredFileStaysFlag(t *testing.T) {
 	argvFile := filepath.Join(t.TempDir(), "argv")
 	ndjson := `{"kind":"result","result":{"ok":true,"outputRaw":"ok","tokens":{"input":1,"output":1}}}`
 	bin := writeFakeBridge(t, argvFile, ndjson)
-	p := NewClaudeSDKBridge(bin, "", "claude", BridgeAuth{APIKey: "sk-ant-api-XXX", OAuthToken: "sk-ant-oat-YYY"})
+	p := NewClaudeSDKBridge(bin, "", "claude", BridgeAuth{OAuthCredFile: "/tmp/creds.json"})
 	_ = drainBridge(t, p, Request{Messages: []Message{{Role: RoleUser, Text: "x"}}})
-
 	raw, _ := os.ReadFile(argvFile)
-	argv := string(raw)
-	for _, want := range []string{"--api-key", "sk-ant-api-XXX", "--oauth-token", "sk-ant-oat-YYY"} {
-		if !strings.Contains(argv, want) {
-			t.Errorf("argv missing forwarded auth %q\ngot:\n%s", want, argv)
-		}
+	if !strings.Contains(string(raw), "--oauth-cred-file\n/tmp/creds.json\n") {
+		t.Errorf("argv missing --oauth-cred-file /tmp/creds.json\ngot:\n%s", raw)
+	}
+}
+
+// TestClaudeSDKBridge_ChildEnv covers the environment builder directly: nil
+// (inherit unchanged) without a secret, the entry set with one, and the base
+// slice never modified.
+func TestClaudeSDKBridge_ChildEnv(t *testing.T) {
+	base := []string{"PATH=/usr/bin", bridgeEnvAnthropicAPIKey + "=FAKE-INHERITED-0001"}
+	snapshot := append([]string(nil), base...)
+
+	if env := NewClaudeSDKBridge("/x", "", "claude", BridgeAuth{}).childEnv(base); env != nil {
+		t.Errorf("childEnv without a secret = %v, want nil", env)
+	}
+	if env := NewClaudeSDKBridge("/x", "", "claude", BridgeAuth{OAuthCredFile: "/c.json"}).childEnv(base); env != nil {
+		t.Errorf("childEnv with only a cred file = %v, want nil", env)
+	}
+
+	got := NewClaudeSDKBridge("/x", "", "claude", BridgeAuth{APIKey: "FAKE-API-KEY-0001"}).childEnv(base)
+	want := []string{"PATH=/usr/bin", bridgeEnvAnthropicAPIKey + "=FAKE-API-KEY-0001"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("childEnv = %v, want %v", got, want)
+	}
+	if !reflect.DeepEqual(base, snapshot) {
+		t.Errorf("childEnv modified base: %v, want %v", base, snapshot)
 	}
 }
 

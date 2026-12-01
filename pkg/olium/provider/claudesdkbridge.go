@@ -6,10 +6,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/olium/stream"
+	"github.com/vigolium/vigolium/pkg/procutil"
+)
+
+// Environment variables the bridge child receives its secrets in. They are
+// the names vigolium-audit's own --api-key / --oauth-token flags set before
+// it starts the agent, so the environment is an exact stand-in for the
+// flags — without putting the secret on a command line every local user can
+// read.
+const (
+	bridgeEnvAnthropicAPIKey = "ANTHROPIC_API_KEY"
+	bridgeEnvOpenAIAPIKey    = "OPENAI_API_KEY"
+	bridgeEnvClaudeOAuth     = "CLAUDE_CODE_OAUTH_TOKEN"
 )
 
 // BridgeAuth carries the per-run credentials forwarded to the
@@ -18,9 +31,26 @@ import (
 // (`claude login`) or an API key it detects from the environment itself, which
 // is the common "just use my logged-in Claude Code" path.
 type BridgeAuth struct {
-	APIKey        string // → --api-key (sk-ant-api…)
-	OAuthToken    string // → --oauth-token (sk-ant-oat…, from `claude setup-token`)
-	OAuthCredFile string // → --oauth-cred-file (a claude OAuth cred JSON)
+	APIKey        string // → env ANTHROPIC_API_KEY (claude) / OPENAI_API_KEY (codex)
+	OAuthToken    string // → env CLAUDE_CODE_OAUTH_TOKEN (sk-ant-oat…, from `claude setup-token`)
+	OAuthCredFile string // → --oauth-cred-file (a path to a claude OAuth cred JSON)
+}
+
+// env returns the KEY=VALUE entries that carry the secrets in a to the
+// bridge for agent, or nil when a holds no API key or OAuth token.
+func (a BridgeAuth) env(agent string) []string {
+	var env []string
+	if a.APIKey != "" {
+		name := bridgeEnvAnthropicAPIKey
+		if agent == "codex" {
+			name = bridgeEnvOpenAIAPIKey
+		}
+		env = append(env, name+"="+a.APIKey)
+	}
+	if a.OAuthToken != "" {
+		env = append(env, bridgeEnvClaudeOAuth+"="+a.OAuthToken)
+	}
+	return env
 }
 
 // ClaudeSDKBridge drives Claude Code (or Codex) through the Agent SDK by
@@ -77,18 +107,15 @@ func (c *ClaudeSDKBridge) Stream(ctx context.Context, req Request) (<-chan strea
 		args = append(args, "--model", c.model)
 	}
 	// Forward explicit credentials; empty fields are omitted so the bridge can
-	// fall back to subscription / ambient-env auth on its own.
-	if c.auth.APIKey != "" {
-		args = append(args, "--api-key", c.auth.APIKey)
-	}
-	if c.auth.OAuthToken != "" {
-		args = append(args, "--oauth-token", c.auth.OAuthToken)
-	}
+	// fall back to subscription / ambient-env auth on its own. The API key and
+	// OAuth token go in the child's environment, never in argv; the cred file
+	// is a path and stays a flag.
 	if c.auth.OAuthCredFile != "" {
 		args = append(args, "--oauth-cred-file", c.auth.OAuthCredFile)
 	}
 
 	cmd := exec.CommandContext(ctx, c.binary, args...)
+	cmd.Env = c.childEnv(os.Environ())
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -102,6 +129,18 @@ func (c *ClaudeSDKBridge) Stream(ctx context.Context, req Request) (<-chan strea
 	out := make(chan stream.Event, 32)
 	go c.consume(ctx, cmd, stdout, out)
 	return out, nil
+}
+
+// childEnv returns the environment for the bridge child: base with the
+// credential entries set (each replacing an inherited entry of the same
+// name), or nil — inherit the parent's environment unchanged — when the
+// provider holds no API key or OAuth token. base is not modified.
+func (c *ClaudeSDKBridge) childEnv(base []string) []string {
+	entries := c.auth.env(c.agent)
+	if len(entries) == 0 {
+		return nil
+	}
+	return procutil.EnvWith(base, entries...)
 }
 
 // bridgeRunResult mirrors the subset of BridgeRunResult (docs/bridge.md) that
