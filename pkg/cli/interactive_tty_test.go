@@ -78,3 +78,16 @@ func TestReadNonEmptyStdin(t *testing.T) {
 		}
 	})
 }
+
+func TestTTYDevice(t *testing.T) {
+	for goos, want := range map[string]string{
+		"windows": "CONIN$",
+		"linux":   "/dev/tty",
+		"darwin":  "/dev/tty",
+		"freebsd": "/dev/tty",
+	} {
+		if got := ttyDevice(goos); got != want {
+			t.Errorf("ttyDevice(%q) = %q, want %q", goos, got, want)
+		}
+	}
+}

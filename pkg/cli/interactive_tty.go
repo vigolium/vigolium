@@ -3,17 +3,28 @@ package cli
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/terminal"
 )
 
-// ttyProbe reports whether an interactive terminal is available: /dev/tty
-// opens and stdout is a terminal. A variable so tests can stand in for a
+// ttyDevice names the device that stands for the controlling terminal on goos:
+// /dev/tty on the unixes, and the console input buffer on Windows, which has no
+// /dev/tty.
+func ttyDevice(goos string) string {
+	if goos == "windows" {
+		return "CONIN$"
+	}
+	return "/dev/tty"
+}
+
+// ttyProbe reports whether an interactive terminal is available: the terminal
+// device opens and stdout is a terminal. A variable so tests can stand in for a
 // headless run.
 var ttyProbe = func() bool {
-	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	f, err := os.OpenFile(ttyDevice(runtime.GOOS), os.O_RDWR, 0)
 	if err != nil {
 		return false
 	}
