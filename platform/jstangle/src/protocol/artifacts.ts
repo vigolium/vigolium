@@ -38,11 +38,22 @@ export async function writeArtifact(
   };
 }
 
+/**
+ * Room kept for the `output_budget_exceeded` diagnostic that trimming appends.
+ * The diagnostic serialises to under 250 bytes; without the reserve, a trim
+ * that stopped with less than that to spare pushed the envelope back over the
+ * limit and the whole result was rejected instead of returned as partial.
+ */
+const BUDGET_DIAGNOSTIC_RESERVE = 512;
+
 export function fitEnvelope(envelope: AnalysisResultV2, maxBytes: number): { envelope: AnalysisResultV2; omitted: number } {
   const available = Math.max(1024, maxBytes - 4096);
   let omitted = 0;
   const size = () => Buffer.byteLength(`${JSON.stringify(envelope)}\n`);
-  while (envelope.records.length > 0 && size() > available) {
+  // Records are dropped only when the envelope is over budget, and then far
+  // enough that the diagnostic reporting it still fits.
+  const target = size() > available ? Math.max(0, available - BUDGET_DIAGNOSTIC_RESERVE) : available;
+  while (envelope.records.length > 0 && size() > target) {
     let index = -1;
     for (let i = envelope.records.length - 1; i >= 0; i--) {
       const record = envelope.records[i];
