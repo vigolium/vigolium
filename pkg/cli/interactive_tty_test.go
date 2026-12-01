@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 )
 
 // Commands that need a terminal refuse a headless run as a usage error that
@@ -29,4 +33,48 @@ func TestInteractiveCommandsWithoutTerminal(t *testing.T) {
 			t.Errorf("%v: raw TTY error leaked:\n%s", c.args, out+errOut)
 		}
 	}
+}
+
+// TestReadNonEmptyStdin: the --stdin prompt goes through the bounded reader,
+// so an inherited pipe that never closes ends at --input-read-timeout.
+func TestReadNonEmptyStdin(t *testing.T) {
+	t.Run("text", func(t *testing.T) {
+		w := withPipedStdin(t)
+		if _, err := w.WriteString("  find the admin panel\n"); err != nil {
+			t.Fatal(err)
+		}
+		_ = w.Close()
+		got, err := readNonEmptyStdin("--stdin")
+		if err != nil || got != "find the admin panel" {
+			t.Fatalf("got %q, %v; want %q, nil", got, err, "find the admin panel")
+		}
+	})
+	t.Run("empty", func(t *testing.T) {
+		w := withPipedStdin(t)
+		_ = w.Close()
+		_, err := readNonEmptyStdin("--stdin")
+		if classifyExitCode(err) != ExitUsageError {
+			t.Fatalf("err = %v, want a usage error", err)
+		}
+	})
+	t.Run("never closes", func(t *testing.T) {
+		old := globalInputReadTimeout
+		globalInputReadTimeout = 50 * time.Millisecond
+		t.Cleanup(func() { globalInputReadTimeout = old })
+		_ = withPipedStdin(t) // write nothing, never close
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := readNonEmptyStdin("--stdin")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil || !errors.Is(err, clicommon.ErrStdinTimeout) {
+				t.Fatalf("err = %v, want one wrapping ErrStdinTimeout", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("readNonEmptyStdin did not return: stdin read is unbounded")
+		}
+	})
 }

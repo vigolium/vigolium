@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
@@ -40,7 +39,7 @@ func requireInteractiveTTY(what, alt string) error {
 // (whitespace only) as a usage error: an empty prompt would still be sent to
 // the provider.
 func readNonEmptyStdin(flag string) (string, error) {
-	raw, err := io.ReadAll(os.Stdin)
+	raw, err := readStdin()
 	if err != nil {
 		return "", fmt.Errorf("read stdin: %w", err)
 	}
