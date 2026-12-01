@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -39,6 +40,47 @@ func TestWildcardModule_Engine_KeepsSiblingsThatShareAPrefix(t *testing.T) {
 		require.Greater(t, engine.taskQueue.Size(), before, "%s must be recursed into", dir)
 	}
 	require.False(t, engine.taskFilter.IsBlocked(server.URL+"/wp-content/"), "a real sibling must not be blocked")
+}
+
+// A host that really answers anything under a prefix is still caught: the
+// fourth sibling is not explored, later tasks under the prefix are refused,
+// tasks elsewhere and on other hosts are not, and one queued task is kept.
+func TestWildcardModule_Engine_BlocksAProvenPrefix(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/admin") {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<html>" + r.URL.Path + "</html>"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	cfg := testConfig(server.URL)
+	cfg.Filenames.UseObservedNames = true
+	cfg.Modules = config.DefaultModuleConfig()
+	engine, err := testEngineWithConfig(cfg)
+	require.NoError(t, err)
+	engine.AddObservedName("index")
+
+	// The names avoid digits on purpose: a digit makes the engine add
+	// numeric-fuzz tasks whose URL is the parent directory.
+	for _, dir := range []string{"/adminabc/", "/admindef/", "/adminghi/"} {
+		before := engine.taskQueue.Size()
+		require.NoError(t, engine.OnDirectoryDiscovered(server.URL+dir, 0))
+		require.Greater(t, engine.taskQueue.Size(), before, "%s must be recursed into", dir)
+	}
+	pattern := "^" + regexp.QuoteMeta(server.URL+"/admin")
+	require.GreaterOrEqual(t, engine.taskQueue.CountByPattern(pattern), 2, "tasks are queued under the prefix")
+
+	before := engine.taskQueue.Size()
+	require.NoError(t, engine.OnDirectoryDiscovered(server.URL+"/adminjkl/", 0))
+	require.LessOrEqual(t, engine.taskQueue.Size(), before, "the fourth sibling must not be recursed into")
+	require.Equal(t, 1, engine.taskQueue.CountByPattern(pattern), "one queued task under the prefix is kept")
+
+	require.True(t, engine.taskFilter.IsBlocked(server.URL+"/adminxyz/"), "a later task under the prefix is refused")
+	require.False(t, engine.taskFilter.IsBlocked(server.URL+"/other/"), "a task elsewhere on the host is not")
+	require.False(t, engine.taskFilter.IsBlocked("http://other.example/adminxyz/"), "nor is the same prefix on another host")
 }
 
 // The probe is the evidence behind a wildcard-prefix verdict, so each case is

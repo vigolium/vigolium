@@ -299,10 +299,20 @@ func (e *Engine) handleDirectoryModules(parsedURL *url.URL, cleanedPath string, 
 	}
 
 	// Handle queue cleanup request
-	if result.QueueCleanup != nil {
-		removed := e.taskQueue.RemoveByPattern(result.QueueCleanup.Pattern)
+	if cleanup := result.QueueCleanup; cleanup != nil {
+		removed := 0
+		switch cleanup.Action {
+		case module.QueueActionRemoveKeepOne:
+			removed = e.taskQueue.RemoveByPatternKeepOne(cleanup.Pattern)
+		case module.QueueActionRemoveMatching:
+			removed = e.taskQueue.RemoveByPattern(cleanup.Pattern)
+		default:
+			// QueueActionPauseMatching has no queue support; leave the queue alone.
+			logger.Debug("Unsupported queue cleanup action ignored",
+				zap.String("pattern", cleanup.Pattern))
+		}
 		logger.Info("Queue cleanup by module",
-			zap.String("pattern", result.QueueCleanup.Pattern),
+			zap.String("pattern", cleanup.Pattern),
 			zap.Int("removed", removed))
 	}
 
