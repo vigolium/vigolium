@@ -124,6 +124,49 @@ func TestCheckOutput_NonHTMLBodyIgnored(t *testing.T) {
 	assert.Empty(t, collectTargets(chain))
 }
 
+// A hit is a target a browser treats as another site from any page: at least two
+// leading separators after an optional scheme. A same-origin path is not a hit.
+func TestDomainRedirectRegex(t *testing.T) {
+	t.Parallel()
+	re := getDomainRedirectRegex("canary.com")
+
+	tests := []struct {
+		target string
+		want   bool
+	}{
+		{"https://canary.com", true},
+		{"Https://canary.com", true},
+		{`https:\\canary.com`, true},
+		{"//canary.com", true},
+		{"///canary.com", true},
+		{`/\canary.com`, true},
+		{`/\/\canary.com`, true},
+		{`\\canary.com`, true},
+		{"//user@canary.com", true},
+		{"https://xxx.canary.com", true},
+		{"https://canary.com/p?x=1", true},
+
+		// Zero or one separator: a same-origin relative path.
+		{"/canary.com", false},
+		{"canary.com", false},
+		{`\canary.com`, false},
+		// A scheme with fewer than two separators resolves against the page.
+		{"https:canary.com", false},
+		{"https:/canary.com", false},
+		// The domain's dot is a literal dot.
+		{"//canaryXcom", false},
+		{"/path/canary.com", false},
+		{"https://canary.com.evil.org", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%q", tt.target), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, re.MatchString(tt.target))
+		})
+	}
+}
+
 // scanNextParam drives the real scan method against handler, with a baseline
 // request whose `next` parameter looks like a redirect sink.
 func scanNextParam(t *testing.T, handler http.HandlerFunc) int {
@@ -189,4 +232,18 @@ func TestScanPerRequest_DetectsJSLocationRedirect(t *testing.T) {
 	})
 
 	assert.NotZero(t, found, "expected an open-redirect finding when a script redirect echoes the injected host")
+}
+
+// An application that strips the leading separators and redirects to a path on
+// its own origin is fixed: "/bttandfriends.com" is a same-origin path, not a
+// redirect to another site.
+func TestScanPerRequest_SameOriginSlashTargetNotReported(t *testing.T) {
+	t.Parallel()
+	found := scanNextParam(t, func(w http.ResponseWriter, r *http.Request) {
+		next := r.URL.Query().Get("next")
+		w.Header().Set("Location", "/"+strings.TrimLeft(next, "/\\"))
+		w.WriteHeader(http.StatusFound)
+	})
+
+	assert.Zero(t, found, "a same-origin path built from the parameter must not yield an open-redirect finding")
 }

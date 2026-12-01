@@ -666,12 +666,13 @@ func getLocationUrl(value string) string {
 }
 
 func getDomainRedirectRegex(domain string) *regexp.Regexp {
-	// Optional scheme, then any run of slashes/backslashes (covers //, /\, \\, ///,
-	// /\/\, and the backslash-scheme forms browsers normalise), then optional
-	// userinfo, then the attacker domain. The domain must be present, so accepting a
-	// wider set of leading separators catches blocklist-bypass redirect targets
-	// without loosening what counts as a redirect to that domain.
-	return regexp.MustCompile(fmt.Sprintf(`(?i)^(?:https?:)?[\\/]{0,4}(?:[a-zA-Z0-9\-_\.@]*)%s\/?(\/|[^.].*)?$`, domain))
+	// A hit is a target a browser treats as another site whatever page it is on:
+	// an optional http(s) scheme followed by at least two slash/backslash
+	// separators (//, /\, \\, ///, /\/\ and https:// or https:\\), optional
+	// userinfo or subdomain labels, then the domain. Zero or one separator
+	// (/domain, domain, \domain, https:/domain) is a same-origin path, so it is
+	// not a hit. The domain is quoted so its dots match only dots.
+	return regexp.MustCompile(fmt.Sprintf(`(?i)^(?:https?:)?[\\/]{2,4}(?:[a-zA-Z0-9\-_\.@]*)%s\/?(\/|[^.].*)?$`, regexp.QuoteMeta(domain)))
 }
 
 // redirectBypassPayloads returns the redirect-target payloads for domain. Beyond an
