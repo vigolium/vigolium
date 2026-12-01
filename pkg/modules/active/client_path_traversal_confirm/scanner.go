@@ -75,7 +75,7 @@ type Module struct {
 	modkit.BaseActiveModule
 	modkit.RequestScopeContextStubs // no-op ScanPer{InsertionPoint,Host}Context
 
-	budget *Budget
+	budget *modkit.BrowserBudget
 
 	// Navigate drives a browser to nav.URL and returns every request the browser
 	// made. Defaults to a spitolas.ProbeURL-backed impl; tests inject a fake.
@@ -104,7 +104,7 @@ func New() *Module {
 			modkit.ScanScopeRequest,
 			modkit.AllInsertionPointTypes,
 		),
-		budget: NewBudget(0, 0),
+		budget: modkit.NewBrowserBudget(0, 0),
 	}
 	m.ModuleTags = ModuleTags
 	m.Navigate = m.defaultNavigate
