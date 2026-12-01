@@ -221,20 +221,56 @@ func (e *CandidateElementExtractor) deniedByPattern(c *CandidateElement, pageURL
 		} else {
 			continue
 		}
-		if e.skippedDestructive != nil {
-			e.skippedDestructive.Add(1)
-		}
-		if !e.skipped.full() {
-			sc := scanevents.SkippedControl{Label: controlLabel(c), Reason: reason, Match: strings.TrimSpace(match)}
-			if c.Identification != nil {
-				sc.Selector = c.Identification.Value
-			}
-			if pageURL != nil {
-				sc.URL = pageURL()
-			}
-			e.skipped.add(sc)
-		}
+		e.recordSkipped(c, reason, match, pageURL)
 		return true
+	}
+	return false
+}
+
+// recordSkipped counts one refusal and samples it by name while the sample has
+// room.
+func (e *CandidateElementExtractor) recordSkipped(c *CandidateElement, reason, match string, pageURL func() string) {
+	if e.skippedDestructive != nil {
+		e.skippedDestructive.Add(1)
+	}
+	if e.skipped.full() {
+		return
+	}
+	sc := scanevents.SkippedControl{Label: controlLabel(c), Reason: reason, Match: strings.TrimSpace(match)}
+	if c.Identification != nil {
+		sc.Selector = c.Identification.Value
+	}
+	if pageURL != nil {
+		sc.URL = pageURL()
+	}
+	e.skipped.add(sc)
+}
+
+// DeniesAutoRequest is the click guard for a request the crawl makes on its
+// own initiative: a seed it would navigate to, or a link or GET form an
+// in-page primer would fetch. target is the URL; label is what the control
+// reads as on the page (link text, submit label), "" when there is none.
+//
+// It is the same check a click goes through (deny_click_pattern,
+// deny_click_extra, and the logout pattern on an authenticated crawl), applied
+// to the label and to what the URL reads as (safety.URLSubject), and it is
+// counted and sampled like a refused click. One difference: emptying
+// deny_click_pattern lets the operator click destructive controls, but a
+// request the crawl makes by itself is never the operator's choice, so the
+// built-in destructive pattern still applies to it.
+func (e *CandidateElementExtractor) DeniesAutoRequest(target, label string, pageURL func() string) bool {
+	if e == nil {
+		return false
+	}
+	c := &CandidateElement{Text: label, Href: safety.URLSubject(target), EventType: EventTypeClick}
+	if e.deniedByPattern(c, pageURL) {
+		return true
+	}
+	for _, f := range []string{c.Text, c.Href} {
+		if m, ok := firstMatch(safety.DestructiveNameRe, f); ok {
+			e.recordSkipped(c, "deny_click", m, pageURL)
+			return true
+		}
 	}
 	return false
 }

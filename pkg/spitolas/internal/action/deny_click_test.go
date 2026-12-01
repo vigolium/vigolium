@@ -124,6 +124,95 @@ func TestDenyClickExtraWidensAndSamples(t *testing.T) {
 	}
 }
 
+// A request the crawl makes on its own (a seed navigation, a primed link or
+// GET form) goes through the click guard: the URL's path, decoded query and
+// fragment are read, so is the control's label, and each refusal is counted
+// and sampled like a refused click.
+func TestDeniesAutoRequest(t *testing.T) {
+	const books = "https://app.example.com/catalog?category=Books"
+
+	t.Run("default guard", func(t *testing.T) {
+		cfg, err := config.New("https://app.example.com/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := NewCandidateElementExtractor(cfg)
+		for _, tc := range []struct{ target, label string }{
+			{"https://app.example.com/logout", ""},
+			{"https://app.example.com/x?action=logout", ""},
+			{"https://app.example.com/#/logout", ""},
+			{"https://app.example.com/item?id=7", "Delete"},
+		} {
+			if !e.DeniesAutoRequest(tc.target, tc.label, nil) {
+				t.Errorf("DeniesAutoRequest(%q, %q) = false, want true", tc.target, tc.label)
+			}
+		}
+		if e.DeniesAutoRequest(books, "Books", nil) {
+			t.Error("a neutral link with a neutral label must stay requestable")
+		}
+		if n := e.SkippedDestructive(); n != 4 {
+			t.Errorf("SkippedDestructive = %d, want 4", n)
+		}
+		sample := e.SkippedControls()
+		if len(sample) == 0 {
+			t.Fatal("refused requests must be sampled")
+		}
+		for _, sc := range sample {
+			if sc.Reason != "deny_click" {
+				t.Errorf("sample %+v: reason = %q, want deny_click", sc, sc.Reason)
+			}
+		}
+	})
+
+	// Emptying deny_click_pattern is the operator choosing to click destructive
+	// controls; it is not a choice about what the crawl requests by itself.
+	t.Run("click guard off", func(t *testing.T) {
+		cfg, err := config.New("https://app.example.com/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.DenyClickPattern = ""
+		e := NewCandidateElementExtractor(cfg)
+		if !e.DeniesAutoRequest("https://app.example.com/account/delete", "", nil) {
+			t.Fatal("the built-in destructive pattern must still apply to the crawl's own requests")
+		}
+		if e.DeniesAutoRequest(books, "Books", nil) {
+			t.Error("a neutral link with a neutral label must stay requestable")
+		}
+		sample := e.SkippedControls()
+		if len(sample) != 1 || sample[0].Reason != "deny_click" {
+			t.Errorf("sample = %+v, want one deny_click refusal", sample)
+		}
+		if n := e.SkippedDestructive(); n != 1 {
+			t.Errorf("SkippedDestructive = %d, want 1", n)
+		}
+	})
+
+	t.Run("authenticated logout", func(t *testing.T) {
+		cfg, err := config.New("https://app.example.com/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.DenyClickPattern = ""
+		cfg.ExtraHeaders = map[string]string{"Authorization": "Bearer x"}
+		e := NewCandidateElementExtractor(cfg)
+		if !e.DeniesAutoRequest("https://app.example.com/signout", "", nil) {
+			t.Fatal("an authenticated crawl must not request a logout URL")
+		}
+		sample := e.SkippedControls()
+		if len(sample) != 1 || sample[0].Reason != "logout" {
+			t.Errorf("sample = %+v, want one logout refusal", sample)
+		}
+	})
+
+	t.Run("nil extractor", func(t *testing.T) {
+		var e *CandidateElementExtractor
+		if e.DeniesAutoRequest("https://app.example.com/logout", "Log out", nil) {
+			t.Error("a nil extractor denies nothing")
+		}
+	})
+}
+
 // The sample is bounded; the count is not.
 func TestSkippedControlSampleIsBounded(t *testing.T) {
 	cfg, err := config.New("https://app.example.com/")
