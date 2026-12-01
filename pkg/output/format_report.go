@@ -138,6 +138,12 @@ func buildReportData(items []any, title string, meta HTMLReportMeta) ReportData 
 	md := goldmark.New()
 
 	for _, item := range items {
+		if typ, ok := envelopeType(item); ok && typ == "http_record" {
+			// Counted exactly as the http_record case below does, without
+			// marshaling the record's bodies to find that out.
+			rd.TotalRequests++
+			continue
+		}
 		raw, err := json.Marshal(item)
 		if err != nil {
 			continue

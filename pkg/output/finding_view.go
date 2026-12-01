@@ -63,11 +63,31 @@ func decodeFindingView(data json.RawMessage) FindingView {
 	return v
 }
 
+// EnvelopeTyper is implemented by export envelopes so a renderer can learn
+// an item's type without marshaling it. Marshaling an http_record
+// base64-encodes its whole request and response body, which is wasted work
+// for a renderer that only wants to skip or count it.
+type EnvelopeTyper interface {
+	EnvelopeType() string
+}
+
+// envelopeType returns item's envelope type when it can be read without
+// marshaling.
+func envelopeType(item any) (string, bool) {
+	if et, ok := item.(EnvelopeTyper); ok {
+		return et.EnvelopeType(), true
+	}
+	return "", false
+}
+
 // collectFindingViews decodes the finding envelopes of an export item set in
 // item order.
 func collectFindingViews(items []any) []FindingView {
 	var out []FindingView
 	for _, item := range items {
+		if typ, ok := envelopeType(item); ok && typ != "finding" {
+			continue
+		}
 		raw, err := json.Marshal(item)
 		if err != nil {
 			continue
