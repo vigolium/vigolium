@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -90,13 +91,23 @@ func agentChildBin() (dir, exe string) {
 		if err != nil {
 			return
 		}
-		if err := os.Symlink(self, filepath.Join(tmp, "vigolium")); err != nil {
+		if err := os.Symlink(self, filepath.Join(tmp, childLinkName(runtime.GOOS))); err != nil {
 			zap.L().Debug("agent child env: cannot link vigolium", zap.Error(err))
 			return
 		}
 		childBinDir = tmp
 	})
 	return childBinDir, childBinPath
+}
+
+// childLinkName is the file name of the PATH pin's link to this executable on
+// goos. Windows resolves a command through the executable extensions, so a
+// link without one is never found there.
+func childLinkName(goos string) string {
+	if goos == "windows" {
+		return "vigolium.exe"
+	}
+	return "vigolium"
 }
 
 // agentChildDBPath is the database a child should open: the one this process
