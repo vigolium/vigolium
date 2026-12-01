@@ -880,6 +880,9 @@
         },
         "recoverable": {
           "type": "boolean"
+        },
+        "location": {
+          "$ref": "#/$defs/jstangle.SourceLocation"
         }
       },
       "additionalProperties": false,
@@ -892,6 +895,21 @@
         "message",
         "recoverable"
       ]
+    },
+    "jstangle.SourceLocation": {
+      "properties": {
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        },
+        "offset": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     }
   },
   "properties": {
