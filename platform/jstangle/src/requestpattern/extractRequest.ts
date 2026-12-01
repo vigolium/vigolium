@@ -8,6 +8,7 @@ import {
   type EffectiveIteration,
 } from "../mapping";
 import type { ExtractedRequest, TrackedVariableMap } from "./types";
+import { trackedValues } from "./types";
 import { isURLLike } from "./utils";
 import { getEngineState } from "../context/engine-state";
 import { isUrlModelReference, resolveUrlConstructor, urlConstructorKind } from "./urlModel";
@@ -176,7 +177,7 @@ function resolveValueNoConditional(
   if (t.isNullLiteral(node)) return "null";
 
   if (t.isIdentifier(node)) {
-    const values = trackedVars[node.name];
+    const values = trackedValues(trackedVars, node.name);
     if (values && values.length > 0) return values[0];
     return `\${${node.name}}`;
   }
@@ -433,11 +434,11 @@ export function resolveValue(
 
     // First: check tracked variables (now returns array)
     const qualifiedValues = context?.scopeIds
-      ?.map((scopeId) => trackedVars[`scope:${scopeId}:${varName}`])
+      ?.map((scopeId) => trackedValues(trackedVars, `scope:${scopeId}:${varName}`))
       .find((values) => values?.length);
-    const trackedValues = qualifiedValues ?? trackedVars[varName];
-    if (trackedValues && trackedValues.length > 0) {
-      return boundedAlternatives(trackedValues);
+    const identifierValues = qualifiedValues ?? trackedValues(trackedVars, varName);
+    if (identifierValues && identifierValues.length > 0) {
+      return boundedAlternatives(identifierValues);
     }
 
     // Second: check function map if we have context
@@ -469,9 +470,9 @@ export function resolveValue(
 
     // Try full path first (for webpack imports like a.O.accountLogin)
     const qualifiedFullPathValues = fullPath && context?.scopeIds
-      ? context.scopeIds.map((scopeId) => trackedVars[`scope:${scopeId}:${fullPath}`]).find((values) => values?.length)
+      ? context.scopeIds.map((scopeId) => trackedValues(trackedVars, `scope:${scopeId}:${fullPath}`)).find((values) => values?.length)
       : undefined;
-    const fullPathValues = qualifiedFullPathValues ?? (fullPath ? trackedVars[fullPath] : undefined);
+    const fullPathValues = qualifiedFullPathValues ?? (fullPath ? trackedValues(trackedVars, fullPath) : undefined);
     if (fullPathValues && fullPathValues.length > 0) {
       return fullPathValues;
     }
@@ -483,9 +484,9 @@ export function resolveValue(
         : "";
 
     const qualifiedPropValues = propertyName && context?.scopeIds
-      ? context.scopeIds.map((scopeId) => trackedVars[`scope:${scopeId}:${propertyName}`]).find((values) => values?.length)
+      ? context.scopeIds.map((scopeId) => trackedValues(trackedVars, `scope:${scopeId}:${propertyName}`)).find((values) => values?.length)
       : undefined;
-    const propValues = qualifiedPropValues ?? (propertyName ? trackedVars[propertyName] : undefined);
+    const propValues = qualifiedPropValues ?? (propertyName ? trackedValues(trackedVars, propertyName) : undefined);
     if (propValues && propValues.length > 0) {
       return propValues;
     }
@@ -495,7 +496,7 @@ export function resolveValue(
     const twoLevelPath =
       objName && propertyName ? `${objName}.${propertyName}` : propertyName;
 
-    const twoLevelValues = twoLevelPath ? trackedVars[twoLevelPath] : undefined;
+    const twoLevelValues = twoLevelPath ? trackedValues(trackedVars, twoLevelPath) : undefined;
     if (twoLevelValues && twoLevelValues.length > 0) {
       return twoLevelValues;
     }

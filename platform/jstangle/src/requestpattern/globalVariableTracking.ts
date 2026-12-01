@@ -392,7 +392,7 @@ export function getTrackedVariablesMap(): TrackedVariableMap {
         state.trackedVariablesFinalized = true;
     }
 
-    const map: TrackedVariableMap = {};
+    const map = Object.create(null) as TrackedVariableMap;
     for (const [key, values] of trackedVariables()) {
         map[key] = [...values];
     }
@@ -405,7 +405,7 @@ export function getTrackedVariablesMap(): TrackedVariableMap {
  * that run before request extraction and must not finalize early.
  */
 export function snapshotTrackedVariables(): TrackedVariableMap {
-    const map: TrackedVariableMap = {};
+    const map = Object.create(null) as TrackedVariableMap;
     for (const [key, values] of trackedVariables()) {
         map[key] = [...values];
     }

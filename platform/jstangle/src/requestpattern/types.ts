@@ -15,6 +15,14 @@ export interface ExtractedRequest {
 export type TrackedVariableMap = Record<string, string[]>;
 
 /**
+ * Own-property lookup. Keys come from the analysed bundle, so `constructor`,
+ * `toString` or `__proto__` must never resolve through Object.prototype.
+ */
+export function trackedValues(map: TrackedVariableMap, key: string): string[] | undefined {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+/**
  * Context for resolving values within a function
  */
 export interface ResolutionContext {

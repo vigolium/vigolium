@@ -57,4 +57,10 @@ describe('expandTemplatePlaceholders', () => {
     const out = expandTemplatePlaceholders('${A}', { A: ['a$&b'] }, LIMITS);
     expect(out).toEqual(['a$&b']);
   });
+
+  test('placeholders named after Object.prototype members stay unresolved', () => {
+    expect(expandTemplatePlaceholders('/api/${cfg.constructor}/x', {}, LIMITS))
+      .toEqual(['/api/${cfg.constructor}/x']);
+    expect(expandTemplatePlaceholders('${toString}', {}, LIMITS)).toEqual(['${toString}']);
+  });
 });

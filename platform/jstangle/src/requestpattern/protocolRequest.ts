@@ -30,10 +30,7 @@ function calleeName(node: t.Node): string | null {
 // Constructor name -> pseudo-method tag for non-HTTP protocols.
 // These are recorded for discovery/reporting but never replayed as HTTP
 // (see isReplayableMethod in the Go discovery layer).
-const PROTOCOL_CONSTRUCTORS: Record<string, string> = {
-  WebSocket: 'WS',
-  EventSource: 'SSE',
-};
+const PROTOCOL_CONSTRUCTORS = new Map<string, string>([['WebSocket', 'WS'], ['EventSource', 'SSE']]);
 
 /**
  * Detect non-HTTP protocol endpoints and beacon calls:
@@ -89,7 +86,7 @@ export function createProtocolRequestTransform(
           exit(path) {
             const name = calleeName(path.node.callee);
             if (!name) return;
-            const method = PROTOCOL_CONSTRUCTORS[name];
+            const method = PROTOCOL_CONSTRUCTORS.get(name);
             if (!method) return;
             emit(path, path.node.arguments[0], method);
           },

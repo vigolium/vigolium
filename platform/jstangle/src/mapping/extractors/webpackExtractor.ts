@@ -18,6 +18,7 @@ import { traverse } from '../../ast-utils/babel';
 import type { NodePath } from '../../ast-utils/babel';
 import type { FunctionMap, FunctionDefinition } from '../types';
 import type { TrackedVariableMap } from '../../requestpattern/types';
+import { trackedValues } from '../../requestpattern/types';
 import { getEngineState } from '../../context/engine-state';
 
 // =============================================================================
@@ -2266,11 +2267,11 @@ const DEFAULT_EXPAND_LIMITS: TemplateExpandLimits = {
 
 /** Candidate values for a single `${varPath}` placeholder (full path, then last segment). */
 function candidatesFor(varPath: string, trackedVars: TrackedVariableMap, maxAlt: number): string[] {
-  const full = trackedVars[varPath];
+  const full = trackedValues(trackedVars, varPath);
   if (full && full.length) return full.slice(0, maxAlt);
   const lastPart = varPath.split('.').pop();
   if (lastPart) {
-    const byLast = trackedVars[lastPart];
+    const byLast = trackedValues(trackedVars, lastPart);
     if (byLast && byLast.length) return byLast.slice(0, maxAlt);
   }
   return [];
