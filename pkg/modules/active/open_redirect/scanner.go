@@ -1,6 +1,7 @@
 package open_redirect
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
@@ -586,91 +587,59 @@ var jsRedirectPatterns = []struct {
 
 func checkOutput(respChain *httpUtils.ResponseChain, callback func(nextLoc string) bool) {
 	resp := respChain.Response()
-	// ! Note: do not check status cod
-	var shouldContinue bool
+	// The status code is deliberately not checked: Refresh, meta and JavaScript
+	// redirects arrive on 200 responses.
 
-	// (1) Check if redirection by "Location" header
-	// http://en.wikipedia.org/wiki/HTTP_location
-	// HTTP/1.1 302 Found
-	// Location: http://www.example.org/index.php
-	locHeader := resp.Header.Get("Location")
-	if locHeader != "" {
-		shouldContinue = callback(locHeader)
-	}
-	if !shouldContinue {
-		return
-	}
-	// (2) Check if redirection by "Refresh" header
-	// http://en.wikipedia.org/wiki/URL_redirection
-	// HTTP/1.1 200 ok
-	// Refresh: 0; url=http://www.example.com/
-	refreshHeader := resp.Header.Get("Refresh")
-	if refreshHeader != "" {
-		shouldContinue = callback(refreshHeader)
-	}
-	if !shouldContinue {
-		return
-	}
-	// (3) Check if redirection occurs by "Meta" content header
-	// http://code.google.com/p/html5security/wiki/RedirectionMethods
-	// <meta http-equiv="location" content="URL=http://evil.com" />
-	// <meta http-equiv="refresh" content="0;url=http://evil.com/" />
-	ctHeader := resp.Header.Get("Content-Type")
-	if strings.Contains(ctHeader, "/html") {
-		html, err := htmlquery.Parse(respChain.Body())
-		if err != nil {
+	// (1) Location header.
+	if loc := resp.Header.Get("Location"); loc != "" {
+		if !callback(loc) {
 			return
 		}
+	}
 
-		meta := htmlquery.Find(html, "//meta")
-		for _, m := range meta {
-			if strings.EqualFold(htmlquery.SelectAttr(m, "http-equiv"), "location") {
-				content := strings.ToLower(htmlquery.SelectAttr(m, "content"))
-				if content == "" {
-					continue
-				}
-
-				shouldContinue = callback(getLocationUrl(content))
-				if !shouldContinue {
-					return
-				}
-			}
-
-			if strings.EqualFold(htmlquery.SelectAttr(m, "http-equiv"), "refresh") {
-				content := strings.ToLower(htmlquery.SelectAttr(m, "content"))
-				if content == "" {
-					continue
-				}
-
-				shouldContinue = callback(getRefreshUrl(content))
-				if !shouldContinue {
-					return
-				}
-			}
-		}
-		if !shouldContinue {
+	// (2) Refresh header: "0; url=http://www.example.com/". Hand the callback
+	// the URL, not the raw header value.
+	if target := getRefreshUrl(resp.Header.Get("Refresh")); target != "" {
+		if !callback(target) {
 			return
 		}
+	}
 
-		// (4) Check if redirection occurs by Base Tag
-		// http://code.google.com/p/html5security/wiki/RedirectionMethods
-		// <base href="http://evil.com/" />
+	// (3) and (5) need an HTML body.
+	if !strings.Contains(resp.Header.Get("Content-Type"), "/html") {
+		return
+	}
+	// Read through BodyBytes: Body() is the chain's pooled buffer and reading
+	// from it would leave the body empty for every later reader.
+	html, err := htmlquery.Parse(bytes.NewReader(respChain.BodyBytes()))
+	if err != nil {
+		return
+	}
 
-		// (5) Check if redirection occurs by Javascript
-		// http://code.google.com/p/html5security/wiki/RedirectionMethods
-		scripts := htmlquery.Find(html, "//script")
-		for _, s := range scripts {
-			scriptContent := htmlquery.InnerText(s)
-			// Check for JavaScript based redirections
-			for _, jsPattern := range jsRedirectPatterns {
-				matches := jsPattern.pattern.FindStringSubmatch(scriptContent)
-				if len(matches) > 1 {
-					url := matches[1]
-					shouldContinue = callback(url)
-					if !shouldContinue {
-						return
-					}
-				}
+	// (3) <meta http-equiv="location|refresh" content="...">
+	for _, m := range htmlquery.Find(html, "//meta") {
+		equiv := htmlquery.SelectAttr(m, "http-equiv")
+		content := htmlquery.SelectAttr(m, "content")
+		var target string
+		switch {
+		case strings.EqualFold(equiv, "location"):
+			target = getLocationUrl(content)
+		case strings.EqualFold(equiv, "refresh"):
+			target = getRefreshUrl(content)
+		}
+		if target != "" && !callback(target) {
+			return
+		}
+	}
+
+	// (5) JavaScript redirects. The URL is always the LAST capture group: two
+	// of the patterns capture the method name first.
+	for _, s := range htmlquery.Find(html, "//script") {
+		scriptContent := htmlquery.InnerText(s)
+		for _, jsPattern := range jsRedirectPatterns {
+			matches := jsPattern.pattern.FindStringSubmatch(scriptContent)
+			if len(matches) > 1 && !callback(matches[len(matches)-1]) {
+				return
 			}
 		}
 	}
