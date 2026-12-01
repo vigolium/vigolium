@@ -9,6 +9,7 @@ import (
 
 	"github.com/grafana/sobek"
 	"github.com/vigolium/vigolium/pkg/database"
+	gohttp "github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/jsext/api/parse"
 	"go.uber.org/zap"
@@ -166,6 +167,35 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						return vm.NewArray()
 					}
 
+					// One credential-free view of the requester per session, made
+					// here, on the calling goroutine, before anything is sent, and
+					// kept for the whole call. A view shares the transport, the rate
+					// limiter and the scope checks; it has its own cookie jar, none
+					// of the operator's credential headers and no live session. So a
+					// session's replay carries only what the session supplies, and a
+					// cookie set on one session's replay never reaches another's.
+					//
+					// A session whose view cannot be made is not sent at all. It must
+					// never fall back to httpClient, which carries the scan's own
+					// credentials.
+					sessionClients := make([]*gohttp.Requester, numSessions)
+					var viewErr error
+					viewFailures := 0
+					for si := range sessionClients {
+						view, err := httpClient.CloneWithoutCredentials()
+						if err != nil {
+							viewErr = err
+							viewFailures++
+							continue
+						}
+						sessionClients[si] = view
+					}
+					if viewFailures > 0 {
+						zap.L().Warn(authTestNoViewMsg,
+							zap.Int("sessions", viewFailures),
+							zap.Error(viewErr))
+					}
+
 					// For each record, replay with each session and collect results.
 					//
 					// A sobek VM is not safe for concurrent use, so every call that
@@ -180,20 +210,31 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						origStatus, origBody := rawResponseStatusBody(doRawRequestBytesTo(httpClient, rec.rawReq, rec.targetURL))
 
 						// Build each session's request here, on the calling goroutine.
+						// The record's own Cookie and Authorization are removed first,
+						// so a replay is authenticated only by what its session
+						// supplies. The original above keeps them: it is the baseline.
+						baseReq := stripRecordCredentials(rec.rawReq)
 						sessionReqs := make([]string, numSessions)
 						for si, sess := range sessions {
-							sessionReqs[si] = injectSessionHeaders(vm, rec.rawReq, sess.obj)
+							sessionReqs[si] = injectSessionHeaders(vm, baseReq, sess.obj)
 						}
 
-						// Send them concurrently (no VM access in goroutines).
+						// Send them concurrently, each through its session's own view
+						// (no VM access in goroutines).
 						slots := make([]respSlot, numSessions)
 						var wg sync.WaitGroup
 						for si, sessionReq := range sessionReqs {
+							client := sessionClients[si]
+							if client == nil {
+								// No view for this session: report it as not sent.
+								slots[si] = respSlot{err: true}
+								continue
+							}
 							wg.Add(1)
-							go func(idx int, raw, target string) {
+							go func(idx int, client *gohttp.Requester, raw, target string) {
 								defer wg.Done()
-								slots[idx] = doRawRequestBytesTo(httpClient, raw, target)
-							}(si, sessionReq, rec.targetURL)
+								slots[idx] = doRawRequestBytesTo(client, raw, target)
+							}(si, client, sessionReq, rec.targetURL)
 						}
 						wg.Wait()
 
@@ -346,6 +387,42 @@ func rawResponseStatusBody(slot respSlot) (int, string) {
 	return resp.StatusCode(), string(resp.Body())
 }
 
+// stripRecordCredentials returns rawReq without the headers that carry the
+// captured identity: Cookie and Authorization. Every other header and the body
+// are kept. A request that has neither header is returned unchanged.
+func stripRecordCredentials(rawReq string) string {
+	headerSection, body := parse.SplitHTTPMessage(rawReq)
+	lines := parse.SplitHeaderLines(headerSection)
+	if len(lines) == 0 {
+		return rawReq
+	}
+
+	var sb strings.Builder
+	sb.WriteString(lines[0])
+	sb.WriteString("\r\n")
+	removed := false
+	for _, line := range lines[1:] {
+		if idx := strings.IndexByte(line, ':'); idx > 0 {
+			name := strings.TrimSpace(line[:idx])
+			if strings.EqualFold(name, "Cookie") || strings.EqualFold(name, "Authorization") {
+				removed = true
+				continue
+			}
+		}
+		sb.WriteString(line)
+		sb.WriteString("\r\n")
+	}
+	if !removed {
+		return rawReq
+	}
+
+	sb.WriteString("\r\n")
+	if body != "" {
+		sb.WriteString(body)
+	}
+	return sb.String()
+}
+
 // jaccardSimilarity computes word-level Jaccard similarity between two strings.
 func jaccardSimilarity(a, b string) float64 {
 	wordRe := regexp.MustCompile(`\w+`)
@@ -375,6 +452,10 @@ func jaccardSimilarity(a, b string) float64 {
 
 	return float64(intersection) / float64(union)
 }
+
+// authTestNoViewMsg is logged once per authTest call in which a session had no
+// credential-free view of the requester, so its replays were not sent.
+const authTestNoViewMsg = "http.authTest: session replays not sent: no credential-free view of the requester"
 
 // authTestSkippedMsg is logged once per authTest call that skipped records.
 const authTestSkippedMsg = "http.authTest: skipped records that carry no request data and could not be loaded by UUID"

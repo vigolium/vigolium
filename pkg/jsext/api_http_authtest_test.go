@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vigolium/vigolium/pkg/database"
+	"github.com/vigolium/vigolium/pkg/httpstack"
+	"github.com/vigolium/vigolium/pkg/types"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -23,9 +25,11 @@ import (
 // in api_http_helpers_test.go.
 //
 // authTest first replays each record as it was given (the "original"), then
-// once per session with that session's headers written over the record's. A
-// session is "accessible" when its response has the original's status class
-// and a body similarity above 0.8.
+// once per session: the record's Cookie and Authorization are removed, the
+// session's headers are written over what remains, and the replay is sent
+// through a credential-free view of the requester, so the scan's own
+// credentials are not added to it. A session is "accessible" when its response
+// has the original's status class and a body similarity above 0.8.
 //
 // With two or more sessions the replays of one record are sent concurrently,
 // so a test that passes several sessions asserts on which requests the server
@@ -50,13 +54,15 @@ func newItemServer(t *testing.T, allowed ...string) *helperServer {
 }
 
 const (
-	// authSessionsScript declares one labelled session per role, and one with
-	// no headers at all.
+	// authSessionsScript declares one labelled session per role, one with no
+	// headers at all, and two that carry credentials of their own.
 	authSessionsScript = `
 var admin = vigolium.http.session({headers: {"X-Role": "admin"}}); admin.label = "admin";
 var user = vigolium.http.session({headers: {"X-Role": "user"}}); user.label = "user";
 var guest = vigolium.http.session({headers: {"X-Role": "guest"}}); guest.label = "guest";
 var anon = vigolium.http.session(); anon.label = "anon";
+var tokenOnly = vigolium.http.session({headers: {"Authorization": "Bearer USER-TOKEN-FIXTURE"}}); tokenOnly.label = "tokenOnly";
+var tokenAndCookie = vigolium.http.session({headers: {"Authorization": "Bearer USER-TOKEN-FIXTURE"}, cookies: {sid: "USER-COOKIE-FIXTURE"}}); tokenAndCookie.label = "tokenAndCookie";
 `
 	// ownerRecord is a stored request that carries its owner's credentials,
 	// which is what a DBRecord holds.
@@ -65,6 +71,32 @@ var anon = vigolium.http.session(); anon.label = "anon";
 	// credentials.
 	bareRecord = `{uuid: "rec-1", url: BASE + "/item/1", method: "GET"}`
 )
+
+// Fixture credentials: invented values that exist only in this test file.
+const (
+	ownerAuthorization = "Bearer OWNER-TOKEN-FIXTURE"
+	ownerCookie        = "sid=OWNER-COOKIE-FIXTURE"
+	userAuthorization  = "Bearer USER-TOKEN-FIXTURE"
+	userCookie         = "sid=USER-COOKIE-FIXTURE"
+)
+
+// credentialRecord is a stored request that carries its owner's Cookie and
+// Authorization, plus one header that is not a credential.
+const credentialRecord = `{uuid: "rec-1", request: "GET /item/1 HTTP/1.1\r\nHost: " + HOST + "\r\nCookie: sid=OWNER-COOKIE-FIXTURE\r\nAuthorization: Bearer OWNER-TOKEN-FIXTURE\r\nX-Trace: keep-me\r\n\r\n"}`
+
+// newBearerServer serves itemBody to a request whose Authorization header is
+// one of allowed and answers 403 "forbidden" to every other request.
+func newBearerServer(t *testing.T, allowed ...string) *helperServer {
+	t.Helper()
+	return newHelperServer(t, func(w http.ResponseWriter, req helperRequest) {
+		if slices.Contains(allowed, req.Header.Get("Authorization")) {
+			_, _ = io.WriteString(w, itemBody)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "forbidden")
+	})
+}
 
 type authTestSessionResult struct {
 	SessionLabel   string  `json:"session_label"`
@@ -159,11 +191,70 @@ func TestHTTPHelper_AuthTest_SingleSession(t *testing.T) {
 	}
 }
 
-// CHARACTERIZATION: AuthTestOptions.method "replay" is documented as replaying
-// the request "with different auth headers". A session with no headers changes
-// nothing, so its replay carries the record's own credentials and is reported
-// accessible: there is no way to replay a stored request unauthenticated.
-func TestHTTPHelper_AuthTest_EmptySessionReplaysTheRecordsCredentials(t *testing.T) {
+// A session's replay carries the session's credentials and none of the
+// record's: authTest removes the record's Cookie and Authorization before it
+// applies the session's headers. The original keeps them; it is the baseline.
+func TestHTTPHelper_AuthTest_ReplayCarriesOnlyTheSessionsCredentials(t *testing.T) {
+	tests := []struct {
+		name       string
+		session    string
+		wantAuth   []string // Authorization values on the replay
+		wantCookie []string // Cookie values on the replay
+		want       authTestSessionResult
+		vuln       string
+		conf       float64
+	}{
+		{
+			// A session with no headers is an unauthenticated request.
+			name: "empty session", session: "anon",
+			want: authTestSessionResult{SessionLabel: "anon", Status: 403, BodySimilarity: 0, Accessible: false},
+			vuln: "none", conf: 0,
+		},
+		{
+			// The record's cookie does not ride along with the session's token.
+			name: "session with a token", session: "tokenOnly",
+			wantAuth: []string{userAuthorization},
+			want:     authTestSessionResult{SessionLabel: "tokenOnly", Status: 200, BodySimilarity: 1, Accessible: true},
+			vuln:     "bola", conf: 0.5,
+		},
+		{
+			// What the session itself supplies is not removed.
+			name: "session with a token and a cookie", session: "tokenAndCookie",
+			wantAuth: []string{userAuthorization}, wantCookie: []string{userCookie},
+			want: authTestSessionResult{SessionLabel: "tokenAndCookie", Status: 200, BodySimilarity: 1, Accessible: true},
+			vuln: "bola", conf: 0.5,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newBearerServer(t, ownerAuthorization, userAuthorization)
+			vm := helperVM(t, srv)
+
+			results := runAuthTest(t, vm, tc.session, credentialRecord)
+			require.Len(t, results, 1)
+			require.Len(t, results[0].Results, 1)
+			assert.Equal(t, tc.want, results[0].Results[0])
+			assert.Equal(t, tc.vuln, results[0].Vulnerability)
+			assert.InDelta(t, tc.conf, results[0].Confidence, 1e-9)
+
+			reqs := srv.requests()
+			require.Len(t, reqs, 2, "the original, then the session's replay")
+
+			assert.Equal(t, []string{ownerAuthorization}, reqs[0].Header.Values("Authorization"), "the original keeps the record's token")
+			assert.Equal(t, []string{ownerCookie}, reqs[0].Header.Values("Cookie"), "the original keeps the record's cookie")
+
+			assert.Equal(t, tc.wantAuth, reqs[1].Header.Values("Authorization"))
+			assert.Equal(t, tc.wantCookie, reqs[1].Header.Values("Cookie"))
+			assert.Equal(t, "keep-me", reqs[1].Header.Get("X-Trace"), "a header that is not a credential is kept")
+		})
+	}
+}
+
+// Only Cookie and Authorization are removed. A credential carried in any other
+// header (X-Api-Key, or the X-Role these fixtures use) stays on the replay
+// unless the session sets a header of the same name, so an empty session still
+// replays it.
+func TestHTTPHelper_AuthTest_OtherHeadersOfTheRecordAreKept(t *testing.T) {
 	srv := newItemServer(t, "admin", "user")
 	vm := helperVM(t, srv)
 
@@ -171,10 +262,42 @@ func TestHTTPHelper_AuthTest_EmptySessionReplaysTheRecordsCredentials(t *testing
 	require.Len(t, results, 1)
 	require.Len(t, results[0].Results, 1)
 	assert.Equal(t, authTestSessionResult{SessionLabel: "anon", Status: 200, BodySimilarity: 1, Accessible: true}, results[0].Results[0])
-	assert.Equal(t, "bola", results[0].Vulnerability)
-	assert.InDelta(t, 0.5, results[0].Confidence, 1e-9)
 
 	assert.Equal(t, []string{"admin", "admin"}, rolesSeen(srv), "the anon replay still sent X-Role: admin")
+}
+
+func TestHTTPHelper_AuthTest_StripRecordCredentials(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "cookie and authorization, any case",
+			in:   "POST /a HTTP/1.1\r\nHost: h\r\ncookie: a=1\r\nX-Keep: 1\r\nAUTHORIZATION: Bearer t\r\nContent-Length: 2\r\n\r\nhi",
+			want: "POST /a HTTP/1.1\r\nHost: h\r\nX-Keep: 1\r\nContent-Length: 2\r\n\r\nhi",
+		},
+		{
+			name: "nothing to remove returns the input unchanged",
+			in:   "GET /a HTTP/1.1\nHost: h\nX-Keep: 1\n\n",
+			want: "GET /a HTTP/1.1\nHost: h\nX-Keep: 1\n\n",
+		},
+		{
+			name: "a name that only contains the word is kept",
+			in:   "GET /a HTTP/1.1\r\nHost: h\r\nX-Cookie-Consent: yes\r\nProxy-Authorization: Basic x\r\n\r\n",
+			want: "GET /a HTTP/1.1\r\nHost: h\r\nX-Cookie-Consent: yes\r\nProxy-Authorization: Basic x\r\n\r\n",
+		},
+		{
+			name: "empty input",
+			in:   "",
+			want: "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, stripRecordCredentials(tc.in))
+		})
+	}
 }
 
 // storedItemUUID names the record storeItemRecord saves.
@@ -394,4 +517,89 @@ JSON.stringify(vigolium.http.authTest({sessions: sessions, records: records}));`
 		assert.InDelta(t, 0.5, res.Confidence, 1e-9)
 	}
 	assert.Equal(t, int32(4*(1+8)), srv.hits.Load(), "per record: the original, then one replay per session")
+}
+
+// Fixture values for the scan's own credentials: an operator -H header and a
+// cookie the scan's cookie jar picked up. Invented; they exist only here.
+const (
+	operatorAuthorization = "Bearer OPERATOR-FIXTURE"
+	operatorJarCookie     = "opsid=OPERATOR-JAR-FIXTURE"
+)
+
+// operatorVM is helperVM on a requester of its own, built the way a scan run
+// with -H builds one: the operator's headers go in Options.Headers, and
+// NewRequester sets them on every request after the request is built. One is
+// a credential, one is not. The shared harness requester is not used: an
+// operator Authorization would replace the record's in the other authTest
+// tests, and its cookie jar is shared by every test.
+func operatorVM(t *testing.T, srv *helperServer) *sobek.Runtime {
+	t.Helper()
+	opts := types.DefaultOptions()
+	opts.ClusterRequests = false // a cached response would hide a request from the server
+	opts.Timeout = 10 * time.Second
+	opts.Headers = []string{"Authorization: " + operatorAuthorization, "X-Operator-Trace: 1"}
+	stack, err := httpstack.New(httpstack.Config{Options: opts, MaxHosts: 100})
+	require.NoError(t, err)
+	t.Cleanup(stack.Close)
+
+	vm := sobek.New()
+	SetupAPI(vm, APIOptions{HTTPClient: stack.Requester})
+	require.NoError(t, vm.Set("BASE", srv.URL))
+	require.NoError(t, vm.Set("HOST", srv.Listener.Addr().String()))
+	return vm
+}
+
+// In a scan run with credentials the requester adds them to every request
+// after authTest has built it: the operator's -H headers and the cookies in
+// the scan's cookie jar. The original is sent as the scan sends it, so it
+// carries them. A session's replay goes through a credential-free view of the
+// requester, so it carries only what its session supplies, while an operator
+// header that is not a credential still reaches the server.
+func TestHTTPHelper_AuthTest_SessionReplaysLeaveTheScansCredentialsOut(t *testing.T) {
+	tests := []struct {
+		name       string
+		session    string
+		wantAuth   []string // Authorization values on the session's replay
+		wantCookie []string // Cookie values on the session's replay
+	}{
+		{name: "empty session", session: "anon"},
+		{name: "session with a token", session: "tokenOnly", wantAuth: []string{userAuthorization}},
+		{
+			name: "session with a token and a cookie", session: "tokenAndCookie",
+			wantAuth: []string{userAuthorization}, wantCookie: []string{userCookie},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newHelperServer(t, func(w http.ResponseWriter, req helperRequest) {
+				if req.Path == "/login" {
+					// Reached only through this test's own requester (operatorVM).
+					w.Header().Set("Set-Cookie", operatorJarCookie+"; Path=/")
+				}
+				_, _ = io.WriteString(w, itemBody)
+			})
+			vm := operatorVM(t, srv)
+
+			// Put a cookie in the scan's cookie jar, as a login through the
+			// scan's requester would.
+			runJS(t, vm, `vigolium.http.get(BASE + "/login")`)
+
+			results := runAuthTest(t, vm, tc.session, ownerRecord)
+			require.Len(t, results, 1)
+			require.Len(t, results[0].Results, 1)
+
+			reqs := srv.requests()
+			require.Len(t, reqs, 3, "the login, the original, then the session's replay")
+			orig, replay := reqs[1], reqs[2]
+
+			assert.Equal(t, []string{operatorAuthorization}, orig.Header.Values("Authorization"), "the original carries the operator's -H Authorization")
+			assert.Contains(t, orig.Header.Get("Cookie"), operatorJarCookie, "the original carries the scan's cookie jar")
+			assert.Equal(t, "1", orig.Header.Get("X-Operator-Trace"))
+
+			assert.Equal(t, tc.wantAuth, replay.Header.Values("Authorization"), "no operator Authorization on the replay")
+			assert.Equal(t, tc.wantCookie, replay.Header.Values("Cookie"), "no cookie from the scan's jar on the replay")
+			assert.Equal(t, "1", replay.Header.Get("X-Operator-Trace"), "an operator header that is not a credential is kept")
+			assert.Equal(t, "admin", replay.Header.Get("X-Role"), "the record's other headers are kept")
+		})
+	}
 }
