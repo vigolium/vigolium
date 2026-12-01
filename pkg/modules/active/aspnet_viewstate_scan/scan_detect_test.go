@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
@@ -99,6 +100,35 @@ func TestScanPerRequest_DetectsCookielessSession(t *testing.T) {
 	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
 	require.NoError(t, err)
 	require.NotEmpty(t, res, "expected a cookieless-session finding when the body embeds an (S(...)) token")
+}
+
+// TestScanPerRequest_NonHTMLRecordDoesNotSpendHostClaim covers the claim order:
+// the first record seen for a host is often an API answer or an asset. It must
+// not take the once-per-host claim, or the WebForms page that arrives later is
+// never examined.
+func TestScanPerRequest_NonHTMLRecordDoesNotSpendHostClaim(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	mgr := dedup.NewManager()
+	t.Cleanup(mgr.Close)
+	scanCtx := &modkit.ScanContext{DedupManager: mgr}
+	client := modtest.Requester(t)
+	m := New()
+
+	api := modtest.Response(modtest.Request(t, srv.URL+"/api/status"), "application/json", `{"status":"ok"}`)
+	res, err := m.ScanPerRequest(api, client, scanCtx)
+	require.NoError(t, err)
+	require.Empty(t, res, "a JSON record carries no ASP.NET marker")
+
+	body := `<html><body><a href="/(S(lit3py55t21z5v55vlm25s55))/default.aspx">home</a></body></html>`
+	res, err = m.ScanPerRequest(seedWithHTMLResponse(t, srv.URL, body), client, scanCtx)
+	require.NoError(t, err)
+	require.NotEmpty(t, res, "the WebForms page must still be examined after a non-HTML record of the same host")
+	assert.Equal(t, "ASP.NET Cookieless Session Detected", res[0].Info.Name)
 }
 
 // TestScanPerRequest_NoFalsePositive ensures a page where MAC validation rejects

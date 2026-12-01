@@ -55,7 +55,7 @@ func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
 	if ctx == nil || ctx.Request() == nil {
 		return false
 	}
-	return ctx.Response() != nil
+	return ctx.Response() != nil && strings.Contains(strings.ToLower(ctx.Response().Header("Content-Type")), "text/html")
 }
 
 func (m *Module) ScanPerRequest(
@@ -70,30 +70,34 @@ func (m *Module) ScanPerRequest(
 
 	host := service.Host()
 
-	if !modkit.BeginHostProbeFor(scanCtx, httpClient, &m.ds, ctx) {
-		return nil, nil
-	}
-
 	if !ctx.HasResponse() {
 		return nil, nil
 	}
-
 	ct := strings.ToLower(ctx.Response().Header("Content-Type"))
 	if !strings.Contains(ct, "text/html") {
 		return nil, nil
 	}
-
 	body := ctx.Response().BodyToString()
-
-	var results []*output.ResultEvent
-
-	// Check for cookieless sessions in URL or response body
 	urlx, err := ctx.URL()
 	if err != nil {
 		return nil, nil
 	}
+	cookieless := cookielessSessRe.MatchString(urlx.String()) || cookielessSessRe.MatchString(body)
+	vsMatch := viewstateRe.FindStringSubmatch(body)
+	hasViewState := len(vsMatch) >= 2 && len(vsMatch[1]) >= 20
+	if !cookieless && !hasViewState {
+		// Nothing ASP.NET-specific on this record: leave the host unclaimed so a
+		// later WebForms page can still be tested.
+		return nil, nil
+	}
+	if !modkit.BeginHostProbeFor(scanCtx, httpClient, &m.ds, ctx) {
+		return nil, nil
+	}
 
-	if cookielessSessRe.MatchString(urlx.String()) || cookielessSessRe.MatchString(body) {
+	var results []*output.ResultEvent
+
+	// Cookieless sessions in URL or response body
+	if cookieless {
 		results = append(results, &output.ResultEvent{
 			ModuleID: ModuleID,
 			Host:     host,
@@ -114,8 +118,7 @@ func (m *Module) ScanPerRequest(
 	}
 
 	// Need ViewState for remaining tests
-	vsMatch := viewstateRe.FindStringSubmatch(body)
-	if len(vsMatch) < 2 || len(vsMatch[1]) < 20 {
+	if !hasViewState {
 		return results, nil
 	}
 
