@@ -2,6 +2,7 @@ package form
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 
@@ -80,5 +81,91 @@ func TestPasswordFieldsUseTheCrawlPassword(t *testing.T) {
 	}
 	if p1 == other.crawlPassword() {
 		t.Error("two handlers share a password: it is not generated per handler")
+	}
+}
+
+// A field's length bound applies to the crawl password, and what was typed is
+// what the crawl remembers: the confirm field and a later login form get that
+// value, not the full crawl password, so they match what the account was
+// created with.
+func TestLengthBoundedSignupRemembersWhatItTyped(t *testing.T) {
+	field := func(name string, minLen, maxLen int) *DetectedInput {
+		d := detectedInput(action.InputTypePassword, name)
+		d.MinLength, d.MaxLength = minLen, maxLen
+		return d
+	}
+	crawl := func() (*Handler, *FillContext) {
+		h := newTestHandler(config.FormFillNormal)
+		fc := NewFillContext(mustURL(t, "https://acme.com"))
+		h.SetFillContext(fc)
+		return h, fc
+	}
+
+	// A maxlength shorter than the crawl password cuts it from the end, so the
+	// character classes at the front survive.
+	h, fc := crawl()
+	full := fc.Password()
+	typed := h.getValueForInput(field("password", 0, 8))
+	if len(typed) != 8 || !strings.HasPrefix(full, typed) || !strings.HasPrefix(typed, crawlPasswordPrefix) {
+		t.Fatalf("password with maxlength 8 is %d bytes; want the first 8 of the crawl password, prefix included", len(typed))
+	}
+	if got, ok := fc.Recall(SemPassword); !ok || got != typed {
+		t.Error("maxlength 8: the crawl must remember the value it typed, not the full crawl password")
+	}
+	if fc.Password() != full {
+		t.Error("maxlength 8: the crawl password itself must not change")
+	}
+	for _, next := range []*DetectedInput{field("password_confirm", 0, 8), field("password_confirm", 0, 0), field("login_password", 0, 0)} {
+		if got := h.getValueForInput(next); got != typed {
+			t.Errorf("maxlength 8: field %q (maxlength %d) does not get the value the signup typed", next.Name, next.MaxLength)
+		}
+	}
+
+	// A minlength longer than the crawl password pads it; the padded value is
+	// the one remembered.
+	h, fc = crawl()
+	full = fc.Password()
+	typed = h.getValueForInput(field("password", 20, 0))
+	if len(typed) != 20 || !strings.HasPrefix(typed, full) {
+		t.Fatalf("password with minlength 20 is %d bytes; want the crawl password padded to 20", len(typed))
+	}
+	if got, ok := fc.Recall(SemPassword); !ok || got != typed {
+		t.Error("minlength 20: the crawl must remember the padded value it typed")
+	}
+	if got := h.getValueForInput(field("password_confirm", 0, 0)); got != typed {
+		t.Error("minlength 20: the confirm field does not get the value the password field typed")
+	}
+}
+
+// Tabs fill forms at the same time, each with its own handler and all with one
+// fill context. Whichever tab reaches a password field first, every tab types
+// the same password (run under -race).
+func TestConcurrentTabsTypeOnePassword(t *testing.T) {
+	fc := NewFillContext(mustURL(t, "https://acme.com"))
+	want := fc.Password()
+
+	const tabs = 8
+	typed := make([][2]string, tabs)
+	var wg sync.WaitGroup
+	for i := range tabs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h := newTestHandler(config.FormFillNormal)
+			h.SetFillContext(fc)
+			typed[i][0] = h.getValueForInput(detectedInput(action.InputTypePassword, "password"))
+			typed[i][1] = h.getValueForInput(detectedInput(action.InputTypePassword, "password_confirm"))
+		}()
+	}
+	wg.Wait()
+
+	for i, got := range typed {
+		if got[0] != want || got[1] != want {
+			t.Errorf("tab %d: password field matches the crawl password: %v, confirm field: %v; want both",
+				i, got[0] == want, got[1] == want)
+		}
+	}
+	if got, ok := fc.Recall(SemPassword); !ok || got != want {
+		t.Errorf("Recall(SemPassword) after concurrent fills: remembered=%v, equals the crawl password=%v", ok, got == want)
 	}
 }
