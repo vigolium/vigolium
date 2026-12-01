@@ -3,8 +3,10 @@
 package procutil
 
 import (
+	"errors"
 	"os/exec"
 	"strconv"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -23,14 +25,16 @@ func SetupProcessGroup(cmd *exec.Cmd) {}
 // leader pid stands in for the group wherever these helpers take a "pgid".
 func ProcessGroupID(pid int) int { return pid }
 
-// IsProcessAlive reports whether pid is a live process.
+// IsProcessAlive reports whether pid is a live process. A process this user
+// may not query counts as alive.
 func IsProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return false
+		var errno syscall.Errno
+		return errors.As(err, &errno) && openErrMeansAlive(uintptr(errno))
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck
 	var code uint32
