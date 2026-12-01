@@ -116,25 +116,7 @@ func Run(ctx context.Context, p *Plan, opts RunOptions) *Result {
 		mu.Unlock()
 	}
 	var timeouts atomic.Int64
-	cfg := core.ExecutorConfig{
-		Workers:              1,
-		Services:             svc,
-		HTTPRequester:        opts.Requester,
-		SkipBaseline:         skipBaseline,
-		DisableFeedback:      true,
-		TechFilterDisabled:   true,
-		MaxFindingsPerModule: 0,
-		ModuleTimeouts:       &timeouts,
-		OnResult:             collect,
-		OnCandidate:          collect,
-		OnObservation:        collect,
-		InsertionPointFilter: p.pointFilter(),
-		NoParamDedup:         true,
-	}
-	if opts.Timeout > 0 {
-		cfg.ActiveModuleTimeout = opts.Timeout
-		cfg.PassiveModuleTimeout = opts.Timeout
-	}
+	cfg := p.executorConfig(opts, svc, skipBaseline, &timeouts, collect)
 
 	var active []modules.ActiveModule
 	var passiveMods []modules.PassiveModule
@@ -182,6 +164,37 @@ func Run(ctx context.Context, p *Plan, opts RunOptions) *Result {
 		}
 	}
 	return res
+}
+
+// executorConfig is the one-item executor Run verifies with. When the plan
+// names an insertion point the header gate is switched off: the run is
+// already narrowed to that single point by InsertionPointFilter, and a
+// finding on a header the default gate would refuse (found under
+// header_points: all) must be re-tested, not skipped and reported clean.
+func (p *Plan) executorConfig(opts RunOptions, svc *services.Services, skipBaseline bool,
+	timeouts *atomic.Int64, collect func(*output.ResultEvent)) core.ExecutorConfig {
+	filter := p.pointFilter()
+	cfg := core.ExecutorConfig{
+		Workers:              1,
+		Services:             svc,
+		HTTPRequester:        opts.Requester,
+		SkipBaseline:         skipBaseline,
+		DisableFeedback:      true,
+		TechFilterDisabled:   true,
+		MaxFindingsPerModule: 0,
+		ModuleTimeouts:       timeouts,
+		OnResult:             collect,
+		OnCandidate:          collect,
+		OnObservation:        collect,
+		InsertionPointFilter: filter,
+		NoParamDedup:         true,
+		HeaderPointsAll:      filter != nil,
+	}
+	if opts.Timeout > 0 {
+		cfg.ActiveModuleTimeout = opts.Timeout
+		cfg.PassiveModuleTimeout = opts.Timeout
+	}
+	return cfg
 }
 
 func unreachableReason(exec *core.Executor) string {
