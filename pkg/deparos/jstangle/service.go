@@ -665,7 +665,7 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 			s.jobsCompleted.Add(1)
 			s.observeResult(options.Profile, len(request.Content), result)
 			s.storeCache(key, result)
-			return cloneScanResult(result)
+			return result, nil
 		}
 
 		result, timedOut, err := s.dispatch(flightCtx, request.Content, options)
@@ -748,11 +748,8 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 		if cacheable {
 			s.storeCache(key, result)
 		}
-		clone, err := cloneScanResult(result)
-		if err != nil {
-			return nil, err
-		}
-		return clone, nil
+		// Every waiter gets its own copy in waitFlight, and the cache took its own in storeCache.
+		return result, nil
 	})
 	if result != nil {
 		// Source URL is intentionally excluded from the content-analysis cache
@@ -1192,6 +1189,12 @@ func (s *Service) loadCache(key, sourceURL string) (*ScanResult, bool) {
 }
 
 func (s *Service) storeCache(key string, result *ScanResult) {
+	if s.metadataCache.maxBytes <= 0 {
+		return // caching is off: do not pay for a copy nobody will read
+	}
+	if resultPayloadBytes(result) > s.payloadCache.maxBytes {
+		return // the documents cannot fit, and metadata without them is unusable
+	}
 	metadataResult, payload, err := splitCachedResult(result)
 	if err != nil {
 		return
@@ -1220,7 +1223,8 @@ func splitCachedResult(result *ScanResult) (*ScanResult, *cachedPayload, error) 
 	clone.Beautified = nil
 	for i := range clone.Artifacts {
 		if len(clone.Artifacts[i].Content) > 0 {
-			payload.ArtifactContents = append(payload.ArtifactContents, append([]byte(nil), clone.Artifacts[i].Content...))
+			// The clone is private to the cache, so its bytes move instead of being copied again.
+			payload.ArtifactContents = append(payload.ArtifactContents, clone.Artifacts[i].Content)
 			clone.Artifacts[i].Content = nil
 		} else {
 			payload.ArtifactContents = append(payload.ArtifactContents, nil)
@@ -1236,6 +1240,29 @@ func splitCachedResult(result *ScanResult) (*ScanResult, *cachedPayload, error) 
 		}
 	}
 	return clone, payload, nil
+}
+
+// resultPayloadBytes is what the result's documents and artifact bytes would
+// occupy in the payload cache. It mirrors cachedPayload.size without building
+// the payload; a result with no documents sums to 0.
+func resultPayloadBytes(result *ScanResult) int64 {
+	if result == nil {
+		return 0
+	}
+	var size int64
+	if result.Code != nil {
+		size += int64(len(result.Code.Content) + len(result.Code.Filename))
+	}
+	if result.Beautified != nil {
+		size += int64(len(result.Beautified.Content) + len(result.Beautified.Filename))
+		for _, path := range result.Beautified.ModulePaths {
+			size += int64(len(path))
+		}
+	}
+	for i := range result.Artifacts {
+		size += int64(len(result.Artifacts[i].Content))
+	}
+	return size
 }
 
 func (p *cachedPayload) size() int64 {
@@ -1275,7 +1302,11 @@ func cloneScanResult(result *ScanResult) (*ScanResult, error) {
 	if result == nil {
 		return nil, nil
 	}
-	encoded, err := json.Marshal(result)
+	// The two documents can be megabytes each and Go strings are immutable, so
+	// the clone shares their bytes instead of encoding and decoding them.
+	metadata := *result
+	metadata.Code, metadata.Beautified = nil, nil
+	encoded, err := json.Marshal(&metadata)
 	if err != nil {
 		return nil, fmt.Errorf("clone jstangle result: %w", err)
 	}
@@ -1283,6 +1314,8 @@ func cloneScanResult(result *ScanResult) (*ScanResult, error) {
 	if err := json.Unmarshal(encoded, &clone); err != nil {
 		return nil, fmt.Errorf("clone jstangle result: %w", err)
 	}
+	clone.Code = cloneCodeRecord(result.Code)
+	clone.Beautified = cloneBeautified(result.Beautified)
 	for i := range result.Artifacts {
 		if i < len(clone.Artifacts) {
 			clone.Artifacts[i].Content = append([]byte(nil), result.Artifacts[i].Content...)
