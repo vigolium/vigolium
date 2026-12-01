@@ -347,6 +347,33 @@ func TestFlushIsIdempotent(t *testing.T) {
 	}
 }
 
+// TestFlushOnlyScoresTheCallingScan: the registry shares one module instance
+// between concurrent scans, so a flush must score only the records the flushing
+// scan buffered.
+func TestFlushOnlyScoresTheCallingScan(t *testing.T) {
+	updA, resA := newFakeUpdater(), &fakeResolver{byHash: map[string]string{}}
+	updB, resB := newFakeUpdater(), &fakeResolver{byHash: map[string]string{}}
+	scanA, scanB := scanContextWith(updA, resA), scanContextWith(updB, resB)
+	m := New()
+
+	htmlCT := map[string]string{"Content-Type": "text/html"}
+	feed(t, m, scanA, resA, "uuid-a", "https://example.com/a", 200, htmlCT, "<html><body>a</body></html>")
+	feed(t, m, scanB, resB, "uuid-b", "https://example.com/b", 200, htmlCT, "<html><body>b</body></html>")
+
+	m.Flush(scanA)
+	if _, ok := updA.scores["uuid-a"]; !ok || len(updA.scores) != 1 {
+		t.Errorf("scan A scores = %v, want exactly uuid-a", updA.scores)
+	}
+	if updB.calls != 0 {
+		t.Errorf("scan A's flush wrote to scan B (%d calls)", updB.calls)
+	}
+
+	m.Flush(scanB)
+	if _, ok := updB.scores["uuid-b"]; !ok || len(updB.scores) != 1 {
+		t.Errorf("scan B scores = %v, want exactly uuid-b", updB.scores)
+	}
+}
+
 // TestMaxRecordsPerHost verifies the per-host cap bounds the buffer rather than
 // growing it without limit.
 func TestMaxRecordsPerHost(t *testing.T) {

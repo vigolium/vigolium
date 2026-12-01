@@ -41,6 +41,20 @@ type bufferedEntry struct {
 	signals     Signal
 }
 
+// recordBuffer is one scan's records awaiting the host-scoped signal.
+type recordBuffer struct {
+	mu      sync.Mutex
+	buffers map[string][]bufferedEntry // key: registry host key (hostname[:port])
+	// buffered is the running total across every host, checked against
+	// maxBufferedEntries. Kept as a counter rather than summed on demand because
+	// admits() runs on every record and would otherwise walk every host.
+	buffered int
+}
+
+func newRecordBuffer() *recordBuffer {
+	return &recordBuffer{buffers: make(map[string][]bufferedEntry)}
+}
+
 // Module implements a passive module that writes the per-record surface metadata
 // every other view ranks on: http_records.surface_score, and the host's detected
 // stack in http_records.technology.
@@ -59,12 +73,10 @@ type bufferedEntry struct {
 type Module struct {
 	modkit.BasePassiveModule
 
-	mu      sync.Mutex
-	buffers map[string][]bufferedEntry // key: registry host key (hostname[:port])
-	// buffered is the running total across every host, checked against
-	// maxBufferedEntries. Kept as a counter rather than summed on demand because
-	// admits() runs on every record and would otherwise walk every host.
-	buffered int
+	// scans holds each scan's record buffer. The registry shares this module
+	// between every scan in the process, so the buffer is keyed by the
+	// executor's ScanContext (see modkit.ScanLocal).
+	scans modkit.ScanLocal[recordBuffer]
 }
 
 // New creates a new surface scoring passive module.
@@ -81,7 +93,6 @@ func New() *Module {
 			modkit.ScanScopeRequest,
 			modkit.PassiveScanScopeResponse,
 		),
-		buffers: make(map[string][]bufferedEntry),
 	}
 	m.ModuleTags = ModuleTags
 	return m
@@ -106,35 +117,36 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	// once a host fills its budget every later record would otherwise pay the full
 	// per-record cost - body scans, regexes, insertion-point work - only for the
 	// result to be dropped on the floor a few lines below.
-	if !m.admits(host) {
+	st := m.scans.Get(scanCtx, newRecordBuffer)
+	if !st.admits(host) {
 		return nil, nil
 	}
 
 	signals := recordSignals(ctx, host, scanCtx)
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	// Re-checked under the lock: admits() released it, so a concurrent worker may
 	// have taken the last slot. Overshooting by a few entries would be harmless,
 	// but the check is two integer comparisons.
-	if m.buffered >= maxBufferedEntries {
+	if st.buffered >= maxBufferedEntries {
 		return nil, nil
 	}
-	buf := m.buffers[host]
+	buf := st.buffers[host]
 	if len(buf) >= maxRecordsPerHost {
 		return nil, nil
 	}
-	m.buffers[host] = append(buf, bufferedEntry{requestHash: ctx.Request().ID(), signals: signals})
-	m.buffered++
+	st.buffers[host] = append(buf, bufferedEntry{requestHash: ctx.Request().ID(), signals: signals})
+	st.buffered++
 
 	return nil, nil
 }
 
 // admits reports whether the buffer has room for another record on host.
-func (m *Module) admits(host string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.buffered < maxBufferedEntries && len(m.buffers[host]) < maxRecordsPerHost
+func (b *recordBuffer) admits(host string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffered < maxBufferedEntries && len(b.buffers[host]) < maxRecordsPerHost
 }
 
 // Flush implements modules.Flusher. Called once after all workers finish, so
@@ -154,11 +166,15 @@ func (m *Module) admits(host string) bool {
 // once every worker has exited). Doing it in each fingerprint module would mean
 // 26 modules racing to overwrite one column with a partial view.
 func (m *Module) Flush(scanCtx *modkit.ScanContext) {
-	m.mu.Lock()
-	buffers := m.buffers
-	m.buffers = make(map[string][]bufferedEntry)
-	m.buffered = 0
-	m.mu.Unlock()
+	st := m.scans.Take(scanCtx)
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	buffers := st.buffers
+	st.buffers = nil
+	st.buffered = 0
+	st.mu.Unlock()
 
 	if scanCtx == nil || scanCtx.SurfaceScoreUpdater == nil ||
 		scanCtx.RequestUUIDResolver == nil || len(buffers) == 0 {
