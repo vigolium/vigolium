@@ -36,7 +36,27 @@ func seedTargetsFromTargetFiles(opts *types.Options) error {
 	if !source.IsTargetListFormat(opts.InputFileMode) {
 		return nil
 	}
+	return promoteTargetFileLines(opts)
+}
 
+// seedTargetsForFileInput is the promotion for a scan that also has -i.
+//
+// With -i, the -I format describes the -i file, so a -T file given alongside
+// it is always a target list and is promoted whatever InputFileMode says.
+// Skipping this left Options.Targets empty for `scan -i capture.har -T
+// scope.txt`: the scope-origin index was never built, and an index-less
+// matcher admits every host in the capture.
+func seedTargetsForFileInput(opts *types.Options) error {
+	if opts == nil || len(opts.TargetsFilePaths) == 0 {
+		return nil
+	}
+	return promoteTargetFileLines(opts)
+}
+
+// promoteTargetFileLines reads opts.TargetsFilePaths and merges the lines into
+// opts.Targets. The callers decide whether the files are a target list at all;
+// see seedTargetsFromTargetFiles and seedTargetsForFileInput.
+func promoteTargetFileLines(opts *types.Options) error {
 	lines, err := readTargetFilesLines(opts.TargetsFilePaths)
 	if err != nil {
 		return err

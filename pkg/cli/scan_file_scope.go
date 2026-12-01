@@ -42,6 +42,10 @@ func deriveFileInputScope(settings *config.Settings, opts *types.Options) {
 	if opts == nil || globalInput == "" || globalInput == "-" {
 		return
 	}
+	// A -T file stands the derivation down because runNativeScanInput promotes
+	// its lines into opts.Targets (seedTargetsForFileInput) before the runner is
+	// built. The two must stay paired: if that promotion is ever removed, this
+	// check must stop counting TargetsFilePaths or the run is unscoped again.
 	if len(opts.Targets) > 0 || len(globalTargets) > 0 || len(opts.TargetsFilePaths) > 0 {
 		return
 	}

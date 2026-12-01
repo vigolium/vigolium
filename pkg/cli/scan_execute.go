@@ -310,6 +310,12 @@ func runNativeScanInput(cmd *cobra.Command, settings *config.Settings, db *datab
 	// If -i was explicitly provided, use two-phase ingest-then-scan
 	hasInputFile := globalInput != "" && globalInput != "-"
 	if hasInputFile {
+		// A -T list given alongside -i names the scan's targets: promote it so
+		// the runner scopes to those hosts. Without this the list was dropped
+		// and every host in the input file was scanned.
+		if err := seedTargetsForFileInput(scanOpts); err != nil {
+			return err
+		}
 		return runScanWithIngest(settings, db, repo, scanStart)
 	}
 
