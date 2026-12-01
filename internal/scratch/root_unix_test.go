@@ -5,6 +5,7 @@ package scratch
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -132,7 +133,9 @@ func TestSweepSkipsAnUntrustedRoot(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	require.NoError(t, os.Mkdir(Root(), 0o700))
-	stale := mkdirAged(t, Root(), "p999999-deadbeef", 2*DefaultMaxAge)
+	// A pid that has provably exited, so only the root's mode and the
+	// directory's age decide what the sweep does with it.
+	stale := mkdirAged(t, Root(), "p"+strconv.Itoa(deadPID(t))+"-deadbeef", 2*DefaultMaxAge)
 	require.NoError(t, os.Chmod(Root(), 0o777))
 
 	removed, err := SweepRoot(time.Hour)

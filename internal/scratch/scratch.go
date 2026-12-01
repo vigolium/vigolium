@@ -181,6 +181,10 @@ func ensureLocked() (string, error) {
 	// within one process.
 	path := filepath.Join(root, fmt.Sprintf("p%d-%08x", os.Getpid(), rand.Uint32()))
 	if err := os.Mkdir(path, 0o700); err != nil {
+		if private {
+			// Made a moment ago for this allocation alone, and no sweep collects it.
+			_ = os.Remove(root)
+		}
 		return "", err
 	}
 	// Best-effort: a directory with no lease is still usable, it just falls back
