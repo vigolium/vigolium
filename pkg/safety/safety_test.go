@@ -33,3 +33,31 @@ func TestDestructiveAndLogout(t *testing.T) {
 		t.Errorf("JSRegexLiteral = %s", got)
 	}
 }
+
+func TestURLSubject(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"path only", "https://a.test/account/logout", "/account/logout"},
+		{"percent-encoded query is decoded", "https://a.test/x?action=log%6Fut", "/x?action=logout"},
+		{"plus in a query reads as a space", "https://a.test/x?action=sign+out&id=7", "/x?action=sign out&id=7"},
+		{"fragment route is kept", "https://a.test/#/logout", "/#/logout"},
+		{"undecodable query is kept raw", "https://a.test/p?q=%zz", "/p?q=%zz"},
+		{"unparseable input is returned unchanged", "::not a url::", "::not a url::"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := URLSubject(tc.raw); got != tc.want {
+				t.Errorf("URLSubject(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+
+	if !DestructiveNameRe.MatchString(URLSubject("https://a.test/x?do=delete&id=7")) {
+		t.Error("a destructive query value should read as destructive")
+	}
+	if DestructiveNameRe.MatchString(URLSubject("https://a.test/products?id=1")) {
+		t.Error("a plain product link should not read as destructive")
+	}
+}

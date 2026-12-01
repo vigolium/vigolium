@@ -5,6 +5,7 @@
 package safety
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -64,6 +65,29 @@ func IsLogoutName(names ...string) bool {
 		}
 	}
 	return false
+}
+
+// URLSubject is the part of a URL a destructive-name check reads: its path,
+// its query decoded ("?action=log%6Fut" and "?action=log+out" read as written
+// by a person) and its fragment, where a single-page app keeps its route
+// ("#/logout"). A URL that does not parse is returned unchanged.
+func URLSubject(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	s := u.Path
+	if u.RawQuery != "" {
+		q, err := url.QueryUnescape(u.RawQuery)
+		if err != nil {
+			q = u.RawQuery
+		}
+		s += "?" + q
+	}
+	if u.Fragment != "" {
+		s += "#" + u.Fragment
+	}
+	return s
 }
 
 // JSRegexLiteral renders pattern as a case-insensitive JavaScript regex
