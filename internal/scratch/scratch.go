@@ -122,6 +122,12 @@ var (
 	dirPath string
 	holders int
 
+	// rootFor is the Root() value dirPath was created for (TMPDIR can move).
+	// privateRoot is set when the shared root could not be trusted and this
+	// process allocated under a directory of its own instead.
+	rootFor     string
+	privateRoot string
+
 	// leaseFile holds this process's lease on dirPath for as long as the
 	// directory is ours. Nil when the lease could not be taken (an exotic
 	// filesystem, Windows), which costs the sweeper its liveness check and
@@ -161,23 +167,44 @@ func Acquire() error {
 // is left to the sweep rather than removed, since holders may still be writing
 // into it.
 func ensureLocked() (string, error) {
-	root := Root()
-	if dirPath != "" && filepath.Dir(dirPath) == root {
+	shared := Root()
+	if dirPath != "" && rootFor == shared {
 		return dirPath, nil
+	}
+	root, private, err := allocationRoot(shared)
+	if err != nil {
+		return "", err
 	}
 	// pid alone is not unique enough: pids are recycled, so a stale directory
 	// from a dead process with the same pid would be adopted rather than
 	// collected. It also has to stay distinct across a release/re-acquire
 	// within one process.
 	path := filepath.Join(root, fmt.Sprintf("p%d-%08x", os.Getpid(), rand.Uint32()))
-	if err := os.MkdirAll(path, 0o700); err != nil {
+	if err := os.Mkdir(path, 0o700); err != nil {
 		return "", err
 	}
 	// Best-effort: a directory with no lease is still usable, it just falls back
 	// to the pid and age checks when another process sweeps.
 	leaseFile, _ = acquireLease(path)
-	dirPath = path
+	dirPath, rootFor, privateRoot = path, shared, ""
+	if private {
+		privateRoot = root
+	}
 	return dirPath, nil
+}
+
+// allocationRoot returns the directory this process's scratch goes under: the
+// shared root when it can be trusted, otherwise a private directory created
+// for this process alone.
+func allocationRoot(shared string) (root string, private bool, err error) {
+	if mkErr := os.MkdirAll(shared, 0o700); mkErr == nil && rootTrusted(shared) == nil {
+		return shared, false, nil
+	}
+	dir, err := os.MkdirTemp("", rootName+"-private-")
+	if err != nil {
+		return "", false, err
+	}
+	return dir, true, nil
 }
 
 // releaseLeaseLocked drops this process's lease. The caller must hold mu.
@@ -217,6 +244,12 @@ func reprovision() (string, error) {
 	// The old lease belongs to a directory we are abandoning, and holding it
 	// would keep another sweeper from collecting that directory forever.
 	releaseLeaseLocked()
+	if privateRoot != "" {
+		// Ours alone; no sweep will ever collect it. Remove only takes an empty
+		// directory, so holders still writing there keep what they have.
+		_ = os.Remove(privateRoot)
+		privateRoot = ""
+	}
 	dirPath = ""
 	return ensureLocked()
 }
@@ -271,6 +304,11 @@ func Release() bool {
 	}
 	releaseLeaseLocked()
 	err := os.RemoveAll(dirPath)
+	if privateRoot != "" {
+		// Ours alone and now empty; no sweep will ever collect it.
+		_ = os.Remove(privateRoot)
+		privateRoot = ""
+	}
 	dirPath = ""
 	return err == nil
 }
@@ -286,9 +324,21 @@ func Release() bool {
 func SweepOnce(maxAge time.Duration) int {
 	removed := 0
 	sweepOnce.Do(func() {
-		removed, _ = sweepDir(Root(), maxAge, time.Now().Add(sweepBudget), nil)
+		if root, ok := sweepableRoot(); ok {
+			removed, _ = sweepDir(root, maxAge, time.Now().Add(sweepBudget), nil)
+		}
 	})
 	return removed
+}
+
+// sweepableRoot reports whether the shared root is safe to sweep. An absent
+// root is left to sweepDir, which reports it as it always has.
+func sweepableRoot() (string, bool) {
+	root := Root()
+	if _, err := os.Lstat(root); err != nil {
+		return root, true
+	}
+	return root, rootTrusted(root) == nil
 }
 
 // SweepLegacy removes the loose scratch that versions before the scratch root
@@ -316,9 +366,14 @@ func SweepLegacy(maxAge time.Duration) (int, error) {
 }
 
 // SweepRoot removes abandoned process directories under the scratch root,
-// unbounded, and reports how many it took.
+// unbounded, and reports how many it took. A root that cannot be trusted is
+// not swept: what is in it may not be this user's to remove.
 func SweepRoot(maxAge time.Duration) (int, error) {
-	return sweepDir(Root(), maxAge, time.Time{}, nil)
+	root, ok := sweepableRoot()
+	if !ok {
+		return 0, nil
+	}
+	return sweepDir(root, maxAge, time.Time{}, nil)
 }
 
 // processDirName matches a scratch process directory: p<pid>-<8 hex>.
