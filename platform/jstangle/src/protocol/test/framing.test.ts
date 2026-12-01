@@ -53,6 +53,22 @@ describe('length-prefixed protocol', () => {
     await expect(truncatedReader.read()).rejects.toThrow(/truncated frame payload/);
   });
 
+  test('rejects a truncated header, a zero-length frame and invalid JSON', async () => {
+    const short = new PassThrough();
+    short.end(Buffer.from([0, 0]));
+    await expect(new FrameReader(short).read()).rejects.toThrow(/truncated frame header/);
+
+    const zero = new PassThrough();
+    zero.end(Buffer.alloc(4));
+    await expect(new FrameReader(zero).read()).rejects.toThrow(/zero-length frame/);
+
+    const bad = new PassThrough();
+    bad.end(encodeFrame(Buffer.from('{not json')));
+    await expect(new FrameReader(bad).readJSON()).rejects.toThrow(/invalid JSON frame/);
+
+    expect(() => encodeFrame(Buffer.alloc(0))).toThrow(FrameProtocolError);
+  });
+
   test('worker reuses one process for sequential isolated jobs', async () => {
     const artifactDir = await mkdtemp(join(tmpdir(), 'jstangle-worker-test-'));
     cleanup.push(artifactDir);
