@@ -425,11 +425,9 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Override SQLite path if --db flag is set, matching scan/ingest/etc.
-	// Without this the server ignores --db and opens the default database.
-	if globalDB != "" {
-		settings.Database.SQLite.Path = globalDB
-	}
+	// --db / $VIGOLIUM_DB pins the store, driver included: without the driver
+	// a config that names Postgres kept Postgres and ignored the pinned file.
+	clicommon.ApplyDBPathPin(&settings.Database, globalDB)
 
 	// Warm sessions no longer exist — the olium engine is in-process, so
 	// --disable-warm-session is a no-op retained for flag compatibility.

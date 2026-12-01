@@ -170,11 +170,20 @@ func ResolveDatabaseConfig(configPath, dbPath string) (*config.DatabaseConfig, e
 	}
 
 	// Override SQLite path if --db flag is set
-	if dbPath != "" {
-		cfg.Driver = "sqlite"
-		cfg.SQLite.Path = dbPath
-	}
+	ApplyDBPathPin(&cfg, dbPath)
 	return &cfg, nil
+}
+
+// ApplyDBPathPin points cfg at the SQLite file dbPath when one is pinned
+// (--db, $VIGOLIUM_DB, $VIGOLIUM_DB_PATH). The driver moves with the path: a
+// pin that left a configured Postgres driver in place silently opened the
+// other store. An empty dbPath leaves cfg alone.
+func ApplyDBPathPin(cfg *config.DatabaseConfig, dbPath string) {
+	if cfg == nil || dbPath == "" {
+		return
+	}
+	cfg.Driver = "sqlite"
+	cfg.SQLite.Path = dbPath
 }
 
 // openForWrite opens the read-write store and makes its schema ready, running

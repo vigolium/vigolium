@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/uptrace/bun/driver/sqliteshim"
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 )
 
 func sqliteDBConfig(path string) *config.DatabaseConfig {
@@ -76,5 +78,62 @@ func TestInitServerDatabase_OpenFailureDegradesToNoDB(t *testing.T) {
 	}
 	if repo != nil {
 		t.Fatalf("open failure must degrade to a nil repo; got %v", repo)
+	}
+}
+
+// TestServerDBPinOverridesPostgresDriver: a --db / $VIGOLIUM_DB pin moves the
+// driver with the path. The server used to set only the path, so a config that
+// names Postgres kept Postgres and ignored the pinned file.
+func TestServerDBPinOverridesPostgresDriver(t *testing.T) {
+	const pinned = "/tmp/pinned.sqlite"
+
+	t.Run("a pin selects sqlite at the pinned path", func(t *testing.T) {
+		settings := config.DefaultSettings()
+		settings.Database.Driver = "postgres"
+
+		clicommon.ApplyDBPathPin(&settings.Database, pinned)
+
+		if got := settings.Database.Driver; got != "sqlite" {
+			t.Errorf("driver = %q, want sqlite", got)
+		}
+		if got := settings.Database.SQLite.Path; got != pinned {
+			t.Errorf("sqlite path = %q, want %q", got, pinned)
+		}
+		if got := serverReadyDBPath(&settings.Database); got != pinned {
+			t.Errorf("serverReadyDBPath = %q, want %q", got, pinned)
+		}
+	})
+
+	t.Run("no pin leaves the configured driver alone", func(t *testing.T) {
+		settings := config.DefaultSettings()
+		settings.Database.Driver = "postgres"
+		wantPath := settings.Database.SQLite.Path
+
+		clicommon.ApplyDBPathPin(&settings.Database, "")
+
+		if got := settings.Database.Driver; got != "postgres" {
+			t.Errorf("driver = %q, want postgres", got)
+		}
+		if got := settings.Database.SQLite.Path; got != wantPath {
+			t.Errorf("sqlite path = %q, want it untouched (%q)", got, wantPath)
+		}
+		if got := serverReadyDBPath(&settings.Database); got != "" {
+			t.Errorf("serverReadyDBPath = %q, want \"\" for a non-sqlite store", got)
+		}
+	})
+}
+
+// TestRunServerCmdUsesSharedDBPin is the structural guard: runServerCmd applies
+// the pin through the shared rule, not a hand-written path-only override.
+func TestRunServerCmdUsesSharedDBPin(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(cliRepoRoot(t), "pkg", "cli", "server.go"))
+	if err != nil {
+		t.Fatalf("read server.go: %v", err)
+	}
+	if !strings.Contains(string(src), "clicommon.ApplyDBPathPin(&settings.Database, globalDB)") {
+		t.Errorf("runServerCmd must apply the database pin with clicommon.ApplyDBPathPin(&settings.Database, globalDB)")
+	}
+	if strings.Contains(string(src), "settings.Database.SQLite.Path = globalDB") {
+		t.Errorf("server.go still sets only the SQLite path from --db; the driver must move with it")
 	}
 }
