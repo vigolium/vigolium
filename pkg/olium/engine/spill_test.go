@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,25 @@ func TestSpillToolResultWritesFullPayload(t *testing.T) {
 	}
 	if string(body) != full {
 		t.Errorf("spilled file should contain full payload (got %d bytes, want %d)", len(body), len(full))
+	}
+
+	// Tool output can carry response bodies and credentials: the spill file
+	// and the directory created for it are owner-only.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(matches[0])
+		if err != nil {
+			t.Fatalf("stat spilled file: %v", err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("spilled file mode = %o, want 600", got)
+		}
+		dirInfo, err := os.Stat(filepath.Join(dir, "tool-results"))
+		if err != nil {
+			t.Fatalf("stat spill dir: %v", err)
+		}
+		if got := dirInfo.Mode().Perm(); got != 0o700 {
+			t.Errorf("spill dir mode = %o, want 700", got)
+		}
 	}
 }
 

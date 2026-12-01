@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -307,6 +308,39 @@ func TestRecorder_EmptyPathErrors(t *testing.T) {
 	}
 	if _, err := New("   ", Meta{}); err == nil {
 		t.Fatal("New(blank) should error")
+	}
+}
+
+// TestRecorder_TranscriptIsOwnerOnly pins the modes New creates: the transcript
+// holds the full agent conversation, tool output included, so neither the file
+// nor the directory it creates for it may be readable by other local users.
+func TestRecorder_TranscriptIsOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes")
+	}
+	sub := filepath.Join(t.TempDir(), "sub")
+	path := filepath.Join(sub, "transcript.jsonl")
+	rec, err := New(path, Meta{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := rec.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat transcript: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("transcript mode = %o, want 600", got)
+	}
+	dirInfo, err := os.Stat(sub)
+	if err != nil {
+		t.Fatalf("stat transcript dir: %v", err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o700 {
+		t.Errorf("transcript dir mode = %o, want 700", got)
 	}
 }
 

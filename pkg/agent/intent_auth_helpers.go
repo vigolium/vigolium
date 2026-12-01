@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
 	"github.com/vigolium/vigolium/pkg/authentication"
 	"gopkg.in/yaml.v3"
@@ -140,7 +140,7 @@ func WriteAuthConfigYAML(sessionDir string, cfg *AgentSessionConfig) (string, er
 		return "", fmt.Errorf("failed to marshal session config: %w", err)
 	}
 	authPath := filepath.Join(sessionDir, "auth-config.yaml")
-	if err := os.WriteFile(authPath, yamlData, 0o644); err != nil {
+	if err := privatefile.WriteFile(authPath, yamlData); err != nil {
 		return "", fmt.Errorf("failed to write auth config: %w", err)
 	}
 	return authPath, nil
@@ -168,7 +168,7 @@ func WriteSessionsAuthConfigYAML(sessionDir string, sessions []*authentication.S
 		return "", fmt.Errorf("failed to marshal session config: %w", err)
 	}
 	authPath := filepath.Join(sessionDir, "auth-config.yaml")
-	if err := os.WriteFile(authPath, yamlData, 0o600); err != nil {
+	if err := privatefile.WriteFile(authPath, yamlData); err != nil {
 		return "", fmt.Errorf("failed to write auth config: %w", err)
 	}
 	return authPath, nil

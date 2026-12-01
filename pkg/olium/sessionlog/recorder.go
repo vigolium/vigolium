@@ -33,6 +33,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/olium/engine"
 	"github.com/vigolium/vigolium/pkg/olium/stream"
 )
@@ -87,11 +88,11 @@ func New(path string, meta Meta) (*Recorder, error) {
 		return nil, fmt.Errorf("sessionlog: empty path")
 	}
 	if dir := filepath.Dir(path); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := privatefile.MkdirAll(dir); err != nil {
 			return nil, fmt.Errorf("sessionlog: mkdir %s: %w", dir, err)
 		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := privatefile.OpenAppend(path)
 	if err != nil {
 		return nil, fmt.Errorf("sessionlog: open %s: %w", path, err)
 	}

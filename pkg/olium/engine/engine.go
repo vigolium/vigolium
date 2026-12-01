@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/olium/provider"
 	"github.com/vigolium/vigolium/pkg/olium/skill"
 	"github.com/vigolium/vigolium/pkg/olium/stream"
@@ -1057,7 +1057,7 @@ func (e *Engine) shrinkToolResult(tc provider.ToolCall, content string) string {
 // means we couldn't write — caller should fall back to truncation.
 func spillToolResult(dir string, tc provider.ToolCall, content string, max int) (string, bool) {
 	spillBase := filepath.Join(dir, "tool-results")
-	if err := os.MkdirAll(spillBase, 0o755); err != nil {
+	if err := privatefile.MkdirAll(spillBase); err != nil {
 		return "", false
 	}
 	// Filename: <toolName>-<callID>.txt. Sanitize the call ID since some
@@ -1071,7 +1071,7 @@ func spillToolResult(dir string, tc provider.ToolCall, content string, max int) 
 	filename := fmt.Sprintf("%s-%s.txt", name, id)
 	path := filepath.Join(spillBase, filename)
 
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := privatefile.WriteFile(path, []byte(content)); err != nil {
 		return "", false
 	}
 

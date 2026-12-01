@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
+	"github.com/vigolium/vigolium/pkg/authentication"
 )
 
 func TestParseCredentialSetsFromString(t *testing.T) {
@@ -311,6 +312,52 @@ func TestWriteAuthConfigYAML(t *testing.T) {
 				t.Errorf("yaml missing %q:\n%s", want, content)
 			}
 		}
+		// The file carries login bodies and auth headers: owner-only.
+		assertMode(t, path, 0o600)
+	})
+}
+
+// TestWriteSessionsAuthConfigYAML_OwnerOnly pins the mode of the lossless
+// auth-config.yaml writer, and that it tightens a looser file left in the slot
+// by an earlier run.
+func TestWriteSessionsAuthConfigYAML_OwnerOnly(t *testing.T) {
+	sessions := []*authentication.Session{
+		{Name: "admin", Role: authentication.RolePrimary, Headers: map[string]string{"X-Api": "FAKE-HEADER-VALUE"}},
+	}
+
+	t.Run("new file", func(t *testing.T) {
+		dir := t.TempDir()
+		path, err := WriteSessionsAuthConfigYAML(dir, sessions)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if path != filepath.Join(dir, "auth-config.yaml") {
+			t.Errorf("path = %q, want %q", path, filepath.Join(dir, "auth-config.yaml"))
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("could not read written file: %v", err)
+		}
+		if !strings.Contains(string(data), "FAKE-HEADER-VALUE") {
+			t.Errorf("yaml missing the session header:\n%s", data)
+		}
+		assertMode(t, path, 0o600)
+	})
+
+	t.Run("existing looser file is tightened", func(t *testing.T) {
+		dir := t.TempDir()
+		stale := filepath.Join(dir, "auth-config.yaml")
+		if err := os.WriteFile(stale, []byte("stale"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(stale, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		path, err := WriteSessionsAuthConfigYAML(dir, sessions)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertMode(t, path, 0o600)
 	})
 }
 

@@ -3,9 +3,26 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"testing"
 )
+
+// assertMode fails the test unless path carries exactly the permission bits
+// want. A no-op on Windows, which has no POSIX modes.
+func assertMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("mode of %s = %o, want %o", path, got, want)
+	}
+}
 
 func TestEnsureSessionDir(t *testing.T) {
 	t.Run("creates dir under explicit base", func(t *testing.T) {
@@ -21,6 +38,8 @@ func TestEnsureSessionDir(t *testing.T) {
 		if err != nil || !info.IsDir() {
 			t.Fatalf("expected created directory, stat err=%v", err)
 		}
+		// A session directory holds credentials and transcripts: owner-only.
+		assertMode(t, dir, 0o700)
 	})
 
 	t.Run("idempotent on existing dir", func(t *testing.T) {
@@ -48,6 +67,23 @@ func TestEnsureSessionDir(t *testing.T) {
 			t.Fatalf("default session dir not created: %v", err)
 		}
 	})
+}
+
+// TestWriteSessionConfigToDir_OwnerOnly pins the mode of session-config.json,
+// which carries the login bodies and headers the agent extracted.
+func TestWriteSessionConfigToDir_OwnerOnly(t *testing.T) {
+	dir := t.TempDir()
+	writeSessionConfigToDir(&AgentSessionConfig{}, dir)
+
+	path := filepath.Join(dir, "session-config.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("session-config.json not written: %v", err)
+	}
+	if info.Size() == 0 {
+		t.Error("session-config.json is empty")
+	}
+	assertMode(t, path, 0o600)
 }
 
 func TestResolveModulesFromPlan(t *testing.T) {

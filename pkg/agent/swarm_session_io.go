@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/authentication"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 
@@ -31,7 +32,7 @@ func writeSessionConfigToDir(cfg *AgentSessionConfig, sessionDir string) {
 		return
 	}
 	path := filepath.Join(sessionDir, "session-config.json")
-	if writeErr := os.WriteFile(path, data, 0644); writeErr != nil {
+	if writeErr := privatefile.WriteFile(path, data); writeErr != nil {
 		zap.L().Warn("Failed to write session config", zap.Error(writeErr))
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/vigolium/vigolium/internal/paths"
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/modules"
 	"go.uber.org/zap"
 )
@@ -101,7 +102,7 @@ func EnsureSessionDir(baseDir, agenticScanUUID string) (string, error) {
 		}
 	}
 	dir := filepath.Join(baseDir, agenticScanUUID)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := privatefile.MkdirAll(dir); err != nil {
 		return "", fmt.Errorf("failed to create session dir: %w", err)
 	}
 	return dir, nil
