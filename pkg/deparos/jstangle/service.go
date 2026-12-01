@@ -673,16 +673,22 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 			// one returns a full bucket with no reason, inferred here.
 			markRequestCapReached(result, options.MaxRequests)
 		}
+		workerFailed := false
 		if err != nil {
-			if jobCtx.Err() != nil || !supportsLexicalFallback(options.Profile) {
+			// The dispatch profile may have been forced to beautify for a large
+			// input; whether a string pass can stand in is the caller's profile's call.
+			if jobCtx.Err() != nil || !supportsLexicalFallback(originalProfile) {
 				return nil, err
 			}
+			fallbackOptions := options
+			fallbackOptions.Profile = originalProfile
 			result = cheapFallbackAnalysisWithReason(
-				request.Content, options, caps.SourceHash, "worker_failure_fallback",
+				request.Content, fallbackOptions, caps.SourceHash, "worker_failure_fallback",
 				"JavaScript worker analysis failed after its bounded retry; used string and manifest extraction",
 			)
 			s.fallbackJobs.Add(1)
 			s.degradedJobs.Add(1)
+			workerFailed = true
 		}
 		if result == nil {
 			return nil, fmt.Errorf("%w: backend returned nil result", ErrIncompleteOutput)
@@ -709,7 +715,7 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 		// endpoints at all.
 		// The band already implies the profile wants beautified output, so this
 		// reduces to "not the beautify profile" - which asks for no endpoints.
-		if policy == inputPolicyUnpackOnly && supportsLexicalFallback(originalProfile) {
+		if policy == inputPolicyUnpackOnly && !workerFailed && supportsLexicalFallback(originalProfile) {
 			fallbackOptions := options
 			fallbackOptions.Profile = originalProfile
 			mergeFallbackInto(result, cheapFallbackAnalysisWithReason(

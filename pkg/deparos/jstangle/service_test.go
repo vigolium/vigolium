@@ -523,6 +523,54 @@ func TestServiceWorkerFailureDegradesDiscoveryButNotDOM(t *testing.T) {
 	}
 }
 
+// Above the AST ceiling a full or inspect request is dispatched as beautify, the
+// one profile with no string fallback. A worker failure used to be judged by
+// that forced profile, so a caller who asked for endpoints got an error and no
+// result. The caller's own profile decides.
+func TestServiceWorkerFailureAboveASTCeilingFallsBackForEndpointProfiles(t *testing.T) {
+	newFailingService := func() *Service {
+		backend := &fakeServiceBackend{scan: func(context.Context, []byte, ScanOptions) (*ScanResult, error) {
+			return nil, errors.New("worker crashed")
+		}}
+		return newServiceWithBackend(&ServiceConfig{
+			MaxWeight: 2, CacheBytes: 1024 * 1024,
+			NormalInputBytes: 16, MaxASTInputBytes: 64, MaxUnpackInputBytes: 4096, HardInputBytes: 8192,
+		}, backend)
+	}
+	content := []byte(`fetch("/api/v3/late");` + strings.Repeat(" ", 200))
+
+	// Each case gets its own service: both dispatch as beautify, so they share
+	// a cache key and the second would otherwise be answered from the first.
+	full := newFailingService()
+	defer func() { _ = full.Close() }()
+	result, err := full.ScanWithOptions(context.Background(), content, ScanOptions{Profile: ProfileFull})
+	if err != nil {
+		t.Fatalf("a full request above the AST ceiling must fall back when the worker fails: %v", err)
+	}
+	if len(result.RequestFacts) != 1 || result.RequestFacts[0].URL.Rendered != "/api/v3/late" {
+		t.Fatalf("string-pass endpoints did not reach the caller: %#v", result.RequestFacts)
+	}
+	fallbackDiagnostics := 0
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == "worker_failure_fallback" {
+			fallbackDiagnostics++
+		}
+	}
+	if fallbackDiagnostics != 1 {
+		t.Fatalf("worker_failure_fallback diagnostics = %d, want 1: %#v", fallbackDiagnostics, result.Diagnostics)
+	}
+	// One string pass, counted once: the unpack-only merge must not run it again.
+	if stats := full.Stats(); stats.FallbackJobs != 1 {
+		t.Fatalf("fallback jobs = %d, want 1: %+v", stats.FallbackJobs, stats)
+	}
+
+	beautify := newFailingService()
+	defer func() { _ = beautify.Close() }()
+	if _, err := beautify.ScanWithOptions(context.Background(), content, ScanOptions{Profile: ProfileBeautify}); err == nil {
+		t.Fatal("a beautify request has no string fallback; its worker failure must stay an error")
+	}
+}
+
 func TestServiceHardInputLimitRejectsBeforeBackend(t *testing.T) {
 	backend := &fakeServiceBackend{}
 	service := newServiceWithBackend(&ServiceConfig{
