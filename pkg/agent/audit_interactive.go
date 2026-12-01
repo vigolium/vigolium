@@ -47,8 +47,11 @@ func RunAuditDriverInteractive(ctx context.Context, cfg AuditAgentConfig) error 
 	// interactive run sees the same repository/git/info signals. No
 	// Setpgid: the child shares vigolium's controlling terminal so the
 	// audit TUI gets a real TTY and Ctrl+C reaches it directly.
-	cmd.Env = append(os.Environ(),
+	// The BYOK API key / OAuth token reach the helper through its
+	// environment, as on the headless path (they are never in args).
+	env := append(os.Environ(),
 		auditEnvFor(DefaultAuditHarness().EnvPrefix, cfg.SourcePath, cfg.ScanUUID, cfg.CommitScanLimit, cfg.CommitScanSince)...)
+	cmd.Env, _ = withAuditDriverAuthEnv(env, PlatformAuditBin, cfg.AuditDriverInvocation)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
