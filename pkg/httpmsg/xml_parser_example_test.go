@@ -188,7 +188,7 @@ Content-Type: application/xml
 	}
 
 	// Output:
-	// XML_ATTR: department@id = it
+	// XML_ATTR: department@id = IT
 	// XML_PARAM: name = John Doe
 	// XML_PARAM: position = Developer
 }

@@ -494,7 +494,9 @@ func parseAttributes(data []byte, pos *int, end int, elemType *byte, tagName str
 			// Parse quoted/unquoted value
 			parseAttributeValue(data, pos, end, quoteType)
 			valueEnd = *pos
-			attrValue = strings.ToLower(string(data[valueStart:valueEnd]))
+			// Kept verbatim: this is the attribute's base value, and a
+			// lower-cased copy would no longer be what the request carries.
+			attrValue = string(data[valueStart:valueEnd])
 
 			// Skip closing quote if present
 			if quoteType == XMLQuoteDouble || quoteType == XMLQuoteSingle || quoteType == XMLQuoteBacktick {
