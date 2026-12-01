@@ -119,6 +119,7 @@ func TestHTTPHelper_HarnessRoundTrip(t *testing.T) {
 var csrfPages = map[string]string{
 	"/form":   `<html><body><form method="post"><input type="hidden" name="csrf_token" value="FORM-TOKEN-1"></form></body></html>`,
 	"/meta":   `<html><head><meta name="csrf-token" content="META-TOKEN-1"></head><body></body></html>`,
+	"/rails":  `<html><head><meta name="csrf-param" content="authenticity_token"><meta name="csrf-token" content="RAILS-TOKEN-1"></head><body></body></html>`,
 	"/both":   `<html><head><meta name="_csrf" content="META-TOKEN-2"></head><body><form method="post"><input type="hidden" name="csrf_token" value="FORM-TOKEN-1"></form></body></html>`,
 	"/custom": `<html><body><form method="post"><input type="hidden" name="_my_tok" value="CUSTOM-TOKEN-1"></form></body></html>`,
 	"/none":   `<html><body><form><input type="text" name="q" value="search"></form></body></html>`,
@@ -160,21 +161,26 @@ func TestHTTPHelper_CSRF_Meta(t *testing.T) {
 	assert.Equal(t, int32(2), srv.hits.Load(), "one page fetch per call")
 }
 
-// CHARACTERIZATION: the type definitions say csrf parses meta tags, but the
-// default field names (commonCSRFFieldNames) do not include "csrf-token", the
-// meta name Rails and Laravel emit. That tag is found only when field_names
-// lists it; with the defaults the result is null.
-func TestHTTPHelper_CSRF_MetaNamedCsrfTokenNeedsFieldNames(t *testing.T) {
+// Rails and Laravel emit <meta name="csrf-token" content="...">. The default
+// field names find it; field_names is not needed.
+func TestHTTPHelper_CSRF_MetaNamedCsrfToken(t *testing.T) {
 	srv := newCSRFServer(t)
 	vm := helperVM(t, srv)
 
-	v := runJS(t, vm, `vigolium.http.csrf(BASE + "/meta", {source: "meta"})`)
-	assert.True(t, sobek.IsNull(v), "got %v", v)
+	const want = `{"token":"META-TOKEN-1","field_name":"csrf-token","source":"meta"}`
 
-	got := jsString(t, vm, `JSON.stringify(vigolium.http.csrf(BASE + "/meta", {source: "meta", field_names: ["csrf-token"]}))`)
-	assert.JSONEq(t, `{"token":"META-TOKEN-1","field_name":"csrf-token","source":"meta"}`, got)
+	got := jsString(t, vm, `JSON.stringify(vigolium.http.csrf(BASE + "/meta"))`)
+	assert.JSONEq(t, want, got, "default sources, default field names")
 
-	assert.Equal(t, int32(2), srv.hits.Load(), "both calls fetched the page")
+	got = jsString(t, vm, `JSON.stringify(vigolium.http.csrf(BASE + "/meta", {source: "meta"}))`)
+	assert.JSONEq(t, want, got, "source: meta")
+
+	// A Rails page also carries csrf-param, which names the form field and is
+	// not the token.
+	got = jsString(t, vm, `JSON.stringify(vigolium.http.csrf(BASE + "/rails"))`)
+	assert.JSONEq(t, `{"token":"RAILS-TOKEN-1","field_name":"csrf-token","source":"meta"}`, got)
+
+	assert.Equal(t, int32(3), srv.hits.Load(), "one page fetch per call")
 }
 
 // CHARACTERIZATION: CSRFOptions.source is documented as "where to look for the

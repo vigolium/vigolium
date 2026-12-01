@@ -14,12 +14,14 @@ import (
 )
 
 // Common CSRF field names to search for in forms, meta tags, and headers.
+// They are compared lower-cased. csrf-token is the <meta> name Rails and
+// Laravel emit.
 var commonCSRFFieldNames = []string{
 	"csrf_token", "csrftoken", "_csrf", "csrf",
 	"csrfmiddlewaretoken", "_token", "token",
 	"__requestverificationtoken", "requestverificationtoken",
 	"authenticity_token", "_csrf_token",
-	"x-csrf-token", "x-xsrf-token", "xsrf-token",
+	"csrf-token", "x-csrf-token", "x-xsrf-token", "xsrf-token",
 }
 
 // httpHelperFuncDefs returns JSFuncDefs for csrf, followAuth, and retry.
