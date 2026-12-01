@@ -89,14 +89,20 @@ func BeginHostProbeKey(sc *ScanContext, client *http.Requester, ds *dedup.Lazy[d
 	return BeginHostProbe(sc, client, ds.Get(sc.DedupMgr()), key)
 }
 
-// BeginHostProbeFor is BeginHostProbeKey keyed on item's service host — the
-// run-once-per-host preamble of a ScanPerHost module. False when item has no
-// service.
+// BeginHostProbeFor is BeginHostProbeKey keyed on item's origin
+// (scheme://host:port, httpmsg.OriginKey) — the run-once-per-origin preamble
+// of a ScanPerHost module. The executor claims per origin as well, so the same
+// hostname on another port or scheme is a separate probe. False when item has
+// no service.
 func BeginHostProbeFor(sc *ScanContext, client *http.Requester, ds *dedup.Lazy[dedup.DiskSet], item *httpmsg.HttpRequestResponse) bool {
 	if item == nil || item.Service() == nil {
 		return false
 	}
-	return BeginHostProbeKey(sc, client, ds, item.Service().Host())
+	key := httpmsg.OriginKey(item)
+	if key == "" {
+		key = item.Service().Host()
+	}
+	return BeginHostProbeKey(sc, client, ds, key)
 }
 
 // SettleHostProbes commits (ok) or drops the pending host claims the module

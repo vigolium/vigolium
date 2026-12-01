@@ -85,8 +85,9 @@ func TestBeginHostProbe_DeferredSettle(t *testing.T) {
 }
 
 // BeginHostProbeFor resolves the module's lazy set against the scan's dedup
-// manager and keys on the record's service host, so two records of one host
-// (different paths and ports) share one claim.
+// manager and keys on the record's origin (scheme://host:port), the key the
+// executor claims on: two records of one origin (different paths) share one
+// claim, while the same hostname on another port is a separate probe.
 func TestBeginHostProbeFor(t *testing.T) {
 	mgr := dedup.NewManager()
 	t.Cleanup(mgr.Close)
@@ -98,10 +99,13 @@ func TestBeginHostProbeFor(t *testing.T) {
 			httpmsg.NewServiceSecure("h.test", port, port == 443))
 	}
 	if !BeginHostProbeFor(sc, c, &lazy, item(443, "/a")) {
-		t.Fatal("first probe of the host must run")
+		t.Fatal("first probe of the origin must run")
 	}
-	if BeginHostProbeFor(sc, c, &lazy, item(8443, "/b")) {
-		t.Fatal("a second record of the same host must not probe again")
+	if BeginHostProbeFor(sc, c, &lazy, item(443, "/b")) {
+		t.Fatal("a second record of the same origin (other path) must not probe again")
+	}
+	if !BeginHostProbeFor(sc, c, &lazy, item(8443, "/b")) {
+		t.Fatal("the same hostname on another port is another origin and must be probed")
 	}
 	if BeginHostProbeFor(sc, c, &lazy, &httpmsg.HttpRequestResponse{}) {
 		t.Fatal("a record without a service has no host to probe")
