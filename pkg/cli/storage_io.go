@@ -160,13 +160,7 @@ func createTarGz(srcDir, archivePath string) (err error) {
 	tw := tar.NewWriter(gw)
 	// The trailers are written on Close; a full disk there must not read as a
 	// finished archive.
-	defer func() {
-		for _, c := range []io.Closer{tw, gw, out} {
-			if cerr := c.Close(); cerr != nil && err == nil {
-				err = cerr
-			}
-		}
-	}()
+	defer closeInOrder(&err, tw, gw, out)
 
 	return filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -208,13 +202,7 @@ func createZip(srcDir, archivePath string) (err error) {
 	zw := zip.NewWriter(out)
 	// The central directory is written on Close; a full disk there must not
 	// read as a finished archive.
-	defer func() {
-		for _, c := range []io.Closer{zw, out} {
-			if cerr := c.Close(); cerr != nil && err == nil {
-				err = cerr
-			}
-		}
-	}()
+	defer closeInOrder(&err, zw, out)
 
 	return filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -252,6 +240,17 @@ func createZip(srcDir, archivePath string) (err error) {
 		_, err = io.Copy(w, f)
 		return err
 	})
+}
+
+// closeInOrder closes each closer in order, all of them even after a failure,
+// and stores the first close error in *err unless *err already holds one. Used
+// deferred, it makes a failed trailer write fail the archive.
+func closeInOrder(err *error, closers ...io.Closer) {
+	for _, c := range closers {
+		if cerr := c.Close(); cerr != nil && *err == nil {
+			*err = cerr
+		}
+	}
 }
 
 // bundleable reports whether a walked entry goes into a folder bundle:
