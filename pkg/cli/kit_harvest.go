@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
@@ -219,10 +220,13 @@ func kitCollectDomains(args []string) ([]string, error) {
 	return out, nil
 }
 
-// stdinIsTerminal reports whether stdin is an interactive terminal.
+// stdinIsTerminal reports whether stdin is an interactive terminal. A
+// character device is not enough: /dev/null is one, and it is the stdin a cron
+// job, a detached process or `docker run` without -i gets. The same check
+// clicommon.Confirm uses.
 func stdinIsTerminal() bool {
-	st, err := os.Stdin.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	fd := os.Stdin.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }
 
 // kitNormalizeDomain reduces a raw token (bare domain, host:port, or full URL)

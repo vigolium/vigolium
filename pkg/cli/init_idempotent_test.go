@@ -110,9 +110,13 @@ func TestInitSkipsDownloadsWithoutTerminal(t *testing.T) {
 	prevOffline, prevWith := globalOffline, initWithDeps
 	t.Cleanup(func() { globalOffline, initWithDeps = prevOffline, prevWith })
 	globalOffline, initWithDeps = false, false
-	if stdinIsTerminal() {
-		t.Skip("stdin is a terminal")
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Skip("no null device")
 	}
+	oldStdin := os.Stdin
+	os.Stdin = null
+	t.Cleanup(func() { os.Stdin = oldStdin; _ = null.Close() })
 	if initSkipsDownloads() == "" {
 		t.Fatal("init without a terminal must skip the downloads")
 	}

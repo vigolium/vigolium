@@ -30,6 +30,28 @@ func withPipedStdin(t *testing.T) *os.File {
 	return w
 }
 
+// /dev/null is a character device and is not a terminal; neither is a pipe.
+func TestStdinIsTerminalIsNotFooledByDevNull(t *testing.T) {
+	t.Run("pipe", func(t *testing.T) {
+		_ = withPipedStdin(t)
+		if stdinIsTerminal() {
+			t.Fatal("a pipe was reported as a terminal")
+		}
+	})
+	t.Run("dev null", func(t *testing.T) {
+		null, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Skip("no null device")
+		}
+		old := os.Stdin
+		os.Stdin = null
+		t.Cleanup(func() { os.Stdin = old; _ = null.Close() })
+		if stdinIsTerminal() {
+			t.Fatal("the null device was reported as a terminal")
+		}
+	})
+}
+
 func shortStdinWindows(t *testing.T, firstByte, total time.Duration) {
 	t.Helper()
 	oldWait, oldTimeout := implicitStdinWait, globalInputReadTimeout
