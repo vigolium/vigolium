@@ -164,7 +164,7 @@ func (m *Module) ScanPerInsertionPoint(
 
 // probeExecution sends the execution probes in order and returns the first
 // confirmed execution as a finding. read is a data:// probe that came back as
-// text (a wrapper read, reported as the module's file-read finding) when no
+// text (a wrapper read, reported as a Suspect/Tentative candidate) when no
 // probe executed. An unresponsive host ends the probes early.
 func (m *Module) probeExecution(
 	ctx *httpmsg.HttpRequestResponse,
@@ -214,6 +214,9 @@ func (m *Module) probeExecution(
 		}
 		resp.Close()
 		if !executed {
+			ev.Info = wrapperReadInfo()
+			ev.RecordKind = output.RecordKindCandidate
+			ev.EvidenceGrade = output.EvidenceGradeCandidate
 			read = ev
 			continue
 		}

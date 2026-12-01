@@ -151,6 +151,21 @@ func execFindingInfo(p execProbe) output.Info {
 	}
 }
 
+// wrapperReadInfo names a data:// probe that came back as text. The parameter
+// reaches something that opens URLs, but no local file was read and no code
+// ran, so this is a lead, not a file-read finding.
+func wrapperReadInfo() output.Info {
+	return output.Info{
+		Name: "Potential LFI: data:// wrapper content returned as text",
+		Description: "The parameter accepted a data:// URL and the response carries its decoded content. " +
+			"That shows the value reaches a URL-opening function; it does not show that a local file can be read " +
+			"or that code is executed. Confirm with a file path the application should not serve.",
+		Severity:   severity.Suspect,
+		Confidence: severity.Tentative,
+		Tags:       append([]string(nil), ModuleTags...),
+	}
+}
+
 // execVulnClass is the class a confirmed execution reports: the target
 // evaluated supplied code.
 const execVulnClass = string(vulnclass.CodeInjection)

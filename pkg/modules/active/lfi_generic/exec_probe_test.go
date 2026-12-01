@@ -15,6 +15,7 @@ import (
 
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
+	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
@@ -66,7 +67,8 @@ func scanFileResults(t *testing.T, handler http.HandlerFunc) []*resultView {
 	views := make([]*resultView, 0, len(res))
 	for _, r := range res {
 		views = append(views, &resultView{
-			VulnClass: r.VulnClass, Severity: r.Info.Severity, Name: r.Info.Name,
+			VulnClass: r.VulnClass, Severity: r.Info.Severity, Confidence: r.Info.Confidence,
+			Kind: r.RecordKind, Name: r.Info.Name,
 			Extracted: r.ExtractedResults, Request: r.Request, Response: r.Response,
 		})
 	}
@@ -74,12 +76,14 @@ func scanFileResults(t *testing.T, handler http.HandlerFunc) []*resultView {
 }
 
 type resultView struct {
-	VulnClass string
-	Severity  severity.Severity
-	Name      string
-	Extracted []string
-	Request   string
-	Response  string
+	VulnClass  string
+	Severity   severity.Severity
+	Confidence severity.Confidence
+	Kind       output.RecordKind
+	Name       string
+	Extracted  []string
+	Request    string
+	Response   string
 }
 
 // A data:// include that evaluates the PHP prints the product, which the
@@ -97,6 +101,7 @@ func TestExecProbe_DataWrapperEvaluated(t *testing.T) {
 	got := res[0]
 	assert.Equal(t, execVulnClass, got.VulnClass)
 	assert.Equal(t, severity.Critical, got.Severity)
+	assert.Empty(t, got.Kind, "a confirmed execution is a finding")
 	assert.Contains(t, got.Name, "Code Execution")
 	assert.Contains(t, got.Name, execWrapperData)
 	require.Len(t, got.Extracted, 2)
@@ -106,8 +111,8 @@ func TestExecProbe_DataWrapperEvaluated(t *testing.T) {
 }
 
 // A target that reads the data:// URL as text returns the PHP source, never
-// the product: it is a wrapper read (the module's file-read finding), never
-// execution.
+// the product: it is a wrapper read, never execution. No local file came back
+// either, so it is filed as a Suspect/Tentative candidate.
 func TestExecProbe_DataWrapperReadAsTextIsNotExecution(t *testing.T) {
 	t.Parallel()
 	res := scanFileResults(t, func(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +124,10 @@ func TestExecProbe_DataWrapperReadAsTextIsNotExecution(t *testing.T) {
 	})
 	require.Len(t, res, 1, "a text read of the wrapper is still a stream-wrapper read")
 	assert.Empty(t, res[0].VulnClass, "a text read must not be reported as execution")
-	assert.Equal(t, severity.Undefined, res[0].Severity, "the read keeps the module's own severity")
+	assert.Equal(t, severity.Suspect, res[0].Severity, "a wrapper read must not inherit the module's High")
+	assert.Equal(t, severity.Tentative, res[0].Confidence)
+	assert.Equal(t, output.RecordKindCandidate, res[0].Kind)
+	assert.Contains(t, res[0].Name, "Potential")
 }
 
 // The decoded source echoed back with the operands is not the product.
