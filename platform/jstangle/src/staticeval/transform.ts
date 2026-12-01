@@ -3,6 +3,7 @@ import type { NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 import type { Transform, TransformState } from '../ast-utils';
 import type { Visitor } from '../ast-utils/babel';
+import { getEngineState } from '../context/engine-state';
 import { tryEvaluate, tryEvaluateString, type StaticValue } from './evaluate';
 
 /**
@@ -60,6 +61,40 @@ function parsePayload(source: string): t.Statement[] | null {
   }
 }
 
+/** Count nodes iteratively, stopping as soon as `cap` is exceeded. */
+function countNodes(roots: t.Node[], cap: number): number {
+  const stack = [...roots];
+  let count = 0;
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (++count > cap) return count;
+    for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+      const child = (node as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(child)) {
+        for (const item of child) if (t.isNode(item)) stack.push(item);
+      } else if (t.isNode(child)) {
+        stack.push(child);
+      }
+    }
+  }
+  return count;
+}
+
+/** Charge a payload about to be inlined. False means: leave the call as it is. */
+function chargePayload(nodes: t.Node[]): boolean {
+  const state = getEngineState();
+  const allowance = state.astNodeAllowance;
+  if (allowance === undefined) return true;
+  const cost = countNodes(nodes, allowance);
+  if (cost > allowance) {
+    state.reportLimit?.('ast_node_limit_reached',
+      'Inlined eval/Function payloads were limited by the AST node budget', 'staticEval');
+    return false;
+  }
+  state.astNodeAllowance = allowance - cost;
+  return true;
+}
+
 /** Replace a recovered `eval("…")` call with its parsed payload (not executed). */
 function inlineEvalPayload(path: NodePath<t.CallExpression>): boolean {
   const callee = path.node.callee;
@@ -73,6 +108,7 @@ function inlineEvalPayload(path: NodePath<t.CallExpression>): boolean {
 
   const body = parsePayload(source);
   if (!body) return false;
+  if (!chargePayload(body)) return false;
 
   let replacement: t.Expression;
   if (body.length === 1 && t.isExpressionStatement(body[0])) {
@@ -113,6 +149,7 @@ function inlineFunctionConstructor(
   }
   const fn = wrapped[0].expression;
   if (!t.isFunctionExpression(fn)) return false;
+  if (!chargePayload([fn])) return false;
   t.addComment(fn, 'leading', ' jstangle:function-payload ');
   path.replaceWith(fn);
   path.skip();

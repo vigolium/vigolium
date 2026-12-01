@@ -30,6 +30,8 @@ export interface EngineState {
   };
   limitHits: Set<string>;
   reportLimit?: (code: string, message: string, stage?: string) => void;
+  /** Nodes static-eval may still add by inlining eval/Function payloads. Undefined (standalone use) = unlimited. */
+  astNodeAllowance?: number;
 }
 
 export function createEngineState(): EngineState {

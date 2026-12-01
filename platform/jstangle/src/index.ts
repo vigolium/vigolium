@@ -409,6 +409,7 @@ export async function jstangle(
         });
       }
       enforceAstBudget(ast, context);
+      context.engineState.astNodeAllowance = Math.max(0, context.limits.maxAstNodes - context.astNodeCount);
     },
     // DOM-XSS taint analysis on the pristine AST, so snippet offsets and line
     // numbers line up with the original source. Isolated in try/catch: this
