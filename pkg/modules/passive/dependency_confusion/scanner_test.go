@@ -71,10 +71,11 @@ func scanJS(t *testing.T, m *Module, path, body string) []*output.ResultEvent {
 func scanCT(t *testing.T, m *Module, path, ct, body string) []*output.ResultEvent {
 	t.Helper()
 	resp := modtest.Response(modtest.Request(t, "http://app.example.com"+path), ct, body)
-	if _, err := m.ScanPerRequest(resp, &modkit.ScanContext{}); err != nil {
+	sc := &modkit.ScanContext{ExternalFetcher: http.DefaultClient}
+	if _, err := m.ScanPerRequest(resp, sc); err != nil {
 		t.Fatalf("ScanPerRequest: %v", err)
 	}
-	res, err := m.FlushFindings(&modkit.ScanContext{ExternalFetcher: http.DefaultClient})
+	res, err := m.FlushFindings(sc)
 	if err != nil {
 		t.Fatalf("FlushFindings: %v", err)
 	}
@@ -187,13 +188,14 @@ func TestScan_DedupAcrossResponses(t *testing.T) {
 		`import x from "@acme/dup";`)
 	rr2 := modtest.Response(modtest.Request(t, "http://app.example.com/b.js"), "application/javascript",
 		`const y = require("@acme/dup");`)
-	if _, err := m.ScanPerRequest(rr1, &modkit.ScanContext{}); err != nil {
+	sc := &modkit.ScanContext{ExternalFetcher: http.DefaultClient}
+	if _, err := m.ScanPerRequest(rr1, sc); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.ScanPerRequest(rr2, &modkit.ScanContext{}); err != nil {
+	if _, err := m.ScanPerRequest(rr2, sc); err != nil {
 		t.Fatal(err)
 	}
-	res, err := m.FlushFindings(&modkit.ScanContext{ExternalFetcher: http.DefaultClient})
+	res, err := m.FlushFindings(sc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,14 +247,48 @@ func TestFlushFindings_ExternalLookupsDisabledSendsNothing(t *testing.T) {
 	m.registry = newRegistryClient(srv.URL, 5*time.Second)
 	resp := modtest.Response(modtest.Request(t, "http://app.example.com/app.js"), "application/javascript",
 		`import x from "@acme-internal/secret-lib";`)
-	if _, err := m.ScanPerRequest(resp, &modkit.ScanContext{}); err != nil {
+	sc := &modkit.ScanContext{}
+	if _, err := m.ScanPerRequest(resp, sc); err != nil {
 		t.Fatal(err)
 	}
-	res, err := m.FlushFindings(&modkit.ScanContext{})
+	res, err := m.FlushFindings(sc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res) != 0 || hits.Load() != 0 {
 		t.Errorf("findings=%d registry hits=%d, want 0/0 with external lookups off", len(res), hits.Load())
 	}
+}
+
+// TestFlushFindings_OnlyTheCallingScan: the registry shares one module
+// instance between concurrent scans, so a flush must emit only the names the
+// flushing scan observed.
+func TestFlushFindings_OnlyTheCallingScan(t *testing.T) {
+	reg := newRecordingRegistry(t) // nothing claimed
+	m := reg.module()
+	scanA := &modkit.ScanContext{ExternalFetcher: http.DefaultClient}
+	scanB := &modkit.ScanContext{ExternalFetcher: http.DefaultClient}
+
+	rrA := modtest.Response(modtest.Request(t, "http://a.example.com/app.js"), "application/javascript",
+		`import x from "@acme-a/only-a";`)
+	rrB := modtest.Response(modtest.Request(t, "http://b.example.com/app.js"), "application/javascript",
+		`import y from "@acme-b/only-b";`)
+	if _, err := m.ScanPerRequest(rrA, scanA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ScanPerRequest(rrB, scanB); err != nil {
+		t.Fatal(err)
+	}
+
+	resA, err := m.FlushFindings(scanA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sortedEq(t, findingNames(resA), []string{"@acme-a/only-a"})
+
+	resB, err := m.FlushFindings(scanB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sortedEq(t, findingNames(resB), []string{"@acme-b/only-b"})
 }

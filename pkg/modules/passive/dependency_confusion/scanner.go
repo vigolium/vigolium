@@ -42,6 +42,18 @@ const (
 // Content-Type is missing or generic.
 var jsPathSuffixes = []string{".js", ".mjs", ".cjs"}
 
+// observedNames is one scan's candidates, collapsed to one entry per package
+// name as responses stream in, so memory is bounded by unique names ×
+// maxObservedURLs rather than by total observations.
+type observedNames struct {
+	mu       sync.Mutex
+	observed map[string]*aggregatedCandidate
+}
+
+func newObservedNames() *observedNames {
+	return &observedNames{observed: make(map[string]*aggregatedCandidate)}
+}
+
 // Module detects dependency-confusion candidates: scoped npm package names
 // imported by the target's JavaScript that are unclaimed on the public registry.
 // Names are extracted from JavaScript responses during the scan (no network) and
@@ -49,11 +61,10 @@ var jsPathSuffixes = []string{".js", ".mjs", ".cjs"}
 type Module struct {
 	modkit.BasePassiveModule
 
-	// observed collapses candidates to one entry per package name as responses
-	// stream in, so memory is bounded by unique names × maxObservedURLs rather
-	// than by total observations. Guarded by mu.
-	mu       sync.Mutex
-	observed map[string]*aggregatedCandidate
+	// scans holds each scan's observed names. The registry shares this module
+	// between every scan in the process, so the buffer is keyed by the
+	// executor's ScanContext (see modkit.ScanLocal).
+	scans modkit.ScanLocal[observedNames]
 
 	registry *registryClient
 }
@@ -101,7 +112,7 @@ func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
 // ScanPerRequest extracts scoped package names from a JavaScript response and
 // buffers them. No registry traffic happens here — resolution is deferred to
 // FlushFindings so each unique name is looked up once for the whole scan.
-func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, _ *modkit.ScanContext) ([]*output.ResultEvent, error) {
+func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modkit.ScanContext) ([]*output.ResultEvent, error) {
 	if !ctx.HasResponse() {
 		return nil, nil
 	}
@@ -123,21 +134,19 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, _ *modkit.Scan
 	urlStr := urlx.String()
 	host := urlx.Host
 
-	m.mu.Lock()
-	if m.observed == nil {
-		m.observed = make(map[string]*aggregatedCandidate)
-	}
+	st := m.scans.Get(scanCtx, newObservedNames)
+	st.mu.Lock()
 	for _, n := range names {
-		a := m.observed[n]
+		a := st.observed[n]
 		if a == nil {
 			a = &aggregatedCandidate{name: n, host: host}
-			m.observed[n] = a
+			st.observed[n] = a
 		}
 		if len(a.urls) < maxObservedURLs && !slices.Contains(a.urls, urlStr) {
 			a.urls = append(a.urls, urlStr)
 		}
 	}
-	m.mu.Unlock()
+	st.mu.Unlock()
 
 	return nil, nil
 }
@@ -151,10 +160,13 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, _ *modkit.Scan
 // dynamic_assessment.external_lookups (and not under --offline). Without it
 // the buffered names are dropped and nothing is sent.
 func (m *Module) FlushFindings(scanCtx *modkit.ScanContext) ([]*output.ResultEvent, error) {
-	m.mu.Lock()
-	observed := m.observed
-	m.observed = nil
-	m.mu.Unlock()
+	st := m.scans.Take(scanCtx)
+	if st == nil {
+		return nil, nil
+	}
+	st.mu.Lock()
+	observed := st.observed
+	st.mu.Unlock()
 
 	if len(observed) == 0 {
 		return nil, nil
