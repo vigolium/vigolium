@@ -155,7 +155,13 @@ func (c *Crawler) extraSeedURLs(page *browser.Page, declared []string) []string 
 	if page != nil {
 		landing, _ = page.URL()
 	}
-	out := selectExtraSeeds(c.config.ExtraSeeds, c.config.URL, landing, declared, c.config.ExtraSeedCap(), c.inScopeURL)
+	// A client route is navigated to with the session attached, so it passes
+	// the destructive guard as well as the scope check ("/logout" is a route in
+	// most single-page apps).
+	admit := func(u string) bool {
+		return c.inScopeURL(u) && !c.extractor.DeniesAutoRequest(u, "", func() string { return landing })
+	}
+	out := selectExtraSeeds(c.config.ExtraSeeds, c.config.URL, landing, declared, c.config.ExtraSeedCap(), admit)
 	c.mu.Lock()
 	c.stats.ExtraSeedsAccepted = len(out)
 	c.mu.Unlock()

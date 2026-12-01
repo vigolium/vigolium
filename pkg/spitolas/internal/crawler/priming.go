@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sync"
 
 	"github.com/vigolium/vigolium/pkg/safety"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
@@ -33,6 +34,34 @@ func filterDestructiveURLs(urls []string, extra *regexp.Regexp) []string {
 			continue
 		}
 		kept = append(kept, raw)
+	}
+	return kept
+}
+
+// pageURLFunc resolves page's URL at most once, on first use: a guard that
+// only counts a refusal never pays the browser round trip.
+func pageURLFunc(page *browser.Page) func() string {
+	return sync.OnceValue(func() string {
+		if page == nil {
+			return ""
+		}
+		u, _ := page.URL()
+		return u
+	})
+}
+
+// withoutDeniedRequests drops the URLs the crawl must not open on its own. A
+// navigation carries the session exactly as a click does, so a robots.txt
+// "Disallow: /logout" line or an SPA "/logout" route would end an
+// authenticated crawl before it starts. Each refusal is counted with the
+// refused clicks (Stats.SkippedDestructive).
+func (c *Crawler) withoutDeniedRequests(urls []string, pageURL func() string) []string {
+	kept := make([]string, 0, len(urls))
+	for _, u := range urls {
+		if c.extractor.DeniesAutoRequest(u, "", pageURL) {
+			continue
+		}
+		kept = append(kept, u)
 	}
 	return kept
 }

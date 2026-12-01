@@ -192,9 +192,11 @@ func (c *Crawler) declaredSeedURLs(ctx context.Context, page *browser.Page) []st
 	zap.L().Info("Frontier seeded from robots.txt / sitemap",
 		zap.Int("urls", len(inScope)))
 
-	// Record everything (cheap), then browse a bounded, shape-diverse slice.
+	// Record everything (cheap), then browse a bounded, shape-diverse slice. The
+	// destructive guard runs before the selection, so a refused location does not
+	// use up one of the browse slots.
 	c.fetchURLsInPage(ctx, page, inScope, "seed-url")
-	return selectCrawlableSeeds(inScope, c.config.SeedMaxCrawlURLs)
+	return selectCrawlableSeeds(c.withoutDeniedRequests(inScope, pageURLFunc(page)), c.config.SeedMaxCrawlURLs)
 }
 
 // crawlSeedURLs navigates to each seed location and folds the resulting page
@@ -362,6 +364,8 @@ func (c *Crawler) crawlPopupSeeds(ctx context.Context, page *browser.Page) int {
 	pending := append([]string(nil), c.stats.PopupURLs[c.popupSeeded:]...)
 	c.popupSeeded = len(c.stats.PopupURLs)
 	c.mu.Unlock()
+	// A popup URL is browsed with the session attached like any other seed.
+	pending = c.withoutDeniedRequests(pending, pageURLFunc(page))
 	visited := 0
 	for _, u := range pending {
 		if ctx.Err() != nil || c.shouldTerminate(ctx) {
