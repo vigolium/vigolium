@@ -87,13 +87,11 @@ func New(servers []string, timeout time.Duration) (*Resolver, error) {
 		timeout = 5 * time.Second
 	}
 	if len(servers) == 0 {
-		cfg, err := dns.ClientConfigFromFile("/etc/resolv.conf")
-		if err != nil || len(cfg.Servers) == 0 {
-			return nil, errors.New("no system resolver found in /etc/resolv.conf; pass --resolver host[:port]")
+		system, err := systemResolvers()
+		if err != nil {
+			return nil, err
 		}
-		for _, s := range cfg.Servers {
-			servers = append(servers, net.JoinHostPort(s, cfg.Port))
-		}
+		servers = system
 	}
 	out := make([]string, 0, len(servers))
 	for _, s := range servers {
