@@ -277,6 +277,11 @@ func parseTag(data []byte, pos *int, end int, mode byte) *XMLElement {
 
 	// Check for comment or special tag
 	if *pos < end && data[*pos] == '!' {
+		// <![CDATA[ ... ]]> is character data: its content is the element's
+		// text, verbatim, and may contain '>' and '<'.
+		if cdata := parseCDATA(data, pos, end, elemStart); cdata != nil {
+			return cdata
+		}
 		// Handle comment: <!--...-->
 		return parseComment(data, pos, end, elemStart)
 	}
@@ -327,6 +332,36 @@ func parseTag(data []byte, pos *int, end int, mode byte) *XMLElement {
 		End:        *pos,
 		Attributes: attributes,
 	}
+}
+
+// cdataOpen and cdataClose delimit a CDATA section.
+var (
+	cdataOpen  = []byte("<![CDATA[")
+	cdataClose = []byte("]]>")
+)
+
+// parseCDATA parses a CDATA section starting at elemStart ('<'), with *pos on
+// the '!'. It returns a TEXT element spanning the section's content (the bytes
+// between the delimiters) and leaves *pos after "]]>". It returns nil, leaving
+// *pos untouched, when the bytes are not a terminated CDATA section, so the
+// caller falls back to comment handling. A section with blank content is
+// returned as a comment: it carries no text to index.
+func parseCDATA(data []byte, pos *int, end, elemStart int) *XMLElement {
+	if !bytes.HasPrefix(data[elemStart:end], cdataOpen) {
+		return nil
+	}
+	contentStart := elemStart + len(cdataOpen)
+	rel := bytes.Index(data[contentStart:end], cdataClose)
+	if rel < 0 {
+		return nil
+	}
+	contentEnd := contentStart + rel
+	*pos = contentEnd + len(cdataClose)
+	text := string(data[contentStart:contentEnd])
+	if len(strings.TrimSpace(text)) == 0 {
+		return &XMLElement{Type: XMLElementTypeComment, Start: elemStart, End: *pos}
+	}
+	return &XMLElement{Type: XMLElementTypeText, Start: contentStart, End: contentEnd, Text: text}
 }
 
 // parseComment parses an XML comment.
