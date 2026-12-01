@@ -158,13 +158,6 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	// Dedup by host
-	diskSet := m.ds.Get(scanCtx.DedupMgr())
-	dedupKey := utils.Sha1(urlx.Host)
-	if diskSet != nil && diskSet.IsSeen(dedupKey) {
-		return nil, nil
-	}
-
 	body := ctx.Response().BodyToString()
 
 	// Require build-config attribution before applying the config regexes. A
@@ -221,5 +214,13 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		})
 	}
 
+	if len(results) == 0 {
+		return nil, nil
+	}
+	// Claim the host only now that this response matched: a host whose first
+	// JS/JSON response was not a build config stays open for later ones.
+	if diskSet := m.ds.Get(scanCtx.DedupMgr()); diskSet != nil && !diskSet.ClaimOnMatch(utils.Sha1(urlx.Host)) {
+		return nil, nil
+	}
 	return results, nil
 }

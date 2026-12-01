@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
 )
@@ -66,6 +67,34 @@ func TestScanPerRequest_NonConfigBundle(t *testing.T) {
 	results, err := m.ScanPerRequest(ctx, &modkit.ScanContext{})
 	require.NoError(t, err)
 	assert.Empty(t, results)
+}
+
+// TestScanPerRequest_NonConfigFirstDoesNotSpendHostClaim covers the claim
+// order: a host's first JS/JSON response is usually an app bundle, not a build
+// config. It must not mark the host seen, or the config file that arrives later
+// is never examined. Once a config has matched, the host is claimed.
+func TestScanPerRequest_NonConfigFirstDoesNotSpendHostClaim(t *testing.T) {
+	t.Parallel()
+	mgr := dedup.NewManager()
+	t.Cleanup(mgr.Close)
+	scanCtx := &modkit.ScanContext{DedupManager: mgr}
+	m := New()
+
+	bundle := modtest.HTTPCtx("/assets/index-uYP.js", "application/javascript",
+		`var opts={sourcemap:true,images:{hostname:"**"}};render(opts);`)
+	results, err := m.ScanPerRequest(bundle, scanCtx)
+	require.NoError(t, err)
+	assert.Empty(t, results, "an app bundle is not a build config")
+
+	config := modtest.HTTPCtx("/next.config.js", "application/javascript",
+		`module.exports = { productionBrowserSourceMaps: true, reactStrictMode: false }`)
+	results, err = m.ScanPerRequest(config, scanCtx)
+	require.NoError(t, err)
+	require.NotEmpty(t, results, "the config must still be examined after a non-config response of the same host")
+
+	results, err = m.ScanPerRequest(config, scanCtx)
+	require.NoError(t, err)
+	assert.Empty(t, results, "the host is claimed once a config matched")
 }
 
 // TestScanPerRequest_Clean verifies a benign JS config produces no findings.
