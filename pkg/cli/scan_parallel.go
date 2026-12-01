@@ -97,32 +97,24 @@ type targetResult struct {
 	statsOK     bool
 }
 
-// childTrippedGate reports whether a child exited with the --fail-on severity
-// gate's code rather than having failed.
+// childExitedWith reports whether a child exited with code, read from its exit
+// status rather than its message.
 //
-// Exit 4 is a completed result — the child scanned, wrote its output and found
-// something at or above the threshold — so counting it as a failure threw away
-// its stats and mislabelled it in the summary, while counting it as a plain
-// success threw away the operator's gate. It is its own outcome.
-func childTrippedGate(err error) bool {
+// Two codes mark a completed result rather than a failure, so their stats are
+// read and --resume does not scan the child again:
+//
+//   - ExitFailOnGate (4): the child scanned, wrote its output and found
+//     something at or above the --fail-on threshold. Counting it as a failure
+//     threw away its stats and mislabelled it in the summary, while counting it
+//     as a plain success threw away the operator's gate. It is its own outcome.
+//   - ExitIncomplete (5): the child ran, wrote its output, and covered only
+//     part of the work — a time budget, a partial phase, a stop request.
+func childExitedWith(err error, code int) bool {
 	if err == nil {
 		return false
 	}
 	var exitErr *exec.ExitError
-	return errors.As(err, &exitErr) && exitErr.ExitCode() == ExitFailOnGate
-}
-
-// childEndedIncomplete reports whether a child exited with the incomplete
-// code (5): it ran, wrote its output, and covered only part of the work — a
-// time budget, a partial phase, a stop request. Like exit 4 that is a
-// completed result, not a failure: its stats are read and --resume does not
-// scan it again.
-func childEndedIncomplete(err error) bool {
-	if err == nil {
-		return false
-	}
-	var exitErr *exec.ExitError
-	return errors.As(err, &exitErr) && exitErr.ExitCode() == ExitIncomplete
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == code
 }
 
 // childStats are the per-target counts the parent recovers from a child's
@@ -346,7 +338,7 @@ func runStatelessTargetsParallel(cmd *cobra.Command, settings *config.Settings, 
 				fmt.Fprintf(os.Stderr, "%s all %d targets already complete — nothing to resume\n",
 					terminal.Purple(terminal.SymbolInfo), allCount)
 			}
-			printParallelSummary(nil, 0, 0, 0, manifestPath, priorCarry)
+			printParallelSummary(nil, 0, 0, 0, 0, manifestPath, priorCarry)
 			return nil
 		}
 		if !scanOpts.Silent {
@@ -383,7 +375,7 @@ func runStatelessTargetsParallel(cmd *cobra.Command, settings *config.Settings, 
 		}
 		targets = kept
 		if len(targets) == 0 {
-			printParallelSummary(nil, 0, 0, 0, manifestPath, priorCarry)
+			printParallelSummary(nil, 0, 0, 0, 0, manifestPath, priorCarry)
 			return nil
 		}
 	} else {
@@ -509,7 +501,7 @@ func runStatelessTargetsParallel(cmd *cobra.Command, settings *config.Settings, 
 
 	// priorCarry folds the previously-completed prefix into the roll-up and exit
 	// status so they reason about the whole batch, not just this run's remainder.
-	printParallelSummary(results, failed, interrupted, gated, manifestPath, priorCarry)
+	printParallelSummary(results, failed, interrupted, gated, incomplete, manifestPath, priorCarry)
 	return parallelBatchOutcome(failed, interrupted, gated, incomplete, allCount)
 }
 
@@ -538,7 +530,7 @@ type childPlan struct {
 // receives the target's index and its fully-populated result.
 // It returns the per-target results plus the failed, interrupted, gated and
 // incomplete tallies. A gated or incomplete child is in none of the first two:
-// see childTrippedGate and childEndedIncomplete.
+// see childExitedWith.
 func fanOutTargetScans(ctx context.Context, exe string, targets []string, parallel int, planFor func(i int, target string) childPlan, onComplete func(idx int, res targetResult)) (res []targetResult, failedN, interruptedN, gatedN, incompleteN int) {
 	var (
 		mu          sync.Mutex // guards results, completed, failed, interrupted, gated, incomplete, and stderr prints
@@ -602,11 +594,11 @@ func fanOutTargetScans(ctx context.Context, exe string, targets []string, parall
 			// Exit 4 is a completed scan that tripped the operator's gate. It
 			// wrote its output before choosing that code, so its stats are read
 			// exactly as for a success.
-			wasGated := !wasInterrupted && childTrippedGate(runErr)
+			wasGated := !wasInterrupted && childExitedWith(runErr, ExitFailOnGate)
 			// Exit 5 is a completed scan with partial coverage. An interrupt
 			// of the whole batch is judged first: those children also exit 5,
 			// but they were cut short by the operator and must stay resumable.
-			wasIncomplete := !wasInterrupted && childEndedIncomplete(runErr)
+			wasIncomplete := !wasInterrupted && childExitedWith(runErr, ExitIncomplete)
 
 			// Recover per-target counts from the JSONL the child just wrote.
 			// Only when it ran to completion — a failed child may have written
@@ -835,7 +827,7 @@ func runIsolatedTargetsParallel(cmd *cobra.Command, settings *config.Settings, s
 	if failed > 0 {
 		preserveFailedConsoles(results, failedConsoleDir(scanOpts.Output))
 	}
-	printParallelSummary(results, failed, interrupted, gated, "", carryoverStats{})
+	printParallelSummary(results, failed, interrupted, gated, incomplete, "", carryoverStats{})
 
 	// Export the unified output only when at least one child merged something —
 	// if every child failed or was interrupted there is nothing new in the
@@ -876,12 +868,6 @@ func exportUnifiedFromDB(destCfg config.DatabaseConfig, opts *types.Options) err
 		finishFSExport(db, opts),
 		finishScanJSONLExport(db, opts),
 	)
-}
-
-// parallelBatchError is parallelBatchOutcome for a batch with no
-// incomplete children.
-func parallelBatchError(failed, interrupted, gated, total int) error {
-	return parallelBatchOutcome(failed, interrupted, gated, 0, total)
 }
 
 // parallelBatchOutcome decides the batch's exit status. A partial success is
@@ -1029,7 +1015,7 @@ func runChildScan(ctx context.Context, exe string, args []string, consolePath st
 // empty manifestPath (the db-isolate path) keeps the generic re-run line. carry
 // folds a resumed run's previously-completed prefix into the totals so the
 // counts reflect the whole batch, not just this run's remainder.
-func printParallelSummary(results []targetResult, failed, interrupted, gated int, manifestPath string, carry carryoverStats) {
+func printParallelSummary(results []targetResult, failed, interrupted, gated, incomplete int, manifestPath string, carry carryoverStats) {
 	if scanOpts.Silent {
 		return
 	}
@@ -1127,12 +1113,6 @@ func printParallelSummary(results []targetResult, failed, interrupted, gated int
 	// Incomplete targets get their own list as well: they scanned and wrote
 	// their output, so they are results rather than failures, but the operator
 	// should see which ones were only partly covered.
-	incomplete := 0
-	for _, r := range results {
-		if r.incomplete {
-			incomplete++
-		}
-	}
 	if incomplete > 0 {
 		fmt.Fprintf(os.Stderr, "  %s %s target(s) finished with partial coverage:\n",
 			terminal.BoldYellow(terminal.SymbolTarget),

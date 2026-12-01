@@ -180,23 +180,23 @@ func TestValidateParallelScanSingleTargetDegrades(t *testing.T) {
 	assert.False(t, opts.SplitByHost, "split-by-host should be cleared for a single target")
 }
 
-// parallelBatchError: every target failing (or a stop before any success) is
+// parallelBatchOutcome: every target failing (or a stop before any success) is
 // an error (1); a partial failure or partial interrupt is incomplete (5), so 99
 // failed targets out of 100 no longer exit 0.
 func TestParallelBatchError(t *testing.T) {
-	assert.NoError(t, parallelBatchError(0, 0, 0, 0), "empty batch is not a failure")
-	assert.NoError(t, parallelBatchError(0, 0, 0, 5), "all succeeded")
-	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchError(4, 0, 0, 5)), "partial failure is incomplete")
-	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchError(99, 0, 0, 100)), "99 of 100 failed is incomplete")
-	assert.Equal(t, ExitError, classifyExitCode(parallelBatchError(5, 0, 0, 5)), "all failed exits 1")
-	assert.Error(t, parallelBatchError(1, 0, 0, 1), "single failed target exits non-zero")
+	assert.NoError(t, parallelBatchOutcome(0, 0, 0, 0, 0), "empty batch is not a failure")
+	assert.NoError(t, parallelBatchOutcome(0, 0, 0, 0, 5), "all succeeded")
+	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchOutcome(4, 0, 0, 0, 5)), "partial failure is incomplete")
+	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchOutcome(99, 0, 0, 0, 100)), "99 of 100 failed is incomplete")
+	assert.Equal(t, ExitError, classifyExitCode(parallelBatchOutcome(5, 0, 0, 0, 5)), "all failed exits 1")
+	assert.Error(t, parallelBatchOutcome(1, 0, 0, 0, 1), "single failed target exits non-zero")
 
 	// Interrupt handling: a full stop (nothing finished) is an error, a
 	// partial interrupt — some targets completed before Ctrl-C — is incomplete.
-	assert.Equal(t, ExitError, classifyExitCode(parallelBatchError(0, 5, 0, 5)), "full interrupt before any success")
-	assert.Equal(t, ExitError, classifyExitCode(parallelBatchError(2, 3, 0, 5)), "all targets failed or interrupted")
-	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchError(0, 3, 0, 5)), "partial interrupt is incomplete")
-	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchError(1, 2, 0, 5)), "some succeeded despite interrupt")
+	assert.Equal(t, ExitError, classifyExitCode(parallelBatchOutcome(0, 5, 0, 0, 5)), "full interrupt before any success")
+	assert.Equal(t, ExitError, classifyExitCode(parallelBatchOutcome(2, 3, 0, 0, 5)), "all targets failed or interrupted")
+	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchOutcome(0, 3, 0, 0, 5)), "partial interrupt is incomplete")
+	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchOutcome(1, 2, 0, 0, 5)), "some succeeded despite interrupt")
 }
 
 // TestResumeManifestPersistsDoneIndices: a target that finished out of order
@@ -251,30 +251,30 @@ func TestPreserveFailedConsoles(t *testing.T) {
 // with exit 4 — a `-P --fail-on high` run used to exit 0 unless every child
 // tripped, so the gate the operator asked for did not stop their CI job.
 func TestParallelBatchErrorGate(t *testing.T) {
-	assert.Equal(t, ExitFailOnGate, classifyExitCode(parallelBatchError(0, 0, 2, 5)),
+	assert.Equal(t, ExitFailOnGate, classifyExitCode(parallelBatchOutcome(0, 0, 2, 0, 5)),
 		"some targets tripped the gate")
-	assert.Equal(t, ExitFailOnGate, classifyExitCode(parallelBatchError(0, 0, 5, 5)),
+	assert.Equal(t, ExitFailOnGate, classifyExitCode(parallelBatchOutcome(0, 0, 5, 0, 5)),
 		"every target tripped the gate")
 
 	// A real failure outranks the gate: a batch that both broke and found
 	// something should report the break, which is the actionable half.
-	assert.Equal(t, ExitError, classifyExitCode(parallelBatchError(5, 0, 0, 5)),
+	assert.Equal(t, ExitError, classifyExitCode(parallelBatchOutcome(5, 0, 0, 0, 5)),
 		"all failed is still a failure")
-	assert.Equal(t, ExitFailOnGate, classifyExitCode(parallelBatchError(4, 0, 1, 5)),
+	assert.Equal(t, ExitFailOnGate, classifyExitCode(parallelBatchOutcome(4, 0, 1, 0, 5)),
 		"the gate outranks incomplete")
 
 	// An interrupt that stopped everything outranks the gate too: the batch did
 	// not finish, so its verdict is incomplete.
-	assert.Equal(t, ExitError, classifyExitCode(parallelBatchError(0, 5, 0, 5)),
+	assert.Equal(t, ExitError, classifyExitCode(parallelBatchOutcome(0, 5, 0, 0, 5)),
 		"full interrupt reports the interrupt")
 }
 
-// childTrippedGate must read the child's exit status, not its message: the
+// childExitedWith must read the child's exit status, not its message: the
 // severity gate and a genuine crash both surface as a non-nil error from
 // exec.Cmd.Run, and only the code tells them apart.
 func TestChildTrippedGate(t *testing.T) {
-	assert.False(t, childTrippedGate(nil), "a clean child did not trip the gate")
-	assert.False(t, childTrippedGate(errors.New("exit status 4")),
+	assert.False(t, childExitedWith(nil, ExitFailOnGate), "a clean child did not trip the gate")
+	assert.False(t, childExitedWith(errors.New("exit status 4"), ExitFailOnGate),
 		"message text must not be enough — a coincidence would mislabel a failure")
 
 	run := func(code string) error {
@@ -282,9 +282,9 @@ func TestChildTrippedGate(t *testing.T) {
 		cmd.Env = append(os.Environ(), childExitHelperEnv+"="+code)
 		return cmd.Run()
 	}
-	assert.True(t, childTrippedGate(run("4")), "exit 4 is the severity gate")
-	assert.False(t, childTrippedGate(run("1")), "exit 1 is a failure, not the gate")
-	assert.False(t, childTrippedGate(run("0")), "exit 0 is a clean child")
+	assert.True(t, childExitedWith(run("4"), ExitFailOnGate), "exit 4 is the severity gate")
+	assert.False(t, childExitedWith(run("1"), ExitFailOnGate), "exit 1 is a failure, not the gate")
+	assert.False(t, childExitedWith(run("0"), ExitFailOnGate), "exit 0 is a clean child")
 }
 
 // childExitHelperEnv names the exit code TestChildExitHelper should produce.
@@ -304,12 +304,12 @@ func TestChildExitHelper(t *testing.T) {
 	os.Exit(n)
 }
 
-// childEndedIncomplete must read the child's exit status, not its message, and
-// must not overlap childTrippedGate: exit 5 (partial coverage) and exit 4 (the
+// childExitedWith must read the child's exit status, not its message, and the
+// incomplete and gate codes must not overlap: exit 5 (partial coverage) and exit 4 (the
 // severity gate) are two different completed results.
 func TestChildEndedIncomplete(t *testing.T) {
-	assert.False(t, childEndedIncomplete(nil), "a clean child is not incomplete")
-	assert.False(t, childEndedIncomplete(errors.New("exit status 5")),
+	assert.False(t, childExitedWith(nil, ExitIncomplete), "a clean child is not incomplete")
+	assert.False(t, childExitedWith(errors.New("exit status 5"), ExitIncomplete),
 		"message text must not be enough — a coincidence would mislabel a failure")
 
 	run := func(code string) error {
@@ -317,12 +317,12 @@ func TestChildEndedIncomplete(t *testing.T) {
 		cmd.Env = append(os.Environ(), childExitHelperEnv+"="+code)
 		return cmd.Run()
 	}
-	assert.True(t, childEndedIncomplete(run("5")), "exit 5 is the incomplete code")
-	assert.False(t, childEndedIncomplete(run("4")), "exit 4 is the severity gate, not incomplete")
-	assert.False(t, childEndedIncomplete(run("1")), "exit 1 is a failure, not incomplete")
-	assert.False(t, childEndedIncomplete(run("0")), "exit 0 is a clean child")
+	assert.True(t, childExitedWith(run("5"), ExitIncomplete), "exit 5 is the incomplete code")
+	assert.False(t, childExitedWith(run("4"), ExitIncomplete), "exit 4 is the severity gate, not incomplete")
+	assert.False(t, childExitedWith(run("1"), ExitIncomplete), "exit 1 is a failure, not incomplete")
+	assert.False(t, childExitedWith(run("0"), ExitIncomplete), "exit 0 is a clean child")
 
-	assert.False(t, childTrippedGate(run("5")), "exit 5 must not read as the severity gate")
+	assert.False(t, childExitedWith(run("5"), ExitFailOnGate), "exit 5 must not read as the severity gate")
 }
 
 // An incomplete child scanned and wrote its output with partial coverage. It is
