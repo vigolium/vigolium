@@ -292,8 +292,11 @@ func (r *Repository) hostObservationQuery(q HostObservationQuery) (*bun.SelectQu
 	if q.SoftNotFound {
 		if r.db.Driver() == driverPostgres {
 			// not_found is TEXT holding JSON: cast before the operator, and
-			// keep the cast off empty values, which are not valid JSON.
-			sel = sel.Where("ho.not_found IS NOT NULL AND ho.not_found <> '' AND (ho.not_found::jsonb->>'soft_not_found')::boolean IS TRUE")
+			// keep the cast off empty values, which are not valid JSON. CASE,
+			// not AND: Postgres may evaluate AND operands in any order, and
+			// only CASE promises the cast is not reached for a guarded row.
+			sel = sel.Where("(CASE WHEN ho.not_found IS NOT NULL AND ho.not_found <> ''" +
+				" THEN (ho.not_found::jsonb->>'soft_not_found')::boolean END) IS TRUE")
 		} else {
 			sel = sel.Where("json_extract(ho.not_found, '$.soft_not_found') = 1")
 		}
