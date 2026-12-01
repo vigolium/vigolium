@@ -111,6 +111,29 @@ func TestExportFormatSupportColumn(t *testing.T) {
 	}
 }
 
+// AlsoReadBy changes what a sarif run loads, not what sarif is said to render:
+// scope validation still counts findings as the one type sarif renders, so a
+// scope that leaves sarif modules but no findings is refused.
+func TestSarifScopeValidationIgnoresAlsoReadBy(t *testing.T) {
+	require.Equal(t, []string{"findings"}, exportTypesForFormat("sarif"))
+
+	sarif := []exportFormatSpec{{format: "sarif", raw: "sarif"}}
+	const refusal = "--format sarif renders findings, but --only/--exclude leave none of them"
+	for _, c := range []struct{ only, exclude []string }{
+		{[]string{"modules"}, nil},
+		{nil, []string{"findings"}},
+	} {
+		withExportFlags(t, c.only, c.exclude)
+		err := validateExportFormatsScope(sarif)
+		var usage clicommon.UsageError
+		require.True(t, errors.As(err, &usage), "only=%v exclude=%v: %v", c.only, c.exclude, err)
+		require.Contains(t, err.Error(), refusal, "only=%v exclude=%v", c.only, c.exclude)
+	}
+
+	withExportFlags(t, []string{"findings", "modules"}, nil)
+	require.NoError(t, validateExportFormatsScope(sarif))
+}
+
 // The export query is the only input of streamExportData: the export
 // command's flag globals do not leak into a post-scan report's rows.
 func TestExportQueryIgnoresCommandGlobals(t *testing.T) {
@@ -132,11 +155,12 @@ func TestExportQueryIgnoresCommandGlobals(t *testing.T) {
 	require.Equal(t, 1, countExportItems(items).byType["http_record"])
 }
 
-// The shared item set is loaded for the union of what a run's formats render;
-// fs streams its own cursors and asks for nothing.
+// The shared item set is loaded for the union of what a run's formats render
+// or also read; fs streams its own cursors and asks for nothing.
 func TestSharedItemTypes(t *testing.T) {
-	// sarif reads modules next to findings, for its rule descriptions. No
-	// findings-only format reads traffic, which is what keeps the corpus out.
+	// sarif reads modules next to findings, for its rule descriptions, without
+	// rendering them (AlsoReadBy). No findings-only format reads traffic, which
+	// is what keeps the corpus out.
 	for _, c := range []struct {
 		formats []string
 		want    []string

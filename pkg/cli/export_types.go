@@ -22,9 +22,15 @@ type exportRecordType struct {
 	// every format. jsonl and bundle carry every envelope, html embeds every
 	// envelope in its data island, the document reports read findings, scans,
 	// modules and record counts, and the findings-only formats (csv, sarif,
-	// junit, github) read nothing else — except sarif, which takes its rule
-	// descriptions from modules when the export carries them.
+	// junit, github) read nothing else. A format that loads a type without
+	// rendering it is listed in AlsoReadBy instead.
 	Formats []string
+	// AlsoReadBy lists formats that load this type from the shared item set as
+	// auxiliary input without rendering it as items (sarif takes each rule's
+	// description from the module records). It affects what loadItems loads;
+	// it does not affect what a format is said to render, so validation and
+	// its messages ignore it.
+	AlsoReadBy []string
 }
 
 // Format groups for the Formats column.
@@ -39,9 +45,10 @@ var exportRecordTypes = []exportRecordType{
 	{Name: "findings", Aliases: []string{"finding"}},
 	{Name: "scans", Aliases: []string{"scan"}, Formats: exportFormatsDocument},
 	// The module registry is the binary's, not the store's; it rides along
-	// only when asked for. sarif reads modules only for its rule descriptions.
-	{Name: "modules", Aliases: []string{"module"}, ImplicitlyExcluded: true,
-		Formats: append(slices.Clone(exportFormatsDocument), "sarif")},
+	// only when asked for. sarif does not render modules; it reads them only
+	// for its rule descriptions.
+	{Name: "modules", Aliases: []string{"module"}, ImplicitlyExcluded: true, Formats: exportFormatsDocument,
+		AlsoReadBy: []string{"sarif"}},
 	{Name: "oast", Aliases: []string{"oast_interaction", "oast_interactions", "oast-interactions"}, Formats: exportFormatsArchive},
 	{Name: "source-repos", Aliases: []string{"source_repo", "source_repos", "source-repo"}, Formats: exportFormatsArchive},
 	// Scope rows are enabled scan rules: import stores them only into a
@@ -66,18 +73,26 @@ func exportTypesForFormat(format string) []string {
 	return out
 }
 
+// readByFormat reports whether the given canonical export format loads this
+// record type from the shared item set: it renders the type, or reads it as
+// auxiliary input (AlsoReadBy).
+func (t exportRecordType) readByFormat(format string) bool {
+	return t.supportsFormat(format) || slices.Contains(t.AlsoReadBy, format)
+}
+
 // sharedItemTypes lists the canonical record types the formats of one export
-// run read from the shared item set (exportRun.loadItems). fs streams its own
-// cursors and never touches that set, so it contributes nothing.
+// run read from the shared item set (exportRun.loadItems), whether a format
+// renders the type or only reads it (AlsoReadBy). fs streams its own cursors
+// and never touches that set, so it contributes nothing.
 func sharedItemTypes(formats []string) []string {
 	var out []string
 	for _, f := range formats {
 		if f == "fs" {
 			continue
 		}
-		for _, t := range exportTypesForFormat(f) {
-			if !slices.Contains(out, t) {
-				out = append(out, t)
+		for _, t := range exportRecordTypes {
+			if t.readByFormat(f) && !slices.Contains(out, t.Name) {
+				out = append(out, t.Name)
 			}
 		}
 	}
