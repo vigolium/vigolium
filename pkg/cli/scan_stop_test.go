@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -167,5 +168,51 @@ func TestScanStopAndLs(t *testing.T) {
 	}
 	if doc := decodeOne(t, out); doc["command"] != "scan ls" || len(items(t, doc)) == 0 {
 		t.Fatalf("scan ls doc: %s", out)
+	}
+}
+
+// stubSignalSelfInterrupt replaces the self-signal seam for one test and
+// clears the recorded stop requester afterwards.
+func stubSignalSelfInterrupt(t *testing.T, fn func() error) {
+	t.Helper()
+	orig := signalSelfInterrupt
+	signalSelfInterrupt = fn
+	t.Cleanup(func() {
+		signalSelfInterrupt = orig
+		noteScanStopRequest("")
+	})
+}
+
+func TestStopRequestCancelsDirectScanWhenSignalFails(t *testing.T) {
+	ctx, stop := lightweightScanContext()
+	defer stop()
+	stubSignalSelfInterrupt(t, func() error { return errors.New("not supported") })
+
+	interruptSelfOnStopRequest(runner.StopRequest{By: "cli:test"})
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("a stop request whose signal failed did not cancel the scan context")
+	}
+	if got := scanStopRequestedBy(); got != "cli:test" {
+		t.Errorf("scanStopRequestedBy = %q, want %q", got, "cli:test")
+	}
+}
+
+func TestStopRequestPrefersTheSignal(t *testing.T) {
+	ctx, stop := lightweightScanContext()
+	defer stop()
+	calls := 0
+	stubSignalSelfInterrupt(t, func() error { calls++; return nil })
+
+	interruptSelfOnStopRequest(runner.StopRequest{By: "cli:test"})
+
+	if calls != 1 {
+		t.Errorf("signal seam called %d times, want 1", calls)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := ctx.Err(); err != nil {
+		t.Errorf("context cancelled although the signal was delivered: %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	fileutil "github.com/projectdiscovery/utils/file"
@@ -193,6 +194,11 @@ func dispatchSingleScan(ctx context.Context, sess *directScanSession, rr *httpms
 	return runScanWithRR(ctx, sess, rr, target, method)
 }
 
+// lightweightScanCancel is the cancel func of the invocation's cancellation
+// context, kept for the stop handler: where the platform cannot signal itself
+// (Windows), a stop request cancels the context directly.
+var lightweightScanCancel atomic.Pointer[context.CancelFunc]
+
 // lightweightScanContext is the ONE cancellation context for a scan-url /
 // scan-request invocation.
 //
@@ -202,7 +208,9 @@ func dispatchSingleScan(ctx context.Context, sess *directScanSession, rr *httpms
 // to the next one. Installed here, a single Ctrl-C stops the batch and the
 // remaining targets are reported as not scanned.
 func lightweightScanContext() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), scanShutdownSignals...)
+	ctx, stop := signal.NotifyContext(context.Background(), scanShutdownSignals...)
+	lightweightScanCancel.Store(&stop)
+	return ctx, stop
 }
 
 // runScanDocumentBatch scans every input under -j and prints ONE scan

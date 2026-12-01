@@ -44,17 +44,32 @@ func scanStopRequestedBy() string {
 // stop request by interrupting this process, exactly as Ctrl-C would: the
 // invocation's one signal context stops the batch and every row is finalized
 // as interrupted. Signalling our own pid is safe where signalling a recorded
-// one is not. Where the platform cannot deliver os.Interrupt to itself the
-// request is still recorded, and the scan runs to its end.
+// one is not. Where the platform cannot deliver os.Interrupt to itself
+// (Windows) the request is still recorded and the invocation's context is
+// cancelled directly, which is all the signal does on this path.
 func interruptSelfOnStopRequest(req runner.StopRequest) {
 	by := req.By
 	if by == "" {
 		by = "unknown"
 	}
 	noteScanStopRequest(by)
-	if p, err := os.FindProcess(os.Getpid()); err == nil {
-		_ = p.Signal(os.Interrupt)
+	if err := signalSelfInterrupt(); err != nil {
+		// The platform cannot signal itself. On this path the signal only
+		// cancels the invocation's context, so cancel it directly.
+		if cancel := lightweightScanCancel.Load(); cancel != nil {
+			(*cancel)()
+		}
 	}
+}
+
+// signalSelfInterrupt delivers os.Interrupt to this process. A variable so a
+// test can stand in for a platform that cannot do it (Windows).
+var signalSelfInterrupt = func() error {
+	p, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		return err
+	}
+	return p.Signal(os.Interrupt)
 }
 
 var (
