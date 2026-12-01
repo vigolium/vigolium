@@ -131,7 +131,7 @@ func RemoveHeader(message []byte, name string) ([]byte, error) {
 // UpdateContentLength updates or adds Content-Length header.
 //
 // Algorithm:
-//  1. Find body offset with strict CRLF CRLF check
+//  1. Find body offset (CRLF CRLF or LF LF, as the header parser does)
 //  2. If no separator, return unchanged
 //  3. Extract headers
 //  4. Calculate body length
@@ -155,8 +155,12 @@ func UpdateContentLength(message []byte) ([]byte, error) {
 		return nil, nil
 	}
 
-	// Find body offset with strict CRLF CRLF checking
-	bodyOffset := findBodyOffsetStrict(message, 0)
+	// Find the body with the same rule ExtractAllHeaders uses below (CRLF CRLF
+	// or LF LF, whichever comes first). A CRLF-only search disagreed with the
+	// header parse on LF-only requests: either no separator was found and the
+	// stale Content-Length was kept, or a CRLF CRLF inside the body was taken
+	// for the separator and the bytes before it were dropped.
+	bodyOffset := FindHeaderBodySeparator(message, 0)
 	if bodyOffset == -1 {
 		// No separator found, return unchanged
 		return message, nil
