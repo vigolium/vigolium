@@ -906,6 +906,27 @@ var (
 type cachedSchema struct {
 	pending bool
 	out     any
+	// nodes is the number of values in out once expanded; a shared sub-example
+	// counts every time it appears.
+	nodes int
+}
+
+// Bounds on a generated example. A spec is target-controlled input, so nothing
+// in it may size an allocation.
+const (
+	maxExampleStringLen  = 1024  // longest string padded to satisfy minLength
+	maxExampleArrayItems = 8     // most items repeated to satisfy minItems
+	maxExampleNodes      = 20000 // most values one example may expand to when serialized
+)
+
+// exampleNodes returns how many values the example already generated for
+// schema expands to. A schema answered from its own example/default/enum has no
+// cache entry and counts as one value.
+func exampleNodes(cache map[*openapi3.Schema]*cachedSchema, schema *openapi3.Schema) int {
+	if c, ok := cache[schema]; ok && c.nodes > 0 {
+		return c.nodes
+	}
+	return 1
 }
 
 // generateExampleFromSchema creates an example value from an OpenAPI schema.
@@ -948,9 +969,13 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 		return cached.out, nil
 	}
 
+	// nodes counts the values out expands to (this one included), so a parent
+	// can budget a child that is cheap in memory but huge once serialized.
+	nodes := 1
 	defer func() {
 		cached.pending = false
 		cached.out = out
+		cached.nodes = nodes
 	}()
 
 	// Handle combining keywords
@@ -959,6 +984,7 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 			if candidate.Value != nil {
 				ex, err := openAPIExample(candidate.Value, cache, fieldTypeDefaults, requiredOnly)
 				if err == nil {
+					nodes = exampleNodes(cache, candidate.Value)
 					return ex, nil
 				}
 			}
@@ -971,6 +997,7 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 			if candidate.Value != nil {
 				ex, err := openAPIExample(candidate.Value, cache, fieldTypeDefaults, requiredOnly)
 				if err == nil {
+					nodes = exampleNodes(cache, candidate.Value)
 					return ex, nil
 				}
 			}
@@ -988,8 +1015,13 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 			if err != nil {
 				return nil, err
 			}
+			n := exampleNodes(cache, allOf.Value)
+			if nodes+n > maxExampleNodes {
+				continue
+			}
 			if value, ok := candidate.(map[string]any); ok {
 				maps.Copy(example, value)
+				nodes += n
 			}
 		}
 		return example, nil
@@ -1028,7 +1060,7 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 			return ex, nil
 		}
 		example := "string"
-		for schema.MinLength > uint64(len(example)) {
+		for min(schema.MinLength, maxExampleStringLen) > uint64(len(example)) {
 			example += example
 		}
 		if schema.MaxLength != nil && *schema.MaxLength < uint64(len(example)) {
@@ -1044,8 +1076,11 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 				return nil, fmt.Errorf("can't get example for array item: %w", err)
 			}
 			example = append(example, ex)
-			for uint64(len(example)) < schema.MinItems {
+			n := exampleNodes(cache, schema.Items.Value)
+			nodes += n
+			for uint64(len(example)) < min(schema.MinItems, maxExampleArrayItems) && nodes+n <= maxExampleNodes {
 				example = append(example, ex)
+				nodes += n
 			}
 		}
 		return example, nil
@@ -1067,7 +1102,12 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 			} else if err != nil {
 				return nil, fmt.Errorf("can't get example for '%s': %w", k, err)
 			} else {
+				n := exampleNodes(cache, v.Value)
+				if nodes+n > maxExampleNodes {
+					continue
+				}
 				example[k] = ex
+				nodes += n
 			}
 		}
 
@@ -1076,7 +1116,10 @@ func openAPIExample(schema *openapi3.Schema, cache map[*openapi3.Schema]*cachedS
 			if addl != nil && !addl.ReadOnly {
 				ex, err := openAPIExample(addl, cache, fieldTypeDefaults, requiredOnly)
 				if err == nil {
-					example["additionalPropertyName"] = ex
+					if n := exampleNodes(cache, addl); nodes+n <= maxExampleNodes {
+						example["additionalPropertyName"] = ex
+						nodes += n
+					}
 				}
 			}
 		}
