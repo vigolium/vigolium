@@ -14,6 +14,13 @@ import (
 type Options struct {
 	// Variables maps variable names to values for ${KEY} and {{KEY}} substitution
 	Variables map[string]string
+
+	// NoLocalFiles stops the parser reading the local files a command names
+	// (-d @file, --data-binary @file, --data-urlencode [name]@file,
+	// -F field=@file, -F field=<file, -T file). Each reference becomes the
+	// placeholder "<contents of NAME>". Set it wherever the command text comes
+	// from a remote caller: a server must not read its own disk on request.
+	NoLocalFiles bool
 }
 
 // Format implements formats.Format for curl command files.
@@ -62,7 +69,7 @@ func (f *Format) Parse(input string, callback formats.ParseReqRespCallback) erro
 	commands := extractCommands(input, content)
 
 	for _, cmd := range commands {
-		rr, err := ParseSingleCommand(cmd)
+		rr, _, err := ParseSingleCommandWithOptions(cmd, ParseOptions{NoLocalFiles: f.curlOpts.NoLocalFiles})
 		if err != nil {
 			// Warn, not Debug: a command that will not parse (an unknown flag,
 			// an unterminated quote) is otherwise silently missing from the scan.

@@ -46,6 +46,7 @@ type curlSpec struct {
 	jsonShorthand bool // --json: implies JSON content-type and Accept
 
 	hints TransportHints
+	opts  ParseOptions
 }
 
 func (s *curlSpec) setMethod(v string) {
@@ -100,7 +101,22 @@ func ParseSingleCommand(cmd string) (*httpmsg.HttpRequestResponse, error) {
 //
 // Unknown flags are rejected rather than skipped — see curlFlag for why.
 func ParseSingleCommandWithHints(cmd string) (*httpmsg.HttpRequestResponse, TransportHints, error) {
-	var spec curlSpec
+	return ParseSingleCommandWithOptions(cmd, ParseOptions{})
+}
+
+// ParseOptions adjusts how a curl command becomes a request.
+type ParseOptions struct {
+	// NoLocalFiles stops the parser reading the local files a command names
+	// (-d @file, --data-binary @file, --data-urlencode [name]@file,
+	// -F field=@file, -F field=<file, -T file). Each reference becomes the
+	// placeholder "<contents of NAME>". Set it wherever the command text comes
+	// from a remote caller: a server must not read its own disk on request.
+	NoLocalFiles bool
+}
+
+// ParseSingleCommandWithOptions is ParseSingleCommandWithHints under opts.
+func ParseSingleCommandWithOptions(cmd string, opts ParseOptions) (*httpmsg.HttpRequestResponse, TransportHints, error) {
+	spec := curlSpec{opts: opts}
 
 	tokens, err := tokenizeCurlCommand(cmd)
 	if err != nil {
@@ -260,7 +276,7 @@ func (s *curlSpec) build() (*httpmsg.HttpRequestResponse, TransportHints, error)
 	// Resolve every data flag now; -G decides where the result lands.
 	var dataValues []string
 	for _, d := range s.data {
-		v, err := ResolveData(d.value, d.kind)
+		v, err := resolveData(d.value, d.kind, s.opts.NoLocalFiles)
 		if err != nil {
 			return nil, s.hints, err
 		}
@@ -275,10 +291,10 @@ func (s *curlSpec) build() (*httpmsg.HttpRequestResponse, TransportHints, error)
 
 	switch {
 	case len(s.forms) > 0 || len(s.formStrings) > 0:
-		body, contentType = BuildMultipartBody(s.forms, s.formStrings)
+		body, contentType = buildMultipartBody(s.forms, s.formStrings, s.opts.NoLocalFiles)
 
 	case s.uploadFile != "":
-		content, err := readDataFile(s.uploadFile)
+		content, err := readDataFile(s.uploadFile, s.opts.NoLocalFiles)
 		if err != nil {
 			return nil, s.hints, err
 		}

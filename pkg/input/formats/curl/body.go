@@ -38,6 +38,13 @@ const (
 // ResolveData turns one data flag's argument into the literal bytes that go
 // into the body (or, under -G, the query string).
 func ResolveData(v string, kind DataKind) (string, error) {
+	return resolveData(v, kind, false)
+}
+
+// resolveData is ResolveData with the parser's NoLocalFiles option: when
+// noLocalFiles is set, an "@file" reference resolves to its placeholder
+// instead of the file's contents.
+func resolveData(v string, kind DataKind, noLocalFiles bool) (string, error) {
 	switch kind {
 	case DataRaw:
 		return v, nil
@@ -46,7 +53,7 @@ func ResolveData(v string, kind DataKind) (string, error) {
 		if !strings.HasPrefix(v, "@") {
 			return v, nil
 		}
-		content, err := readDataFile(strings.TrimPrefix(v, "@"))
+		content, err := readDataFile(strings.TrimPrefix(v, "@"), noLocalFiles)
 		if err != nil {
 			return "", err
 		}
@@ -57,7 +64,7 @@ func ResolveData(v string, kind DataKind) (string, error) {
 		return content, nil
 
 	case DataURLEncode:
-		return resolveURLEncode(v)
+		return resolveURLEncode(v, noLocalFiles)
 	}
 	return v, nil
 }
@@ -69,12 +76,12 @@ func ResolveData(v string, kind DataKind) (string, error) {
 //	name=content   → emit name=urlencode(content)
 //	@file          → urlencode the file's contents
 //	name@file      → emit name=urlencode(file contents)
-func resolveURLEncode(v string) (string, error) {
+func resolveURLEncode(v string, noLocalFiles bool) (string, error) {
 	if strings.HasPrefix(v, "=") {
 		return url.QueryEscape(v[1:]), nil
 	}
 	if strings.HasPrefix(v, "@") {
-		content, err := readDataFile(v[1:])
+		content, err := readDataFile(v[1:], noLocalFiles)
 		if err != nil {
 			return "", err
 		}
@@ -86,7 +93,7 @@ func resolveURLEncode(v string) (string, error) {
 		return name + "=" + url.QueryEscape(content), nil
 	}
 	if name, file, ok := strings.Cut(v, "@"); ok {
-		content, err := readDataFile(file)
+		content, err := readDataFile(file, noLocalFiles)
 		if err != nil {
 			return "", err
 		}
@@ -95,12 +102,24 @@ func resolveURLEncode(v string) (string, error) {
 	return url.QueryEscape(v), nil
 }
 
+// filePlaceholder stands in for the contents of a file the parser did not
+// read: "<contents of NAME>", NAME being the path's base name.
+func filePlaceholder(path string) string {
+	return fmt.Sprintf("<contents of %s>", filepath.Base(path))
+}
+
 // readDataFile reads a body-data file referenced with '@'. A missing file is a
 // hard error: the body is the whole point of the flag, and silently sending an
 // empty or literal-path body would misrepresent the request.
-func readDataFile(path string) (string, error) {
+//
+// With noLocalFiles the file is never touched — no read, no stat — and its
+// placeholder is returned instead.
+func readDataFile(path string, noLocalFiles bool) (string, error) {
 	if path == "-" {
 		return "", fmt.Errorf("reading body data from stdin (@-) is not supported here; inline the data instead")
+	}
+	if noLocalFiles {
+		return filePlaceholder(path), nil
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -126,7 +145,10 @@ type formPart struct {
 // replayed or fuzzed, usually on a different machine from the one the command
 // was copied off; a placeholder body preserves that shape, where an error
 // would throw the whole request away.
-func parseFormPart(field string, literal bool) (formPart, bool) {
+//
+// With noLocalFiles the referenced file is never touched and the placeholder
+// is always used.
+func parseFormPart(field string, literal bool, noLocalFiles bool) (formPart, bool) {
 	name, rest, ok := strings.Cut(field, "=")
 	if !ok {
 		return formPart{}, false
@@ -165,11 +187,11 @@ attrs:
 	case strings.HasPrefix(value, "@"), strings.HasPrefix(value, "<"):
 		path := value[1:]
 		upload := strings.HasPrefix(value, "@")
-		content, err := os.ReadFile(path)
-		if err == nil {
-			p.value = string(content)
-		} else {
-			p.value = fmt.Sprintf("<contents of %s>", filepath.Base(path))
+		p.value = filePlaceholder(path)
+		if !noLocalFiles {
+			if content, err := os.ReadFile(path); err == nil {
+				p.value = string(content)
+			}
 		}
 		if upload && p.filename == "" {
 			p.filename = filepath.Base(path)
@@ -186,14 +208,20 @@ attrs:
 // from the field contents so a given command always produces identical bytes —
 // which keeps replays reproducible and tests stable.
 func BuildMultipartBody(fields, literalFields []string) (body, contentType string) {
+	return buildMultipartBody(fields, literalFields, false)
+}
+
+// buildMultipartBody is BuildMultipartBody with the parser's NoLocalFiles
+// option, which keeps "@path" and "<path" fields as placeholders.
+func buildMultipartBody(fields, literalFields []string, noLocalFiles bool) (body, contentType string) {
 	var parts []formPart
 	for _, f := range fields {
-		if p, ok := parseFormPart(f, false); ok {
+		if p, ok := parseFormPart(f, false, noLocalFiles); ok {
 			parts = append(parts, p)
 		}
 	}
 	for _, f := range literalFields {
-		if p, ok := parseFormPart(f, true); ok {
+		if p, ok := parseFormPart(f, true, noLocalFiles); ok {
 			parts = append(parts, p)
 		}
 	}
