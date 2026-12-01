@@ -101,9 +101,15 @@ func (d messageDialect) bodyRegion(text string) string {
 	return fmt.Sprintf("substr(%s, %s)", text, d.blankLineExpr(text))
 }
 
-// rawText renders a raw_* blob column as TEXT, matching what the LIKE
-// predicates elsewhere in this package do.
-func rawText(col string) string { return fmt.Sprintf("CAST(%s AS TEXT)", col) }
+// rawText renders a raw_* blob column as searchable TEXT. SQLite casts the
+// BLOB; Postgres BYTEA cast to text yields "\x…" hex, so it is escape-encoded
+// instead (bytes below 0x80 stay literal), as the search_vector column does.
+func rawText(driver, col string) string {
+	if driver == driverPostgres {
+		return fmt.Sprintf("encode(%s, 'escape')", col)
+	}
+	return fmt.Sprintf("CAST(%s AS TEXT)", col)
+}
 
 // regionPredicate builds a two-placeholder predicate matching a term inside one
 // region (headers or body) of EITHER the request or the response — the same
@@ -112,21 +118,21 @@ func rawText(col string) string { return fmt.Sprintf("CAST(%s AS TEXT)", col) }
 //
 // COALESCE guards the NULL case so the negated form used by --exclude-* stays
 // NULL-safe, for the reason spelled out above recordSearchPredicate.
-func regionPredicate(region func(string) string) string {
+func regionPredicate(driver string, region func(string) string) string {
 	return WithLikeEscape(fmt.Sprintf(
 		"(COALESCE(%s, '') LIKE ? OR COALESCE(%s, '') LIKE ?)",
-		region(rawText("r.raw_request")), region(rawText("r.raw_response"))))
+		region(rawText(driver, "r.raw_request")), region(rawText(driver, "r.raw_response"))))
 }
 
 // headerSearchPredicate and bodySearchPredicate are the two predicates
 // --header/--body use. Two ? placeholders each; prefix "NOT " for the
 // --exclude-* forms.
 func headerSearchPredicate(driver string) string {
-	return regionPredicate(dialectFor(driver).headerRegion)
+	return regionPredicate(driver, dialectFor(driver).headerRegion)
 }
 
 func bodySearchPredicate(driver string) string {
-	return regionPredicate(dialectFor(driver).bodyRegion)
+	return regionPredicate(driver, dialectFor(driver).bodyRegion)
 }
 
 // findingRegionPredicate lifts a record predicate through the finding_records

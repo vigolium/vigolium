@@ -69,12 +69,19 @@ func TestWithLikeEscape(t *testing.T) {
 // contain and the filter silently matches nothing.
 func TestSearchPredicatesCarryEscape(t *testing.T) {
 	preds := map[string]string{
-		"recordSearchPredicate":           recordSearchPredicate,
-		"findingSearchPredicate":          findingSearchPredicate,
-		"fuzzyRecordPredicate":            fuzzyRecordPredicate,
+		// The raw-corpus predicates carry one spelling per driver (see
+		// dialectPredicate); both are checked for the same reason as the
+		// region predicates below.
+		"recordSearchPredicate/sqlite":    recordSearchPredicate.For("sqlite"),
+		"recordSearchPredicate/postgres":  recordSearchPredicate.For("postgres"),
+		"findingSearchPredicate/sqlite":   findingSearchPredicate.For("sqlite"),
+		"findingSearchPredicate/postgres": findingSearchPredicate.For("postgres"),
+		"fuzzyRecordPredicate/sqlite":     fuzzyRecordPredicate.For("sqlite"),
+		"fuzzyRecordPredicate/postgres":   fuzzyRecordPredicate.For("postgres"),
 		"fuzzyRecordFTSPredicate":         fuzzyRecordFTSPredicate,
 		"fuzzyRecordPostgresFTSPredicate": fuzzyRecordPostgresFTSPredicate,
-		"fuzzyFindingPredicate":           fuzzyFindingPredicate,
+		"fuzzyFindingPredicate/sqlite":    fuzzyFindingPredicate.For("sqlite"),
+		"fuzzyFindingPredicate/postgres":  fuzzyFindingPredicate.For("postgres"),
 		"remarkPredicateSQLite":           remarkPredicateSQLite,
 		"remarkPredicatePostgres":         remarkPredicatePostgres,
 		// The region predicates are built per driver, so both spellings are

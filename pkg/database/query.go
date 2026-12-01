@@ -248,59 +248,84 @@ const severitySortRankExpr = "CASE f.severity" +
 	" WHEN 'critical' THEN 6 WHEN 'high' THEN 5 WHEN 'medium' THEN 4" +
 	" WHEN 'low' THEN 3 WHEN 'suspect' THEN 2 WHEN 'info' THEN 1 ELSE 0 END"
 
+// dialectPredicate is one search predicate in both drivers' spellings, built
+// once at package init. Only the raw-column rendering differs (see rawText).
+type dialectPredicate struct{ sqlite, postgres string }
+
+func (p dialectPredicate) For(driver string) string {
+	if driver == driverPostgres {
+		return p.postgres
+	}
+	return p.sqlite
+}
+
+func newRawPredicate(build func(rawRequest, rawResponse string) string) dialectPredicate {
+	render := func(driver string) string {
+		return WithLikeEscape(build(rawText(driver, "r.raw_request"), rawText(driver, "r.raw_response")))
+	}
+	return dialectPredicate{sqlite: render(driverSQLite), postgres: render(driverPostgres)}
+}
+
 var (
 	// recordSearchPredicate scans http_records: URL, path, and the raw
 	// request/response corpus (headers + body). Four ? placeholders.
-	recordSearchPredicate = WithLikeEscape(
-		"(COALESCE(r.url, '') LIKE ? OR COALESCE(r.path, '') LIKE ? OR " +
-			"COALESCE(CAST(r.raw_request AS TEXT), '') LIKE ? OR COALESCE(CAST(r.raw_response AS TEXT), '') LIKE ?)")
+	recordSearchPredicate = newRawPredicate(func(req, resp string) string {
+		return "(COALESCE(r.url, '') LIKE ? OR COALESCE(r.path, '') LIKE ? OR " +
+			"COALESCE(" + req + ", '') LIKE ? OR COALESCE(" + resp + ", '') LIKE ?)"
+	})
 
 	// findingSearchPredicate scans a finding's own fields plus its linked HTTP
 	// records (via the finding_records junction). The record columns sit inside
 	// EXISTS, which is boolean and never NULL, so they need no COALESCE. Twelve
 	// ? placeholders: 7 finding fields then 5 record fields.
-	findingSearchPredicate = WithLikeEscape(
-		"((COALESCE(f.module_name, '') LIKE ? OR COALESCE(f.module_short, '') LIKE ? OR COALESCE(f.description, '') LIKE ? OR " +
+	findingSearchPredicate = newRawPredicate(func(req, resp string) string {
+		return "((COALESCE(f.module_name, '') LIKE ? OR COALESCE(f.module_short, '') LIKE ? OR COALESCE(f.description, '') LIKE ? OR " +
 			"COALESCE(f.module_id, '') LIKE ? OR COALESCE(f.matched_at, '') LIKE ? OR COALESCE(f.request, '') LIKE ? OR COALESCE(f.response, '') LIKE ?)" +
 			" OR EXISTS (SELECT 1 FROM finding_records fr2" +
 			" INNER JOIN http_records r ON r.uuid = fr2.record_uuid" +
 			" WHERE fr2.finding_id = f.id AND (" +
 			" r.url LIKE ? OR r.path LIKE ? OR r.hostname LIKE ?" +
-			" OR CAST(r.raw_request AS TEXT) LIKE ? OR CAST(r.raw_response AS TEXT) LIKE ?" +
-			")))")
+			" OR " + req + " LIKE ? OR " + resp + " LIKE ?" +
+			")))"
+	})
 
 	// The three shapes the positional fuzzy term takes, one per index situation.
 	// Hoisted out of applyFilters so all three go through WithLikeEscape in one
 	// place — an escape clause missing from only the no-FTS fallback would make
 	// the same term behave differently depending on how the store was opened,
 	// which is the bug the FTS branch comment below already warns about.
+	//
+	// fuzzyRecordFTSPredicate runs on SQLite only (FTS5), so it stays a plain
+	// string; its raw operands still go through rawText.
 	fuzzyRecordFTSPredicate = WithLikeEscape(
 		`(r.rowid IN (SELECT rowid FROM http_records_fts WHERE http_records_fts MATCH ?)
 			OR r.url LIKE ? OR r.path LIKE ? OR r.hostname LIKE ?
 			OR r.method LIKE ? OR r.request_content_type LIKE ? OR r.response_content_type LIKE ? OR r.source LIKE ?
-			OR CAST(r.raw_request AS TEXT) LIKE ? OR CAST(r.raw_response AS TEXT) LIKE ?)`)
+			OR ` + rawText(driverSQLite, "r.raw_request") + ` LIKE ? OR ` + rawText(driverSQLite, "r.raw_response") + ` LIKE ?)`)
 
 	fuzzyRecordPostgresFTSPredicate = WithLikeEscape(
 		`(r.search_vector @@ plainto_tsquery('english', ?)
 			OR r.method LIKE ? OR r.request_content_type LIKE ? OR r.response_content_type LIKE ? OR r.source LIKE ?)`)
 
-	fuzzyRecordPredicate = WithLikeEscape(
-		`(r.url LIKE ? OR r.path LIKE ? OR r.hostname LIKE ? OR r.method LIKE ?
+	fuzzyRecordPredicate = newRawPredicate(func(req, resp string) string {
+		return `(r.url LIKE ? OR r.path LIKE ? OR r.hostname LIKE ? OR r.method LIKE ?
 			OR r.request_content_type LIKE ? OR r.response_content_type LIKE ? OR r.source LIKE ?
-			OR CAST(r.raw_request AS TEXT) LIKE ? OR CAST(r.raw_response AS TEXT) LIKE ?)`)
+			OR ` + req + ` LIKE ? OR ` + resp + ` LIKE ?)`
+	})
 
 	// fuzzyFindingPredicate backs the positional term on `finding`: the finding's
 	// own fields OR any linked record's url/path/host/raw corpus. Twelve ?
 	// placeholders, 7 finding then 5 record — same order as
 	// findingSearchPredicate.
-	fuzzyFindingPredicate = WithLikeEscape(
-		`((f.description LIKE ? OR f.module_id LIKE ? OR f.module_name LIKE ? OR f.module_short LIKE ? OR f.matched_at LIKE ? OR f.request LIKE ? OR f.response LIKE ?)
+	fuzzyFindingPredicate = newRawPredicate(func(req, resp string) string {
+		return `((f.description LIKE ? OR f.module_id LIKE ? OR f.module_name LIKE ? OR f.module_short LIKE ? OR f.matched_at LIKE ? OR f.request LIKE ? OR f.response LIKE ?)
 		 OR EXISTS (SELECT 1 FROM finding_records fr2
 			INNER JOIN http_records r ON r.uuid = fr2.record_uuid
 			WHERE fr2.finding_id = f.id AND (
 				r.url LIKE ? OR r.path LIKE ? OR r.hostname LIKE ?
-				OR CAST(r.raw_request AS TEXT) LIKE ? OR CAST(r.raw_response AS TEXT) LIKE ?
-			)))`)
+				OR ` + req + ` LIKE ? OR ` + resp + ` LIKE ?
+			)))`
+	})
 
 	// Remark membership, one form per driver's JSON array accessor.
 	remarkPredicatePostgres = WithLikeEscape(
@@ -534,7 +559,7 @@ func (qb *QueryBuilder) applyFilters(query *bun.SelectQuery) {
 				qb.filters.FuzzyTerm, p, p, p, p)
 		} else {
 			p := LikeContains(qb.filters.FuzzyTerm)
-			query.Where(fuzzyRecordPredicate, p, p, p, p, p, p, p, p, p)
+			query.Where(fuzzyRecordPredicate.For(qb.db.Driver()), p, p, p, p, p, p, p, p, p)
 		}
 	}
 
@@ -543,14 +568,14 @@ func (qb *QueryBuilder) applyFilters(query *bun.SelectQuery) {
 	// every term must match somewhere, so repeating --search narrows the results.
 	for _, term := range qb.filters.EffectiveSearchTerms() {
 		p := LikeContains(term)
-		query.Where(recordSearchPredicate, p, p, p, p)
+		query.Where(recordSearchPredicate.For(qb.db.Driver()), p, p, p, p)
 	}
 
 	// Exclusion search: drop records where ANY term appears anywhere --search
 	// scans (the inverse predicate). Each term is an independent NOT conjunct.
 	for _, term := range qb.filters.EffectiveExcludeTerms() {
 		p := LikeContains(term)
-		query.Where("NOT "+recordSearchPredicate, p, p, p, p)
+		query.Where("NOT "+recordSearchPredicate.For(qb.db.Driver()), p, p, p, p)
 	}
 
 	// Header and body searches are attributed: each scans only its own region of
@@ -1166,7 +1191,7 @@ func (fqb *FindingsQueryBuilder) applyFindingFilters(query *bun.SelectQuery) {
 	// must match somewhere, so repeating --search progressively narrows.
 	for _, term := range fqb.filters.EffectiveSearchTerms() {
 		p := LikeContains(term)
-		query.Where(findingSearchPredicate,
+		query.Where(findingSearchPredicate.For(fqb.db.Driver()),
 			p, p, p, p, p, p, p, // finding fields
 			p, p, p, p, p) // record fields
 	}
@@ -1177,7 +1202,7 @@ func (fqb *FindingsQueryBuilder) applyFindingFilters(query *bun.SelectQuery) {
 	// record matches.
 	for _, term := range fqb.filters.EffectiveExcludeTerms() {
 		p := LikeContains(term)
-		query.Where("NOT "+findingSearchPredicate,
+		query.Where("NOT "+findingSearchPredicate.For(fqb.db.Driver()),
 			p, p, p, p, p, p, p, // finding fields
 			p, p, p, p, p) // record fields
 	}
@@ -1185,7 +1210,7 @@ func (fqb *FindingsQueryBuilder) applyFindingFilters(query *bun.SelectQuery) {
 	// Fuzzy search across finding fields and associated HTTP records
 	if fqb.filters.FuzzyTerm != "" {
 		p := LikeContains(fqb.filters.FuzzyTerm)
-		query.Where(fuzzyFindingPredicate,
+		query.Where(fuzzyFindingPredicate.For(fqb.db.Driver()),
 			p, p, p, p, p, p, p, // finding fields
 			p, p, p, p, p) // record fields
 	}
