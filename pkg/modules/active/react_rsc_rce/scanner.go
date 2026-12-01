@@ -82,8 +82,7 @@ func (m *Module) ScanPerRequest(
 	// at every host would be noise. Gate BEFORE the dedup test-and-set so a non-Next
 	// request does not consume this host's single probe slot — a later Next-looking
 	// request on the same host can still trigger it.
-	host := service.Host()
-	if !jsframework.LooksLikeNextJS(host, observedBody(ctx)) {
+	if !jsframework.LooksLikeNextJS(modkit.RegistryHostKey(ctx), observedBody(ctx)) {
 		return nil, nil
 	}
 

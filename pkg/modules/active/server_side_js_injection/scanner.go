@@ -25,9 +25,7 @@ import (
 // ever reaching the timing oracle. The signal set is the shared jsframework predicate.
 func looksLikeNodeBackend(ctx *httpmsg.HttpRequestResponse) bool {
 	var host, xpb, server, body string
-	if svc := ctx.Service(); svc != nil {
-		host = svc.Host()
-	}
+	host = modkit.RegistryHostKey(ctx)
 	if resp := ctx.Response(); resp != nil {
 		xpb, server, body = resp.Header("X-Powered-By"), resp.Header("Server"), resp.BodyToString()
 	}
