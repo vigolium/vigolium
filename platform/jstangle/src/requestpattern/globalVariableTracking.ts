@@ -405,7 +405,8 @@ export function getTrackedVariablesMap(): TrackedVariableMap {
     const variables = state.trackedVariables;
     const cached = finalizedMaps.get(state);
     // The size check also catches a key added by code that writes the Map
-    // directly instead of through this file.
+    // directly instead of through this file. It cannot see an existing key
+    // being overwritten, so outside writers use setTrackedVariableValues.
     if (cached && cached.size === variables.size) return cached.map;
 
     const map = Object.create(null) as TrackedVariableMap;
@@ -429,6 +430,16 @@ export function snapshotTrackedVariables(): TrackedVariableMap {
         map[key] = [...values];
     }
     return map;
+}
+
+/**
+ * Replace the values of one tracked key. The write path for code outside this
+ * file: overwriting a key on the state's Map directly leaves the key count
+ * unchanged, so the memoized map would keep serving the old values.
+ */
+export function setTrackedVariableValues(key: string, values: Iterable<string>): void {
+    invalidateTrackedVariablesMap();
+    getEngineState().trackedVariables.set(key, new Set(values));
 }
 
 export function clearTrackedVariables(): void {

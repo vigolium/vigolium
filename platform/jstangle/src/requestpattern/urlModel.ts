@@ -3,6 +3,7 @@ import type { NodePath } from '../ast-utils/babel';
 import { getEngineState } from '../context/engine-state';
 import type { StructuralIndex } from '../structure';
 import { createResolutionContext, resolveValueSingle, type ResolutionContext } from './extractRequest';
+import { setTrackedVariableValues } from './globalVariableTracking';
 import type { TrackedVariableMap } from './types';
 
 /**
@@ -247,8 +248,8 @@ export function collectUrlModels(index: StructuralIndex, trackedVars: TrackedVar
     if (!rendered) continue;
     state.urlModels.set(init, [rendered]);
     const key = `scope:${binding.scope.uid}:${id.name}`;
-    state.trackedVariables.set(key, new Set([rendered]));
-    if (model.kind === 'url') state.trackedVariables.set(`${key}.href`, new Set([rendered]));
+    setTrackedVariableValues(key, [rendered]);
+    if (model.kind === 'url') setTrackedVariableValues(`${key}.href`, [rendered]);
   }
 }
 

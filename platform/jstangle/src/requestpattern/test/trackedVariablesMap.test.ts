@@ -1,7 +1,10 @@
+import { parse } from '@babel/parser';
 import { describe, expect, test } from 'vitest';
 import { createEngineState, runWithEngineState } from '../../context/engine-state';
 import type { EngineState } from '../../context/engine-state';
+import { buildStructuralIndex } from '../../structure';
 import { clearTrackedVariables, getTrackedVariablesMap } from '../globalVariableTracking';
+import { collectUrlModels } from '../urlModel';
 
 function seededState(): EngineState {
   const state = createEngineState();
@@ -31,6 +34,30 @@ describe('getTrackedVariablesMap builds its map once per analysis', () => {
       expect(after).not.toBe(before);
       expect(after.other).toEqual(['/x']);
       expect(after.apiBase).toEqual(['/api']);
+    });
+  });
+
+  // An overwrite leaves the key count unchanged, so only the writer can say
+  // the memoized map is stale.
+  test('the URL model overwriting an existing key is visible to the next reader', () => {
+    const ast = parse('const u = new URL(apiPath, location.origin); fetch(u);', { sourceType: 'unambiguous' });
+    const state = createEngineState();
+    runWithEngineState(state, () => {
+      const index = buildStructuralIndex(ast);
+      collectUrlModels(index, { apiPath: ['/api/v1'] });
+      const before = getTrackedVariablesMap();
+      const key = Object.keys(before).find((name) => name.endsWith(':u')) ?? '';
+      expect(before[key]).toEqual(['/api/v1']);
+      const keyCount = state.trackedVariables.size;
+
+      // Same binding, so the same two keys are written again with a new value.
+      collectUrlModels(index, { apiPath: ['/api/v2'] });
+      expect(state.trackedVariables.size).toBe(keyCount);
+      const after = getTrackedVariablesMap();
+      expect(after).not.toBe(before);
+      expect(after[key]).toEqual(['/api/v2']);
+      expect(after[`${key}.href`]).toEqual(['/api/v2']);
+      expect(before[key]).toEqual(['/api/v1']);
     });
   });
 
