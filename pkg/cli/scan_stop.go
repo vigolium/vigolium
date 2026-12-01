@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/contract"
 	"github.com/vigolium/vigolium/pkg/database"
+	"github.com/vigolium/vigolium/pkg/procutil"
 	"github.com/vigolium/vigolium/pkg/terminal"
 )
 
@@ -303,8 +305,18 @@ func runScanStop(cmd *cobra.Command, args []string) error {
 // request: interrupt its process by hand, when it runs on this host.
 func stopFallbackHint(v *scanStatusView) string {
 	host, _ := os.Hostname()
+	return stopFallbackHintFor(runtime.GOOS, host, v)
+}
+
+// stopFallbackHintFor is stopFallbackHint for the OS goos and this host's name.
+func stopFallbackHintFor(goos, host string, v *scanStatusView) string {
 	if v != nil && v.PID > 0 && (v.RunnerHost == "" || v.RunnerHost == host) {
-		return fmt.Sprintf("interrupt it by hand: kill -INT %d (check `ps -p %d` first: the pid is what the scan recorded)", v.PID, v.PID)
+		if goos == "windows" {
+			return fmt.Sprintf("end it by hand: %s (check `%s` first: the pid is what the scan recorded; this ends it at once, without the graceful stop Ctrl-C gives)",
+				procutil.InterruptCommand(goos, v.PID), procutil.InspectCommand(goos, v.PID))
+		}
+		return fmt.Sprintf("interrupt it by hand: %s (check `%s` first: the pid is what the scan recorded)",
+			procutil.InterruptCommand(goos, v.PID), procutil.InspectCommand(goos, v.PID))
 	}
 	if v != nil && v.RunnerHost != "" {
 		return fmt.Sprintf("the scan runs on %s; interrupt its process there (pid %d)", v.RunnerHost, v.PID)

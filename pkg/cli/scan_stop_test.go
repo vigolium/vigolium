@@ -14,6 +14,35 @@ import (
 	"github.com/vigolium/vigolium/pkg/database"
 )
 
+func TestStopFallbackHintFor(t *testing.T) {
+	v := &scanStatusView{PID: 4242}
+	const wantUnix = "interrupt it by hand: kill -INT 4242 (check `ps -p 4242` first: the pid is what the scan recorded)"
+	if got := stopFallbackHintFor("linux", "h", v); got != wantUnix {
+		t.Errorf("linux hint:\n got %q\nwant %q", got, wantUnix)
+	}
+	win := stopFallbackHintFor("windows", "h", v)
+	if !strings.Contains(win, "taskkill /PID 4242 /F") {
+		t.Errorf("windows hint must name taskkill: %q", win)
+	}
+	if strings.Contains(win, "kill -INT") || strings.Contains(win, "ps -p") {
+		t.Errorf("windows hint must not name a unix command: %q", win)
+	}
+}
+
+func TestServerForceStopHint(t *testing.T) {
+	for _, c := range []struct {
+		goos string
+		want string
+	}{
+		{"linux", "a second SIGTERM forces it: kill -TERM 7"},
+		{"windows", "force it: taskkill /PID 7 /F"},
+	} {
+		if got := serverForceStopHint(c.goos, 7); got != c.want {
+			t.Errorf("serverForceStopHint(%q, 7) = %q, want %q", c.goos, got, c.want)
+		}
+	}
+}
+
 func openC6Repo(t *testing.T, st *c6Store) (*database.Repository, func()) {
 	t.Helper()
 	cfg := config.DefaultDatabaseConfig()

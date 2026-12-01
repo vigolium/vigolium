@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -321,7 +322,7 @@ func runServerStop(cmd *cobra.Command, _ []string) error {
 		waitErr = clicommon.CLIError{
 			Err:  fmt.Errorf("server pid %d did not exit within --timeout %s", v.PID, serverStopTimeout),
 			Code: apicontract.CodeWaitTimeout,
-			Hint: fmt.Sprintf("a second SIGTERM forces it: kill -TERM %d", v.PID),
+			Hint: serverForceStopHint(runtime.GOOS, v.PID),
 		}
 	}
 	if globalJSON {
@@ -334,6 +335,14 @@ func runServerStop(cmd *cobra.Command, _ []string) error {
 		fmt.Printf("%s Stopped server on port %d (pid %d)\n", terminal.SuccessSymbol(), v.Port, v.PID)
 	}
 	return waitErr
+}
+
+// serverForceStopHint is the manual step when a server ignored the stop.
+func serverForceStopHint(goos string, pid int) string {
+	if goos == "windows" {
+		return "force it: " + procutil.TerminateCommand(goos, pid)
+	}
+	return "a second SIGTERM forces it: " + procutil.TerminateCommand(goos, pid)
 }
 
 func portSuffix() string {

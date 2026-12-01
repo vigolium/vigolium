@@ -720,3 +720,15 @@ func TestNormalizeVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestNotWritableMessage(t *testing.T) {
+	err := errors.New("permission denied")
+	const wantLinux = "binary at /usr/bin/vigolium is not writable (permission denied); re-run with sudo, or pass --install-dir <dir> to install a copy in a directory you own"
+	if got := notWritableMessage("linux", "/usr/bin/vigolium", err); got != wantLinux {
+		t.Errorf("linux message:\n got %q\nwant %q", got, wantLinux)
+	}
+	win := notWritableMessage("windows", `C:\vigolium\vigolium.exe`, err)
+	if !strings.Contains(win, "elevated prompt") || strings.Contains(win, "sudo") {
+		t.Errorf("windows message must advise an elevated prompt and not sudo: %q", win)
+	}
+}

@@ -41,6 +41,8 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/vigolium/vigolium/pkg/procutil"
 )
 
 const (
@@ -123,8 +125,13 @@ type NotWritableError struct {
 }
 
 func (e *NotWritableError) Error() string {
-	return fmt.Sprintf("binary at %s is not writable (%v); re-run with sudo, or pass --install-dir <dir> to install a copy in a directory you own",
-		e.Path, e.Err)
+	return notWritableMessage(runtime.GOOS, e.Path, e.Err)
+}
+
+// notWritableMessage is NotWritableError's text for the OS goos.
+func notWritableMessage(goos, path string, err error) string {
+	return fmt.Sprintf("binary at %s is not writable (%v); %s, or pass --install-dir <dir> to install a copy in a directory you own",
+		path, err, procutil.ElevationAdvice(goos))
 }
 
 func (e *NotWritableError) Unwrap() error { return e.Err }
