@@ -1273,6 +1273,26 @@ func (p *Page) AcceptDialog(promptText string) error {
 //	button.Click()
 //	// Provide files to the intercepted dialog
 //	err = handler([]string{"/path/to/file.png"})
+//
+// Bounded by the element timeout.
 func (p *Page) HandleFileDialog() (func([]string) error, error) {
-	return p.rodPage.HandleFileDialog()
+	// Bounded by the element timeout. The returned handler waits for the page
+	// to open a file chooser; a trigger that never opens one (a guessed button,
+	// a label that only styles the input) would otherwise hold the crawl until
+	// its deadline.
+	timeout := firstPositiveDuration(p.config.ElementTimeout, 5*time.Second)
+	handle, err := p.rodPage.Timeout(timeout).HandleFileDialog()
+	if err != nil {
+		return nil, err
+	}
+	return func(paths []string) error {
+		err := handle(paths)
+		if err != nil {
+			// The chooser did not open in time, so rod could not switch
+			// interception off on its expired context. Do it here, or the next
+			// real file dialog on this page is swallowed.
+			_ = proto.PageSetInterceptFileChooserDialog{Enabled: false}.Call(p.boundedPage(timeout))
+		}
+		return err
+	}, nil
 }
