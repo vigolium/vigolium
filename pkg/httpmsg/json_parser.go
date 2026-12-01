@@ -353,32 +353,55 @@ func detectJSONValueType(raw string) JSONValueType {
 	}
 }
 
-// isJSONNumber checks if a string is a valid JSON number.
-// Supports integers, floats, negative numbers, and scientific notation.
+// isJSONNumber reports whether s is a number by the JSON grammar (RFC 8259 §6):
+//
+//	-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+//
+// It decides whether a payload may be written into a JSON document without
+// quotes, so it must not accept look-alikes such as "1-1", "1.2.3.4",
+// "2024-01-01", "1e" or "01": written bare, those make the whole body invalid.
 func isJSONNumber(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	i := 0
-	// Optional leading minus
-	if s[0] == '-' {
+	i, n := 0, len(s)
+	if i < n && s[i] == '-' {
 		i++
 	}
-	if i >= len(s) {
+	if i >= n {
 		return false
 	}
-	// Must start with digit
-	if s[i] < '0' || s[i] > '9' {
+	switch {
+	case s[i] == '0':
+		i++
+	case s[i] >= '1' && s[i] <= '9':
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	default:
 		return false
 	}
-	// Allow digits, '.', 'e', 'E', '+', '-' for the rest
-	for ; i < len(s); i++ {
-		c := s[i]
-		if (c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' && c != '+' && c != '-' {
+	if i < n && s[i] == '.' {
+		i++
+		start := i
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == start {
 			return false
 		}
 	}
-	return true
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < n && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		start := i
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == start {
+			return false
+		}
+	}
+	return i == n
 }
 
 // skipWhitespace skips over whitespace characters (bytes <= 32).

@@ -1,6 +1,7 @@
 package httpmsg
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -916,6 +917,51 @@ func TestJSONParser_TruncatedBodiesDoNotPanic(t *testing.T) {
 			}
 			// Nothing to assert about the count beyond "it returned".
 			_ = params
+		})
+	}
+}
+
+// A payload written into a number-typed JSON value goes in bare only when it is
+// itself a JSON number or literal; anything else is quoted so the body stays
+// valid JSON.
+func TestJSONNumberPointQuotesNonNumbers(t *testing.T) {
+	request := buildJSONRequest(`{"id":5}`)
+	points, err := CreateAllInsertionPoints(request, false)
+	if err != nil {
+		t.Fatalf("CreateAllInsertionPoints: %v", err)
+	}
+	var id InsertionPoint
+	for _, ip := range points {
+		if ip.Type() == INS_PARAM_JSON && ip.Name() == "id" {
+			id = ip
+		}
+	}
+	if id == nil {
+		t.Fatal("no JSON insertion point named id")
+	}
+
+	tests := []struct{ payload, wantBody string }{
+		{"7", `{"id":7}`},
+		{"-0.5e3", `{"id":-0.5e3}`},
+		{"true", `{"id":true}`},
+		{"null", `{"id":null}`},
+		{"1-1", `{"id":"1-1"}`},
+		{"1.2.3.4", `{"id":"1.2.3.4"}`},
+		{"2024-01-01", `{"id":"2024-01-01"}`},
+		{"1e", `{"id":"1e"}`},
+		{"01", `{"id":"01"}`},
+		{"abc", `{"id":"abc"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.payload, func(t *testing.T) {
+			built := id.BuildRequest([]byte(tt.payload))
+			body := built[findBodyOffset(built):]
+			if string(body) != tt.wantBody {
+				t.Fatalf("body = %q, want %q", body, tt.wantBody)
+			}
+			if !json.Valid(body) {
+				t.Fatalf("built body is not valid JSON: %q", body)
+			}
 		})
 	}
 }

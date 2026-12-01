@@ -919,6 +919,25 @@ func TestParameterInsertionPoint_IsValidJSONPrimitive(t *testing.T) {
 		{[]byte(`"string"`), false}, // Quoted string is not a primitive
 		{[]byte(""), false},
 		{[]byte("  true  "), true}, // Whitespace should be trimmed
+		{[]byte("-0"), true},
+		{[]byte("0.0"), true},
+		{[]byte("1E5"), true},
+		{[]byte("1e-2"), true},
+		// Look-alikes that are not JSON numbers: written bare they make the
+		// whole body invalid, so they must be quoted.
+		{[]byte("1-1"), false},
+		{[]byte("1.2.3.4"), false},
+		{[]byte("2024-01-01"), false},
+		{[]byte("1e"), false},
+		{[]byte("1e+"), false},
+		{[]byte("1."), false},
+		{[]byte("1.e5"), false},
+		{[]byte(".5"), false},
+		{[]byte("+1"), false},
+		{[]byte("01"), false},
+		{[]byte("00"), false},
+		{[]byte("-"), false},
+		{[]byte("0x10"), false},
 	}
 
 	for _, tt := range tests {
