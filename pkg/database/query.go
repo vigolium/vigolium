@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -963,7 +964,10 @@ func (db *DeleteBuilder) DeleteTableByTable(ctx context.Context, tableName strin
 	return counts, nil
 }
 
-// allTablesDeleteOrder is the deletion order respecting dependencies.
+// allTablesDeleteOrder lists every data table `db clean --all` empties,
+// children before parents. It must contain every project-owned table
+// (projectOwnedTables) plus the link tables that carry no project_uuid of
+// their own; TestDeleteAllTablesCoversEveryProjectOwnedTable enforces it.
 var allTablesDeleteOrder = []string{
 	"finding_records",
 	"finding_observations",
@@ -971,13 +975,19 @@ var allTablesDeleteOrder = []string{
 	"finding_hash_aliases",
 	"findings",
 	"record_tags",
+	// Artifacts derived from records (beautified JS, recovered sources, fact bundles).
+	"analysis_artifacts",
 	"http_records",
 	"websocket_frames",
+	// The per-(scan, record) coverage ledger.
+	"scan_record_progress",
 	"oast_interactions",
 	"oast_payloads",
 	"oast_sessions",
 	"scan_logs",
 	"authentication_hostnames",
+	// Per-run DNS/TLS/fingerprint observations (what `vigolium hosts` lists).
+	"host_observations",
 	// Durable-autopilot child tables are cleared before the parent agentic_scans
 	// so a full wipe leaves no orphan sections/candidates behind.
 	"agent_sections",
@@ -987,7 +997,9 @@ var allTablesDeleteOrder = []string{
 	"scans",
 }
 
-// DeleteAllTables deletes all data from every data table.
+// DeleteAllTables deletes all data from every data table, in one transaction.
+// The returned counts are the rows each table held just before the delete (or,
+// for a dry run, holds now).
 func (db *DeleteBuilder) DeleteAllTables(ctx context.Context, dryRun bool) (map[string]int64, error) {
 	counts := make(map[string]int64, len(allTablesDeleteOrder))
 	for _, tbl := range allTablesDeleteOrder {
@@ -1002,14 +1014,22 @@ func (db *DeleteBuilder) DeleteAllTables(ctx context.Context, dryRun bool) (map[
 		return counts, nil
 	}
 
-	for _, tbl := range allTablesDeleteOrder {
-		if counts[tbl] > 0 {
-			if _, err := db.db.ExecContext(ctx, "DELETE FROM "+tbl); err != nil {
-				return nil, fmt.Errorf("failed to delete from %s: %w", tbl, err)
+	// One transaction: either every table is emptied or none is. The old
+	// per-table autocommit left a half-wiped store when a later DELETE failed
+	// (an interruption, or SQLITE_BUSY against a running scan). Every table is
+	// deleted, not only those the count pass saw rows in, so rows written
+	// between the count and the delete go too.
+	err := db.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		for _, tbl := range allTablesDeleteOrder {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+tbl); err != nil {
+				return fmt.Errorf("failed to delete from %s: %w", tbl, err)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
 	return counts, nil
 }
 

@@ -134,6 +134,59 @@ func TestDeleteBuilder_DeleteTableAndAll(t *testing.T) {
 	}
 }
 
+func TestDeleteAllTablesCoversEveryProjectOwnedTable(t *testing.T) {
+	inOrder := map[string]bool{}
+	for _, tbl := range allTablesDeleteOrder {
+		if inOrder[tbl] {
+			t.Errorf("allTablesDeleteOrder lists %q twice", tbl)
+		}
+		inOrder[tbl] = true
+	}
+	// Every table that carries project data must be emptied by `db clean --all`.
+	// projectOwnedTables is itself checked against the schema
+	// (TestProjectOwnedTablesMatchesSchema), so a new project-owned table that
+	// is forgotten here fails this test.
+	for _, tbl := range projectOwnedTables {
+		if !inOrder[tbl] {
+			t.Errorf("project-owned table %q is missing from allTablesDeleteOrder: db clean --all would leave its rows behind", tbl)
+		}
+	}
+	// And every listed table must exist, or the count pass fails at runtime.
+	db := newTestDB(t)
+	for _, tbl := range allTablesDeleteOrder {
+		var n int64
+		if err := db.NewRaw("SELECT COUNT(*) FROM "+tbl).Scan(context.Background(), &n); err != nil {
+			t.Errorf("allTablesDeleteOrder lists %q, which the schema does not have: %v", tbl, err)
+		}
+	}
+}
+
+func TestDeleteAllTablesIsAtomic(t *testing.T) {
+	db := newTestDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	insertRecordP(t, repo, DefaultProjectUUID, "GET", "atomic.example.com", "/a", 200)
+	saveFindingFull(t, repo, &Finding{ModuleName: "m", Severity: SeverityHigh})
+	if err := repo.CreateScan(ctx, &Scan{UUID: "atomic-scan", ProjectUUID: DefaultProjectUUID, Status: "completed"}); err != nil {
+		t.Fatalf("CreateScan: %v", err)
+	}
+	// scans is the last table in the order: make its delete fail.
+	if _, err := db.ExecContext(ctx,
+		"CREATE TRIGGER block_scans_delete BEFORE DELETE ON scans BEGIN SELECT RAISE(ABORT, 'blocked for the test'); END"); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	if _, err := NewDeleteBuilder(db, QueryFilters{}).DeleteAllTables(ctx, false); err == nil {
+		t.Fatal("DeleteAllTables succeeded although the scans delete was blocked")
+	}
+	records, _ := db.NewSelect().Model((*HTTPRecord)(nil)).Count(ctx)
+	findings, _ := db.NewSelect().Model((*Finding)(nil)).Count(ctx)
+	if records != 1 || findings != 1 {
+		t.Fatalf("a failed --all left a half-wiped store: records=%d findings=%d, want 1 and 1", records, findings)
+	}
+}
+
 func TestDeleteBuilder_NoMatch(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
