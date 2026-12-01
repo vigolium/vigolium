@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vigolium/vigolium/internal/paths"
+	"github.com/vigolium/vigolium/pkg/procutil"
 	"go.uber.org/zap"
 )
 
@@ -89,12 +90,13 @@ func cloneCommand(ctx context.Context, gitURL, destPath string, opts CloneOption
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	authEnv, err := cloneAuthEnv(gitURL, opts.AuthToken, os.Environ())
+	base := os.Environ()
+	authEnv, err := cloneAuthEnv(gitURL, opts.AuthToken, base)
 	if err != nil {
 		return nil, fmt.Errorf("failed to prepare clone auth: %w", err)
 	}
 	if len(authEnv) > 0 {
-		cmd.Env = append(os.Environ(), authEnv...)
+		cmd.Env = procutil.EnvWith(base, authEnv...)
 	}
 	return cmd, nil
 }
