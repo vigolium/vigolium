@@ -203,9 +203,10 @@ function suppressNoise(facts: SitedFact[]): HttpRequestFact[] {
 
 function domFact(flow: JstangleResult['domFlows'][number], sourceHash: string): DomFlowFact {
   const line = Math.max(0, flow.line || 0);
+  const position = flow.path[flow.path.length - 1]?.location?.offset ?? line;
   return {
     kind: 'domFlow',
-    id: `dom-${sha256([flow.source, flow.sink, line, sourceHash].join('|')).slice(0, 20)}`,
+    id: `dom-${sha256([flow.source, flow.sink, position, sourceHash].join('|')).slice(0, 20)}`,
     source: flow.source,
     sink: flow.sink,
     snippet: flow.snippet,

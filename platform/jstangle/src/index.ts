@@ -203,6 +203,11 @@ function enforceAstBudget(ast: ParseResult<t.File>, context: AnalysisContext): v
   context.astNodeCount = count;
 }
 
+/** Character offset of a flow's sink (its last path step), falling back to the line. */
+function sinkPosition(flow: DomFlow): number {
+  return flow.path[flow.path.length - 1]?.location?.offset ?? flow.line;
+}
+
 /**
  * Filter a transform list by the context's rewrite level, then run it to a
  * bounded fixpoint. Shared by the deobfuscate and staticEval stages so
@@ -457,7 +462,7 @@ export async function jstangle(
             if (flow.flowType === 'domXss') continue;
             context.addBrowserSecurityFlow({
               kind: 'browserSecurityFlow',
-              id: `browser-flow-${sha256([flow.flowType, flow.source, flow.sink, flow.line].join('|')).slice(0, 20)}`,
+              id: `browser-flow-${sha256([flow.flowType, flow.source, flow.sink, sinkPosition(flow)].join('|')).slice(0, 20)}`,
               flowType: flow.flowType,
               source: flow.source,
               sink: flow.sink,
