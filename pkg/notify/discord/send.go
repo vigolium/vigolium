@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+
+	"github.com/vigolium/vigolium/internal/redact"
 )
 
 // send sends a JSON webhook message.
@@ -19,7 +21,7 @@ func (b *Backend) send(msg *WebhookMessage) error {
 
 	req, err := http.NewRequest("POST", b.webhookURL, bytes.NewBuffer(jsonData))
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return fmt.Errorf("failed to create request: %w", redact.URLError(err))
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -68,7 +70,7 @@ func (b *Backend) sendWithFile(msg *WebhookMessage, filename string, content []b
 
 	req, err := http.NewRequest("POST", b.webhookURL, &buf)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return fmt.Errorf("failed to create request: %w", redact.URLError(err))
 	}
 
 	req.Header.Set("Content-Type", writer.FormDataContentType())
@@ -100,7 +102,7 @@ func (b *Backend) sendFile(filename string, content []byte) error {
 
 	req, err := http.NewRequest("POST", b.webhookURL, &buf)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return fmt.Errorf("failed to create request: %w", redact.URLError(err))
 	}
 
 	req.Header.Set("Content-Type", writer.FormDataContentType())
@@ -119,7 +121,9 @@ func (b *Backend) sendContent(content string) error {
 func (b *Backend) doRequest(req *http.Request) error {
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to send request: %w", err)
+		// The webhook token is part of the URL path, and net/http puts the
+		// whole URL in a transport error.
+		return fmt.Errorf("failed to send request: %w", redact.URLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 

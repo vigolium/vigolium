@@ -323,6 +323,75 @@ func TestBackend_Send_TransportError(t *testing.T) {
 	}
 }
 
+// TestBackend_Send_TransportErrorRedactsWebhook guards the credential in the
+// webhook path: net/http puts the whole request URL in a transport error, and
+// the manager logs every backend error.
+func TestBackend_Send_TransportErrorRedactsWebhook(t *testing.T) {
+	// Point at a server that is immediately closed -> connection refused.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := srv.URL + "/api/webhooks/1/FAKE-WEBHOOK-TOKEN-0001"
+	srv.Close()
+
+	b := newTestBackend(url)
+	oversized := sampleResult()
+	oversized.Request = strings.Repeat("A", MaxRequestPreview+200)
+
+	cases := []struct {
+		name string
+		send func() error
+	}{
+		{"Send", func() error { return b.Send(sampleResult()) }},
+		{"SendRaw", func() error { return b.SendRaw("hello") }},
+		// The two multipart builders share doRequest with the JSON one.
+		{"Send with attachment", func() error { return b.Send(oversized) }},
+		{"SendRaw as file", func() error { return b.SendRaw(strings.Repeat("x", MaxMessageContent+1)) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.send()
+			if err == nil {
+				t.Fatal("expected transport error against closed server")
+			}
+			if strings.Contains(err.Error(), "FAKE-WEBHOOK-TOKEN-0001") {
+				t.Errorf("error leaks the webhook token: %v", err)
+			}
+			// The host stays visible so an operator can tell which upstream failed.
+			if !strings.Contains(err.Error(), "127.0.0.1") {
+				t.Errorf("error should keep the host: %v", err)
+			}
+		})
+	}
+}
+
+// TestBackend_Send_BadURLRedactsWebhook covers the other place the URL reaches
+// an error: http.NewRequest quotes an unparseable URL in full.
+func TestBackend_Send_BadURLRedactsWebhook(t *testing.T) {
+	b := newTestBackend("http://[::1/api/webhooks/1/FAKE-WEBHOOK-TOKEN-0001")
+	oversized := sampleResult()
+	oversized.Request = strings.Repeat("A", MaxRequestPreview+200)
+
+	cases := []struct {
+		name string
+		send func() error
+	}{
+		{"Send", func() error { return b.Send(sampleResult()) }},
+		{"SendRaw", func() error { return b.SendRaw("hello") }},
+		{"Send with attachment", func() error { return b.Send(oversized) }},
+		{"SendRaw as file", func() error { return b.SendRaw(strings.Repeat("x", MaxMessageContent+1)) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.send()
+			if err == nil {
+				t.Fatal("expected an error for an unparseable webhook URL")
+			}
+			if strings.Contains(err.Error(), "FAKE-WEBHOOK-TOKEN-0001") {
+				t.Errorf("error leaks the webhook token: %v", err)
+			}
+		})
+	}
+}
+
 func TestBackend_SendFileOnly_OverflowMultipartError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
