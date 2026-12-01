@@ -102,7 +102,10 @@ func ParseMultipartBody(request []byte, bodyOffset int, boundary string) ([]*Par
 		// Search for "filename=\"" in the same header line
 		// This is optional - only present for file uploads
 		var filenameParam *Param
-		filenameStart := IndexOfBytes(request, filenamePattern, offset)
+		// Search this header line only. Searching to the end of the request and
+		// then discarding a match past lineEnd rescanned the whole remainder
+		// once per part: quadratic in the number of parts.
+		filenameStart := IndexOfBytes(request[:lineEnd], filenamePattern, offset)
 		if filenameStart > 0 && filenameStart < lineEnd {
 			// Found filename attribute
 			filenameValueStart := filenameStart + len(filenamePattern)
