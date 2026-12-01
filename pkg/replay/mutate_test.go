@@ -159,3 +159,25 @@ func TestOverlayHeaders_Deterministic(t *testing.T) {
 		}
 	}
 }
+
+// A mutation that names a header is applied, not just reported as applied.
+func TestApplyMutationsHeaderPoint(t *testing.T) {
+	raw := []byte("GET /?id=1 HTTP/1.1\r\nHost: example.com\r\nUser-Agent: ua\r\n\r\n")
+	mutated, _, unmatched, _, err := applyMutations(raw, []Mutation{
+		{Name: "User-Agent", Payload: "EVIL"},
+		{Name: "id", Payload: "999"},
+	})
+	if err != nil {
+		t.Fatalf("applyMutations: %v", err)
+	}
+	if len(unmatched) != 0 {
+		t.Fatalf("unexpected unmatched: %v", unmatched)
+	}
+	got := string(mutated)
+	if !strings.Contains(got, "User-Agent: EVIL\r\n") || strings.Contains(got, "User-Agent: ua") {
+		t.Errorf("header mutation was not applied: %q", got)
+	}
+	if !strings.Contains(got, "GET /?id=999 ") {
+		t.Errorf("parameter mutation was not applied: %q", got)
+	}
+}

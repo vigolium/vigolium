@@ -1023,6 +1023,7 @@ func buildSingleRequest(request []byte, payloads PayloadMap) ([]byte, error) {
 
 	var nestedSpecs []injectionSpec
 	var simpleSpecs []injectionSpec
+	var headerSpecs []injectionSpec
 
 	for ip, payload := range payloads {
 		spec := injectionSpec{
@@ -1030,13 +1031,19 @@ func buildSingleRequest(request []byte, payloads PayloadMap) ([]byte, error) {
 			payload: payload,
 		}
 
-		if _, ok := ip.(*NestedInsertionPoint); ok {
+		switch ip.(type) {
+		case *NestedInsertionPoint:
 			spec.isNested = true
 			nestedSpecs = append(nestedSpecs, spec)
-		} else {
+		case *HeaderInsertionPoint:
+			// No value range to splice: applied by header name, below.
+			headerSpecs = append(headerSpecs, spec)
+		default:
 			start, end := getInsertionPointOffsets(ip)
 			if start < 0 || end < 0 {
-				continue
+				// Dropping it silently would return a request that looks built
+				// but does not carry this payload.
+				return nil, fmt.Errorf("insertion point %q (%s) cannot be combined in a batch build", ip.Name(), ip.Type())
 			}
 
 			spec.startOffset = start
@@ -1054,6 +1061,20 @@ func buildSingleRequest(request []byte, payloads PayloadMap) ([]byte, error) {
 		result, deltas = rebuildNestedRequest(result, spec.ip.(*NestedInsertionPoint), spec.payload, deltas)
 	}
 
+	// Header points go last and by name, so they need no offset bookkeeping:
+	// every offset-based splice above is already done. Sorted, because map
+	// iteration order would otherwise decide where appended headers land.
+	sort.Slice(headerSpecs, func(i, j int) bool {
+		return ToLowerString(headerSpecs[i].ip.Name()) < ToLowerString(headerSpecs[j].ip.Name())
+	})
+	for _, spec := range headerSpecs {
+		updated, err := AddOrReplaceHeader(result, spec.ip.Name(), string(spec.payload))
+		if err != nil {
+			return nil, fmt.Errorf("apply header point %q: %w", spec.ip.Name(), err)
+		}
+		result = updated
+	}
+
 	return result, nil
 }
 
@@ -1065,8 +1086,8 @@ func getInsertionPointOffsets(ip InsertionPoint) (start, end int) {
 	case *EncodedInsertionPoint:
 		return v.startOffset, v.endOffset
 	case *HeaderInsertionPoint:
-		// Header IPs use AddOrReplaceHeader instead of offset-based replacement,
-		// so return (-1, -1) to skip them in batch operations.
+		// A header point has no value range: buildSingleRequest applies it by
+		// name with AddOrReplaceHeader instead of splicing by offset.
 		_ = v
 		return -1, -1
 	default:
