@@ -48,9 +48,22 @@ A reasonable baseline:
 - AI provider keys scoped or rotated per engagement so a leaked or misused key has
   a bounded blast radius.
 
-Native (non-agent) scans do not have this property — they only issue HTTP traffic
-against the targets you ask them to scan. The sandbox guidance above applies
-specifically to `vigolium agent ...` subcommands.
+Native (non-agent) scans do not have this property. Their traffic goes to the
+targets you ask them to scan, plus a few paths that are not target traffic:
+
+- **Out-of-band (OAST) callbacks** are on by default and use the public
+  interactsh server `oast.pro` unless `oast.server_url` names your own.
+- **External URL harvesting** from third-party archives is off in the `lite`
+  and `balanced` strategies and on in `deep`.
+- **npm-registry lookups** run only when `dynamic_assessment.external_lookups`
+  is enabled.
+- **Setup and maintenance** can download nuclei templates and the scan browser,
+  and an interactive run checks for updates.
+
+`--offline` keeps off every network path that is not the target. The egress
+gate section of [docs/configuration.md](docs/configuration.md) lists
+`external-harvest`, `oast` and `npm-registry` as "not target traffic". The
+sandbox guidance above applies specifically to `vigolium agent ...` subcommands.
 
 ## Prompt injection through agent mode
 
