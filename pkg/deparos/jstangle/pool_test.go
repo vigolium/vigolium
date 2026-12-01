@@ -1,6 +1,7 @@
 package jstangle
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -65,6 +66,32 @@ func TestWorkerPoolRecyclesAtJobLimit(t *testing.T) {
 	stats := service.Stats()
 	if stats.Workers != 1 || stats.WorkerRestarts < 2 {
 		t.Fatalf("worker did not recycle at the configured limit: %+v", stats)
+	}
+}
+
+// The helper must accept exactly what the client is allowed to send. A helper
+// with a lower ceiling used to die on the request and take its replacement with it.
+func TestWorkerPoolAcceptsInputAtTheHardLimit(t *testing.T) {
+	if !isEmbeddedBinaryValid() {
+		t.Skip("skipping: no valid jstangle binary available")
+	}
+	service, _ := newRealWorkerService(t, 100)
+	prefix, suffix := `var s="`, `";`
+	content := make([]byte, 0, DefaultMaxInputBytes)
+	content = append(content, prefix...)
+	content = append(content, bytes.Repeat([]byte("a"), DefaultMaxInputBytes-len(prefix)-len(suffix))...)
+	content = append(content, suffix...)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, err := service.ScanWithOptions(ctx, content, ScanOptions{Profile: ProfileBeautify, Beautify: true}); err != nil {
+		t.Fatalf("a %d-byte input at the hard limit was not analysed: %v", len(content), err)
+	}
+	if _, err := service.ScanWithOptions(ctx, []byte("fetch('/api/after-large')"), ScanOptions{Profile: ProfileEndpoints}); err != nil {
+		t.Fatalf("scan after the large input: %v", err)
+	}
+	if stats := service.Stats(); stats.WorkerRestarts != 0 || stats.WorkerRetries != 0 {
+		t.Fatalf("the large input cost a worker: %+v", stats)
 	}
 }
 
