@@ -199,8 +199,7 @@ const API_KEYWORDS = ['api', 'v1', 'v2', 'rest', 'graphql', 'endpoint'];
 const FILE_EXTENSIONS = ['.aspx', '.php', '.jsp', '.cgi', '.json', '.xml', '.do', '.action', '.svc', '.asmx'];
 
 export function isURLLike(value: string): boolean {
-    const countOccurrences = (str: string, char: string) =>
-        (str.match(new RegExp(char, 'g')) || []).length;
+    const countOccurrences = (str: string, char: string) => str.split(char).length - 1;
 
     // Must have at least 1 letter
     if (!/[a-zA-Z]/.test(value)) return false;
@@ -221,7 +220,18 @@ export function isURLLike(value: string): boolean {
     // Exclude other patterns
     if (value.includes('w3.org')) return false;
     if (/\s/.test(value)) return false;
-    if (countOccurrences(value, '.') >= 2 && countOccurrences(value, '/') === 0) return false;
+    const slashes = countOccurrences(value, '/');
+    if (countOccurrences(value, '.') >= 2 && slashes === 0) return false;
+
+    const lowerValue = value.toLowerCase();
+    if (slashes === 0) {
+        // A bare word is an endpoint only when it names a server file
+        // (handler.php, data.json) or is the GraphQL endpoint itself. Keyword
+        // substrings ("capital" contains "api", "interest" contains "rest") are
+        // evidence only for path-shaped values.
+        return lowerValue === 'graphql' ||
+            FILE_EXTENSIONS.some(ext => lowerValue.endsWith(ext) && lowerValue.length > ext.length);
+    }
 
     // Check URL patterns
     if (value.startsWith('//')) return true;
@@ -229,14 +239,13 @@ export function isURLLike(value: string): boolean {
     if (value.startsWith('/') && value.length > 1) return true;
 
     // Check API keywords
-    const lowerValue = value.toLowerCase();
     if (API_KEYWORDS.some(keyword => lowerValue.includes(keyword))) return true;
 
     // Check file extensions (for endpoints like ajax.aspx, handler.php)
     if (FILE_EXTENSIONS.some(ext => lowerValue.endsWith(ext))) return true;
 
     // Check path-like patterns (multiple slashes)
-    if (countOccurrences(value, '/') >= 2) return true;
+    if (slashes >= 2) return true;
 
     return false;
 }
