@@ -2,7 +2,10 @@ package jstangle
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -117,8 +120,13 @@ func (e *Extractor) GetBinary() (*CachedBinary, error) {
 
 	cached, err := e.loadFromDisk()
 	if err == nil && cached != nil && e.isChecksumCurrent(cached.Checksum) {
-		e.cached = cached
-		return cached, nil
+		// Hashed once per Extractor: after this the in-memory record is used.
+		if pin, pinErr := embeddedPin(); pinErr == nil && verifyCachedBinary(cached.Path, pin) {
+			e.cached = cached
+			return cached, nil
+		}
+		// checksum.txt names the pinned helper but the file is not it: extract a
+		// verified copy over it.
 	}
 
 	cached, err = e.extractAndCache()
@@ -152,6 +160,11 @@ func (e *Extractor) extractAndCache() (*CachedBinary, error) {
 	binaryPath, err := helperblob.Install(bytes.NewReader(embeddedBlob), pin, e.cacheDir, binaryName)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrExtractionFailed, err)
+	}
+	// Install can adopt a file already at the path when it cannot replace it
+	// (Windows, while the file is running). Adopt only the real helper.
+	if !verifyCachedBinary(binaryPath, pin) {
+		return nil, fmt.Errorf("%w: the helper at %s does not match the embedded pin and could not be replaced", ErrExtractionFailed, binaryPath)
 	}
 
 	currentChecksum := pin.SHA256
@@ -198,6 +211,28 @@ func (e *Extractor) loadFromDisk() (*CachedBinary, error) {
 		Checksum:    lines[0],
 		ExtractedAt: extractedAt,
 	}, nil
+}
+
+// verifyCachedBinary reports whether the file at path is exactly the pinned
+// helper: a regular file (never a symlink) of the pinned size whose sha256 is
+// the pin's. The cache directory outlives this binary and is shared with every
+// other version, so a matching checksum.txt proves nothing about the
+// executable beside it.
+func verifyCachedBinary(path string, pin helperblob.Pin) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != pin.Size {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return false
+	}
+	return strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), pin.SHA256)
 }
 
 // isBinaryValid checks if a binary file exists and is executable.

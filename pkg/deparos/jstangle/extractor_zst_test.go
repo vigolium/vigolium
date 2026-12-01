@@ -8,9 +8,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vigolium/vigolium/internal/helperblob"
 )
@@ -131,5 +133,119 @@ func TestExtractor_RefusesForeignPlatformPin(t *testing.T) {
 	}
 	if _, err := ext.GetBinary(); err == nil || !strings.Contains(err.Error(), "plan9/mips") {
 		t.Fatalf("err = %v, want a platform refusal naming plan9/mips", err)
+	}
+}
+
+// getBinaryFresh asks a new Extractor on dir for the helper, the way a later
+// process sharing the cache directory would: nothing is held in memory, so the
+// answer comes from what is on disk.
+func getBinaryFresh(t *testing.T, dir string) *CachedBinary {
+	t.Helper()
+	ext, err := NewExtractor(&Config{CacheDir: dir})
+	if err != nil {
+		t.Fatalf("NewExtractor: %v", err)
+	}
+	cached, err := ext.GetBinary()
+	if err != nil {
+		t.Fatalf("GetBinary: %v", err)
+	}
+	return cached
+}
+
+// populateFakeCache swaps in a synthetic helper and extracts it into a fresh
+// cache directory. It returns the helper's bytes, the directory and the path
+// the helper was cached at.
+func populateFakeCache(t *testing.T) (raw []byte, dir, path string) {
+	t.Helper()
+	raw, blob, pin := fakeHelper(t)
+	setEmbeddedForTest(t, blob, marshalPin(t, pin))
+	dir = t.TempDir()
+	return raw, dir, getBinaryFresh(t, dir).Path
+}
+
+// checksum.txt still names the pinned helper, so the file beside it used to be
+// handed back for execution whatever it contained.
+func TestExtractor_ReextractsATamperedCachedHelper(t *testing.T) {
+	raw, dir, path := populateFakeCache(t)
+
+	// The same length as the real helper, so only the hash can tell them apart.
+	tampered := make([]byte, len(raw))
+	for i, b := range raw {
+		tampered[i] = ^b
+	}
+	if err := os.WriteFile(path, tampered, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cached := getBinaryFresh(t, dir)
+	got, err := os.ReadFile(cached.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatal("a tampered cached helper was returned instead of a verified copy")
+	}
+}
+
+// The link's target is byte for byte the pinned helper, so only refusing the
+// link itself keeps the cache path from pointing somewhere this process does
+// not control.
+func TestExtractor_ReplacesASymlinkedCachedHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symlink needs a privilege on windows")
+	}
+	raw, dir, path := populateFakeCache(t)
+
+	elsewhere := filepath.Join(t.TempDir(), "helper")
+	if err := os.WriteFile(elsewhere, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, path); err != nil {
+		t.Fatal(err)
+	}
+
+	cached := getBinaryFresh(t, dir)
+	info, err := os.Lstat(cached.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		t.Fatalf("the cached helper is %v, want a regular file", info.Mode())
+	}
+	got, err := os.ReadFile(cached.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatal("the helper that replaced the symlink is not the pinned one")
+	}
+}
+
+// Verifying must not cost a re-extraction: a cached helper that is the pinned
+// one is left exactly as it is.
+func TestExtractor_KeepsAVerifiedCachedHelper(t *testing.T) {
+	_, dir, path := populateFakeCache(t)
+
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cached := getBinaryFresh(t, dir); cached.Path != path {
+		t.Fatalf("the helper moved from %s to %s", path, cached.Path)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("mtime moved from %v to %v: a verified helper was extracted again", before.ModTime(), after.ModTime())
 	}
 }
