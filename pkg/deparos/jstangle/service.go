@@ -1243,22 +1243,13 @@ func splitCachedResult(result *ScanResult) (*ScanResult, *cachedPayload, error) 
 }
 
 // resultPayloadBytes is what the result's documents and artifact bytes would
-// occupy in the payload cache. It mirrors cachedPayload.size without building
-// the payload; a result with no documents sums to 0.
+// occupy in the payload cache. It counts what cachedPayload.size counts without
+// building the payload; a result with no documents sums to 0.
 func resultPayloadBytes(result *ScanResult) int64 {
 	if result == nil {
 		return 0
 	}
-	var size int64
-	if result.Code != nil {
-		size += int64(len(result.Code.Content) + len(result.Code.Filename))
-	}
-	if result.Beautified != nil {
-		size += int64(len(result.Beautified.Content) + len(result.Beautified.Filename))
-		for _, path := range result.Beautified.ModulePaths {
-			size += int64(len(path))
-		}
-	}
+	size := documentBytes(result.Code, result.Beautified)
 	for i := range result.Artifacts {
 		size += int64(len(result.Artifacts[i].Content))
 	}
@@ -1269,20 +1260,28 @@ func (p *cachedPayload) size() int64 {
 	if p == nil {
 		return 0
 	}
-	var size int64
-	if p.Code != nil {
-		size += int64(len(p.Code.Content) + len(p.Code.Filename))
-	}
-	if p.Beautified != nil {
-		size += int64(len(p.Beautified.Content) + len(p.Beautified.Filename))
-		for _, path := range p.Beautified.ModulePaths {
-			size += int64(len(path))
-		}
-	}
+	size := documentBytes(p.Code, p.Beautified)
 	for _, content := range p.ArtifactContents {
 		size += int64(len(content))
 	}
 	return max(int64(1), size)
+}
+
+// documentBytes is the payload-cache footprint of a result's code and
+// beautified documents, the part resultPayloadBytes and cachedPayload.size
+// share.
+func documentBytes(code *CodeRecord, beautified *BeautifiedCode) int64 {
+	var size int64
+	if code != nil {
+		size += int64(len(code.Content) + len(code.Filename))
+	}
+	if beautified != nil {
+		size += int64(len(beautified.Content) + len(beautified.Filename))
+		for _, path := range beautified.ModulePaths {
+			size += int64(len(path))
+		}
+	}
+	return size
 }
 
 func applyCachedPayload(result *ScanResult, payload *cachedPayload) {
