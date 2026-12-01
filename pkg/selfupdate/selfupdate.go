@@ -262,14 +262,25 @@ func ResolveExecutable() (string, error) {
 	return filepath.Clean(exe), nil
 }
 
-// CleanupOld removes the <exe>.old file a Windows update leaves behind (the
-// replaced binary cannot be deleted while it is still running). Best effort;
-// a no-op everywhere else.
+// CleanupOld removes the files a Windows update leaves behind: <exe>.old-* (and
+// <exe>.old from older versions). A replaced binary cannot be deleted while a
+// process still runs it, so each start retries. Best effort; a no-op
+// everywhere else.
 func CleanupOld(exe string) {
 	if exe == "" {
 		return
 	}
 	_ = os.Remove(exe + ".old")
+	dir, prefix := filepath.Dir(exe), filepath.Base(exe)+".old-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }
 
 // BinaryName is the executable's file name on goos.
@@ -517,7 +528,8 @@ func notWritable(target string, err error) error {
 // replaceFile moves tmp over target. On unix rename(2) is atomic and the
 // running process keeps its (now unlinked) inode. Windows cannot rename over
 // a running executable, but it can rename the running file itself, so the
-// target steps aside to target.old first (CleanupOld removes it next start).
+// target steps aside to a unique target.old-… name first (CleanupOld removes
+// it next start).
 func replaceFile(goos, tmp, target string) error {
 	if goos != "windows" {
 		return os.Rename(tmp, target)
@@ -526,8 +538,10 @@ func replaceFile(goos, tmp, target string) error {
 }
 
 func replaceViaOld(tmp, target string) error {
-	old := target + ".old"
-	_ = os.Remove(old)
+	// A unique name, not target.old: an earlier update's leftover can still be
+	// the running image of a process started before that update, and Windows
+	// refuses both to delete it and to rename another file over it.
+	old := fmt.Sprintf("%s.old-%d-%x", target, os.Getpid(), time.Now().UnixNano())
 	movedAside := false
 	if err := os.Rename(target, old); err == nil {
 		movedAside = true

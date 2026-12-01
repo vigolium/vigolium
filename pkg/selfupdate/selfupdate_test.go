@@ -664,8 +664,14 @@ func TestReplaceViaOld(t *testing.T) {
 		t.Errorf("target = %q", got)
 	}
 	CleanupOld(target)
-	if _, err := os.Stat(target + ".old"); !os.IsNotExist(err) {
-		t.Errorf(".old not cleaned up")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "vigolium.exe.old") {
+			t.Errorf("%s not cleaned up", e.Name())
+		}
 	}
 
 	// A failed second rename puts the original back.
@@ -674,6 +680,63 @@ func TestReplaceViaOld(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(target); string(got) != "new" {
 		t.Errorf("rollback lost the target: %q", got)
+	}
+}
+
+func TestReplaceViaOldSurvivesAStuckOld(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "vigolium.exe")
+	tmp := filepath.Join(dir, tempPrefix+"x.exe")
+	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmp, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A non-empty directory at target.old can be neither removed by os.Remove
+	// nor renamed over: the way a still-running old image behaves on Windows.
+	stuck := target + ".old"
+	if err := os.Mkdir(stuck, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuck, "busy"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceViaOld(tmp, target); err != nil {
+		t.Fatalf("replaceViaOld with a stuck .old: %v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "new" {
+		t.Errorf("target = %q", got)
+	}
+}
+
+func TestCleanupOldRemovesOnlyItsOwnFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"vigolium.exe", "vigolium.exe.old", "vigolium.exe.old-1-ab", "vigolium.exe.old-2-cd",
+		"vigolium.exe.older.txt", "other.exe.old-1-ab",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "vigolium.exe.old-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	CleanupOld(filepath.Join(dir, "vigolium.exe"))
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	want := []string{"other.exe.old-1-ab", "vigolium.exe", "vigolium.exe.old-dir", "vigolium.exe.older.txt"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("remaining = %v, want %v", got, want)
 	}
 }
 
