@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.uber.org/zap"
 )
 
 const (
@@ -26,6 +28,16 @@ const (
 	capabilityColdStartTimeout = 45 * time.Second
 )
 
+// capabilityFailureCooldown is how long a failed extraction or capability
+// handshake is remembered. Every analysis asks for capabilities first, so
+// without it an unusable helper is re-extracted and re-executed, serialized,
+// for every script. A var so tests can shorten it.
+var capabilityFailureCooldown = 30 * time.Second
+
+// capabilityProbe runs the helper's capability handshake. A var so tests can
+// stub and count it.
+var capabilityProbe = queryCapabilities
+
 // Scanner manages the embedded jstangle binary and its capability handshake.
 // Analysis runs through the Service worker pool (length-prefixed protocol);
 // Scanner itself only owns binary extraction and the negotiated capability
@@ -37,6 +49,12 @@ type Scanner struct {
 	config       *Config
 	binary       *CachedBinary
 	capabilities *Capabilities
+	// binaryErr is the last extraction or handshake failure, answered without
+	// another attempt until binaryRetryAt. binaryErrLogged keeps the warning
+	// to one per scanner. All three are guarded by mu.
+	binaryErr       error
+	binaryRetryAt   time.Time
+	binaryErrLogged bool
 }
 
 // NewScanner creates a new Scanner with the given configuration.
@@ -118,6 +136,11 @@ func (s *Scanner) getBinary() (*CachedBinary, error) {
 		s.mu.RUnlock()
 		return binary, nil
 	}
+	if s.binaryErr != nil && time.Now().Before(s.binaryRetryAt) {
+		err := s.binaryErr
+		s.mu.RUnlock()
+		return nil, err
+	}
 	s.mu.RUnlock()
 
 	s.mu.Lock()
@@ -126,23 +149,40 @@ func (s *Scanner) getBinary() (*CachedBinary, error) {
 	if s.binary != nil {
 		return s.binary, nil
 	}
+	if s.binaryErr != nil && time.Now().Before(s.binaryRetryAt) {
+		return nil, s.binaryErr
+	}
 
 	binary, err := s.extractor.GetBinary()
 	if err != nil {
-		return nil, err
+		return nil, s.rememberBinaryFailure(err)
 	}
 
-	caps, err := queryCapabilities(binary.Path)
+	caps, err := capabilityProbe(binary.Path)
 	if err != nil {
-		return nil, err
+		return nil, s.rememberBinaryFailure(err)
 	}
 	if caps.ProtocolVersion != ProtocolVersion {
-		return nil, fmt.Errorf("%w: helper=%d client=%d", ErrIncompatibleProtocol, caps.ProtocolVersion, ProtocolVersion)
+		return nil, s.rememberBinaryFailure(
+			fmt.Errorf("%w: helper=%d client=%d", ErrIncompatibleProtocol, caps.ProtocolVersion, ProtocolVersion))
 	}
 
 	s.binary = binary
 	s.capabilities = caps
+	s.binaryErr = nil
 	return binary, nil
+}
+
+// rememberBinaryFailure records err for capabilityFailureCooldown and warns
+// the first time a scanner fails. Callers hold mu for writing.
+func (s *Scanner) rememberBinaryFailure(err error) error {
+	s.binaryErr = err
+	s.binaryRetryAt = time.Now().Add(capabilityFailureCooldown)
+	if !s.binaryErrLogged {
+		s.binaryErrLogged = true
+		zap.L().Warn("jstangle: helper unavailable; JavaScript AST analysis is off until it recovers", zap.Error(err))
+	}
+	return err
 }
 
 func queryCapabilities(binaryPath string) (*Capabilities, error) {
@@ -424,6 +464,8 @@ func (s *Scanner) Clear() error {
 
 	s.binary = nil
 	s.capabilities = nil
+	s.binaryErr = nil
+	s.binaryRetryAt = time.Time{}
 	return s.extractor.Clear()
 }
 

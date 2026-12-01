@@ -781,3 +781,52 @@ func TestScanner_LargeContent(t *testing.T) {
 		t.Errorf("BytesScanned = %d, want %d", result.BytesScanned, len(content))
 	}
 }
+
+// A helper that fails its handshake is remembered for a cooldown instead of
+// being re-extracted and re-executed for every script, and is tried again once
+// the cooldown has passed.
+func TestScannerRemembersAFailedHandshake(t *testing.T) {
+	_, blob, pin := fakeHelper(t)
+	setEmbeddedForTest(t, blob, marshalPin(t, pin))
+
+	probes := 0
+	failing := true
+	savedProbe, savedCooldown := capabilityProbe, capabilityFailureCooldown
+	capabilityProbe = func(string) (*Capabilities, error) {
+		probes++
+		if failing {
+			return nil, fmt.Errorf("%w: boom", ErrIncompatibleProtocol)
+		}
+		return &Capabilities{Type: "capabilities", ProtocolVersion: ProtocolVersion, SourceHash: "h"}, nil
+	}
+	capabilityFailureCooldown = 200 * time.Millisecond
+	t.Cleanup(func() {
+		capabilityProbe, capabilityFailureCooldown = savedProbe, savedCooldown
+	})
+
+	scanner, err := NewScanner(&Config{CacheDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewScanner: %v", err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := scanner.Capabilities(); !errors.Is(err, ErrIncompatibleProtocol) {
+			t.Fatalf("attempt %d: error = %v, want ErrIncompatibleProtocol", attempt, err)
+		}
+	}
+	if probes != 1 {
+		t.Fatalf("handshake ran %d times inside the cooldown, want 1", probes)
+	}
+
+	failing = false
+	time.Sleep(300 * time.Millisecond)
+	caps, err := scanner.Capabilities()
+	if err != nil {
+		t.Fatalf("Capabilities after the cooldown: %v", err)
+	}
+	if caps.SourceHash != "h" {
+		t.Fatalf("source hash = %q, want the recovered helper's", caps.SourceHash)
+	}
+	if probes != 2 {
+		t.Fatalf("handshake ran %d times, want 2 (one failure, one recovery)", probes)
+	}
+}
