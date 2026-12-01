@@ -294,3 +294,130 @@ func TestFakePoolCancelKillsTheJob(t *testing.T) {
 		t.Fatalf("scan after cancellation: %v", err)
 	}
 }
+
+// setPoolStartCooldown shortens or lengthens the start cooldown for one test.
+// Call it before newFakePool, so the pool is closed before the value is
+// restored.
+func setPoolStartCooldown(t *testing.T, cooldown time.Duration) {
+	t.Helper()
+	saved := poolStartCooldown
+	poolStartCooldown = cooldown
+	t.Cleanup(func() { poolStartCooldown = saved })
+}
+
+// pollUntil retries check every 50ms for at most 10s.
+func pollUntil(t *testing.T, what string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !check() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// The pool used to start under a sync.Once and answer every later scan with the
+// first start error, so one failed start disabled analysis until restart.
+func TestFakePoolStartFailureIsNotPermanent(t *testing.T) {
+	setPoolStartCooldown(t, 100*time.Millisecond)
+	pool, spawns := newFakePool(t, fakeStartTimeout, firstThenOK("garbage-hello"))
+
+	_, err := fakeScan(pool)
+	if !errors.Is(err, ErrWorkerUnavailable) || !errors.Is(err, ErrIncompleteOutput) {
+		t.Fatalf("first scan error = %v, want ErrWorkerUnavailable wrapping ErrIncompleteOutput", err)
+	}
+	pollUntil(t, "a scan to succeed after the failed start", func() bool {
+		_, err := fakeScan(pool)
+		return err == nil
+	})
+	// The failed start, then one on-demand start; the background retry may add
+	// one more if it was already under way.
+	if got := spawns.Load(); got < 2 || got > 3 {
+		t.Fatalf("spawned %d workers to recover from one failed start, want 2 or 3", got)
+	}
+}
+
+// One worker failing to start used to stop the ones that had started.
+func TestFakePoolKeepsWorkersThatStarted(t *testing.T) {
+	pool, spawns := newFakePool(t, fakeStartTimeout, func(spawn int) string {
+		if spawn == 2 {
+			return "garbage-hello"
+		}
+		return "ok"
+	})
+	if target, err := pool.Grow(3); err != nil || target != 3 {
+		t.Fatalf("Grow(3) = %d, %v", target, err)
+	}
+
+	if _, err := fakeScan(pool); err != nil {
+		t.Fatalf("first scan with one of three workers failing to start: %v", err)
+	}
+	pollUntil(t, "the pool to reach three workers", func() bool {
+		return pool.Stats().Workers == 3
+	})
+	// One good start, one bad, and one background retry per missing worker.
+	if got := spawns.Load(); got != 4 {
+		t.Fatalf("spawned %d workers, want 4", got)
+	}
+}
+
+// A helper that can never start must not cost a start attempt per job: jobs
+// fail fast inside the cooldown and nothing spawns on their behalf.
+func TestFakePoolFailsFastWhileNoWorkerCanStart(t *testing.T) {
+	setPoolStartCooldown(t, 5*time.Second)
+	pool, spawns := newFakePool(t, fakeStartTimeout, always("garbage-hello"))
+
+	if _, err := fakeScan(pool); err == nil {
+		t.Fatal("first scan succeeded with a worker that cannot start")
+	}
+	started := time.Now()
+	_, err := fakeScan(pool)
+	if elapsed := time.Since(started); elapsed >= time.Second {
+		t.Fatalf("second scan took %s, want under 1s", elapsed)
+	}
+	if !errors.Is(err, ErrWorkerUnavailable) {
+		t.Fatalf("second scan error = %v, want ErrWorkerUnavailable", err)
+	}
+
+	const burst = 50
+	for i := 0; i < burst; i++ {
+		if _, err := fakeScan(pool); !errors.Is(err, ErrWorkerUnavailable) {
+			t.Fatalf("scan %d inside the cooldown: error = %v, want ErrWorkerUnavailable", i, err)
+		}
+	}
+	// The launch attempt plus the background retry's six at most; a pool that
+	// spawned per job would be past fifty.
+	if got := spawns.Load(); got > 7 {
+		t.Fatalf("spawned %d workers across %d failing scans, want at most 7", got, burst+2)
+	}
+	if workers := pool.Stats().Workers; workers != 0 {
+		t.Fatalf("workers = %d, want 0", workers)
+	}
+}
+
+// A crashed worker whose replacement also fails leaves the pool empty. The
+// next job after the cooldown starts a worker on demand.
+func TestFakePoolRecoversWhenCrashReplacementFails(t *testing.T) {
+	setPoolStartCooldown(t, 100*time.Millisecond)
+	pool, _ := newFakePool(t, fakeStartTimeout, func(spawn int) string {
+		switch spawn {
+		case 1:
+			return "crash-on-job"
+		case 2:
+			return "garbage-hello"
+		}
+		return "ok"
+	})
+
+	if _, err := fakeScan(pool); !errors.Is(err, ErrScanFailed) {
+		t.Fatalf("first scan error = %v, want ErrScanFailed", err)
+	}
+	pollUntil(t, "a scan to succeed after the failed replacement", func() bool {
+		_, err := fakeScan(pool)
+		return err == nil
+	})
+	if workers := pool.Stats().Workers; workers != 1 {
+		t.Fatalf("workers = %d after recovery, want 1", workers)
+	}
+}

@@ -34,6 +34,11 @@ const (
 	maxPoolWorkers = 32
 )
 
+// poolStartCooldown is how long an empty pool whose last worker start failed
+// answers jobs with ErrWorkerUnavailable before it lets one through to try a
+// start again. A var so tests can shorten it.
+var poolStartCooldown = 5 * time.Second
+
 type workerPoolConfig struct {
 	Count        int
 	MaxJobs      int
@@ -173,12 +178,16 @@ type WorkerPool struct {
 	cancel context.CancelFunc
 
 	startOnce sync.Once
-	startErr  error
 	available chan *framedWorker
 
 	mu      sync.Mutex
 	workers map[*framedWorker]struct{}
 	closed  bool
+	// startErr is the most recent worker start failure, cleared by the next
+	// start that succeeds. While the pool is empty it is answered without a new
+	// attempt until startRetryAt. Both are guarded by mu.
+	startErr     error
+	startRetryAt time.Time
 	// count is the target number of workers (config.Count raised by Grow) and
 	// launched is set once ensureStarted has read it; both are guarded by mu, so
 	// a Grow either lands before the initial launch (which then starts the new
@@ -226,22 +235,58 @@ func newWorkerPool(scanner *Scanner, config workerPoolConfig) *WorkerPool {
 }
 
 func (p *WorkerPool) ensureStarted() error {
-	p.startOnce.Do(func() {
-		p.mu.Lock()
-		p.launched = true
-		count := p.count
-		p.mu.Unlock()
-		for i := 0; i < count; i++ {
-			worker, err := p.startWorker()
-			if err != nil {
-				p.startErr = err
-				p.stopAll(false)
+	p.startOnce.Do(p.launch)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.workers) > 0 || p.startErr == nil {
+		return nil
+	}
+	// No live worker and the last start failed: fail fast rather than make
+	// every job wait out a start attempt, and let one job through per cooldown
+	// to try again (acquire respawns on demand when the pool is empty).
+	if time.Now().Before(p.startRetryAt) {
+		return fmt.Errorf("%w: %w", ErrWorkerUnavailable, p.startErr)
+	}
+	p.startRetryAt = time.Now().Add(poolStartCooldown)
+	return nil
+}
+
+// launch starts the configured workers once. A start failure is not final:
+// the workers that did start are kept, and each missing one is retried in the
+// background.
+func (p *WorkerPool) launch() {
+	p.mu.Lock()
+	p.launched = true
+	count := p.count
+	p.mu.Unlock()
+	for i := 0; i < count; i++ {
+		worker, err := p.startWorker()
+		if err != nil {
+			if errors.Is(err, ErrServiceClosed) || !p.recordStartFailure(err) {
 				return
 			}
-			p.available <- worker
+			zap.L().Warn("jstangle: worker pool start failed; retrying the missing workers in the background",
+				zap.Error(err), zap.Int("started", i), zap.Int("wanted", count))
+			for missing := count - i; missing > 0; missing-- {
+				go p.replaceWorkerWithBackoff()
+			}
+			return
 		}
-	})
-	return p.startErr
+		p.available <- worker
+	}
+}
+
+// recordStartFailure remembers a failed worker start for ensureStarted. It
+// reports false, and records nothing, once the pool is closed.
+func (p *WorkerPool) recordStartFailure(err error) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.startErr = err
+	p.startRetryAt = time.Now().Add(poolStartCooldown)
+	return true
 }
 
 // helperCommand is the production worker command: the extracted helper in
@@ -337,6 +382,7 @@ func (p *WorkerPool) startWorker() (*framedWorker, error) {
 		return nil, ErrServiceClosed
 	}
 	p.workers[worker] = struct{}{}
+	p.startErr = nil
 	p.mu.Unlock()
 	return worker, nil
 }
@@ -577,6 +623,14 @@ func (p *WorkerPool) acquire(ctx context.Context) (*framedWorker, error) {
 	if !closed && live == 0 {
 		if err := p.replaceWorker(); err != nil && !errors.Is(err, ErrServiceClosed) {
 			zap.L().Warn("jstangle: on-demand worker respawn failed", zap.Error(err))
+			// Do not block on a pool that just failed to start a worker: take
+			// one only if another path has already put it back.
+			select {
+			case worker := <-p.available:
+				return worker, nil
+			default:
+				return nil, fmt.Errorf("%w: %w", ErrWorkerUnavailable, err)
+			}
 		}
 	}
 	select {
@@ -635,6 +689,9 @@ func (p *WorkerPool) replaceWorker() error {
 	}
 	worker, err := p.startWorker()
 	if err != nil {
+		if !errors.Is(err, ErrServiceClosed) {
+			p.recordStartFailure(err)
+		}
 		return err
 	}
 	select {
