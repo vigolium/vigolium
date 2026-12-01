@@ -9,6 +9,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/vigolium/vigolium/pkg/deparos/waf"
 	"github.com/vigolium/vigolium/pkg/scanevents"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
@@ -560,14 +561,6 @@ func (c *Crawler) Run(ctx context.Context) (*Result, error) {
 	// Keep out-of-scope subresources (a login page's CAPTCHA widget, analytics
 	// beacons) out of the live log — they are dropped before storage anyway.
 	capture.ScopeFilter = c.config.ScopeFilter
-	// Feed in-scope document/XHR responses to the live session's logged-out
-	// detector, and re-apply its credentials when it re-logs in.
-	if mon := c.config.AuthMonitor; mon != nil {
-		capture.OnResponse = c.observeAuthResponse
-		c.watchAuthChanges(ctx, mon)
-	}
-	// Classify the same responses for edge blocks and challenge pages.
-	capture.OnBlock = c.config.OnBlock
 	// A finished crawl is not failed over a flush error: the capture close
 	// error is the writer's drop tally, which the caller reads from the
 	// writer's receipt. Logged so it is never silent.
@@ -640,6 +633,34 @@ func (c *Crawler) RunOnBrowser(ctx context.Context, br *browser.Browser, capture
 	return c.crawlWithBrowser(ctx, br, capture)
 }
 
+// captureObservers is the part of the traffic capture a crawl installs its
+// response hooks on. *network.Capture implements it.
+type captureObservers interface {
+	SetObservers(onResponse func(entry *network.TrafficEntry), onBlock func(host string, status int, block *waf.BlockResult)) (release func())
+}
+
+// observeCapture points the capture's response hooks at this crawl for as long
+// as it runs: in-scope responses feed the live session's logged-out detector
+// and its re-login signal is watched (when the scan has a live session), and
+// responses that classify as a block or a challenge page reach OnBlock. The
+// returned function removes the hooks and stops the watcher.
+//
+// It runs in crawlWithBrowser, the body shared by Run (own capture) and
+// RunOnBrowser (a session's capture reused across seeds).
+func (c *Crawler) observeCapture(ctx context.Context, capture captureObservers) (stop func()) {
+	var onResponse func(entry *network.TrafficEntry)
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	if mon := c.config.AuthMonitor; mon != nil {
+		onResponse = c.observeAuthResponse
+		c.watchAuthChanges(watchCtx, mon)
+	}
+	release := capture.SetObservers(onResponse, c.config.OnBlock)
+	return func() {
+		release()
+		cancelWatch()
+	}
+}
+
 // crawlWithBrowser runs the seed-level crawl once the browser and capture are
 // ready: it pins the browser, initializes the index state, runs the main loop,
 // and builds the result. It is the shared body of Run (own pool/capture) and
@@ -659,6 +680,10 @@ func (c *Crawler) crawlWithBrowser(ctx context.Context, br *browser.Browser, cap
 	// Config per seed and never carried the hook across.
 	if capture != nil {
 		c.observedLoginHosts = capture.LoginHostsSeen
+		// The response hooks are this crawl's, whichever entry point supplied
+		// the capture; Run wiring them alone left session crawls without them.
+		stopObserving := c.observeCapture(ctx, capture)
+		defer stopObserving()
 	}
 
 	if c.eventableConditions != nil && c.eventableConditions.Count() > 0 {
