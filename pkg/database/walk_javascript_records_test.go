@@ -1,6 +1,8 @@
 package database
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -79,4 +81,62 @@ func TestWalkJavaScriptRecords(t *testing.T) {
 	if err := repo.WalkJavaScriptRecords(ctx, DefaultProjectUUID, "app.example.com", 100, nil); err != nil {
 		t.Fatalf("nil callback should be a no-op: %v", err)
 	}
+}
+
+// gzipString returns plain as a gzip stream, in the string form saveJSResp
+// takes for a response body.
+func gzipString(t *testing.T, plain []byte) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(plain); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	return buf.String()
+}
+
+// TestWalkJavaScriptRecords_GzipBomb: a stored body is target-controlled, and
+// one that starts with the gzip magic is inflated before the callback sees it.
+// A stream that inflates past maxDecodedStoredBody must be skipped rather than
+// read to its end, and must not cost the walk the records after it.
+func TestWalkJavaScriptRecords_GzipBomb(t *testing.T) {
+	db := newTestDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	const script = "fetch('/api/users')"
+	bomb := gzipString(t, bytes.Repeat([]byte("a"), maxDecodedStoredBody+1))
+	saveJSResp(t, repo, DefaultProjectUUID, "app.example.com", "/assets/bomb.js", "application/javascript", bomb)
+	saveJSResp(t, repo, DefaultProjectUUID, "app.example.com", "/static/app.js", "application/javascript", gzipString(t, []byte(script)))
+
+	var urls, bodies []string
+	err := repo.WalkJavaScriptRecords(ctx, DefaultProjectUUID, "app.example.com", 100,
+		func(recordURL, _ string, body []byte) error {
+			urls = append(urls, recordURL)
+			bodies = append(bodies, string(body))
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("WalkJavaScriptRecords: %v", err)
+	}
+	if len(urls) != 1 {
+		t.Fatalf("callback ran %d times, want 1 (the bomb is skipped): %v", len(urls), urls)
+	}
+	if !strings.HasSuffix(urls[0], "/static/app.js") {
+		t.Errorf("walked %s, want the short script's record", urls[0])
+	}
+	if bodies[0] != script {
+		t.Errorf("short script not inflated: got %d bytes %q", len(bodies[0]), truncateForLog(bodies[0]))
+	}
+}
+
+// truncateForLog keeps a failure message readable when a body is large.
+func truncateForLog(s string) string {
+	if len(s) > 80 {
+		return s[:80] + "…"
+	}
+	return s
 }

@@ -3,6 +3,7 @@ package sourcemap
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -68,6 +69,60 @@ func TestParse_TruncatesManySourcesAppFirst(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 200, app, "all application sources are recovered")
+}
+
+// denseEntries is how many elements the dense-array fixtures carry: 8 MB of
+// input, well under MaxMapBytes, that used to pin a 24-byte slice header per
+// two-byte element.
+const denseEntries = 4_000_000
+
+// maxDenseParseAlloc bounds what Parse may allocate for a dense-array fixture.
+// Retaining every element costs about 96 MiB in slice headers alone; applying
+// the caps while walking costs a few MiB.
+const maxDenseParseAlloc = 32 << 20
+
+// denseArrayMap renders a v3 map whose key array holds denseEntries `0`
+// elements, the densest array a document can carry.
+func denseArrayMap(key string) []byte {
+	return []byte(`{"version":3,"` + key + `":[` + strings.Repeat("0,", denseEntries-1) + `0],"mappings":"AAAA"}`)
+}
+
+// parseMeasuringAlloc runs Parse and reports how many heap bytes the call
+// allocated, retained or not.
+func parseMeasuringAlloc(t *testing.T, content []byte) (*Document, uint64) {
+	t.Helper()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	document, err := Parse(content, "https://app.example.test/static/js/main.js")
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	return document, after.TotalAlloc - before.TotalAlloc
+}
+
+func TestParse_DenseSourcesArrayIsNotRetained(t *testing.T) {
+	content := denseArrayMap("sources")
+	require.Less(t, len(content), MaxMapBytes)
+
+	document, allocated := parseMeasuringAlloc(t, content)
+
+	// The accounting is the same as when the whole array was collected first.
+	assert.Equal(t, denseEntries, document.SourcesTotal)
+	assert.Len(t, document.SourcePaths, MaxSourcePaths)
+	assert.True(t, document.Truncated)
+	assert.Equal(t, TruncationSourcePaths, document.TruncationReason)
+	assert.Equal(t, denseEntries-MaxSourcePaths, document.SkippedSources)
+	assert.Less(t, allocated, uint64(maxDenseParseAlloc), "sources past MaxSourcePaths must not be retained")
+}
+
+func TestParse_DenseSectionsArrayIsCapped(t *testing.T) {
+	content := denseArrayMap("sections")
+	require.Less(t, len(content), MaxMapBytes)
+
+	document, allocated := parseMeasuringAlloc(t, content)
+
+	assert.True(t, document.Truncated)
+	assert.Equal(t, TruncationSections, document.TruncationReason)
+	assert.Less(t, allocated, uint64(maxDenseParseAlloc), "sections past MaxSections must not be retained")
 }
 
 func TestParse_AggregateBudgetPrefersAppSources(t *testing.T) {
