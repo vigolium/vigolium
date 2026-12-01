@@ -51,6 +51,16 @@ describe('bundle module re-scan (unpackModules)', () => {
     expect(origins.some((o) => o.extractors.includes('bundle-module'))).toBe(false);
     expect(urls(res).some((u) => u.includes('/api/plain'))).toBe(true);
   });
+
+  test('reports modules whose re-scan failed its own budget', async () => {
+    const big = `400:(e,t)=>{t.pad=[${'1,'.repeat(11_000)}];t.late=function(){return fetch("/api/in-big-module")}},`;
+    const bundle = WEBPACK5.replace('300:(e,t,r)=>', `${big}300:(e,t,r)=>`);
+    expect(bundle).not.toBe(WEBPACK5);
+    const res = await jstangle(bundle, { profile: 'endpoints', unpackModules: true, limits: { maxAstNodes: 30_000 } });
+    expect(res.status).toBe('partial');
+    expect(res.diagnostics).toContainEqual(
+      expect.objectContaining({ stage: 'bundleModuleScan', code: 'bundle_module_scan_incomplete' }));
+  });
 });
 
 // A tree too dense to traverse whole is the strongest available signal that the

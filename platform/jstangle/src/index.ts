@@ -282,12 +282,22 @@ async function scanBundleModules(
     Math.floor(context.limits.maxAstNodes / Math.min(scanned.length, 16)),
   );
 
+  // A module whose own re-scan was cut short is a hole in the merged result;
+  // count the holes so the parent run can say it is incomplete.
+  let failedModules = 0;
+  let partialModules = 0;
+  let unreached = 0;
+  let truncatedRecords = 0;
+  let reached = 0;
+
   for (const mod of scanned) {
     const remainingMs = context.deadline - performance.now();
     if (remainingMs <= 0) {
       context.partial = true;
+      unreached = scanned.length - reached;
       break;
     }
+    reached++;
     let sub: JstangleResult;
     try {
       sub = await jstangle(mod.content, {
@@ -305,13 +315,27 @@ async function scanBundleModules(
       });
     } catch (err) {
       debug('jstangle:bundle-module')('module scan failed: %s', mod.path, err);
+      failedModules++;
       continue;
     }
+    if (sub.status === 'failed') failedModules++;
+    else if (sub.status === 'partial') partialModules++;
+    for (const dropped of Object.values(sub.truncated)) truncatedRecords += dropped;
     for (const request of sub.extractedRequests) {
       appendExtractedRequest(context, request, {
         extractor: 'bundle-module', modulePath: mod.path, client: 'bundle', confidence: 'medium',
       });
     }
+  }
+
+  if (failedModules > 0 || partialModules > 0 || unreached > 0 || truncatedRecords > 0) {
+    context.partial = true;
+    context.addDiagnostic({
+      type: 'diagnostic', severity: 'warning', stage: 'bundleModuleScan',
+      code: 'bundle_module_scan_incomplete',
+      message: `${failedModules} module(s) failed, ${partialModules} were partial, ${unreached} were not reached; ${truncatedRecords} record(s) were truncated inside modules`,
+      recoverable: true,
+    });
   }
 }
 
