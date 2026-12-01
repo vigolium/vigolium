@@ -1,11 +1,16 @@
 package jstangle
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -116,6 +121,149 @@ func TestLoadArtifactsRejectsPathEscape(t *testing.T) {
 	}}}
 	if err := loadArtifacts(result, jobDir, 1024); err == nil {
 		t.Fatal("expected an artifact path escape error")
+	}
+}
+
+func TestLoadArtifactsValidatesEachArtifact(t *testing.T) {
+	content := []byte("function beautified() {\n  return 1;\n}\n")
+	digest := func(data []byte) string {
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
+	// descriptor describes content correctly at path; each case bends one thing.
+	descriptor := func(path string) ArtifactDescriptor {
+		return ArtifactDescriptor{
+			ArtifactType: "beautifiedSource", Filename: "a.js", Path: path,
+			SHA256: digest(content), ByteLength: int64(len(content)),
+		}
+	}
+	writeContent := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cases := []struct {
+		name     string
+		maxBytes int64
+		// setup creates the case's files under jobDir and returns its descriptor.
+		setup func(t *testing.T, jobDir string) ArtifactDescriptor
+		// wantErr is the expected error class; anyErr accepts any error instead.
+		// Neither set means the artifact must load.
+		wantErr     error
+		anyErr      bool
+		wantMessage string
+	}{
+		{
+			name: "valid", maxBytes: 1024,
+			setup: func(t *testing.T, jobDir string) ArtifactDescriptor {
+				path := filepath.Join(jobDir, "a.js")
+				writeContent(t, path)
+				return descriptor(path)
+			},
+		},
+		{
+			name: "symlink to outside", maxBytes: 1024,
+			setup: func(t *testing.T, jobDir string) ArtifactDescriptor {
+				if runtime.GOOS == "windows" {
+					t.Skip("skipping: creating a symlink needs extra privileges on windows")
+				}
+				outside := filepath.Join(t.TempDir(), "outside.js")
+				writeContent(t, outside)
+				link := filepath.Join(jobDir, "a.js")
+				if err := os.Symlink(outside, link); err != nil {
+					t.Fatal(err)
+				}
+				return descriptor(link)
+			},
+			wantErr: ErrScanFailed,
+		},
+		{
+			name: "size mismatch", maxBytes: 1024,
+			setup: func(t *testing.T, jobDir string) ArtifactDescriptor {
+				path := filepath.Join(jobDir, "a.js")
+				writeContent(t, path)
+				artifact := descriptor(path)
+				artifact.ByteLength++
+				return artifact
+			},
+			wantErr: ErrOutputTooLarge,
+		},
+		{
+			name: "over the cap", maxBytes: int64(len(content)) - 1,
+			setup: func(t *testing.T, jobDir string) ArtifactDescriptor {
+				path := filepath.Join(jobDir, "a.js")
+				writeContent(t, path)
+				return descriptor(path)
+			},
+			wantErr: ErrOutputTooLarge,
+		},
+		{
+			name: "checksum mismatch", maxBytes: 1024,
+			setup: func(t *testing.T, jobDir string) ArtifactDescriptor {
+				path := filepath.Join(jobDir, "a.js")
+				writeContent(t, path)
+				artifact := descriptor(path)
+				artifact.SHA256 = digest([]byte("different bytes"))
+				return artifact
+			},
+			wantErr: ErrScanFailed, wantMessage: "checksum",
+		},
+		{
+			name: "directory", maxBytes: 1024,
+			setup: func(t *testing.T, jobDir string) ArtifactDescriptor {
+				path := filepath.Join(jobDir, "a.js")
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				artifact := descriptor(path)
+				artifact.ByteLength = 0
+				return artifact
+			},
+			wantErr: ErrScanFailed,
+		},
+		{
+			name: "missing file", maxBytes: 1024,
+			setup: func(_ *testing.T, jobDir string) ArtifactDescriptor {
+				return descriptor(filepath.Join(jobDir, "a.js"))
+			},
+			anyErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			jobDir := t.TempDir()
+			result := &ScanResult{Artifacts: []ArtifactDescriptor{tc.setup(t, jobDir)}}
+			err := loadArtifacts(result, jobDir, tc.maxBytes)
+			switch {
+			case tc.anyErr:
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tc.wantErr)
+				}
+				if tc.wantMessage != "" && !strings.Contains(err.Error(), tc.wantMessage) {
+					t.Fatalf("error = %q, want it to mention %q", err, tc.wantMessage)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("loadArtifacts: %v", err)
+				}
+				artifact := result.Artifacts[0]
+				if !bytes.Equal(artifact.Content, content) {
+					t.Fatalf("artifact content = %q, want %q", artifact.Content, content)
+				}
+				if artifact.Path != "" {
+					t.Fatalf("artifact path = %q, want it cleared after loading", artifact.Path)
+				}
+				if result.Beautified == nil || result.Beautified.Content != string(content) {
+					t.Fatalf("beautified document = %#v, want the artifact text", result.Beautified)
+				}
+			}
+		})
 	}
 }
 
