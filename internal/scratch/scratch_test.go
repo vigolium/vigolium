@@ -348,9 +348,6 @@ func TestSweepSkipsLeasedDir(t *testing.T) {
 // it has created its subdirectories, so DefaultMaxAge made a running scan's
 // working set a collection candidate.
 func TestSweepKeepsLivePIDLegacyDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no signal-0 liveness probe on windows")
-	}
 	dir := t.TempDir()
 	live := mkdirAged(t, dir, "p"+strconv.Itoa(os.Getpid())+"-feedface", 90*24*time.Hour)
 
@@ -380,7 +377,7 @@ func TestOwnerIsAliveOnlyAnswersForProcessDirectories(t *testing.T) {
 		name string
 		want bool
 	}{
-		{name: "p" + selfPID + "-deadbeef", want: runtime.GOOS != "windows"},
+		{name: "p" + selfPID + "-deadbeef", want: true},
 		{name: "vigolium-diskset-" + selfPID, want: false},
 		{name: "p" + selfPID, want: false},
 		{name: "p" + selfPID + "-notahex!", want: false},
@@ -471,9 +468,6 @@ func TestSweepDirNegativeMaxAgeFallsBackToTheDefault(t *testing.T) {
 
 // A zero age is only safe because the liveness checks still run first.
 func TestSweepDirZeroMaxAgeStillSparesALiveOwner(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no signal-0 liveness probe on windows")
-	}
 	dir := t.TempDir()
 	live := mkdirAged(t, dir, "p"+strconv.Itoa(os.Getpid())+"-feedf00d", time.Minute)
 

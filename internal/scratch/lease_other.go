@@ -1,13 +1,12 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package scratch
 
 import "os"
 
-// Windows has no flock and no signal-0 liveness probe, so collection there stays
-// age-only — the behavior every platform had before the lease. The no-ops are
-// written out rather than guarded at every call site so sweepDir reads the same
-// on both platforms.
+// A platform with neither flock nor a liveness probe keeps collection age-only —
+// the behavior every platform had before the lease. The no-ops are written out
+// rather than guarded at every call site so sweepDir reads the same everywhere.
 
 func acquireLease(string) (*os.File, error) { return nil, nil }
 
