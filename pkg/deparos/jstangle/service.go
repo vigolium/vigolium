@@ -38,6 +38,11 @@ const (
 	// limit; the service clamps it to whatever hard limit is configured.
 	defaultMaxUnpackInputBytes = int64(16 * 1024 * 1024)
 	defaultHardInputBytes      = int64(DefaultMaxInputBytes)
+	// helperMaxInputBytes is the largest input the embedded helper accepts
+	// (DEFAULT_MAX_INPUT_BYTES in platform/jstangle/src/worker.ts). The tiers are
+	// configurable, so a config can raise them above it; such inputs are served
+	// by the string pass instead of being dispatched to a worker that refuses them.
+	helperMaxInputBytes = int64(DefaultMaxInputBytes)
 	// limitCodeInputOverHard counts inputs rejected for exceeding the hard input
 	// limit. Discovery hands bodies up to its own 50 MiB JS ceiling to the
 	// service, so without this counter the 16-50 MiB band was skipped silently.
@@ -857,7 +862,7 @@ func wantsBeautifiedOutput(profile AnalysisProfile) bool {
 // unexplained. maxUnpackInputBytes is the real engine ceiling.
 func (s *Service) inputPolicy(profile AnalysisProfile, contentBytes int) serviceInputPolicy {
 	bytes := int64(contentBytes)
-	if bytes > s.maxUnpackInputBytes {
+	if bytes > s.maxUnpackInputBytes || bytes > helperMaxInputBytes {
 		return inputPolicyFallback
 	}
 	if bytes > s.maxASTInputBytes {

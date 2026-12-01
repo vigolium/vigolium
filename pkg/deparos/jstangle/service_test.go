@@ -340,6 +340,27 @@ func TestServiceAboveUnpackCeilingSkipsTheEngine(t *testing.T) {
 	}
 }
 
+// The input tiers are configurable above what the embedded helper accepts. An
+// input past the helper's ceiling must go to the string pass, never to a worker
+// that would refuse it.
+func TestServiceNeverDispatchesAboveHelperCeiling(t *testing.T) {
+	service := newServiceWithBackend(&ServiceConfig{
+		MaxWeight: 2, NormalInputBytes: 1 << 20, MaxASTInputBytes: 4 << 20,
+		MaxUnpackInputBytes: 32 << 20, HardInputBytes: 32 << 20,
+	}, &fakeServiceBackend{})
+	defer func() { _ = service.Close() }()
+
+	if got := service.inputPolicy(ProfileFull, 16<<20); got != inputPolicyUnpackOnly {
+		t.Fatalf("policy at the helper ceiling = %d, want unpack-only (%d)", got, inputPolicyUnpackOnly)
+	}
+	if got := service.inputPolicy(ProfileFull, 16<<20+1); got != inputPolicyFallback {
+		t.Fatalf("policy one byte above the helper ceiling = %d, want fallback (%d)", got, inputPolicyFallback)
+	}
+	if got := service.inputPolicy(ProfileBeautify, 20<<20); got != inputPolicyFallback {
+		t.Fatalf("beautify policy above the helper ceiling = %d, want fallback (%d)", got, inputPolicyFallback)
+	}
+}
+
 // A profile whose product is AST-derived gains nothing from a dispatch that
 // cannot parse, so it must keep short-circuiting.
 func TestServiceAboveASTCeilingSkipsEngineForNonBeautifyProfiles(t *testing.T) {
