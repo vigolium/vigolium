@@ -165,3 +165,22 @@ type TechAware interface {
 type PerScanModule interface {
 	Fresh() any
 }
+
+// FreshenPerScan returns a copy of mods in which every module implementing
+// PerScanModule is replaced by its Fresh() instance, so one scan's per-scan
+// state (browser budgets, per-host maps, compare clients) is never the registry
+// singleton's. The input slice is left untouched. Every engine that builds an
+// executor inside a long-lived process calls it once per scan: the scan runner,
+// the REST scan-url path and finding verify.
+func FreshenPerScan(mods []ActiveModule) []ActiveModule {
+	out := make([]ActiveModule, len(mods))
+	copy(out, mods)
+	for i, mod := range out {
+		if f, ok := mod.(PerScanModule); ok {
+			if fresh, ok := f.Fresh().(ActiveModule); ok {
+				out[i] = fresh
+			}
+		}
+	}
+	return out
+}

@@ -33,16 +33,7 @@ import (
 // per-scan state is already isolated via dedup.Lazy(scanCtx.DedupMgr()) or
 // ScanContext need not implement it.
 func freshenPerScanModules(mods []modules.ActiveModule) []modules.ActiveModule {
-	out := make([]modules.ActiveModule, len(mods))
-	copy(out, mods)
-	for i, mod := range out {
-		if f, ok := mod.(modules.PerScanModule); ok {
-			if fresh, ok := f.Fresh().(modules.ActiveModule); ok {
-				out[i] = fresh
-			}
-		}
-	}
-	return out
+	return modules.FreshenPerScan(mods)
 }
 
 // The module counts the dynamic-assessment phase records on its PhaseOutcome

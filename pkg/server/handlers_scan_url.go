@@ -787,5 +787,8 @@ func getFilteredModulesServer(moduleIDs []string, noPassive bool) ([]modules.Act
 		}
 	}
 
-	return active, passive
+	// Each REST scan gets its own instances of per-scan-stateful modules. The
+	// registry hands out process-wide singletons, and a per-scan browser budget
+	// on a singleton would be spent once for the whole life of the server.
+	return modules.FreshenPerScan(active), passive
 }

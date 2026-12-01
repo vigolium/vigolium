@@ -86,7 +86,9 @@ type ModuleResolver func(id string) modules.Module
 // DefaultModuleResolver looks the id up in the built-in registries.
 func DefaultModuleResolver(id string) modules.Module {
 	if active := modules.GetActiveModulesByIDs([]string{id}); len(active) > 0 {
-		return active[0]
+		// A re-run is its own scan: it must not draw on (or use up) the
+		// per-scan state of the registry's shared instance.
+		return modules.FreshenPerScan(active[:1])[0]
 	}
 	if passive := modules.GetPassiveModulesByIDs([]string{id}); len(passive) > 0 {
 		return passive[0]
