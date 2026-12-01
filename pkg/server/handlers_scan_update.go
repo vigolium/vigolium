@@ -11,6 +11,47 @@ import (
 	"github.com/vigolium/vigolium/pkg/database"
 )
 
+// agenticScanPatch is the body of POST /api/agent/scans/:uuid/update. It
+// accepts every agentic-scan field except the row's identity and creation
+// metadata and session_dir, which model() clears.
+type agenticScanPatch struct {
+	database.AgenticScan
+}
+
+// model returns the update to apply to scanUUID. Cleared fields are zero, so
+// the repository's OmitZero update does not touch those columns.
+func (p agenticScanPatch) model(scanUUID string) *database.AgenticScan {
+	run := p.AgenticScan
+	// Identity and creation metadata: ID is an autoincrement PK with a distinct
+	// UUID lookup key, so it must stay zero.
+	run.ID = 0
+	run.ProjectUUID = ""
+	run.CreatedAt = time.Time{}
+	// session_dir is the read root of the artifact and log endpoints. Only the
+	// server (or the CLI that ran the scan) may record it.
+	run.SessionDir = ""
+	run.UUID = scanUUID
+	return &run
+}
+
+// scanPatch is the body of POST /api/scans/:uuid/update: every native-scan
+// field except the row's identity and creation metadata. A native scan has no
+// session directory, so nothing else is cleared.
+type scanPatch struct {
+	database.Scan
+}
+
+func (p scanPatch) model(scanUUID string) *database.Scan {
+	scan := p.Scan
+	scan.ProjectUUID = ""
+	scan.CreatedAt = time.Time{}
+	scan.UUID = scanUUID
+	// Stamp UpdatedAt so the row reflects the write — OmitZero would otherwise
+	// skip it (the JSON body usually doesn't include updated_at).
+	scan.UpdatedAt = time.Now().UTC()
+	return &scan
+}
+
 // HandleUpdateScan handles POST /api/scans/:uuid/update — partially updates an
 // existing native scan record. Fields omitted from the body are left unchanged.
 // Immutable fields (uuid, project_uuid, created_at) are ignored if present in
@@ -39,20 +80,12 @@ func (h *Handlers) HandleUpdateScan(c fiber.Ctx) error {
 		return respondError(c, fiber.StatusNotFound, ErrScanNotFound)
 	}
 
-	var patch database.Scan
+	var patch scanPatch
 	if err := c.Bind().JSON(&patch); err != nil {
 		return respondError(c, fiber.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 	}
 
-	// Strip immutable creation metadata, then bind the PK from the path.
-	patch.ProjectUUID = ""
-	patch.CreatedAt = time.Time{}
-	patch.UUID = scanUUID
-	// Stamp UpdatedAt so the row reflects the write — OmitZero would otherwise
-	// skip it (the JSON body usually doesn't include updated_at).
-	patch.UpdatedAt = time.Now().UTC()
-
-	if err := h.repo.UpdateScanPartial(c.Context(), &patch); err != nil {
+	if err := h.repo.UpdateScanPartial(c.Context(), patch.model(scanUUID)); err != nil {
 		return respondError(c, fiber.StatusInternalServerError, fmt.Errorf("failed to update scan: %w", err))
 	}
 
@@ -66,7 +99,7 @@ func (h *Handlers) HandleUpdateScan(c fiber.Ctx) error {
 // HandleUpdateAgenticScan handles POST /api/agent/scans/:uuid/update —
 // partially updates an existing agentic scan record. Fields omitted from the
 // body are left unchanged. Immutable fields (id, uuid, project_uuid,
-// created_at) are ignored if present in the request body.
+// created_at) and session_dir are ignored if present in the request body.
 func (h *Handlers) HandleUpdateAgenticScan(c fiber.Ctx) error {
 	if h.db == nil {
 		return respondError(c, fiber.StatusServiceUnavailable, ErrDatabaseRequired)
@@ -88,19 +121,12 @@ func (h *Handlers) HandleUpdateAgenticScan(c fiber.Ctx) error {
 		return respondError(c, fiber.StatusNotFound, ErrAgentNotFound)
 	}
 
-	var patch database.AgenticScan
+	var patch agenticScanPatch
 	if err := c.Bind().JSON(&patch); err != nil {
 		return respondError(c, fiber.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 	}
 
-	// Strip immutable creation metadata. ID is an autoincrement PK with a
-	// distinct UUID lookup key — keeping ID zero ensures OmitZero skips it.
-	patch.ID = 0
-	patch.ProjectUUID = ""
-	patch.CreatedAt = time.Time{}
-	patch.UUID = scanUUID
-
-	if err := h.repo.UpdateAgenticScan(c.Context(), &patch); err != nil {
+	if err := h.repo.UpdateAgenticScan(c.Context(), patch.model(scanUUID)); err != nil {
 		return respondError(c, fiber.StatusInternalServerError, fmt.Errorf("failed to update agentic scan: %w", err))
 	}
 
