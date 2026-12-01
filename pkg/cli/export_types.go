@@ -22,7 +22,8 @@ type exportRecordType struct {
 	// every format. jsonl and bundle carry every envelope, html embeds every
 	// envelope in its data island, the document reports read findings, scans,
 	// modules and record counts, and the findings-only formats (csv, sarif,
-	// junit, github) read nothing else.
+	// junit, github) read nothing else — except sarif, which takes its rule
+	// descriptions from modules when the export carries them.
 	Formats []string
 }
 
@@ -38,8 +39,9 @@ var exportRecordTypes = []exportRecordType{
 	{Name: "findings", Aliases: []string{"finding"}},
 	{Name: "scans", Aliases: []string{"scan"}, Formats: exportFormatsDocument},
 	// The module registry is the binary's, not the store's; it rides along
-	// only when asked for.
-	{Name: "modules", Aliases: []string{"module"}, ImplicitlyExcluded: true, Formats: exportFormatsDocument},
+	// only when asked for. sarif reads modules only for its rule descriptions.
+	{Name: "modules", Aliases: []string{"module"}, ImplicitlyExcluded: true,
+		Formats: append(slices.Clone(exportFormatsDocument), "sarif")},
 	{Name: "oast", Aliases: []string{"oast_interaction", "oast_interactions", "oast-interactions"}, Formats: exportFormatsArchive},
 	{Name: "source-repos", Aliases: []string{"source_repo", "source_repos", "source-repo"}, Formats: exportFormatsArchive},
 	// Scope rows are enabled scan rules: import stores them only into a

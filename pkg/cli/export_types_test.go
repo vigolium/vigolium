@@ -135,8 +135,22 @@ func TestExportQueryIgnoresCommandGlobals(t *testing.T) {
 // The shared item set is loaded for the union of what a run's formats render;
 // fs streams its own cursors and asks for nothing.
 func TestSharedItemTypes(t *testing.T) {
-	for _, formats := range [][]string{{"sarif"}, {"csv"}, {"junit"}, {"github"}, {"sarif", "csv"}} {
-		require.Equal(t, []string{"findings"}, sharedItemTypes(formats), "formats=%v", formats)
+	// sarif reads modules next to findings, for its rule descriptions. No
+	// findings-only format reads traffic, which is what keeps the corpus out.
+	for _, c := range []struct {
+		formats []string
+		want    []string
+	}{
+		{[]string{"csv"}, []string{"findings"}},
+		{[]string{"junit"}, []string{"findings"}},
+		{[]string{"github"}, []string{"findings"}},
+		{[]string{"csv", "junit", "github"}, []string{"findings"}},
+		{[]string{"sarif"}, []string{"findings", "modules"}},
+		{[]string{"sarif", "csv"}, []string{"findings", "modules"}},
+	} {
+		got := sharedItemTypes(c.formats)
+		require.Equal(t, c.want, got, "formats=%v", c.formats)
+		require.NotContains(t, got, "http", "formats=%v", c.formats)
 	}
 	require.Empty(t, sharedItemTypes([]string{"fs"}))
 
@@ -176,11 +190,13 @@ func TestExportScopeRestrictTo(t *testing.T) {
 }
 
 // A run whose formats are all findings-only (csv, sarif, junit, github) loads
-// the findings and never reads the traffic corpus.
+// the findings and never reads the traffic corpus. With no --only, sarif does
+// not pull in the module registry either: modules stay implicitly excluded.
 func TestFindingsOnlyExportDoesNotLoadRecords(t *testing.T) {
 	ctx := context.Background()
 	db := newExportTestDB(t)
 	seedFindingAndRecord(t, db, database.DefaultProjectUUID, "a")
+	withExportFlags(t, nil, nil)
 
 	before, err := queryExportData(ctx, db, exportQuery{scope: fullExportScope, projectUUID: database.DefaultProjectUUID})
 	require.NoError(t, err)
@@ -192,8 +208,37 @@ func TestFindingsOnlyExportDoesNotLoadRecords(t *testing.T) {
 
 	counts := countExportItems(items)
 	require.Zero(t, counts.byType["http_record"], "a findings-only run loaded records: %v", counts.byType)
+	require.Zero(t, counts.byType["module"], "a default sarif run loaded the module registry: %v", counts.byType)
 	require.Positive(t, counts.byType["finding"])
+	require.Equal(t, counts.byType["finding"], counts.total, "a default sarif run loaded more than findings: %v", counts.byType)
 	require.Less(t, len(items), len(before))
+}
+
+// sarif takes its rule descriptions from module envelopes, so naming modules
+// in --only keeps them in a sarif run's shared set. The traffic stays out, and
+// the other findings-only formats, which never read modules, do not load them.
+func TestSarifExportKeepsModulesWhenOnlyNamesThem(t *testing.T) {
+	ctx := context.Background()
+	db := newExportTestDB(t)
+	seedFindingAndRecord(t, db, database.DefaultProjectUUID, "a")
+	withExportFlags(t, []string{"findings", "modules"}, nil)
+
+	narrowed := topExportScope().restrictTo(sharedItemTypes([]string{"sarif"}))
+	require.True(t, narrowed.includes("findings"))
+	require.True(t, narrowed.includes("modules"), "the sarif narrowing dropped modules")
+	require.False(t, narrowed.includes("http"))
+
+	run := &exportRun{sharedTypes: sharedItemTypes([]string{"sarif"}), projectUUID: database.DefaultProjectUUID}
+	items, err := run.loadItems(ctx, db)
+	require.NoError(t, err)
+
+	counts := countExportItems(items)
+	require.Positive(t, counts.byType["module"], "a sarif run with --only findings,modules lost its modules: %v", counts.byType)
+	require.Positive(t, counts.byType["finding"])
+	require.Zero(t, counts.byType["http_record"])
+
+	require.False(t, topExportScope().restrictTo(sharedItemTypes([]string{"csv"})).includes("modules"),
+		"csv reads no modules")
 }
 
 // One format that renders records is enough to keep them in the shared set.
