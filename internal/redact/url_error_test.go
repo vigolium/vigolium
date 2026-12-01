@@ -91,7 +91,7 @@ func TestURLError(t *testing.T) {
 
 	t.Run("error without a url.Error is returned as is", func(t *testing.T) {
 		plain := errors.New("boom")
-		if got := URLError(plain); got != plain {
+		if got := URLError(plain); got != plain { //nolint:errorlint // identity check: must be plain itself, not a copy or wrapper
 			t.Errorf("URLError(plain) = %v, want the same error value", got)
 		}
 	})
