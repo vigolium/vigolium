@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/database"
 )
 
@@ -80,16 +84,91 @@ func TestOASTIngest_UsageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, args := range map[string][]string{
-		"no format":             {"oast", "ingest", log},
-		"bad format":            {"oast", "ingest", log, "--format", "jsonl"},
-		"protocol on json":      {"oast", "ingest", log, "--format", "interactsh-json", "--protocol", "http"},
-		"bad protocol":          {"oast", "ingest", log, "--format", "raw-log", "--protocol", "gopher"},
-		"missing file":          {"oast", "ingest", filepath.Join(st.home, "nope.log"), "--format", "raw-log"},
-		"malformed interactsh":  {"oast", "ingest", log, "--format", "interactsh-json"},
-		"glob-db is a tmp copy": {"oast", "ingest", log, "--format", "raw-log", "--glob-db", "*.sqlite"},
+		"no format":               {"oast", "ingest", log},
+		"bad format":              {"oast", "ingest", log, "--format", "jsonl"},
+		"protocol on json":        {"oast", "ingest", log, "--format", "interactsh-json", "--protocol", "http"},
+		"bad protocol":            {"oast", "ingest", log, "--format", "raw-log", "--protocol", "gopher"},
+		"missing file":            {"oast", "ingest", filepath.Join(st.home, "nope.log"), "--format", "raw-log"},
+		"malformed interactsh":    {"oast", "ingest", log, "--format", "interactsh-json"},
+		"glob-db is a tmp copy":   {"oast", "ingest", log, "--format", "raw-log", "--glob-db", "*.sqlite"},
+		"no file and empty stdin": {"oast", "ingest", "--format", "raw-log"},
 	} {
 		if code, out, errOut := st.run(t, append(args, "-j")...); code != ExitUsageError {
 			t.Errorf("%s: exit %d, want %d\n%s\n%s", name, code, ExitUsageError, out, errOut)
 		}
 	}
+}
+
+// TestOASTIngestInput: stdin goes through the bounded reader, so an inherited
+// pipe that never closes ends at --input-read-timeout instead of hanging, and
+// an empty stdin with no file argument is the same usage error a terminal gets.
+func TestOASTIngestInput(t *testing.T) {
+	t.Run("piped", func(t *testing.T) {
+		w := withPipedStdin(t)
+		if _, err := w.WriteString("line one\n"); err != nil {
+			t.Fatal(err)
+		}
+		_ = w.Close()
+		in, src, closeFn, err := oastIngestInput(nil)
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		defer closeFn()
+		got, err := io.ReadAll(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "line one\n" || src != "-" {
+			t.Fatalf("got %q from %q, want %q from %q", got, src, "line one\n", "-")
+		}
+	})
+	t.Run("empty pipe, no argument", func(t *testing.T) {
+		w := withPipedStdin(t)
+		_ = w.Close()
+		_, _, closeFn, err := oastIngestInput(nil)
+		closeFn()
+		if classifyExitCode(err) != ExitUsageError {
+			t.Fatalf("err = %v, want a usage error", err)
+		}
+	})
+	t.Run("file argument", func(t *testing.T) {
+		_ = withPipedStdin(t)
+		path := filepath.Join(t.TempDir(), "cb.log")
+		if err := os.WriteFile(path, []byte("from file\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		in, src, closeFn, err := oastIngestInput([]string{path})
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		got, err := io.ReadAll(in)
+		closeFn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "from file\n" || src != path {
+			t.Fatalf("got %q from %q, want %q from %q", got, src, "from file\n", path)
+		}
+	})
+	t.Run("never closes", func(t *testing.T) {
+		old := globalInputReadTimeout
+		globalInputReadTimeout = 50 * time.Millisecond
+		t.Cleanup(func() { globalInputReadTimeout = old })
+		_ = withPipedStdin(t) // write nothing, never close
+
+		done := make(chan error, 1)
+		go func() {
+			_, _, closeFn, err := oastIngestInput(nil)
+			closeFn()
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, clicommon.ErrStdinTimeout) {
+				t.Fatalf("err = %v, want one wrapping ErrStdinTimeout", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("oastIngestInput did not return: stdin read is unbounded")
+		}
+	})
 }

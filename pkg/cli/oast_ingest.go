@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -107,24 +108,11 @@ func runOASTIngest(cmd *cobra.Command, args []string) error {
 		return usageErrorf("oast ingest cannot write to a .jsonl export (%s): it is loaded into a temporary database that is discarded on exit", path)
 	}
 
-	src := "-"
-	if len(args) == 1 {
-		src = args[0]
+	in, src, closeInput, err := oastIngestInput(args)
+	if err != nil {
+		return err
 	}
-	var in io.Reader
-	if src == "-" {
-		if len(args) == 0 && stdinIsTerminal() {
-			return usageErrorf("oast ingest needs a file argument, or callbacks piped on stdin")
-		}
-		in = os.Stdin
-	} else {
-		fh, err := os.Open(src)
-		if err != nil {
-			return usageErrorf("cannot open %s: %v", src, err)
-		}
-		defer func() { _ = fh.Close() }()
-		in = fh
-	}
+	defer closeInput()
 
 	callbacks, err := oast.ParseCallbacks(in, format, oast.ParseOptions{Protocol: protocol})
 	if err != nil {
@@ -166,6 +154,41 @@ func runOASTIngest(cmd *cobra.Command, args []string) error {
 	}
 	printOASTIngestResult(res)
 	return nil
+}
+
+// oastIngestInput opens the callback log: the file named by the one argument,
+// or stdin when there is none (or it is "-"). The returned closer is never nil.
+//
+// Stdin goes through the shared bounded reader, so the size cap and
+// --input-read-timeout apply and a producer that never closes its end cannot
+// hang the command.
+func oastIngestInput(args []string) (in io.Reader, src string, closeFn func(), err error) {
+	src = "-"
+	if len(args) == 1 {
+		src = args[0]
+	}
+	noop := func() {}
+	if src != "-" {
+		fh, openErr := os.Open(src)
+		if openErr != nil {
+			return nil, src, noop, usageErrorf("cannot open %s: %v", src, openErr)
+		}
+		return fh, src, func() { _ = fh.Close() }, nil
+	}
+	const needInput = "oast ingest needs a file argument, or callbacks piped on stdin"
+	if len(args) == 0 && stdinIsTerminal() {
+		return nil, src, noop, usageErrorf(needInput)
+	}
+	raw, readErr := readStdin()
+	if readErr != nil {
+		return nil, src, noop, fmt.Errorf("reading stdin: %w", readErr)
+	}
+	// No file and nothing on stdin (a cron job's null device): the same refusal
+	// a terminal gets, not a silent zero-callback import.
+	if len(args) == 0 && len(bytes.TrimSpace(raw)) == 0 {
+		return nil, src, noop, usageErrorf(needInput)
+	}
+	return bytes.NewReader(raw), src, noop, nil
 }
 
 func printOASTIngestResult(res *oast.IngestResult) {
