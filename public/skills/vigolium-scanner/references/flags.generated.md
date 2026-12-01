@@ -1472,6 +1472,7 @@ Fingerprint origins with a bounded set of reads and store the result as host fac
 | `--target` | `-t` | stringArray | - | Target URL to scan (repeatable). Commas are literal so a URL query like ?ids=1,2,3 stays one target — repeat -t for multiple targets. |
 | `--target-file` | `-T` | stringArray | - | File containing target URLs (one per line; repeatable for multiple files). Commas in the path are literal. |
 | `--timeout` | - | duration | `15s` | HTTP request timeout (e.g. 30s, 1m, 2h) |
+| `--tls-impersonate` | - | string | `off` | TLS ClientHello of scan requests: off (Go's crypto/tls), chrome (a current Chrome JA3/JA4 via utls, ALPN pinned to http/1.1), random (a randomized hello per connection). Gets past blocks keyed on the TLS fingerprint only; hosts that refuse the hello fall back to the stock handshake. Not applied through --proxy or to discovery/fuzz traffic |
 | `--tls-probe` | - | bool | `false` | Probe each HTTPS target's TLS: negotiated version/cipher plus the leaf certificate (subject, SANs, issuer, validity, fingerprints). Stored per host:port; read it with 'vigolium hosts -j' or as 'tls' on 'traffic -j' rows. Read by the probe phase (the fingerprint phase always probes HTTPS) |
 | `--upload-results` | - | bool | `false` | Upload scan results to cloud storage after completion (requires storage config) |
 
@@ -1698,6 +1699,7 @@ Ingest HTTP requests into database (locally or via server)
 | `--target` | `-t` | stringArray | - | Target URL to scan (repeatable). Commas are literal so a URL query like ?ids=1,2,3 stays one target — repeat -t for multiple targets. |
 | `--target-file` | `-T` | stringArray | - | File containing target URLs (one per line; repeatable for multiple files). Commas in the path are literal. |
 | `--timeout` | - | duration | `15s` | HTTP request timeout (e.g. 30s, 1m, 2h) |
+| `--tls-impersonate` | - | string | `off` | TLS ClientHello of scan requests: off (Go's crypto/tls), chrome (a current Chrome JA3/JA4 via utls, ALPN pinned to http/1.1), random (a randomized hello per connection). Gets past blocks keyed on the TLS fingerprint only; hosts that refuse the hello fall back to the stock handshake. Not applied through --proxy or to discovery/fuzz traffic |
 
 ## vigolium init
 
@@ -2488,6 +2490,7 @@ Run a single native scan phase (alias for scan --only <phase>)
 | `--target` | `-t` | stringArray | - | Target URL to scan (repeatable). Commas are literal so a URL query like ?ids=1,2,3 stays one target — repeat -t for multiple targets. |
 | `--target-file` | `-T` | stringArray | - | File containing target URLs (one per line; repeatable for multiple files). Commas in the path are literal. |
 | `--timeout` | - | duration | `15s` | HTTP request timeout (e.g. 30s, 1m, 2h) |
+| `--tls-impersonate` | - | string | `off` | TLS ClientHello of scan requests: off (Go's crypto/tls), chrome (a current Chrome JA3/JA4 via utls, ALPN pinned to http/1.1), random (a randomized hello per connection). Gets past blocks keyed on the TLS fingerprint only; hosts that refuse the hello fall back to the stock handshake. Not applied through --proxy or to discovery/fuzz traffic |
 | `--tls-probe` | - | bool | `false` | Probe each HTTPS target's TLS: negotiated version/cipher plus the leaf certificate (subject, SANs, issuer, validity, fingerprints). Stored per host:port; read it with 'vigolium hosts -j' or as 'tls' on 'traffic -j' rows. Read by the probe phase (the fingerprint phase always probes HTTPS) |
 | `--upload-results` | - | bool | `false` | Upload scan results to cloud storage after completion (requires storage config) |
 
@@ -2613,6 +2616,7 @@ Run a native scan — deterministic multi-phase vulnerability scanning
 | `--target` | `-t` | stringArray | - | Target URL to scan (repeatable). Commas are literal so a URL query like ?ids=1,2,3 stays one target — repeat -t for multiple targets. |
 | `--target-file` | `-T` | stringArray | - | File containing target URLs (one per line; repeatable for multiple files). Commas in the path are literal. |
 | `--timeout` | - | duration | `15s` | HTTP request timeout (e.g. 30s, 1m, 2h) |
+| `--tls-impersonate` | - | string | `off` | TLS ClientHello of scan requests: off (Go's crypto/tls), chrome (a current Chrome JA3/JA4 via utls, ALPN pinned to http/1.1), random (a randomized hello per connection). Gets past blocks keyed on the TLS fingerprint only; hosts that refuse the hello fall back to the stock handshake. Not applied through --proxy or to discovery/fuzz traffic |
 | `--tls-probe` | - | bool | `false` | Probe each HTTPS target's TLS: negotiated version/cipher plus the leaf certificate (subject, SANs, issuer, validity, fingerprints). Stored per host:port; read it with 'vigolium hosts -j' or as 'tls' on 'traffic -j' rows. Read by the probe phase (the fingerprint phase always probes HTTPS) |
 | `--upload-results` | - | bool | `false` | Upload scan results to cloud storage after completion (requires storage config) |
 
@@ -2784,6 +2788,7 @@ Scan a raw HTTP request for vulnerabilities
 | `--stateless` | `-S` | bool | `false` | Use a temporary database that is discarded after the scan (pass --output/--format to persist results) |
 | `--target` | `-t` | string | - | Override target URL (scheme://host) |
 | `--timeout` | - | duration | `15s` | HTTP request timeout (e.g. 30s, 1m, 2h) |
+| `--tls-impersonate` | - | string | `off` | TLS ClientHello of scan requests: off (Go's crypto/tls), chrome (a current Chrome JA3/JA4 via utls, ALPN pinned to http/1.1), random (a randomized hello per connection). Gets past blocks keyed on the TLS fingerprint only; hosts that refuse the hello fall back to the stock handshake. Not applied through --proxy or to discovery/fuzz traffic |
 
 ## vigolium scan-url
 
@@ -2853,6 +2858,7 @@ Scan a single URL for vulnerabilities
 | `--stateless` | `-S` | bool | `false` | Use a temporary database that is discarded after the scan (pass --output/--format to persist results) |
 | `--target` | `-t` | stringArray | - | Target URL to scan (repeatable; alternative to the positional URL argument). Commas are literal. |
 | `--timeout` | - | duration | `15s` | HTTP request timeout (e.g. 30s, 1m, 2h) |
+| `--tls-impersonate` | - | string | `off` | TLS ClientHello of scan requests: off (Go's crypto/tls), chrome (a current Chrome JA3/JA4 via utls, ALPN pinned to http/1.1), random (a randomized hello per connection). Gets past blocks keyed on the TLS fingerprint only; hosts that refuse the hello fall back to the stock handshake. Not applied through --proxy or to discovery/fuzz traffic |
 
 ## vigolium schema
 

@@ -234,6 +234,10 @@ type Options struct {
 
 	// SNI custom hostname
 	SNI string
+	// TLSImpersonate selects the TLS ClientHello of scan requests, one of
+	// network.TLSImpersonate* ("" is off). Read by network.DialTLSFor; discovery,
+	// fuzz and proxied traffic keep Go's own handshake.
+	TLSImpersonate string
 	// Force HTTP2 requests
 	ForceAttemptHTTP2 bool
 

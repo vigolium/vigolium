@@ -200,6 +200,7 @@ jsonl`, `vigolium export`, and the REST scan endpoints.
 | `--print-finding` / `--print-traffic` / `--print-traffic-tree` | — | bool | `false` | After the scan, print findings / raw traffic / traffic tree to stdout (pairs with `-S`/`--silent`) |
 | `--report-url` | — | string | — | URL for the "Raw Report URL" button in HTML reports |
 | `--no-waf-pacing` | — | bool | `false` | Disable proactive CDN/WAF-edge pacing |
+| `--tls-impersonate` | — | string | `off` | TLS ClientHello sent to targets: `off` (Go's crypto/tls), `chrome` (Chrome JA3/JA4 via utls; JA4's ALPN reads `h1` since the scan speaks HTTP/1.1), `random` (randomized per connection). For an edge that blocks on the TLS fingerprint; a host refusing the hello falls back to the stock handshake. Not applied through `--proxy`, nor to discovery/fuzz transports |
 | `--no-tech-filter` | — | bool | `false` | Disable tech-stack fingerprint gating of modules |
 
 ### Content Discovery flags (scan & run)

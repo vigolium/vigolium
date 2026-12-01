@@ -908,7 +908,7 @@ func NewRequester(options *types.Options, services *services.Services) (*Request
 			// Wrapped so every real connection establishment is tallied — httptrace
 			// cannot see them reliably (see poolStats.connDialed).
 			DialContext:            poolStats.countDials(dialer.Dial),
-			DialTLSContext:         poolStats.countDials(network.DialTLSResumable(dialer)),
+			DialTLSContext:         poolStats.countDials(network.DialTLSFor(dialer, options.TLSImpersonate)),
 			TLSClientConfig:        tlsConfig,
 			DisableKeepAlives:      sweep,
 			MaxIdleConns:           maxIdleConns,

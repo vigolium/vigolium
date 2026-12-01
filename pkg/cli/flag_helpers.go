@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/vigolium/vigolium/internal/runner"
+	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/input/source"
 )
 
@@ -57,6 +58,8 @@ func registerHTTPClientFlags(flags *pflag.FlagSet) {
 	flags.DurationVar(&globalTimeout, "timeout", 15*time.Second, "HTTP request timeout (e.g. 30s, 1m, 2h)")
 	registerPaceFlags(flags)
 	flags.BoolVar(&globalNoWafPacing, "no-waf-pacing", false, "Disable proactive CDN/WAF-edge pacing (don't pre-throttle per-host concurrency when a CloudFront/Cloudflare/etc. edge is detected); reactive back-off after a WAF block still applies")
+	flags.StringVar(&globalTLSImpersonate, "tls-impersonate", network.TLSImpersonateOff, "TLS ClientHello of scan requests: off (Go's crypto/tls), chrome (a current Chrome JA3/JA4 via utls, ALPN pinned to http/1.1), random (a randomized hello per connection). Gets past blocks keyed on the TLS fingerprint only; hosts that refuse the hello fall back to the stock handshake. Not applied through --proxy or to discovery/fuzz traffic")
+	enumFlag(flags, "tls-impersonate", network.TLSImpersonateModes)
 	flags.IntVar(&globalMaxHostError, "max-host-error", 30, "Skip host after reaching this many consecutive errors")
 	flags.IntVar(&globalMaxFindingsPerModule, "max-findings-per-module", 50, "Stop reporting after N distinct findings per module; drops are counted in the summary and events (0 = unlimited)")
 	flags.BoolVar(&globalNoClustering, "no-clustering", false, "Disable deduplication of identical concurrent HTTP requests")

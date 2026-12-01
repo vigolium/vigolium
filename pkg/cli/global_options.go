@@ -7,9 +7,10 @@ import (
 
 // globalFlagsToOptions copies the global transport and pace flags into opts:
 // --timeout, --proxy, --verbose, --debug, --dump-traffic, --concurrency,
-// --rate-limit, --max-per-host, --no-waf-pacing and --max-host-error. Every command that
-// sends target traffic through a types.Options starts from it, so a new global
-// flag of this kind is added here once.
+// --rate-limit, --max-per-host, --no-waf-pacing, --tls-impersonate and
+// --max-host-error. Every command that sends target traffic through a
+// types.Options starts from it, so a new global flag of this kind is added here
+// once.
 func globalFlagsToOptions(opts *types.Options) {
 	opts.Timeout = globalTimeout
 	opts.ProxyURL = globalProxy
@@ -25,6 +26,7 @@ func globalFlagsToOptions(opts *types.Options) {
 	opts.RateLimit = globalRateLimit
 	opts.RateLimitExplicitlySet = rateLimitKnob.globalChanged()
 	opts.NoWafPacing = globalNoWafPacing
+	opts.TLSImpersonate = globalTLSImpersonate
 	opts.MaxHostError = globalMaxHostError
 	opts.Offline = globalOffline
 	// VIGOLIUM_RATE_CEILING bounds the three dials whatever set them.

@@ -2,6 +2,87 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.6.0] - 2026-12-02
+
+### Added
+
+- `--tls-impersonate off|chrome|random` sends a Chrome (or randomized) TLS ClientHello via utls; a host that refuses it falls back to the stock handshake.
+- Open redirect detects Refresh-header, meta-refresh and JavaScript redirects.
+- `kit tmp-clean --dry-run` lists what would be removed; `--max-age 0` now means no minimum age.
+- `kit h2-probe --direct` runs with a proxy configured (it refuses otherwise); `-j` items carry `route` and `proxy_bypassed`.
+- `db compact -j` emits `aborted: true` when the confirmation is declined.
+- Target lists, URL lists and stdin accept a byte-order mark; UTF-16 files are transcoded.
+- `vigolium.http.authTest` accepts record UUIDs and `ctx.record`.
+- jstangle diagnostics `ast_node_limit_reached`, `chunk_total_limit_reached`, `bundle_module_scan_incomplete` and `worker_unavailable_fallback`.
+- `make verify-jstangle` gates releases on tsc, vitest, the corpus golden and the pinned Bun (`platform/jstangle/.bun-version`).
+
+### Changed
+
+- Unproven leads (Suspect + Tentative without a record kind) are stored as candidates, not findings.
+- `xxe_generic` entity expansion, `lfi_generic` `data://` echo and `nextjs_version_audit` version matches are Suspect/Tentative candidates.
+- `build_misconfig_detect` dev-start and wildcard-hostname patterns are Medium, not High.
+- `--safe` also vetoes risky module payloads at `--intensity deep`.
+- `forbidden_bypass` and `bfla_detection` send write verbs only when risky payloads are allowed.
+- Host-scoped modules probe once per origin (scheme://host:port); `default_credentials` processes only login requests.
+- Discovery honours `Retry-After` and keeps directories on hosts that strip or append the trailing slash.
+- A shared name prefix is blocked in discovery only after probes show it answers anything.
+- The browser-harvested session cookie and a `Host` override reach only the start host during discovery.
+- An absolute-form request line is scope-checked and rate-limited by the host it dials.
+- `replay`/`fuzz` scope-check every redirect hop and drop typed headers on a cross-host hop.
+- Bulk `replay -t host:port` checks scope on the overridden port too.
+- `scan -i <file> -T <list>` scopes and seeds the scan from the list.
+- `scan -P` treats a child that exits 5 as a completed result.
+- A `--fail-on`, baseline or partial-coverage gate that cannot be evaluated exits 1 instead of passing.
+- `ingest -s` exits 1 when the server accepted nothing and 5 when it accepted only some.
+- `-M -j` prints the module list as JSON; `--list-input-mode` and `--full-example` are usage errors under `-j`.
+- Under `-v` only Debug/Info console lines are sampled; `--log-file` receives every line, also with `--silent`.
+- Findings-only exports (`csv`, `sarif`, `junit`, `github`) no longer load the traffic corpus.
+- HTML reports are redacted by default (`--no-redact` opts out).
+- `vigolium strategy` lists every phase from the runner's phase table.
+- `vigolium update` honours the nuclei-templates pin.
+- jstangle accepts inputs up to 16 MiB; an over-budget result returns partial instead of failing.
+- The crawler registers accounts with a random per-crawl password, shown once on the terminal.
+- Crawl states keep only the page's HTML size unless `KeepRawHTML` is set.
+- A failed return to the start URL backs off and counts toward the crawl's failure limit.
+- Session crawls report edge blocks and watch the live session like single crawls.
+- `db clean --all` empties every project-owned table in one transaction.
+- JSONL import gives each finding a fresh id.
+- `server --db <file>` opens that SQLite file even when the config names Postgres.
+
+### Security
+
+- The provider API key and OAuth token reach `vigolium-audit` and the Claude SDK bridge through the environment, not argv.
+- Private git clones pass the token through `GIT_CONFIG_*` environment entries, not the URL or argv.
+- Session directories and files, `runtime.log` and `output.md` are owner-only (0700/0600).
+- A `--no-auth` server refuses cross-site browser requests to `/api/` (403).
+- REST `/api/ingest-http` curl mode no longer reads local files named with `@file`.
+- Discord, Telegram and VirusTotal request errors no longer print tokens.
+- Chrome for Testing downloads accept only the official bucket and a well-formed version, size-bounded.
+- The cached jstangle helper is hashed against its pin before it runs.
+- Scratch space is not allocated under a temp root other users can write.
+- GitHub Action inputs reach scripts through `env:`; `args` is no longer shell-expanded.
+- Folder bundles skip symlinks instead of storing files from outside the folder.
+- `vigolium.http.authTest` session replays carry only the session's own credentials.
+
+### Fixed
+
+- PostgreSQL `--search`/`--header`/`--body` filters and both dedup passes work.
+- A scan ended with `scan stop` can be resumed; throttled or budget-refused calls re-run on resume.
+- `finding verify` reports a throttled or refused re-run as `inconclusive`.
+- A truncated JSON body no longer panics the insertion-point parser; look-alike numbers are quoted.
+- `Content-Length` is updated for LF-only requests and never written into a nested document.
+- XML CDATA text and attribute case are kept; batch builds apply header insertion points.
+- Parameter-map setters encode values in a stable order; `ToggleRequestMethod` encodes once.
+- Raw requests find `Host` by name; IPv6 hosts build bracketed URLs.
+- Multi-value headers from the browser (`Set-Cookie`) are stored one line per value.
+- `vigolium.http.authTest` no longer races on the JS VM; `csrf` finds `<meta name="csrf-token">`.
+- The extension HTTP cache keys on method, URL, headers and body.
+- Concurrent scans no longer share passive-module buffers or the browser-probe budget (100 per scan).
+- `agent query` and `agent triage` refuse a `--scan-uuid` that names another run.
+- `/dev/null` is no longer taken for a terminal; `oast ingest` and `agent query --stdin` reads are bounded.
+- `js --format text` prints decoded strings; `storage results` writes atomically.
+- Windows: console detection, system resolvers, stop, self-update, the PATH pin, scratch liveness and the queue lock.
+
 ## [v0.5.9] - 2026-11-30
 
 ### Changed

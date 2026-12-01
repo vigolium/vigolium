@@ -229,7 +229,7 @@ var scanFlagGroups = []flagGroup{
 	{"KnownIssueScan", []string{"known-issue-scan", "known-issue-scan-tags", "known-issue-scan-exclude-tags", "known-issue-scan-severities", "known-issue-scan-templates-dir", "known-issue-scan-templates"}},
 	{"Request", []string{"method", "body", "header", "advanced-options", "retries", "stream"}},
 	{"Authentication", []string{"auth", "auth-file", "no-auth"}},
-	{"Speed Control", []string{"timeout", "concurrency", "rate-limit", "max-per-host", "max-requests", "max-requests-per-host", "no-waf-pacing", "max-host-error", "max-findings-per-module", "no-clustering"}},
+	{"Speed Control", []string{"timeout", "concurrency", "rate-limit", "max-per-host", "max-requests", "max-requests-per-host", "no-waf-pacing", "tls-impersonate", "max-host-error", "max-findings-per-module", "no-clustering"}},
 	{"Output", []string{"output", "stats", "fail-on", "fail-on-partial", "baseline", "ignore-file", "events", "include-response", "omit-response", "export-only", "report-url", "max-body-bytes", "pdf-timeout", "no-redact", "upload-results", "print-finding", "print-traffic", "print-traffic-tree"}},
 	{"Scan Document (-j)", []string{"limit", "fields", "compact", "full-body", "max-output-bytes"}},
 	{"Stateless & Parallel", []string{"stateless", "keep-db-on-error", "split-by-host", "db-isolate", "parallel", "resume"}},
@@ -395,7 +395,7 @@ var ingestFlagGroups = []flagGroup{
 	{"Spec Options", []string{"spec-url", "spec-header", "spec-var", "spec-default"}},
 	{"Module Selection", []string{"modules", "module-tag", "no-tech-filter"}},
 	{"Ingestion", []string{"server", "scan-on-receive", "full-native-scan-on-receive", "fetch-responses", "keep-blocked", "scope-origin", "intensity", "dir", "dir-glob", "dry-run"}},
-	{"Speed Control", []string{"timeout", "concurrency", "rate-limit", "max-per-host", "max-host-error", "max-findings-per-module", "no-clustering", "no-waf-pacing"}},
+	{"Speed Control", []string{"timeout", "concurrency", "rate-limit", "max-per-host", "max-host-error", "max-findings-per-module", "no-clustering", "no-waf-pacing", "tls-impersonate"}},
 }
 
 // serverFlagGroups categorizes `vigolium server`.

@@ -26,6 +26,14 @@ Use the lite strategy, which uses fewer payloads and a less aggressive scanning 
 vigolium scan -t https://example.com --strategy lite
 ```
 
+If even the first plain request is challenged or answered 403 (a bot-management edge such as Cloudflare, Akamai or AWS WAF scoring the TLS fingerprint), send a Chrome TLS ClientHello instead of Go's:
+
+```bash
+vigolium scan -t https://example.com --tls-impersonate chrome
+```
+
+`chrome` matches Chrome's JA3 and its JA4 except for the ALPN field (`h1`, since the scanner speaks HTTP/1.1); `random` sends a different randomized hello per connection. A host that refuses the impersonated hello falls back to the stock handshake. It does not help against JavaScript challenges (Turnstile, DataDome, PerimeterX) or payload-signature WAF rules, and it is not applied to traffic sent through `--proxy`.
+
 You can combine these options for heavily protected targets:
 
 ```bash

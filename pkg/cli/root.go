@@ -39,6 +39,7 @@ var (
 	globalFullNativeScanOnReceive bool
 	globalMaxPerHost              int
 	globalNoWafPacing             bool
+	globalTLSImpersonate          string
 	globalMaxHostError            int
 	globalMaxFindingsPerModule    int
 	globalListModules             bool

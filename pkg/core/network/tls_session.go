@@ -34,11 +34,11 @@ var resumableFastdialerTLS = func() *tls.Config {
 	return cfg
 }()
 
-// DialTLSResumable returns d.DialTLS with session resumption: the same
+// dialTLSResumable returns d.DialTLS with session resumption: the same
 // handshake config, SNI handling and error behavior, through the shared cache.
 // vigolium never enables fastdialer's ZTLS mode, which is the only case
 // DialTLS does not use DefaultTLSConfig.
-func DialTLSResumable(d *fastdialer.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+func dialTLSResumable(d *fastdialer.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return d.DialTLSWithConfig(ctx, network, addr, resumableFastdialerTLS)
 	}
