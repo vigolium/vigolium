@@ -74,7 +74,7 @@ A single `AuthOverride` bundle (`api_key` **or** `oauth_token` **or** `oauth_cre
 | 1. Entry point | CLI flags or REST body fields populate the override. CLI resolves `$ENV` / `@path` indirection at this point — REST does not. |
 | 2. Agent resolution | `claude` vs `codex` is picked, highest first, by `--agent` (CLI) / `agent` field (REST) > `--provider` (CLI) > `agent.audit.default_agent` config > `agent.olium.provider`-derived > claude. This selects the agent only; the auth is the override / provider-derived bundle. |
 | 3. Validation | Centralized rules: at most one of the three credential fields; `--oauth-token` requires the claude side. The resolved agent is also checked against the auth, so a selector-driven flip (e.g. `default_agent: codex`) can't silently pair codex with a claude-only token. Failure stops the request before any subprocess work. |
-| 4a. Audit path | The resolved override **replaces** the olium-derived audit auth and is passed to `audit` as `--api-key` / `--oauth-token` / `--oauth-cred-file` flags. |
+| 4a. Audit path | The resolved override **replaces** the olium-derived audit auth. The API key and OAuth token are set in the `vigolium-audit` child's environment (`ANTHROPIC_API_KEY` for claude, `OPENAI_API_KEY` for codex, `CLAUDE_CODE_OAUTH_TOKEN`), never on its command line; `--oauth-cred-file` is passed as a flag (it is a path). |
 | 4b. Piolium path | The override becomes env vars on the `pi` subprocess (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) — `pi` itself has no equivalent CLI flags. For codex + `--oauth-cred-file`, Vigolium stages the file at `<pi-agent-dir>/auth.json` for the duration of the run with backup-and-restore. |
 | 5. Cleanup | At process exit, the staged `auth.json` is removed and any pre-existing file is restored. Cleanup also fires if `cmd.Start()` fails. |
 
@@ -106,7 +106,7 @@ CLI flag values accept three forms:
 
 | Form | Meaning |
 |---|---|
-| `sk-ant-…` | Literal value. Visible in shell history and `ps`. |
+| `sk-ant-…` | Literal value. Visible in shell history and, while vigolium runs, in `ps` on vigolium's own command line. |
 | `$ANTHROPIC_API_KEY` | Read from the named environment variable. Errors if the variable is unset or empty. |
 | `@./key.txt` | Read from the file at the path. Trailing whitespace and newlines are stripped. Errors if the file is missing or empty. |
 
@@ -117,9 +117,8 @@ CLI flag values accept three forms:
 ```bash
 # Anthropic API key from environment — preferred form: $ENV / @path
 # indirection keeps the key out of vigolium's own command line and out of
-# shell history. It does not hide the key from the process list: the
-# resolved value is still passed to the vigolium-audit child as an
-# argument (see Operational Caveats).
+# shell history. The resolved value reaches the vigolium-audit child
+# through its environment, so it is not on the child's command line either.
 vigolium agent audit --source ./src --intensity balanced \
   --api-key '$ANTHROPIC_API_KEY'
 
@@ -206,8 +205,8 @@ curl -s -X POST http://localhost:9002/api/agent/run/audit \
     "oauth_cred_file": "/etc/vigolium/secrets/codex-auth.json"
   }' | jq .
 
-# driver=both — same override fans out to audit (--api-key flag) and
-# piolium (ANTHROPIC_API_KEY env var on the pi subprocess)
+# driver=both — same override fans out to audit and piolium (each gets
+# ANTHROPIC_API_KEY in its subprocess environment)
 curl -s -X POST http://localhost:9002/api/agent/run/audit \
   -H "Content-Type: application/json" \
   -d '{
@@ -257,8 +256,18 @@ The same resolution drives both audit's `--agent` flag and which env var piolium
 ### Audit
 
 - The override is folded into audit's invocation **wholesale**, replacing whatever auth the resolver derived from `agent.olium.*` (a stale config value from a different auth flow can't accidentally cross-wire onto an override-driven run).
-- audit-ts receives `--api-key` / `--oauth-token` / `--oauth-cred-file` directly. The flag value is visible in the live argv for the lifetime of the audit process — see [Operational Caveats](#operational-caveats).
-- No staging or env-var injection. The cred file path on `--oauth-cred-file` is read by audit itself as it would for any local invocation.
+- The API key and OAuth token are set in the `vigolium-audit` child's environment, never on its command line, so other local users cannot read them from the process list:
+
+  | Override | Resolved agent | Env set on `vigolium-audit` |
+  |---|---|---|
+  | `api_key` | claude | `ANTHROPIC_API_KEY=…` |
+  | `api_key` | codex | `OPENAI_API_KEY=…` |
+  | `oauth_token` | claude | `CLAUDE_CODE_OAUTH_TOKEN=…` |
+  | `oauth_cred_file` | either | (no env var; passed as `--oauth-cred-file <path>`) |
+
+  These are the variables the helper's own `--api-key` / `--oauth-token` flags set before it starts Claude or Codex, so the result is the same as passing the flags. The injected entry replaces an inherited variable of the same name; other inherited provider variables are left as they are, as they were with the flags.
+- No staging. The cred file path on `--oauth-cred-file` is read by audit itself as it would for any local invocation.
+- The `claude-sdk-bridge` olium provider launches the same helper (`vigolium-audit bridge run`) and hands it credentials the same way.
 
 ### Piolium
 
@@ -283,7 +292,7 @@ For codex `oauth_cred_file`, Vigolium:
 
 ### Driver = both
 
-`vigolium agent audit --driver both` runs audit then piolium under one parent AgenticScan. The same `AuthOverride` is applied to both — audit as flags, piolium as env / staged file — so a single `--api-key` covers the full run.
+`vigolium agent audit --driver both` runs audit then piolium under one parent AgenticScan. The same `AuthOverride` is applied to both — audit as env (cred file as a flag), piolium as env / staged file — so a single `--api-key` covers the full run.
 
 ---
 
@@ -304,12 +313,12 @@ Validation runs **before any subprocess is launched**. CLI errors return non-zer
 
 ## Logging & Redaction
 
-The values supplied via BYOK are sensitive. Vigolium redacts them in logs and the printed cmdline, while the live `cmd.Env` and argv handed to the subprocess always carry the real values.
+The values supplied via BYOK are sensitive. Vigolium redacts them in logs and the printed cmdline, while the live `cmd.Env` handed to the subprocess carries the real values. The API key and OAuth token are never in a subprocess's argv.
 
 | Surface | Redaction |
 |---|---|
 | `injected_env` zap debug log | Values for `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_OAUTH_CRED_PATH`, `GOOGLE_APPLICATION_CREDENTIALS` are replaced with `<redacted>`. |
-| Printed cmdline (`starting background audit cmd=…`) | Values following `--api-key`, `--oauth-token`, `--oauth-cred-file` are replaced with `<redacted>`. |
+| Printed cmdline (`starting background audit cmd=…`) | Carries no API key or OAuth token. The `--oauth-cred-file` path is replaced with `<redacted>` (as would an `--api-key` / `--oauth-token` value, should one ever appear). |
 | Session bundle (`runtime.log`, `audit-stream.jsonl`) | Inherits the same redactions because they tee from the streams above. **audit-ts's own logs are not redacted by Vigolium** — if audit prints the key value to its stdout, it will land in `runtime.log` as-is. |
 | AgenticScan DB row | Auth fields are not persisted. |
 
@@ -319,7 +328,7 @@ If you grep your logs for a credential and don't find it, that's the redactor wo
 
 ## Operational Caveats
 
-- **Process listing leak (audit driver).** Vigolium passes the resolved API key or OAuth token to the `vigolium-audit` child as a command-line argument (`--api-key <value>` / `--oauth-token <value>`), regardless of how it was given to vigolium: a literal flag, `$ENV`, `@path`, a REST field, or `agent.olium.*` config. The value is visible in the process list (`ps`) to other local users for the lifetime of the audit child, which can be hours. `$ENV` / `@path` indirection only keeps the key out of vigolium's own command line and out of shell history. The only mitigation today is to run audits on a single-user host or container. audit doesn't accept pipe-based hand-off today.
+- **Process listing (audit driver).** Vigolium hands the resolved API key or OAuth token to the `vigolium-audit` child (and the claude-sdk-bridge child) in its environment, not on its command line, whatever way it was given to vigolium: a literal flag, `$ENV`, `@path`, a REST field, or `agent.olium.*` config. Other local users cannot read it from `ps`. A process's environment remains readable by the same OS user and by root, which is the accepted boundary for a credential a child process must use. A literal `--api-key sk-…` on **vigolium's own** command line is still visible in `ps` while vigolium runs and stays in shell history; use `$ENV` or `@path` to avoid that. audit doesn't accept pipe-based hand-off today.
 - **REST has no `$ENV` / `@path` indirection.** Resolving either against a network-supplied string would let a caller probe the server's process env or filesystem. Use a secrets manager or pre-stage the file (for `oauth_cred_file`) before issuing the request.
 - **Concurrent codex+piolium BYOK.** The lock at `<pi-agent-dir>/.vigolium-auth.lock` serializes runs that share the same pi-agent-dir. The second run errors out with a clear message instead of clobbering the first run's `auth.json`. If a vigolium process crashes mid-run the lock and backup file remain — remove the lock manually and check `auth.json.vigolium-bak-<run-uuid>` before re-running.
 - **audit's own log surface.** audit-ts is a separate binary and may surface auth values in its NDJSON `result` event or in error messages on stderr. Vigolium redacts only the streams it owns; if you're shipping `runtime.log` off-box, treat it as if it could contain a key until your environment proves otherwise.
