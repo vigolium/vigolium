@@ -150,6 +150,14 @@ interface ResolverState {
   bindingIDs: WeakMap<Binding, number>;
   nextBindingID: number;
   resolving: Set<string>;
+  /**
+   * Finished resolveIdentifier answers for THIS state object, keyed like `resolving`.
+   * Overrides, function stack and depth are fixed per state object, so an answer
+   * computed without a cycle or deadline cut is the same every time it is asked.
+   */
+  identifierMemo: Map<string, Taint | null>;
+  /** Shared by all states of one analysis: resolutions cut short by a cycle guard or the deadline. */
+  cuts: { count: number };
   functionStack: Set<Node>;
   depth: number;
   maxFunctionDepth: number;
@@ -168,7 +176,10 @@ function pastDeadline(state: ResolverState): boolean {
 }
 
 function childState(state: ResolverState, overrides = state.overrides): ResolverState {
-  return { ...state, overrides, resolving: new Set(state.resolving), functionStack: new Set(state.functionStack) };
+  return {
+    ...state, overrides, resolving: new Set(state.resolving), functionStack: new Set(state.functionStack),
+    identifierMemo: new Map(),
+  };
 }
 
 function confidenceMin(a: Confidence, b: Confidence): Confidence {
@@ -266,27 +277,50 @@ function resolveIdentifier(path: AnyPath, before: number, state: ResolverState):
   if (message) return message;
 
   const key = `${bindingID(binding, state)}:${before}`;
-  if (state.resolving.has(key)) return null;
+  if (state.identifierMemo.has(key)) return state.identifierMemo.get(key) ?? null;
+  if (state.resolving.has(key)) {
+    state.cuts.count++;
+    return null;
+  }
   state.resolving.add(key);
+  const cutsBefore = state.cuts.count;
+  let result: Taint | null = null;
+  let finished = false;
   try {
+    // A compound write (`x += rhs`) with a clean right-hand side still depends on the
+    // earlier writes: keep scanning instead of recursing, and report its step once a
+    // tainted earlier write is found (oldest first, as the recursive form did).
+    const carried: AnyPath[] = [];
     for (const write of writesBefore(binding, before)) {
-      let taint = resolveExpression(write.value, write.path.node.start ?? before, state);
-      if (!taint && write.operator !== '=') {
-        taint = resolveIdentifier(path, write.path.node.start ?? before, state);
+      if (pastDeadline(state)) {
+        state.cuts.count++;
+        return null;
       }
+      const taint = resolveExpression(write.value, write.path.node.start ?? before, state);
       if (taint) {
-        return {
+        result = {
           ...taint,
-          path: [...taint.path, step(write.path, 'assignment', path.node.name)],
+          path: [
+            ...taint.path,
+            step(write.path, 'assignment', path.node.name),
+            ...carried.reverse().map((later) => step(later, 'assignment', path.node.name)),
+          ],
         };
+        break;
+      }
+      if (write.operator !== '=') {
+        carried.push(write.path);
+        continue;
       }
       // An unconditional clean write kills earlier taint; a branch-local clean
       // write does not prove every path was sanitized.
-      if (!write.conditional) return null;
+      if (!write.conditional) break;
     }
-    return null;
+    finished = true;
+    return result;
   } finally {
     state.resolving.delete(key);
+    if (finished && state.cuts.count === cutsBefore) state.identifierMemo.set(key, result);
   }
 }
 
@@ -643,6 +677,7 @@ export function analyzeDomXss(
   const base: ResolverState = {
     overrides: new Map(), bindingIDs: new WeakMap(), nextBindingID: 1,
     resolving: new Set(), functionStack: new Set(), depth: 0,
+    identifierMemo: new Map(), cuts: { count: 0 },
     maxFunctionDepth: limits.maxFunctionDepth ?? MAX_FUNCTION_DEPTH,
     maxResolutionDepth: limits.maxResolutionDepth ?? MAX_DEPTH,
     messageOriginValidation: new WeakMap(),

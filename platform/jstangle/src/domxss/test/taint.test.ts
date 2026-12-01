@@ -223,3 +223,38 @@ describe('dom-xss taint deadline', () => {
     expect(result.domFlows.some((f) => f.sink === 'innerHTML' && f.source === 'location.hash')).toBe(true);
   });
 });
+
+describe('dom-xss taint write chains', () => {
+  // 22 writes: about four million resolver calls on the exponential path - tens of seconds, so a
+  // regression fails loudly without hanging the suite for hours the way a 30-write chain would.
+  const CHAIN = 22;
+
+  function writeChain(seed: string, write: (i: number) => string): string {
+    let src = `var html = ${seed};\n`;
+    for (let i = 0; i < CHAIN; i++) src += `if (c${i}) { ${write(i)} }\n`;
+    return src + 'document.body.innerHTML = html;\n';
+  }
+
+  test.each([
+    ['+=', (i: number) => `html += "<li>${i}</li>";`],
+    ['x = x + …', (i: number) => `html = html + "<li>${i}</li>";`],
+  ])('clean conditional writes (%s) resolve quickly to no flow', async (_label, write) => {
+    const started = performance.now();
+    const result = await jstangle(writeChain('""', write));
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(result.domFlows).toHaveLength(0);
+  }, 180_000);
+
+  test('a tainted seed survives conditional += writes with every step recorded', async () => {
+    const result = await jstangle(writeChain('location.hash', (i) => `html += "<li>${i}</li>";`));
+    expect(result.domFlows).toHaveLength(1);
+    expect(result.domFlows[0].source).toBe('location.hash');
+    expect(result.domFlows[0].path.filter((s) => s.kind === 'assignment')).toHaveLength(CHAIN + 1);
+  });
+
+  test('a tainted seed survives conditional x = x + … writes', async () => {
+    const result = await jstangle(writeChain('location.hash', (i) => `html = html + "<li>${i}</li>";`));
+    expect(result.domFlows).toHaveLength(1);
+    expect(result.domFlows[0].source).toBe('location.hash');
+  });
+});
