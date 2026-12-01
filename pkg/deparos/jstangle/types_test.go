@@ -1,6 +1,7 @@
 package jstangle
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -229,5 +230,74 @@ func TestErrors(t *testing.T) {
 				t.Errorf("Error() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// The helper attaches a source location to some diagnostics; the Go type used
+// to drop it.
+func TestDiagnosticDecodesLocation(t *testing.T) {
+	const record = `{"type":"diagnostic","severity":"warning","stage":"parse","code":"x","message":"m","recoverable":true,"location":{"line":3,"column":7,"offset":42}}`
+	var diagnostic Diagnostic
+	if !decodeStrict(t, "diagnostic", []byte(record), &diagnostic) {
+		return
+	}
+	location := diagnostic.Location
+	if location == nil || location.Line != 3 || location.Column != 7 || location.Offset != 42 {
+		t.Fatalf("location = %+v, want line 3, column 7, offset 42", location)
+	}
+}
+
+func TestNormalizeConfidence(t *testing.T) {
+	tests := []struct{ value, want string }{
+		{"high", "high"},
+		{"medium", "medium"},
+		{"low", "low"},
+		// A level this client does not know must never rank above "low".
+		{"certain", "low"},
+		{"HIGH", "low"},
+		{"", "low"},
+	}
+	for _, tt := range tests {
+		if got := NormalizeConfidence(tt.value); got != tt.want {
+			t.Errorf("NormalizeConfidence(%q) = %q, want %q", tt.value, got, tt.want)
+		}
+	}
+}
+
+// Discovery replays any request fact whose confidence is neither "low" nor
+// "medium" at its most trusted tier, so a level added by a newer helper has to
+// arrive as "low". Other kinds keep an absent confidence absent.
+func TestAppendAnalysisRecordTreatsUnknownConfidenceAsLow(t *testing.T) {
+	httpRequest := func(provenance string) string {
+		return `{"kind":"httpRequest","id":"http-1","url":{"rendered":"/api/v3/things","static":true,"variables":[]},"method":{"rendered":"GET","static":true,"variables":[]},"query":[],"headers":[],"cookies":[],"client":"axios","provenance":` + provenance + `}`
+	}
+	clientRoute := func(provenance string) string {
+		return `{"kind":"clientRoute","id":"route-1","path":{"rendered":"reports","static":true,"variables":[]},"routeType":"page","provenance":` + provenance + `}`
+	}
+	result := &ScanResult{}
+	for _, record := range []string{
+		httpRequest(`{"extractor":"axios","confidence":"certain"}`),
+		httpRequest(`{"extractor":"axios"}`),
+		httpRequest(`{"extractor":"axios","confidence":"high"}`),
+		clientRoute(`{"extractor":"router-config","confidence":"certain"}`),
+		clientRoute(`{"extractor":"router-config"}`),
+	} {
+		appendAnalysisRecord(result, json.RawMessage(record))
+	}
+	if result.UnknownRecords != 0 || result.MalformedRecords != 0 {
+		t.Fatalf("unknown=%d malformed=%d", result.UnknownRecords, result.MalformedRecords)
+	}
+	if len(result.RequestFacts) != 3 || len(result.ClientRoutes) != 2 {
+		t.Fatalf("requests=%d routes=%d, want 3 and 2", len(result.RequestFacts), len(result.ClientRoutes))
+	}
+	for i, want := range []string{"low", "low", "high"} {
+		if got := result.RequestFacts[i].Provenance.Confidence; got != want {
+			t.Errorf("request fact %d confidence = %q, want %q", i, got, want)
+		}
+	}
+	for i, want := range []string{"low", ""} {
+		if got := result.ClientRoutes[i].Provenance.Confidence; got != want {
+			t.Errorf("client route %d confidence = %q, want %q", i, got, want)
+		}
 	}
 }

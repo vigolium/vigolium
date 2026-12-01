@@ -263,12 +263,15 @@ func appendAnalysisRecord(result *ScanResult, record json.RawMessage) {
 	case "httpRequest":
 		var fact HTTPRequestFact
 		if decode(&fact) {
+			// Request facts drive replay, so a missing confidence is low too.
+			fact.Provenance.Confidence = NormalizeConfidence(fact.Provenance.Confidence)
 			result.RequestFacts = append(result.RequestFacts, fact)
 			result.Requests = append(result.Requests, legacyRequestFromFact(fact))
 		}
 	case "domFlow":
 		var fact DomFlowFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence, &fact.Confidence)
 			result.DomFlowFacts = append(result.DomFlowFacts, fact)
 			result.DomFlows = append(result.DomFlows, DomFlow{
 				FlowType: fact.FlowType, Source: fact.Source, Sink: fact.Sink,
@@ -278,41 +281,59 @@ func appendAnalysisRecord(result *ScanResult, record json.RawMessage) {
 	case "assetReference":
 		var fact AssetReferenceFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence)
 			result.AssetFacts = append(result.AssetFacts, fact)
 		}
 	case "graphqlOperation":
 		var fact GraphQLOperationFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence)
 			result.GraphQLOperations = append(result.GraphQLOperations, fact)
 		}
 	case "websocket":
 		var fact WebSocketFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence)
 			result.WebSockets = append(result.WebSockets, fact)
 		}
 	case "eventSource":
 		var fact EventSourceFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence)
 			result.EventSources = append(result.EventSources, fact)
 		}
 	case "clientRoute":
 		var fact ClientRouteFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence)
 			result.ClientRoutes = append(result.ClientRoutes, fact)
 		}
 	case "browserSecurityFlow":
 		var fact BrowserSecurityFlowFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence, &fact.Confidence)
 			result.BrowserFlows = append(result.BrowserFlows, fact)
 		}
 	case "pathLiteral":
 		var fact PathLiteralFact
 		if decode(&fact) {
+			normalizeKnownConfidence(&fact.Provenance.Confidence)
 			result.PathLiterals = append(result.PathLiterals, fact)
 		}
 	default:
 		result.UnknownRecords++
 		result.appendUnknownRecord(record)
+	}
+}
+
+// normalizeKnownConfidence applies NormalizeConfidence in place to each
+// confidence the helper reported. An empty value is left alone: outside
+// request facts it means "not reported", not a tier.
+func normalizeKnownConfidence(values ...*string) {
+	for _, value := range values {
+		if *value != "" {
+			*value = NormalizeConfidence(*value)
+		}
 	}
 }
 

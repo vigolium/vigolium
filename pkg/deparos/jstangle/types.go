@@ -197,6 +197,9 @@ type Diagnostic struct {
 	Code        string `json:"code"`
 	Message     string `json:"message"`
 	Recoverable bool   `json:"recoverable"`
+	// Location is where in the analyzed asset the degradation was detected,
+	// when the helper knows.
+	Location *SourceLocation `json:"location,omitempty"`
 }
 
 // StageMetric reports one stage's duration and outcome.
@@ -275,6 +278,18 @@ type Provenance struct {
 	End             *SourceLocation  `json:"end,omitempty"`
 	Evidence        string           `json:"evidence,omitempty"`
 	ResolutionSteps []ResolutionStep `json:"resolutionSteps,omitempty"`
+}
+
+// NormalizeConfidence maps a helper-reported confidence to the three values
+// consumers understand. Anything else, including a level a newer helper might
+// introduce, is "low": the tier that is never replayed against a target.
+func NormalizeConfidence(value string) string {
+	switch value {
+	case "high", "medium", "low":
+		return value
+	default:
+		return "low"
+	}
 }
 
 // AuthContext names where a request's credential comes from. It never
