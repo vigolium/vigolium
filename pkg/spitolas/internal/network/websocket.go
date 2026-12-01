@@ -145,14 +145,17 @@ func (c *Capture) onWebSocketClosed(e *proto.NetworkWebSocketClosed) {
 // frames (FrameWriter). A frame on a socket whose creation was not seen has
 // no URL to attribute it to and is skipped.
 func (c *Capture) onWebSocketFrame(id proto.NetworkRequestID, direction string, f *proto.NetworkWebSocketFrame) {
-	fw, ok := c.writer.(FrameWriter)
-	if !ok || f == nil || c.isStopped() {
+	if f == nil {
 		return
 	}
+	// One critical section for everything Close changes: it clears the writer
+	// and sets stopped under this mutex.
 	c.mu.Lock()
+	writer, stopped := c.writer, c.stopped
 	s, known := c.sockets[id]
 	c.mu.Unlock()
-	if !known {
+	fw, ok := writer.(FrameWriter)
+	if !ok || stopped || !known {
 		return
 	}
 	if c.ScopeFilter != nil && !c.ScopeFilter(s.host, s.path) {
