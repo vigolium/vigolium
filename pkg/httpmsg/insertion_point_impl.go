@@ -70,7 +70,7 @@ type clRewrite struct {
 	fast       bool
 	valueStart int // offset of the Content-Length value in baseRequest
 	valueEnd   int // offset just past the Content-Length value (before CR)
-	bodyOffset int // body offset in baseRequest (after the CRLFCRLF separator)
+	bodyOffset int // body offset in baseRequest (after the header/body separator)
 }
 
 // computeCLRewrite precomputes the in-place Content-Length patch layout for an
@@ -92,7 +92,9 @@ func computeCLRewrite(baseRequest []byte, param *Param) clRewrite {
 // slow path. It is the shared eligibility check behind both computeCLRewrite
 // (parameter splice) and replaceBodyWithCL (whole-body replace).
 func computeCLRewriteRaw(raw []byte) clRewrite {
-	bodyOffset := findBodyOffsetStrict(raw, 0)
+	// The same separator rule ExtractAllHeaders and UpdateContentLength use, so
+	// the layout agrees with the slow path for LF-only requests too.
+	bodyOffset := FindHeaderBodySeparator(raw, 0)
 	if bodyOffset == -1 {
 		return clRewrite{}
 	}
