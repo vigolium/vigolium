@@ -91,14 +91,7 @@ func runJsCmd(cmd *cobra.Command, args []string) error {
 
 	if result.Value != "" {
 		if format == "text" {
-			// Try to print as raw string (strip surrounding quotes for simple strings)
-			v := result.Value
-			if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
-				// Unescape JSON string
-				fmt.Println(v[1 : len(v)-1])
-			} else {
-				fmt.Println(v)
-			}
+			fmt.Println(jsTextValue(result.Value))
 		} else {
 			fmt.Println(result.Value)
 		}
@@ -312,4 +305,18 @@ func evalWithTimeout(source string, opts jsext.APIOptions, target string, timeou
 		vm.Interrupt("execution timeout exceeded")
 		return jsext.EvalResult{Error: fmt.Errorf("execution timed out after %s", timeout)}
 	}
+}
+
+// jsTextValue renders a script result for --format text. A JSON string is
+// decoded, so its escapes (\n, \", \u00e9) become the characters they stand
+// for; any other JSON value, and anything that is not valid JSON, is printed
+// as it is.
+func jsTextValue(v string) string {
+	if len(v) >= 2 && v[0] == '"' {
+		var s string
+		if err := json.Unmarshal([]byte(v), &s); err == nil {
+			return s
+		}
+	}
+	return v
 }
