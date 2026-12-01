@@ -44,6 +44,10 @@ func fakeCfT(t *testing.T) {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	// The archive is served from this server, so it is the allowed location.
+	origPrefixes := downloadURLPrefixes
+	downloadURLPrefixes = []string{srv.URL + "/"}
+	t.Cleanup(func() { downloadURLPrefixes = origPrefixes })
 	mux.HandleFunc("/index.json", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(apiResponse{Channels: map[string]channelInfo{
 			"Stable": {Version: "1.2.3", Downloads: downloadSection{Chrome: []platformDownload{

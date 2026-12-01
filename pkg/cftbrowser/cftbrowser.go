@@ -8,12 +8,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +29,59 @@ import (
 // apiURL is the Chrome for Testing version index. A variable so tests can point
 // EnsureBrowser at a local server; nothing in production reassigns it.
 var apiURL = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
+
+// downloadURLPrefixes are the only places a Chrome for Testing archive may be
+// fetched from: the public bucket the official index points at. The index is
+// remote data; without this it could send the download — whose content is then
+// executed as the scan browser — anywhere. The prefix includes the bucket path
+// because the host alone serves anyone's bucket. A variable so tests can point
+// it at a local server; nothing in production reassigns it.
+var downloadURLPrefixes = []string{"https://storage.googleapis.com/chrome-for-testing-public/"}
+
+// maxArchiveBytes bounds the archive download (real archives are 150–250 MB).
+// A variable so tests can lower it.
+var maxArchiveBytes int64 = 1 << 30
+
+// maxDownloadRedirects is net/http's own redirect limit, restated because the
+// archive download installs a CheckRedirect, which replaces that default.
+const maxDownloadRedirects = 10
+
+var versionRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,3}$`)
+
+// validVersion reports whether v looks like a Chrome version. The version
+// comes from the remote index and becomes a directory name that is later
+// removed and extracted into, so anything else is refused.
+func validVersion(v string) bool { return len(v) <= 32 && versionRe.MatchString(v) }
+
+// validateDownloadURL refuses an archive URL outside downloadURLPrefixes.
+func validateDownloadURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid download URL: %w", err)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || path.Clean(u.Path) != u.Path {
+		return fmt.Errorf("unexpected download URL shape: %s://%s", u.Scheme, u.Host)
+	}
+	for _, prefix := range downloadURLPrefixes {
+		if strings.HasPrefix(u.String(), prefix) {
+			return nil
+		}
+	}
+	return fmt.Errorf("download URL is not under an allowed Chrome for Testing location: %s://%s", u.Scheme, u.Host)
+}
+
+// httpClient fetches the index and the archive. It has no overall Timeout: the
+// archive is large and the caller's context bounds it. The dial, TLS and
+// response-header timeouts stop a stalled connection from hanging forever when
+// the caller passes a background context.
+var httpClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   30 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+	},
+}
 
 // Progress states, in the order a ProgressFunc sees them: one started, any
 // number of downloading, then exactly one finished or failed.
@@ -179,8 +237,14 @@ func FindCachedBrowser() (string, error) {
 		return "", fmt.Errorf("no cached Chrome for Testing found")
 	}
 
-	// Sort descending so newest version is first.
-	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+	// Sort descending so newest version is first. Numerically: as text,
+	// 131.0.6778.85 sorts above the newer 131.0.6778.204.
+	cachedVersion := func(dir string) string {
+		return strings.TrimPrefix(filepath.Base(dir), "chrome-for-testing-")
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		return compareVersions(cachedVersion(matches[i]), cachedVersion(matches[j])) > 0
+	})
 
 	p := platforms[hostPlatform()]
 	for _, dir := range matches {
@@ -195,6 +259,38 @@ func FindCachedBrowser() (string, error) {
 	}
 
 	return "", fmt.Errorf("no valid cached Chrome for Testing binary found")
+}
+
+// compareVersions orders dotted numeric versions; a component that is not a
+// number sorts below every number, so a malformed name never wins over a
+// version it otherwise ties with. A missing component sorts between the two:
+// 1.2.x < 1.2 < 1.2.0.
+func compareVersions(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) || i < len(bs); i++ {
+		av, bv := versionComponent(as, i), versionComponent(bs, i)
+		switch {
+		case av < bv:
+			return -1
+		case av > bv:
+			return 1
+		}
+	}
+	return 0
+}
+
+// versionComponent ranks the i-th component of a split version: its value when
+// it is a number, -1 when the version has no such component, -2 when it is not
+// a number (empty, signed, non-digit, or too large to be a Chrome version).
+func versionComponent(parts []string, i int) int64 {
+	if i >= len(parts) {
+		return -1
+	}
+	n, err := strconv.ParseUint(parts[i], 10, 32)
+	if err != nil {
+		return -2
+	}
+	return int64(n)
 }
 
 // --- API response types ---
@@ -226,12 +322,17 @@ func fetchDownloadInfo(ctx context.Context) (version, downloadURL string, err er
 		return "", "", err
 	}
 
+	// The index is a small JSON document: bound the whole fetch, and how much
+	// of the body is read.
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to fetch CfT API: %w", err)
 	}
@@ -242,7 +343,7 @@ func fetchDownloadInfo(ctx context.Context) (version, downloadURL string, err er
 	}
 
 	var apiResp apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&apiResp); err != nil {
 		return "", "", fmt.Errorf("failed to parse CfT API response: %w", err)
 	}
 
@@ -251,8 +352,22 @@ func fetchDownloadInfo(ctx context.Context) (version, downloadURL string, err er
 		return "", "", fmt.Errorf("no Stable channel in CfT API response")
 	}
 
+	// Both values are remote data the caller acts on: the version names the
+	// cache directory it removes and extracts into, the URL is what it
+	// downloads and runs. Neither leaves this function unchecked.
+	if !validVersion(stable.Version) {
+		shown := stable.Version
+		if len(shown) > 40 {
+			shown = shown[:40]
+		}
+		return "", "", fmt.Errorf("CfT API returned an unexpected version string %q", shown)
+	}
+
 	for _, dl := range stable.Downloads.Chrome {
 		if dl.Platform == platKey {
+			if err := validateDownloadURL(dl.URL); err != nil {
+				return "", "", fmt.Errorf("CfT API returned a download URL that is refused: %w", err)
+			}
 			return stable.Version, dl.URL, nil
 		}
 	}
@@ -471,14 +586,25 @@ func verifyBrowser(binPath string) error {
 	return fmt.Errorf("chrome binary verification failed: %s (exit: %w)", output, err)
 }
 
-// downloadToTemp downloads a URL to a temporary file, returning its path.
+// downloadToTemp downloads a URL to a temporary file, returning its path. The
+// URL is one fetchDownloadInfo validated; every redirect is held to the same
+// policy, and the archive may not exceed maxArchiveBytes.
 func (p *provisioner) downloadToTemp(ctx context.Context, url string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	// A copy of httpClient, so the redirect policy applies to the archive only.
+	client := *httpClient
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxDownloadRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxDownloadRedirects)
+		}
+		return validateDownloadURL(req.URL.String())
+	}
+
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -486,6 +612,9 @@ func (p *provisioner) downloadToTemp(ctx context.Context, url string) (string, e
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download returned status %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxArchiveBytes {
+		return "", fmt.Errorf("chrome for testing archive exceeds %d bytes", maxArchiveBytes)
 	}
 
 	tmp, err := os.CreateTemp("", "chrome-for-testing-*.zip")
@@ -504,11 +633,18 @@ func (p *provisioner) downloadToTemp(ctx context.Context, url string) (string, e
 		}
 	}
 
-	written, err := io.Copy(tmp, reader)
+	// One byte past the limit is enough to tell an oversized body from one
+	// that is exactly at it; Content-Length may be absent or wrong.
+	written, err := io.Copy(tmp, io.LimitReader(reader, maxArchiveBytes+1))
 	if err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
 		return "", err
+	}
+	if written > maxArchiveBytes {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return "", fmt.Errorf("chrome for testing archive exceeds %d bytes", maxArchiveBytes)
 	}
 	if err := tmp.Close(); err != nil {
 		return "", err
