@@ -336,7 +336,11 @@ func TestRiskHighTemplatesExcludedBelowDeep(t *testing.T) {
 		}
 	}
 
-	for _, sc := range []*modkit.ScanContext{nil, {}, {DeepScan: false}} {
+	for _, sc := range []*modkit.ScanContext{
+		nil, {}, {DeepScan: false},
+		{DeepScan: true, RiskyPayloadsDenied: true},
+		{AllowRiskyPayloads: true, RiskyPayloadsDenied: true},
+	} {
 		for _, v := range []string{"hello", "42"} {
 			for _, p := range getPayloadsForValue(v, sc.RiskyPayloadsAllowed()) {
 				assert.Equal(t, riskNormal, p.risk, "riskHigh template %q sent with DeepScan=false", p.template)
