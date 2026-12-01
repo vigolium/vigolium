@@ -2402,3 +2402,20 @@ func TestIsAbsoluteFormTarget(t *testing.T) {
 		}
 	}
 }
+
+// SetURLParametersMap writes a stable query: existing parameters keep their
+// position, new ones follow sorted, on every call.
+func TestSetURLParametersMap_StableOrder(t *testing.T) {
+	request := []byte("GET /api?b=2&a=1&c=3 HTTP/1.1\r\nHost: h\r\n\r\n")
+	params := map[string]string{"c": "x y", "a": "1", "z": "9", "d": "4", "b": "2"}
+	want := "GET /api?b=2&a=1&c=x+y&d=4&z=9 HTTP/1.1\r\nHost: h\r\n\r\n"
+	for i := 0; i < 20; i++ {
+		got, err := SetURLParametersMap(request, params)
+		if err != nil {
+			t.Fatalf("SetURLParametersMap: %v", err)
+		}
+		if string(got) != want {
+			t.Fatalf("call %d:\n got %q\nwant %q", i, got, want)
+		}
+	}
+}

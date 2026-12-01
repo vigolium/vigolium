@@ -724,15 +724,19 @@ func SetURLParametersMap(request []byte, params map[string]string) ([]byte, erro
 		return SetQueryString(request, "")
 	}
 
+	// Existing parameters keep their order; new names follow, sorted.
+	var existing []*Param
+	if current, err := GetQueryString(request); err == nil && current != "" {
+		existing = ParseQueryParameters([]byte(current))
+	}
+
 	// Build query string
 	query := ""
-	first := true
-	for name, value := range params {
-		if !first {
+	for i, name := range orderedParamNames(existing, params) {
+		if i > 0 {
 			query += "&"
 		}
-		query += EncodeQueryValue(name) + "=" + EncodeQueryValue(value)
-		first = false
+		query += EncodeQueryValue(name) + "=" + EncodeQueryValue(params[name])
 	}
 
 	return SetQueryString(request, query)
