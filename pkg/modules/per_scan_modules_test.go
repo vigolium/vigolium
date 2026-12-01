@@ -42,3 +42,19 @@ func TestFreshenPerScan(t *testing.T) {
 		t.Error("FreshenPerScan mutated its input slice")
 	}
 }
+
+// TestBrowserConfirmModulesArePerScan: a module that owns a modkit.BrowserBudget
+// must be a fresh instance per scan, because the budget's total never goes back
+// down. Add a module's id here when it starts using the budget.
+func TestBrowserConfirmModulesArePerScan(t *testing.T) {
+	for _, id := range []string{"xss-stored", "xss-dom-confirm", "client-path-traversal-confirm"} {
+		mods := GetActiveModulesByIDs([]string{id})
+		if len(mods) != 1 {
+			t.Errorf("active module %q is not registered", id)
+			continue
+		}
+		if _, ok := mods[0].(PerScanModule); !ok {
+			t.Errorf("%q owns a browser budget but does not implement PerScanModule", id)
+		}
+	}
+}
