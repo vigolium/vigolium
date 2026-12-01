@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -908,6 +909,65 @@ func largeDocumentBackend(docBytes int) *fakeServiceBackend {
 			Analysis:   &AnalysisResultV2{SchemaVersion: 2},
 		}, nil
 	}}
+}
+
+// A cache miss must not copy the documents: they are immutable strings, and
+// re-encoding them cost about ten transient copies per miss.
+func TestServiceCacheMissDoesNotReencodeDocuments(t *testing.T) {
+	const docBytes = 4 << 20
+	service := testService(largeDocumentBackend(docBytes), 4, 64<<20)
+	defer func() { _ = service.Close() }()
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	first, err := service.ScanWithOptions(context.Background(), []byte("fetch('/api/x')"), ScanOptions{Profile: ProfileFull})
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 4*docBytes {
+		t.Fatalf("a cache miss allocated %d bytes for two %d-byte documents", allocated, docBytes)
+	}
+
+	// Sharing bytes must not share ownership: a caller's edit stays its own.
+	first.Code.Content = "consumer-mutated"
+	first.Beautified.Content = "consumer-mutated"
+	second, err := service.ScanWithOptions(context.Background(), []byte("fetch('/api/x')"), ScanOptions{Profile: ProfileFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Code.Content) != docBytes || len(second.Beautified.Content) != docBytes {
+		t.Fatalf("the cached documents were changed through a caller's copy")
+	}
+	if service.Stats().CacheHits != 1 {
+		t.Fatalf("the second call was not served from the cache: %+v", service.Stats())
+	}
+}
+
+// With caching off there is nothing to store, so every scan runs the backend
+// and still hands back whole documents.
+func TestServiceSkipsTheCacheCopyWhenCachingIsOff(t *testing.T) {
+	const docBytes = 1 << 20
+	backend := largeDocumentBackend(docBytes)
+	service := testService(backend, 4, 0)
+	defer func() { _ = service.Close() }()
+
+	for scan := 1; scan <= 2; scan++ {
+		result, err := service.ScanWithOptions(context.Background(), []byte("fetch('/api/x')"), ScanOptions{Profile: ProfileFull})
+		if err != nil {
+			t.Fatalf("scan %d: %v", scan, err)
+		}
+		if result.Code == nil || len(result.Code.Content) != docBytes {
+			t.Fatalf("scan %d did not return the whole %d-byte transformed document", scan, docBytes)
+		}
+	}
+	if got := backend.calls.Load(); got != 2 {
+		t.Fatalf("backend calls = %d, want 2: nothing may be cached when caching is off", got)
+	}
+	if stats := service.Stats(); stats.CacheHits != 0 || stats.MetadataEntries != 0 || stats.PayloadEntries != 0 {
+		t.Fatalf("caching is off but the cache was used: %+v", stats)
+	}
 }
 
 func BenchmarkServiceCacheMiss(b *testing.B) {
