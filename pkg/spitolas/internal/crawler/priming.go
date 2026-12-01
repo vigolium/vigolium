@@ -12,22 +12,24 @@ import (
 	"go.uber.org/zap"
 )
 
-// destructivePathRe matches URL paths that commonly end a session or mutate state
-// (logout, delete, unsubscribe, close-account). It is the shared pkg/safety
-// pattern, the same one the DOM-side POST-form enumeration applies to form
-// controls, so no in-page primer fetches such an endpoint with the browser's live
-// credentials.
+// destructivePathRe matches a URL whose path, decoded query or fragment commonly
+// ends a session or mutates state (logout, delete, unsubscribe, close-account).
+// It is the shared pkg/safety pattern, the same one the DOM-side POST-form
+// enumeration applies to form controls, so no in-page primer fetches such an
+// endpoint with the browser's live credentials.
 var destructivePathRe = safety.DestructiveNameRe
 
-// filterDestructiveURLs returns urls with any whose path reads as destructive
-// (the shared pattern, or extra: spidering.deny_click_extra, nil when unset)
-// removed. A URL that fails to parse is kept — it was already
-// same-origin-validated by the discovery script that produced it.
+// filterDestructiveURLs returns urls with any whose path, decoded query or
+// fragment reads as destructive (the shared pattern, or extra:
+// spidering.deny_click_extra, nil when unset) removed. The query counts because
+// "?action=logout" ends a session exactly as "/logout" does, and the fragment
+// because a single-page app keeps its route there. A URL that fails to parse is
+// read as written (safety.URLSubject).
 func filterDestructiveURLs(urls []string, extra *regexp.Regexp) []string {
 	kept := make([]string, 0, len(urls))
 	for _, raw := range urls {
-		if u, err := url.Parse(raw); err == nil &&
-			(destructivePathRe.MatchString(u.Path) || (extra != nil && extra.MatchString(u.Path))) {
+		subject := safety.URLSubject(raw)
+		if destructivePathRe.MatchString(subject) || (extra != nil && extra.MatchString(subject)) {
 			continue
 		}
 		kept = append(kept, raw)
