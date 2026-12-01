@@ -115,9 +115,11 @@ CLI flag values accept three forms:
 ### Examples
 
 ```bash
-# Anthropic API key from environment — preferred form: avoids leaking the
-# key into ps / shell history. Indirection happens before the audit
-# subprocess is spawned, so the resolved value never sits on the argv.
+# Anthropic API key from environment — preferred form: $ENV / @path
+# indirection keeps the key out of vigolium's own command line and out of
+# shell history. It does not hide the key from the process list: the
+# resolved value is still passed to the vigolium-audit child as an
+# argument (see Operational Caveats).
 vigolium agent audit --source ./src --intensity balanced \
   --api-key '$ANTHROPIC_API_KEY'
 
@@ -317,7 +319,7 @@ If you grep your logs for a credential and don't find it, that's the redactor wo
 
 ## Operational Caveats
 
-- **Process listing leak (CLI audit).** `--api-key sk-…` shows up in `ps` for the lifetime of the audit child. Mitigate with `--api-key '$ANTHROPIC_API_KEY'` or `@/secure/path` so the literal value isn't on the argv. audit doesn't accept pipe-based hand-off today.
+- **Process listing leak (audit driver).** Vigolium passes the resolved API key or OAuth token to the `vigolium-audit` child as a command-line argument (`--api-key <value>` / `--oauth-token <value>`), regardless of how it was given to vigolium: a literal flag, `$ENV`, `@path`, a REST field, or `agent.olium.*` config. The value is visible in the process list (`ps`) to other local users for the lifetime of the audit child, which can be hours. `$ENV` / `@path` indirection only keeps the key out of vigolium's own command line and out of shell history. The only mitigation today is to run audits on a single-user host or container. audit doesn't accept pipe-based hand-off today.
 - **REST has no `$ENV` / `@path` indirection.** Resolving either against a network-supplied string would let a caller probe the server's process env or filesystem. Use a secrets manager or pre-stage the file (for `oauth_cred_file`) before issuing the request.
 - **Concurrent codex+piolium BYOK.** The lock at `<pi-agent-dir>/.vigolium-auth.lock` serializes runs that share the same pi-agent-dir. The second run errors out with a clear message instead of clobbering the first run's `auth.json`. If a vigolium process crashes mid-run the lock and backup file remain — remove the lock manually and check `auth.json.vigolium-bak-<run-uuid>` before re-running.
 - **audit's own log surface.** audit-ts is a separate binary and may surface auth values in its NDJSON `result` event or in error messages on stderr. Vigolium redacts only the streams it owns; if you're shipping `runtime.log` off-box, treat it as if it could contain a key until your environment proves otherwise.
