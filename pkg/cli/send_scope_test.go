@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"net"
+	nethttp "net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
+	"github.com/vigolium/vigolium/pkg/replay"
 )
 
 func TestSendHostname(t *testing.T) {
@@ -103,6 +105,61 @@ func TestSendScopeGateEnforcesPathRules(t *testing.T) {
 	require.True(t, isOutOfScope(gate.checkSource(src)))
 	src.BaselineRequest = []byte("POST https://in.example/api/login HTTP/1.1\r\nHost: in.example\r\n\r\n")
 	require.NoError(t, gate.checkSource(src))
+}
+
+// Every redirect hop is judged as a destination of its own: an in-scope hop is
+// followed, one to another host:port keeps only the headers that are safe
+// anywhere, and a hop the scope refuses is not followed (the 3xx is the
+// response). --ignore-scope skips the scope check, never the header rule, and
+// the hop limit's own error passes through.
+func TestSendScopeGateRedirectPolicy(t *testing.T) {
+	sent := []string{"Authorization", "Cookie", "X-Api-Key", "User-Agent", "Accept"}
+	safe := []string{"User-Agent", "Accept"}
+	request := func(rawURL string) *nethttp.Request {
+		t.Helper()
+		req, err := nethttp.NewRequest("GET", rawURL, nil)
+		require.NoError(t, err)
+		for _, name := range sent {
+			req.Header.Set(name, "value-of-"+name)
+		}
+		return req
+	}
+	headerNames := func(req *nethttp.Request) []string {
+		names := make([]string, 0, len(req.Header))
+		for name := range req.Header {
+			names = append(names, name)
+		}
+		return names
+	}
+
+	cfg := *config.DefaultScopeConfig()
+	cfg.Host = config.ScopeRule{Include: []string{"in.example", "other.example"}}
+	policy := scopeGateFor(cfg, false).redirectPolicy(replay.RedirectLimit(10))
+	via := []*nethttp.Request{request("https://in.example/start")}
+
+	sameHost := request("https://in.example/next")
+	require.NoError(t, policy(sameHost, via), "an in-scope hop on the same host is followed")
+	assert.ElementsMatch(t, sent, headerNames(sameHost), "a same-host hop keeps every header")
+
+	crossHost := request("https://other.example/landing")
+	require.NoError(t, policy(crossHost, via), "an in-scope hop to another host is followed")
+	assert.ElementsMatch(t, safe, headerNames(crossHost), "a cross-host hop keeps only the safe headers")
+
+	outOfScope := request("https://out.example/landing")
+	err := policy(outOfScope, via)
+	require.ErrorIs(t, err, nethttp.ErrUseLastResponse, "a hop the scope refuses is not followed")
+
+	// --ignore-scope follows the hop the scope would refuse, headers stripped.
+	ignoring := sendScopeGate{ignore: true}.redirectPolicy(replay.RedirectLimit(10))
+	ignored := request("https://out.example/landing")
+	require.NoError(t, ignoring(ignored, via), "--ignore-scope follows an out-of-scope hop")
+	assert.ElementsMatch(t, safe, headerNames(ignored), "--ignore-scope never skips the header rule")
+
+	// The limit runs first, and its error is the one the caller gets.
+	limited := scopeGateFor(cfg, false).redirectPolicy(replay.RedirectLimit(1))
+	err = limited(request("https://in.example/next"), via)
+	require.Error(t, err, "the hop limit ends the chain")
+	assert.False(t, errors.Is(err, nethttp.ErrUseLastResponse), "the limit's own error wins: %v", err)
 }
 
 // --require-scope turns an empty scope from admit-all into out_of_scope;
