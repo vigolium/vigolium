@@ -3,6 +3,9 @@ package jsext
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,9 +83,35 @@ func (c *httpCache) clear() {
 	c.entries = make(map[string]*cacheEntry)
 }
 
-// cacheKey generates a hash key for a raw HTTP request.
-func cacheKey(rawReq string) string {
-	h := sha256.Sum256([]byte(rawReq))
+// cacheKey is a stable hash of what tells one cached request from another: the
+// method, the URL, the request headers the caller supplied, and the body.
+//
+// Header names are lower-cased and the name/value pairs sorted, so the key does
+// not depend on how the caller spelled a name or on map order. Header values
+// are kept exactly as given: "Bearer A" and "Bearer a" are different
+// credentials. Every field is written with its length in front, so two
+// different requests never produce the same input.
+//
+// Header values reach the hash and nothing else. Never log them.
+func cacheKey(method, urlStr string, headers map[string]string, body string) string {
+	pairs := make([]string, 0, len(headers))
+	for name, value := range headers {
+		pairs = append(pairs, strings.ToLower(name)+"\x00"+value)
+	}
+	slices.Sort(pairs)
+
+	var sb strings.Builder
+	writeField := func(s string) {
+		fmt.Fprintf(&sb, "%d:%s", len(s), s)
+	}
+	writeField(method)
+	writeField(urlStr)
+	for _, pair := range pairs {
+		writeField(pair)
+	}
+	writeField(body)
+
+	h := sha256.Sum256([]byte(sb.String()))
 	return hex.EncodeToString(h[:16])
 }
 
@@ -152,14 +181,21 @@ func httpCacheFuncDefs() []JSFuncDef {
 				return func(call sobek.FunctionCall) sobek.Value {
 					urlStr := call.Argument(0).String()
 
-					rawReq := "GET " + urlStr + " HTTP/1.1\r\nHost: " + extractHost(urlStr) + "\r\n\r\n"
-					key := cacheKey(rawReq)
+					// Read the caller's headers once: the same map keys the cache
+					// and builds the request.
+					var headersVal sobek.Value
+					if optsVal := call.Argument(1); optsVal != nil && !sobek.IsUndefined(optsVal) && !sobek.IsNull(optsVal) {
+						headersVal = optsVal.ToObject(vm).Get("headers")
+					}
+					headers := headersArg(vm, headersVal)
+
+					key := cacheKey("GET", urlStr, headers, "")
 
 					if entry, ok := cache.get(key); ok {
 						return buildResponseObject(vm, entry.raw, entry.elapsed)
 					}
 
-					resp := doSimpleRequest(vm, opts.HTTPClient, "GET", urlStr, "", call.Argument(1))
+					resp := doRequest(vm, opts.HTTPClient, "GET", urlStr, "", headers)
 
 					if cache.enabled && !sobek.IsUndefined(resp) && !sobek.IsNull(resp) {
 						respObj := resp.ToObject(vm)
@@ -211,15 +247,21 @@ func httpCacheFuncDefs() []JSFuncDef {
 					if v := o.Get("url"); v != nil && !sobek.IsUndefined(v) {
 						urlStr = v.String()
 					}
+					body := ""
+					if v := o.Get("body"); v != nil && !sobek.IsUndefined(v) {
+						body = v.String()
+					}
+					// Read the caller's headers once: the same map keys the cache
+					// and builds the request.
+					headers := headersArg(vm, o.Get("headers"))
 
-					rawReq := "GET " + urlStr + " HTTP/1.1\r\nHost: " + extractHost(urlStr) + "\r\n\r\n"
-					key := cacheKey(rawReq)
+					key := cacheKey(method, urlStr, headers, body)
 
 					if entry, ok := cache.get(key); ok {
 						return buildResponseObject(vm, entry.raw, entry.elapsed)
 					}
 
-					resp := doRequestFromOpts(vm, opts.HTTPClient, o)
+					resp := doRequest(vm, opts.HTTPClient, method, urlStr, body, headers)
 
 					if cache.enabled && !sobek.IsUndefined(resp) && !sobek.IsNull(resp) {
 						respObj := resp.ToObject(vm)

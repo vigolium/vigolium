@@ -118,11 +118,10 @@ JSON.stringify([a1.body, a2.body, b.body]);`)
 	assert.Equal(t, []string{"a", "a", "b"}, []string{reqs[0].Body, reqs[1].Body, reqs[2].Body})
 }
 
-// CHARACTERIZATION: the type definitions say cached responses are returned
-// "for identical request signatures". The cache key is the URL alone, so a
-// GET that differs only in its headers is answered with the response cached
-// for the first set of headers.
-func TestHTTPHelper_Cache_KeyIgnoresHeaders(t *testing.T) {
+// The cache key covers the request headers: the same URL fetched as two roles
+// is two entries, and a repeat with the same headers (however the name is
+// spelled) is served from the cache.
+func TestHTTPHelper_Cache_KeyCoversHeaders(t *testing.T) {
 	srv := newCountingServer(t)
 	vm := helperVM(t, srv)
 
@@ -130,12 +129,60 @@ func TestHTTPHelper_Cache_KeyIgnoresHeaders(t *testing.T) {
 vigolium.http.cache();
 var admin = vigolium.http.cachedGet(BASE + "/c", {headers: {"X-Role": "admin"}});
 var user = vigolium.http.cachedGet(BASE + "/c", {headers: {"X-Role": "user"}});
-JSON.stringify([admin.body, user.body]);`)
-	assert.JSONEq(t, `["hit 1 GET /c", "hit 1 GET /c"]`, got)
+var adminAgain = vigolium.http.cachedGet(BASE + "/c", {headers: {"x-role": "admin"}});
+var userAgain = vigolium.http.cachedGet(BASE + "/c", {headers: {"X-Role": "user"}});
+var bare = vigolium.http.cachedGet(BASE + "/c");
+JSON.stringify([admin.body, user.body, adminAgain.body, userAgain.body, bare.body]);`)
+	assert.JSONEq(t, `["hit 1 GET /c", "hit 2 GET /c", "hit 1 GET /c", "hit 2 GET /c", "hit 3 GET /c"]`, got)
 
-	reqs := srv.requests()
-	require.Len(t, reqs, 1, "the second call was served from the cache")
-	assert.Equal(t, "admin", reqs[0].Header.Get("X-Role"))
+	assert.Equal(t, []string{"admin", "user", ""}, rolesSeen(srv), "one request per distinct set of headers")
+}
+
+// cachedRequest keys the same way, and shares its entries with cachedGet.
+func TestHTTPHelper_Cache_CachedRequestKeyCoversHeaders(t *testing.T) {
+	srv := newCountingServer(t)
+	vm := helperVM(t, srv)
+
+	got := jsString(t, vm, `
+vigolium.http.cache();
+var admin = vigolium.http.cachedRequest({method: "GET", url: BASE + "/c", headers: {"X-Role": "admin"}});
+var user = vigolium.http.cachedRequest({method: "GET", url: BASE + "/c", headers: {"X-Role": "user"}});
+var adminAgain = vigolium.http.cachedRequest({url: BASE + "/c", headers: {"X-Role": "admin"}});
+var userViaGet = vigolium.http.cachedGet(BASE + "/c", {headers: {"X-Role": "user"}});
+JSON.stringify([admin.body, user.body, adminAgain.body, userViaGet.body]);`)
+	assert.JSONEq(t, `["hit 1 GET /c", "hit 2 GET /c", "hit 1 GET /c", "hit 2 GET /c"]`, got)
+
+	assert.Equal(t, []string{"admin", "user"}, rolesSeen(srv), "one request per distinct set of headers")
+}
+
+// cacheKey itself: what must and must not change the key.
+func TestHTTPHelper_Cache_KeyFunction(t *testing.T) {
+	const u = "http://cache.test/c"
+	headers := map[string]string{"X-Role": "admin", "Accept": "text/html"}
+	base := cacheKey("GET", u, headers, "")
+
+	assert.Len(t, base, 32, "16 bytes, hex-encoded")
+	assert.Equal(t, base, cacheKey("GET", u, map[string]string{"accept": "text/html", "x-role": "admin"}, ""),
+		"header names are compared lower-cased and in any order")
+
+	for name, other := range map[string]string{
+		"method":            cacheKey("HEAD", u, headers, ""),
+		"url":               cacheKey("GET", u+"?page=2", headers, ""),
+		"header value":      cacheKey("GET", u, map[string]string{"X-Role": "user", "Accept": "text/html"}, ""),
+		"header value case": cacheKey("GET", u, map[string]string{"X-Role": "ADMIN", "Accept": "text/html"}, ""),
+		"one header fewer":  cacheKey("GET", u, map[string]string{"X-Role": "admin"}, ""),
+		"no headers":        cacheKey("GET", u, nil, ""),
+		"body":              cacheKey("GET", u, headers, "a"),
+	} {
+		assert.NotEqual(t, base, other, name)
+	}
+
+	// The fields are length-prefixed, so moving a character from one field to
+	// the next changes the key.
+	assert.NotEqual(t, cacheKey("GET", u+"x", nil, ""), cacheKey("GET", u, nil, "x"))
+	assert.NotEqual(t,
+		cacheKey("GET", u, map[string]string{"a": "bc"}, ""),
+		cacheKey("GET", u, map[string]string{"ab": "c"}, ""))
 }
 
 // CHARACTERIZATION: the type definitions declare cachedRequest and cachedGet
