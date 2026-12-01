@@ -29,7 +29,7 @@ export interface EngineState {
     maxValuesPerVariable: number;
   };
   limitHits: Set<string>;
-  reportLimit?: (code: string, message: string) => void;
+  reportLimit?: (code: string, message: string, stage?: string) => void;
 }
 
 export function createEngineState(): EngineState {

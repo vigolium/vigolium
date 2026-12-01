@@ -252,10 +252,15 @@ export class AnalysisContext {
       maxTrackedVariables: this.limits.maxTrackedVariables,
       maxValuesPerVariable: this.limits.maxValuesPerVariable,
     };
-    this.engineState.reportLimit = (code, message) => {
+    // One diagnostic per limit code: a caller may hit the same limit once per
+    // dropped item, and the diagnostic list is itself capped.
+    const reported = new Set<string>();
+    this.engineState.reportLimit = (code, message, stage = 'resolution') => {
       this.partial = true;
+      if (reported.has(code)) return;
+      reported.add(code);
       this.addDiagnostic({
-        type: 'diagnostic', severity: 'warning', stage: 'resolution',
+        type: 'diagnostic', severity: 'warning', stage,
         code, message, recoverable: true,
       });
     };
