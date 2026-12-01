@@ -899,3 +899,23 @@ func TestJSONParser_TypeDetection_Arrays(t *testing.T) {
 		}
 	}
 }
+
+// A body that ends inside an object must yield nothing, not panic: the parser
+// used to read one byte past the end after skipping trailing whitespace.
+func TestJSONParser_TruncatedBodiesDoNotPanic(t *testing.T) {
+	bodies := []string{
+		"{", "{ ", "{\n", "{\r\n  ", "[{\n", `{"a":{ `, `{"a":[{ `,
+		`{"a":1,`, `{"a":1, `, "[", "[ ", `{"a":[`,
+	}
+	for _, body := range bodies {
+		t.Run(body, func(t *testing.T) {
+			request := buildJSONRequest(body)
+			params, err := ParseJSONBody(request, findBodyOffset(request))
+			if err != nil {
+				t.Fatalf("ParseJSONBody(%q) error = %v", body, err)
+			}
+			// Nothing to assert about the count beyond "it returned".
+			_ = params
+		})
+	}
+}

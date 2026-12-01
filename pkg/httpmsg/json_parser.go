@@ -136,6 +136,13 @@ func (p *jsonParser) parseObject() {
 	for p.pos < p.end {
 		p.skipWhitespace()
 
+		// A body that ends inside an object (truncated, or just "{" and
+		// whitespace) leaves nothing to index.
+		if p.pos >= p.end {
+			p.path = savedPath
+			return
+		}
+
 		// Check for closing }
 		if p.data[p.pos] == '}' {
 			p.pos++
