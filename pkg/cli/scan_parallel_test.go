@@ -304,6 +304,67 @@ func TestChildExitHelper(t *testing.T) {
 	os.Exit(n)
 }
 
+// childEndedIncomplete must read the child's exit status, not its message, and
+// must not overlap childTrippedGate: exit 5 (partial coverage) and exit 4 (the
+// severity gate) are two different completed results.
+func TestChildEndedIncomplete(t *testing.T) {
+	assert.False(t, childEndedIncomplete(nil), "a clean child is not incomplete")
+	assert.False(t, childEndedIncomplete(errors.New("exit status 5")),
+		"message text must not be enough — a coincidence would mislabel a failure")
+
+	run := func(code string) error {
+		cmd := exec.Command(os.Args[0], "-test.run=TestChildExitHelper")
+		cmd.Env = append(os.Environ(), childExitHelperEnv+"="+code)
+		return cmd.Run()
+	}
+	assert.True(t, childEndedIncomplete(run("5")), "exit 5 is the incomplete code")
+	assert.False(t, childEndedIncomplete(run("4")), "exit 4 is the severity gate, not incomplete")
+	assert.False(t, childEndedIncomplete(run("1")), "exit 1 is a failure, not incomplete")
+	assert.False(t, childEndedIncomplete(run("0")), "exit 0 is a clean child")
+
+	assert.False(t, childTrippedGate(run("5")), "exit 5 must not read as the severity gate")
+}
+
+// An incomplete child scanned and wrote its output with partial coverage. It is
+// not a failure: a batch whose children were all merely time-boxed used to exit
+// 1 ("all target scans failed") and now exits 5, the code a single-target run
+// gives for the same outcome.
+func TestParallelBatchOutcomeIncomplete(t *testing.T) {
+	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchOutcome(0, 0, 0, 5, 5)),
+		"every child partial is incomplete, not a failure")
+	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchOutcome(0, 0, 0, 2, 5)),
+		"some children partial is incomplete")
+	assert.Equal(t, ExitFailOnGate, classifyExitCode(parallelBatchOutcome(0, 0, 1, 2, 5)),
+		"the gate outranks incomplete")
+	assert.Equal(t, ExitIncomplete, classifyExitCode(parallelBatchOutcome(3, 0, 0, 2, 5)),
+		"not every target failed, so the batch is incomplete rather than an error")
+	assert.Equal(t, ExitError, classifyExitCode(parallelBatchOutcome(5, 0, 0, 0, 5)),
+		"all failed is still a failure")
+	assert.NoError(t, parallelBatchOutcome(0, 0, 0, 0, 5), "all succeeded")
+}
+
+// An incomplete child carries a non-nil err (exit status 5) but is a completed
+// result, so its console is not copied out as a failed child's log.
+func TestPreserveFailedConsolesSkipsIncomplete(t *testing.T) {
+	staging := t.TempDir()
+	partialLog := filepath.Join(staging, "t000.console.log")
+	failedLog := filepath.Join(staging, "t001.console.log")
+	assert.NoError(t, os.WriteFile(partialLog, []byte("time budget reached"), 0o644))
+	assert.NoError(t, os.WriteFile(failedLog, []byte("boom"), 0o644))
+	results := []targetResult{
+		{target: "https://partial.test", console: partialLog, err: errors.New("exit status 5"), incomplete: true},
+		{target: "https://bad.test/x", console: failedLog, err: errors.New("exit 1")},
+	}
+	dir := failedConsoleDir(filepath.Join(t.TempDir(), "report.jsonl"))
+	preserveFailedConsoles(results, dir)
+	assert.Equal(t, partialLog, results[0].console, "an incomplete child is not a failed one")
+	assert.NotEqual(t, failedLog, results[1].console)
+	assert.True(t, strings.HasPrefix(results[1].console, dir))
+	entries, err := os.ReadDir(dir)
+	assert.NoError(t, err)
+	assert.Len(t, entries, 1, "only the failed child's console is preserved")
+}
+
 // withIndexSuffix disambiguates two targets that resolve to the same per-host
 // output path by inserting the 1-based index before the format extension.
 func TestWithIndexSuffix(t *testing.T) {

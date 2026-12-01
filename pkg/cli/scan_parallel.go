@@ -91,6 +91,7 @@ type targetResult struct {
 	err         error
 	interrupted bool // batch was canceled (Ctrl-C) before this target finished
 	gated       bool // child exited 4: it scanned fine and tripped --fail-on
+	incomplete  bool // child exited 5: it scanned and wrote output, coverage was partial
 	duration    time.Duration
 	stats       childStats
 	statsOK     bool
@@ -109,6 +110,19 @@ func childTrippedGate(err error) bool {
 	}
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == ExitFailOnGate
+}
+
+// childEndedIncomplete reports whether a child exited with the incomplete
+// code (5): it ran, wrote its output, and covered only part of the work — a
+// time budget, a partial phase, a stop request. Like exit 4 that is a
+// completed result, not a failure: its stats are read and --resume does not
+// scan it again.
+func childEndedIncomplete(err error) bool {
+	if err == nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == ExitIncomplete
 }
 
 // childStats are the per-target counts the parent recovers from a child's
@@ -478,8 +492,10 @@ func runStatelessTargetsParallel(cmd *cobra.Command, settings *config.Settings, 
 	// A gated child counts as done: it scanned its target, wrote its output and
 	// merged. Leaving it out would make --resume re-scan every target that found
 	// a high-severity finding, which is the opposite of what the gate asked for.
+	// An incomplete child (exit 5) is done for the same reason: it scanned its
+	// target and wrote its output, only with partial coverage.
 	onComplete := func(idx int, res targetResult) {
-		if res.interrupted || (res.err != nil && !res.gated) {
+		if res.interrupted || (res.err != nil && !res.gated && !res.incomplete) {
 			return
 		}
 		if manifest.markDone(absIdx[idx], res.target, res.stats) {
@@ -489,12 +505,12 @@ func runStatelessTargetsParallel(cmd *cobra.Command, settings *config.Settings, 
 		}
 	}
 
-	results, failed, interrupted, gated := fanOutTargetScans(ctx, exe, targets, parallel, planFor, onComplete)
+	results, failed, interrupted, gated, incomplete := fanOutTargetScans(ctx, exe, targets, parallel, planFor, onComplete)
 
 	// priorCarry folds the previously-completed prefix into the roll-up and exit
 	// status so they reason about the whole batch, not just this run's remainder.
 	printParallelSummary(results, failed, interrupted, gated, manifestPath, priorCarry)
-	return parallelBatchError(failed, interrupted, gated, allCount)
+	return parallelBatchOutcome(failed, interrupted, gated, incomplete, allCount)
 }
 
 // childPlan describes one child scan the parent will spawn: the full argv (with
@@ -520,16 +536,18 @@ type childPlan struct {
 // the result lock is held, so it may safely mutate shared state (the stateless
 // path uses it to checkpoint each completed target to the resume manifest). It
 // receives the target's index and its fully-populated result.
-// It returns the per-target results plus the failed, interrupted and gated
-// tallies. A gated child is in none of the first two: see childTrippedGate.
-func fanOutTargetScans(ctx context.Context, exe string, targets []string, parallel int, planFor func(i int, target string) childPlan, onComplete func(idx int, res targetResult)) (res []targetResult, failedN, interruptedN, gatedN int) {
+// It returns the per-target results plus the failed, interrupted, gated and
+// incomplete tallies. A gated or incomplete child is in none of the first two:
+// see childTrippedGate and childEndedIncomplete.
+func fanOutTargetScans(ctx context.Context, exe string, targets []string, parallel int, planFor func(i int, target string) childPlan, onComplete func(idx int, res targetResult)) (res []targetResult, failedN, interruptedN, gatedN, incompleteN int) {
 	var (
-		mu          sync.Mutex // guards results, completed, failed, interrupted, gated, and stderr prints
+		mu          sync.Mutex // guards results, completed, failed, interrupted, gated, incomplete, and stderr prints
 		results     = make([]targetResult, len(targets))
 		completed   int
 		failed      int
 		interrupted int
 		gated       int
+		incomplete  int
 		wg          sync.WaitGroup
 	)
 	sem := make(chan struct{}, parallel)
@@ -585,24 +603,30 @@ func fanOutTargetScans(ctx context.Context, exe string, targets []string, parall
 			// wrote its output before choosing that code, so its stats are read
 			// exactly as for a success.
 			wasGated := !wasInterrupted && childTrippedGate(runErr)
+			// Exit 5 is a completed scan with partial coverage. An interrupt
+			// of the whole batch is judged first: those children also exit 5,
+			// but they were cut short by the operator and must stay resumable.
+			wasIncomplete := !wasInterrupted && childEndedIncomplete(runErr)
 
 			// Recover per-target counts from the JSONL the child just wrote.
 			// Only when it ran to completion — a failed child may have written
 			// nothing.
 			var stats childStats
 			statsOK := false
-			if (runErr == nil || wasGated) && plan.statsBase != "" {
+			if (runErr == nil || wasGated || wasIncomplete) && plan.statsBase != "" {
 				stats, statsOK = readChildStats(plan.statsBase, plan.statsFormats)
 			}
 
 			mu.Lock()
-			results[i] = targetResult{target: target, output: plan.statsBase, console: plan.console, err: runErr, interrupted: wasInterrupted, gated: wasGated, duration: dur, stats: stats, statsOK: statsOK}
+			results[i] = targetResult{target: target, output: plan.statsBase, console: plan.console, err: runErr, interrupted: wasInterrupted, gated: wasGated, incomplete: wasIncomplete, duration: dur, stats: stats, statsOK: statsOK}
 			completed++
 			switch {
 			case wasInterrupted:
 				interrupted++
 			case wasGated:
 				gated++
+			case wasIncomplete:
+				incomplete++
 			case runErr != nil:
 				failed++
 			}
@@ -619,6 +643,15 @@ func fanOutTargetScans(ctx context.Context, exe string, targets []string, parall
 						terminal.Gray(target))
 				case wasGated:
 					fmt.Fprintf(os.Stderr, "%s %s %s %s  (%s) · %s%d/%d done, %d failed  (gate tripped)\n",
+						terminal.BoldYellow(terminal.SymbolSuccess),
+						terminal.BoldHiBlue(fmt.Sprintf("[%d/%d]", i+1, total)),
+						terminal.Yellow(padStatus("done")),
+						target,
+						terminal.Magenta(dur.Round(time.Second).String()),
+						statsSegment(stats, statsOK),
+						doneCount, total, failCount)
+				case wasIncomplete:
+					fmt.Fprintf(os.Stderr, "%s %s %s %s  (%s) · %s%d/%d done, %d failed  (partial coverage)\n",
 						terminal.BoldYellow(terminal.SymbolSuccess),
 						terminal.BoldHiBlue(fmt.Sprintf("[%d/%d]", i+1, total)),
 						terminal.Yellow(padStatus("done")),
@@ -650,9 +683,10 @@ func fanOutTargetScans(ctx context.Context, exe string, targets []string, parall
 			}
 			mu.Unlock()
 
-			// Only genuine failures are logged at ERROR — an operator Ctrl-C and
-			// a tripped gate are not errors worth a stack of red log lines.
-			if runErr != nil && !wasInterrupted && !wasGated {
+			// Only genuine failures are logged at ERROR — an operator Ctrl-C, a
+			// tripped gate and a partial-coverage result are not errors worth a
+			// stack of red log lines.
+			if runErr != nil && !wasInterrupted && !wasGated && !wasIncomplete {
 				zap.L().Error("Parallel target scan failed",
 					zap.String("target", target),
 					zap.String("console", plan.console),
@@ -662,7 +696,7 @@ func fanOutTargetScans(ctx context.Context, exe string, targets []string, parall
 	}
 
 	wg.Wait()
-	return results, failed, interrupted, gated
+	return results, failed, interrupted, gated, incomplete
 }
 
 // runIsolatedTargetsParallel scans every target in targets concurrently, up to
@@ -794,7 +828,7 @@ func runIsolatedTargetsParallel(cmd *cobra.Command, settings *config.Settings, s
 	// The db-isolate path merges into one shared DB and has no per-host output
 	// files, so host-level resume does not apply here (v1): no manifest callback,
 	// and the summary prints the generic re-run hint rather than a --resume tip.
-	results, failed, interrupted, gated := fanOutTargetScans(ctx, exe, targets, parallel, planFor, nil)
+	results, failed, interrupted, gated, incomplete := fanOutTargetScans(ctx, exe, targets, parallel, planFor, nil)
 
 	// The staging directory (and every child console in it) is removed when
 	// this returns; keep the failed children's logs the summary points at.
@@ -807,7 +841,7 @@ func runIsolatedTargetsParallel(cmd *cobra.Command, settings *config.Settings, s
 	// if every child failed or was interrupted there is nothing new in the
 	// destination to export. A gated child DID merge, so it counts toward having
 	// something to export.
-	batchErr := parallelBatchError(failed, interrupted, gated, len(targets))
+	batchErr := parallelBatchOutcome(failed, interrupted, gated, incomplete, len(targets))
 	if failed+interrupted < len(targets) {
 		// The batch itself can be a success here — children scanned and merged
 		// fine — so without this a run whose only artifact is missing exits 0.
@@ -844,7 +878,13 @@ func exportUnifiedFromDB(destCfg config.DatabaseConfig, opts *types.Options) err
 	)
 }
 
-// parallelBatchError decides the batch's exit status. A partial success is
+// parallelBatchError is parallelBatchOutcome for a batch with no
+// incomplete children.
+func parallelBatchError(failed, interrupted, gated, total int) error {
+	return parallelBatchOutcome(failed, interrupted, gated, 0, total)
+}
+
+// parallelBatchOutcome decides the batch's exit status. A partial success is
 // still a success, so the only non-zero outcomes are: every target genuinely
 // failed, or the batch was Ctrl-C'd before a single target finished cleanly
 // (everything either failed or was interrupted). A partial interrupt — some
@@ -863,7 +903,12 @@ func exportUnifiedFromDB(destCfg config.DatabaseConfig, opts *types.Options) err
 // but did not cover every target, and 99 of 100 targets failing must not read
 // as success. Precedence follows the single-target path: error (1) > gate (4) >
 // incomplete (5).
-func parallelBatchError(failed, interrupted, gated, total int) error {
+//
+// An incomplete child (exit 5) is not a failure either: it scanned and wrote
+// its output with partial coverage. It never counts toward "every target
+// failed", so a batch whose children were all merely time-boxed exits 5 rather
+// than 1, and any incomplete child makes the batch incomplete.
+func parallelBatchOutcome(failed, interrupted, gated, incomplete, total int) error {
 	if total == 0 {
 		return nil
 	}
@@ -877,8 +922,10 @@ func parallelBatchError(failed, interrupted, gated, total int) error {
 		//vigolium:not-usage gate result (exit 4), not a usage error
 		return gateError{fmt.Errorf("--fail-on: %d of %d targets tripped the severity gate", gated, total)}
 	}
-	if failed > 0 || interrupted > 0 {
-		return incompleteErrorf(apicontract.CodePartial, "%d of %d target scans failed and %d were interrupted", failed, total, interrupted)
+	if failed > 0 || interrupted > 0 || incomplete > 0 {
+		return incompleteErrorf(apicontract.CodePartial,
+			"%d of %d target scans failed, %d were interrupted and %d finished with partial coverage",
+			failed, total, interrupted, incomplete)
 	}
 	return nil
 }
@@ -891,7 +938,7 @@ func preserveFailedConsoles(results []targetResult, dir string) {
 	made := false
 	for i := range results {
 		r := &results[i]
-		if r.err == nil || r.interrupted || r.gated || r.console == "" {
+		if r.err == nil || r.interrupted || r.gated || r.incomplete || r.console == "" {
 			continue
 		}
 		data, err := os.ReadFile(r.console)
@@ -1051,7 +1098,7 @@ func printParallelSummary(results []targetResult, failed, interrupted, gated int
 	// Enumerate genuine failures only — each with its console for triage.
 	if failed > 0 {
 		for _, r := range results {
-			if r.err == nil || r.interrupted || r.gated {
+			if r.err == nil || r.interrupted || r.gated || r.incomplete {
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "  %s %s — %v (%s)\n",
@@ -1071,6 +1118,27 @@ func printParallelSummary(results []targetResult, failed, interrupted, gated int
 			terminal.BoldCyan("--fail-on "+scanFailOn))
 		for _, r := range results {
 			if !r.gated {
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "    %s %s\n", terminal.BoldYellow(terminal.SymbolSuccess), r.target)
+		}
+	}
+
+	// Incomplete targets get their own list as well: they scanned and wrote
+	// their output, so they are results rather than failures, but the operator
+	// should see which ones were only partly covered.
+	incomplete := 0
+	for _, r := range results {
+		if r.incomplete {
+			incomplete++
+		}
+	}
+	if incomplete > 0 {
+		fmt.Fprintf(os.Stderr, "  %s %s target(s) finished with partial coverage:\n",
+			terminal.BoldYellow(terminal.SymbolTarget),
+			terminal.BoldYellow(fmt.Sprintf("%d", incomplete)))
+		for _, r := range results {
+			if !r.incomplete {
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "    %s %s\n", terminal.BoldYellow(terminal.SymbolSuccess), r.target)
