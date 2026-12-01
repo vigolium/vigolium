@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+func TestTarEntryName(t *testing.T) {
+	tests := []struct {
+		rel  string
+		sep  rune
+		want string
+	}{
+		{`dir\sub\file.txt`, '\\', "dir/sub/file.txt"},
+		{"file.txt", '\\', "file.txt"},
+		{"dir/sub/file.txt", '/', "dir/sub/file.txt"},
+		// A backslash is an ordinary character in a Unix file name and must survive.
+		{`odd\name.txt`, '/', `odd\name.txt`},
+	}
+
+	for _, tt := range tests {
+		if got := tarEntryName(tt.rel, tt.sep); got != tt.want {
+			t.Errorf("tarEntryName(%q, %q) = %q, want %q", tt.rel, tt.sep, got, tt.want)
+		}
+	}
+}
+
 func TestValidateKey(t *testing.T) {
 	tests := []struct {
 		input   string

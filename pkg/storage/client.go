@@ -618,7 +618,7 @@ func createTarGz(w io.Writer, sourceDir string) error {
 		if err != nil {
 			return err
 		}
-		hdr.Name = relPath
+		hdr.Name = tarEntryName(relPath, filepath.Separator)
 
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
@@ -637,4 +637,15 @@ func createTarGz(w io.Writer, sourceDir string) error {
 		_, err = io.Copy(tw, f)
 		return err
 	})
+}
+
+// tarEntryName is the archive name for a path relative to the bundled
+// directory. Tar names always use forward slashes, whatever separator the host
+// uses; a bundle built on Windows otherwise extracts elsewhere as flat files
+// whose names contain backslashes.
+func tarEntryName(rel string, sep rune) string {
+	if sep == '/' {
+		return rel
+	}
+	return strings.ReplaceAll(rel, string(sep), "/")
 }
