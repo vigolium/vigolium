@@ -649,14 +649,26 @@ export async function jstangle(
     // Pass the *full* multi-value tracked-variable map so branch alternatives
     // (e.g. a base URL that is /api/v1 or /api/v2) each expand into a distinct
     // endpoint instead of being truncated to the first value.
-    const trackedVars = getTrackedVariablesMap();
-    const webpackRequests = getWebpackExtractedRequests(trackedVars, {
-      maxAlternativesPerValue: context.limits.maxAlternativesPerValue,
-      maxTemplateCombinations: context.limits.maxTemplateCombinations,
-    });
-    for (const request of webpackRequests) {
-      appendExtractedRequest(context, request, {
-        extractor: 'webpack-cross-module', client: 'bundle', confidence: 'medium',
+    //
+    // This runs after the stage loop, so it needs its own guard: a throw here
+    // would reject the whole analysis and discard what the stages produced.
+    try {
+      const trackedVars = getTrackedVariablesMap();
+      const webpackRequests = getWebpackExtractedRequests(trackedVars, {
+        maxAlternativesPerValue: context.limits.maxAlternativesPerValue,
+        maxTemplateCombinations: context.limits.maxTemplateCombinations,
+      });
+      for (const request of webpackRequests) {
+        appendExtractedRequest(context, request, {
+          extractor: 'webpack-cross-module', client: 'bundle', confidence: 'medium',
+        });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      context.partial = true;
+      context.addDiagnostic({
+        type: 'diagnostic', severity: 'warning', stage: 'webpackMerge',
+        code: 'internal_analysis_error', message, recoverable: true,
       });
     }
   }
