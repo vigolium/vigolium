@@ -47,7 +47,7 @@ func TestBuildRawResponseSplitsMultiValuedHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the stored response does not parse: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	got := resp.Header.Values("Set-Cookie")
 	if len(got) != 2 || got[0] != "sid=abc; Path=/" || got[1] != "prefs=dark; HttpOnly" {
 		t.Errorf("Set-Cookie values = %q, want the two cookies as two header lines", got)
