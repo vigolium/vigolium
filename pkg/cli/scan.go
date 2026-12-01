@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/internal/runner"
+	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"github.com/vigolium/vigolium/pkg/types"
@@ -307,10 +308,7 @@ func runScanCmd(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	// Override SQLite path if --db flag is set
-	if globalDB != "" {
-		settings.Database.Driver = "sqlite"
-		settings.Database.SQLite.Path = globalDB
-	}
+	clicommon.ApplyDBPathPin(&settings.Database, globalDB)
 
 	// Apply --ext / --ext-dir overrides before validation
 	applyGlobalExtFlagsToSettings(settings)

@@ -9,6 +9,7 @@ import (
 	"github.com/vigolium/vigolium/internal/scratch"
 
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"go.uber.org/zap"
@@ -70,10 +71,7 @@ var dbIsolateDestPath string
 // the unified output from once every child has merged in.
 func resolveDBIsolateDest(settings *config.Settings) (config.DatabaseConfig, error) {
 	destCfg := settings.Database
-	if globalDB != "" {
-		destCfg.Driver = "sqlite"
-		destCfg.SQLite.Path = globalDB
-	}
+	clicommon.ApplyDBPathPin(&destCfg, globalDB)
 	if destCfg.Driver != "sqlite" {
 		return destCfg, usageErrorf("--db-isolate requires a SQLite database (got driver %q)", destCfg.Driver)
 	}

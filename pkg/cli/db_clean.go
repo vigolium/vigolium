@@ -518,10 +518,7 @@ func resetDatabasePath() (*config.Settings, string, error) {
 		settings.Database.Driver = "sqlite"
 		settings.Database.SQLite.Path = "~/.vigolium/database-vgnm.sqlite"
 	}
-	if globalDB != "" {
-		settings.Database.Driver = "sqlite"
-		settings.Database.SQLite.Path = globalDB
-	}
+	clicommon.ApplyDBPathPin(&settings.Database, globalDB)
 
 	if settings.Database.Driver != "sqlite" {
 		return nil, "", fmt.Errorf("database reset is only supported for SQLite (current driver: %s)", settings.Database.Driver)

@@ -650,10 +650,7 @@ func runLocalIngest(cmd *cobra.Command, _ []string) (outcome ingestOutcome, err 
 		settings.Scope.CLIOriginMode = globalScopeOrigin
 	}
 
-	if globalDB != "" {
-		settings.Database.Driver = "sqlite"
-		settings.Database.SQLite.Path = globalDB
-	}
+	clicommon.ApplyDBPathPin(&settings.Database, globalDB)
 
 	if err := settings.Database.Validate(); err != nil {
 		return outcome, fmt.Errorf("invalid database configuration: %w", err)

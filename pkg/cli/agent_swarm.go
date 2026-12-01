@@ -374,10 +374,7 @@ func runAgentSwarm(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	// Override SQLite path if --db flag is set
-	if globalDB != "" {
-		settings.Database.Driver = "sqlite"
-		settings.Database.SQLite.Path = globalDB
-	}
+	clicommon.ApplyDBPathPin(&settings.Database, globalDB)
 
 	// Apply scanning profile
 	if swarmProfile != "" {
