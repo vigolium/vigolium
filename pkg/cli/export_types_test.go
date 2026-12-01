@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
+	"github.com/vigolium/vigolium/pkg/database"
 )
 
 func withExportFlags(t *testing.T, only, exclude []string) {
@@ -129,4 +130,83 @@ func TestExportQueryIgnoresCommandGlobals(t *testing.T) {
 	items, err = queryExportData(ctx, db, topExportQuery(""))
 	require.NoError(t, err)
 	require.Equal(t, 1, countExportItems(items).byType["http_record"])
+}
+
+// The shared item set is loaded for the union of what a run's formats render;
+// fs streams its own cursors and asks for nothing.
+func TestSharedItemTypes(t *testing.T) {
+	for _, formats := range [][]string{{"sarif"}, {"csv"}, {"junit"}, {"github"}, {"sarif", "csv"}} {
+		require.Equal(t, []string{"findings"}, sharedItemTypes(formats), "formats=%v", formats)
+	}
+	require.Empty(t, sharedItemTypes([]string{"fs"}))
+
+	mixed := sharedItemTypes([]string{"sarif", "html"})
+	require.Contains(t, mixed, "http")
+	require.Contains(t, mixed, "findings")
+
+	require.Contains(t, sharedItemTypes([]string{"report"}), "http")
+}
+
+// restrictTo only ever narrows a scope, and leaves it alone when the
+// restriction is empty or would keep nothing.
+func TestExportScopeRestrictTo(t *testing.T) {
+	got := fullExportScope.restrictTo([]string{"findings"})
+	require.True(t, got.includes("findings"))
+	for _, typ := range []string{"http", "scans", "oast"} {
+		require.False(t, got.includes(typ), "%s survived a findings-only restriction", typ)
+	}
+
+	// The empty-result guard: nothing of the restriction is in scope, so the
+	// scope comes back as it was.
+	httpOnly := newExportScope([]string{"http"})
+	got = httpOnly.restrictTo([]string{"findings"})
+	require.Equal(t, httpOnly, got)
+	require.True(t, got.includes("http"))
+
+	got = exportScope{exclude: []string{"findings"}}.restrictTo([]string{"findings", "scans"})
+	for _, typ := range exportTypeNames() {
+		require.Equal(t, typ == "scans", got.includes(typ), "type %s", typ)
+	}
+
+	// An implicitly excluded type the scope did not name is never widened in.
+	require.False(t, fullExportScope.restrictTo([]string{"modules"}).includes("modules"))
+
+	require.Equal(t, fullExportScope, fullExportScope.restrictTo(nil))
+	require.Equal(t, httpOnly, httpOnly.restrictTo(nil))
+}
+
+// A run whose formats are all findings-only (csv, sarif, junit, github) loads
+// the findings and never reads the traffic corpus.
+func TestFindingsOnlyExportDoesNotLoadRecords(t *testing.T) {
+	ctx := context.Background()
+	db := newExportTestDB(t)
+	seedFindingAndRecord(t, db, database.DefaultProjectUUID, "a")
+
+	before, err := queryExportData(ctx, db, exportQuery{scope: fullExportScope, projectUUID: database.DefaultProjectUUID})
+	require.NoError(t, err)
+	require.Positive(t, countExportItems(before).byType["http_record"], "the unnarrowed query reads the record")
+
+	run := &exportRun{sharedTypes: sharedItemTypes([]string{"sarif"}), projectUUID: database.DefaultProjectUUID}
+	items, err := run.loadItems(ctx, db)
+	require.NoError(t, err)
+
+	counts := countExportItems(items)
+	require.Zero(t, counts.byType["http_record"], "a findings-only run loaded records: %v", counts.byType)
+	require.Positive(t, counts.byType["finding"])
+	require.Less(t, len(items), len(before))
+}
+
+// One format that renders records is enough to keep them in the shared set.
+func TestMixedExportStillLoadsRecords(t *testing.T) {
+	ctx := context.Background()
+	db := newExportTestDB(t)
+	seedFindingAndRecord(t, db, database.DefaultProjectUUID, "a")
+
+	run := &exportRun{sharedTypes: sharedItemTypes([]string{"sarif", "html"}), projectUUID: database.DefaultProjectUUID}
+	items, err := run.loadItems(ctx, db)
+	require.NoError(t, err)
+
+	counts := countExportItems(items)
+	require.Positive(t, counts.byType["http_record"], "a mixed run lost its records: %v", counts.byType)
+	require.Positive(t, counts.byType["finding"])
 }

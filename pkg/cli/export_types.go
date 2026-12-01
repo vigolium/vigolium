@@ -64,6 +64,24 @@ func exportTypesForFormat(format string) []string {
 	return out
 }
 
+// sharedItemTypes lists the canonical record types the formats of one export
+// run read from the shared item set (exportRun.loadItems). fs streams its own
+// cursors and never touches that set, so it contributes nothing.
+func sharedItemTypes(formats []string) []string {
+	var out []string
+	for _, f := range formats {
+		if f == "fs" {
+			continue
+		}
+		for _, t := range exportTypesForFormat(f) {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
 // exportTypeNames lists the canonical names, for help and errors.
 func exportTypeNames() []string {
 	names := make([]string, 0, len(exportRecordTypes))

@@ -185,6 +185,27 @@ func (s exportScope) includes(dataType string) bool {
 	return !ok || !t.ImplicitlyExcluded
 }
 
+// restrictTo narrows s to the given canonical types: a type survives only if
+// s already includes it. It never widens — an implicitly excluded type that
+// s did not name stays out. An empty types list returns s unchanged, and so
+// does a restriction that would leave nothing (the caller's format/scope
+// validation owns that error).
+func (s exportScope) restrictTo(types []string) exportScope {
+	if len(types) == 0 {
+		return s
+	}
+	var keep []string
+	for _, t := range types {
+		if s.includes(t) {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) == 0 {
+		return s
+	}
+	return exportScope{only: keep, exclude: s.exclude}
+}
+
 // topExportScope is the scope the `vigolium export` command's --only and
 // --exclude build. Unknown names were rejected by validateExportOnly.
 func topExportScope() exportScope {
@@ -208,6 +229,10 @@ type exportEnvelope struct {
 	Type string      `json:"type"`
 	Data interface{} `json:"data"`
 }
+
+// EnvelopeType lets report renderers skip or count an envelope without
+// marshaling it (output.EnvelopeTyper).
+func (e exportEnvelope) EnvelopeType() string { return e.Type }
 
 // exportQuery is everything that selects the rows of one export: which record
 // types, the row filters, and the project and scan the rows belong to. Every
@@ -454,7 +479,11 @@ func runExportCmd(cmd *cobra.Command, args []string) error {
 	}
 
 	ctx := context.Background()
-	run := &exportRun{multi: len(specs) > 1}
+	formats := make([]string, 0, len(specs))
+	for _, s := range specs {
+		formats = append(formats, s.format)
+	}
+	run := &exportRun{multi: len(specs) > 1, sharedTypes: sharedItemTypes(formats)}
 	// Nil-safe when no format ever opened the DB (a modules-only jsonl export).
 	defer closeDatabaseOnExit()
 
@@ -595,6 +624,12 @@ type exportRun struct {
 	items    []any
 	itemsSet bool
 
+	// sharedTypes are the record types the formats of this run read from the
+	// shared item set. loadItems narrows its query to them, so a findings-only
+	// run (csv, sarif, junit, github) never reads the traffic corpus. Nil
+	// applies no narrowing.
+	sharedTypes []string
+
 	metaTarget   string
 	metaDuration string
 	metaSet      bool
@@ -659,7 +694,9 @@ func (r *exportRun) loadItems(ctx context.Context, db *database.DB) ([]any, erro
 	if r.itemsSet {
 		return r.items, nil
 	}
-	items, err := queryExportData(ctx, db, topExportQuery(r.projectUUID))
+	q := topExportQuery(r.projectUUID)
+	q.scope = q.scope.restrictTo(r.sharedTypes)
+	items, err := queryExportData(ctx, db, q)
 	if err != nil {
 		return nil, err
 	}
