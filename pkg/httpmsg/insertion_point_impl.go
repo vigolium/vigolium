@@ -501,6 +501,12 @@ type EncodedInsertionPoint struct {
 	prefix        []byte             // l: prefix bytes to prepend to encoded payload
 	encoder       Encoder            // p: encoder for payload transformation
 	insertionType InsertionPointType // h: insertion point type
+	// document marks a point whose base is a document embedded in another
+	// parameter (set by nested discovery), not an HTTP message. Such a base has
+	// no header block, so BuildRequest must not run UpdateContentLength on it:
+	// any blank line inside the document would be taken for a header/body
+	// separator and a Content-Length line written into the document.
+	document bool
 }
 
 // NewEncodedInsertionPoint creates a new encoded insertion point over a private
@@ -590,8 +596,9 @@ func (e *EncodedInsertionPoint) BuildRequest(payload []byte) []byte {
 	// Build request by replacing [startOffset:endOffset] with encoded payload
 	result := e.buildRequestWithPayload(encodedPayload)
 
-	// Update Content-Length if insertion type requires it
-	if InsertionPointRequiresContentLengthUpdate(e.insertionType) {
+	// Update Content-Length if insertion type requires it. A nested document
+	// is not an HTTP message; its parent's BuildRequest fixes the real one.
+	if !e.document && InsertionPointRequiresContentLengthUpdate(e.insertionType) {
 		updated, err := UpdateContentLength(result)
 		if err != nil {
 			return result

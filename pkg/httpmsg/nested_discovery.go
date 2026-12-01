@@ -156,6 +156,7 @@ func nestedFromParsed(shared *sharedBaseRequest, parentParam *Param, childBuf []
 			encoder,
 			ipType,
 		)
+		childIP.document = true
 
 		nestedIPs = append(nestedIPs, newNestedInsertionPointShared(shared, parentIP, childIP))
 	}
