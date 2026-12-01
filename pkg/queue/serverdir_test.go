@@ -91,9 +91,6 @@ func TestDiskQueueDiscardsStaleRecoveredTasks(t *testing.T) {
 // A second server on the same database gets a PID-suffixed sibling instead of
 // contending for the lock, and that sibling is removed on release.
 func TestServerQueueDirLockContentionFallsBack(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no flock")
-	}
 	root := t.TempDir()
 	first, err := OpenServerQueueDir(root, "db", false)
 	require.NoError(t, err)
@@ -110,9 +107,6 @@ func TestServerQueueDirLockContentionFallsBack(t *testing.T) {
 
 // The legacy sweep removes only directories whose PID is dead.
 func TestSweepLegacyServerQueuesOnlyDeadPIDs(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no liveness probe")
-	}
 	tmp, root := t.TempDir(), t.TempDir()
 	deadPID := 1 << 22 // above any default pid_max
 	live := filepath.Join(tmp, fmt.Sprintf("%s%d", LegacyServerQueuePrefix, os.Getppid()))
