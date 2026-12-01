@@ -62,8 +62,12 @@ func (m *Module) CanProcess(ctx *httpmsg.HttpRequestResponse) bool {
 	}
 	// The executor takes its once-per-origin claim after CanProcess passes, so a
 	// record that does not look like Next.js must be refused here or it spends
-	// the origin's only run.
-	return jsframework.LooksLikeNextJS(modkit.RegistryHostKey(ctx), ctx.Response().BodyToString())
+	// the origin's only run. The cached host fingerprint answers first, so the
+	// body is read only on a miss (jsframework.LooksLikeNextJS, split).
+	if jsframework.IsNextJS(modkit.RegistryHostKey(ctx)) {
+		return true
+	}
+	return jsframework.HasNextJSMarkers(ctx.Response().BodyToString())
 }
 
 func (m *Module) ScanPerHost(
