@@ -104,3 +104,14 @@ not recommended for production use.
 address (`--host 0.0.0.0`, or `$VIGOLIUM_SERVER_HOST`, which the Docker images
 set), the same rule the ingest proxy follows. Pass
 `--allow-unauthenticated-bind` to expose an unauthenticated API on purpose.
+
+A no-auth server refuses browser requests that come from another website. A
+request counts as a browser request when it carries an `Origin` or
+`Sec-Fetch-Site` header; one to `/api/` whose `Origin` is another site, or
+that has no `Origin` and says `Sec-Fetch-Site: cross-site`, gets a 403. The
+server's own dashboard, other loopback origins such as
+`http://localhost:5173`, browser extensions and origins listed in
+`server.cors_allowed_origins` are accepted. On a loopback bind, a browser
+request is also refused when its `Host` is neither a loopback name nor the
+host of a listed origin. Clients that send neither header (curl, scripts,
+proxy plugins) are unaffected, so this is not authentication.
