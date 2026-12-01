@@ -1,7 +1,9 @@
 package anomaly_ranking
 
 import (
+	"context"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,4 +81,53 @@ func TestFlush_NoUpdater(t *testing.T) {
 
 	// Should not panic and should clear buffers without a configured updater.
 	require.NotPanics(t, func() { m.Flush(scanCtx) })
+}
+
+type fakeRiskUpdater struct {
+	mu     sync.Mutex
+	scores map[string]int
+}
+
+func (f *fakeRiskUpdater) UpdateRiskScores(_ context.Context, scores map[string]int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.scores == nil {
+		f.scores = make(map[string]int)
+	}
+	for k, v := range scores {
+		f.scores[k] = v
+	}
+	return nil
+}
+
+// echoResolver resolves every request hash to a UUID derived from it.
+type echoResolver struct{}
+
+func (echoResolver) ResolveRequestUUID(hash string) string { return "uuid-" + hash }
+
+// TestFlush_OnlyTheCallingScan: the registry shares one module instance between
+// concurrent scans, so a flush must rank only the records the flushing scan
+// buffered, and leave the other scan's records for its own flush.
+func TestFlush_OnlyTheCallingScan(t *testing.T) {
+	t.Parallel()
+	m := New()
+	updA, updB := &fakeRiskUpdater{}, &fakeRiskUpdater{}
+	scanA := &modkit.ScanContext{RiskScoreUpdater: updA, RequestUUIDResolver: echoResolver{}}
+	scanB := &modkit.ScanContext{RiskScoreUpdater: updB, RequestUUIDResolver: echoResolver{}}
+
+	const perScan = minBatchSize + 1
+	for i := 0; i < perScan; i++ {
+		_, err := m.ScanPerRequest(makeCtx(fmt.Sprintf("/a%d", i), "HTTP/1.1 200 OK", "<html>a</html>"), scanA)
+		require.NoError(t, err)
+		_, err = m.ScanPerRequest(makeCtx(fmt.Sprintf("/b%d", i), "HTTP/1.1 200 OK", "<html>b</html>"), scanB)
+		require.NoError(t, err)
+	}
+
+	m.Flush(scanA)
+	assert.Len(t, updA.scores, perScan, "scan A's flush ranks scan A's records")
+	assert.Empty(t, updB.scores, "scan A's flush must not touch scan B")
+
+	m.Flush(scanB)
+	assert.Len(t, updB.scores, perScan, "scan B's records are still there for its own flush")
+	assert.Len(t, updA.scores, perScan, "scan B's flush must not touch scan A")
 }

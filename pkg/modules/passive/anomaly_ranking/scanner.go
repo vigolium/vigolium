@@ -35,15 +35,27 @@ type bufferedEntry struct {
 	requestHash string
 }
 
+// hostBuffers is one scan's buffered responses, per hostname.
+type hostBuffers struct {
+	mu      sync.Mutex
+	buffers map[string][]bufferedEntry
+}
+
+func newHostBuffers() *hostBuffers {
+	return &hostBuffers{buffers: make(map[string][]bufferedEntry)}
+}
+
 // Module implements a passive module that ranks HTTP responses by statistical
 // anomaly and updates risk_score on the corresponding database records.
 // It buffers per-host response attributes and flushes when the threshold is reached.
 type Module struct {
 	modkit.BasePassiveModule
 
-	mu      sync.Mutex
-	buffers map[string][]bufferedEntry // key: hostname
-	engine  *anomaly.Engine
+	// scans holds each scan's per-host buffers. The registry shares this module
+	// between every scan in the process, so the buffer is keyed by the
+	// executor's ScanContext (see modkit.ScanLocal).
+	scans  modkit.ScanLocal[hostBuffers]
+	engine *anomaly.Engine
 }
 
 // New creates a new anomaly ranking passive module.
@@ -60,8 +72,7 @@ func New() *Module {
 			modkit.ScanScopeRequest,
 			modkit.PassiveScanScopeResponse,
 		),
-		buffers: make(map[string][]bufferedEntry),
-		engine:  anomaly.NewDefaultEngine(),
+		engine: anomaly.NewDefaultEngine(),
 	}
 	m.ModuleTags = ModuleTags
 	return m
@@ -97,34 +108,35 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 
 	reqHash := ctx.Request().ID()
 
-	m.mu.Lock()
+	st := m.scans.Get(scanCtx, newHostBuffers)
+	st.mu.Lock()
 
 	// Enforce max tracked hosts
-	if _, exists := m.buffers[host]; !exists && len(m.buffers) >= maxTrackedHosts {
-		m.mu.Unlock()
+	if _, exists := st.buffers[host]; !exists && len(st.buffers) >= maxTrackedHosts {
+		st.mu.Unlock()
 		return nil, nil
 	}
 
-	buf := m.buffers[host]
+	buf := st.buffers[host]
 
 	// Enforce max records per host
 	if len(buf) >= maxRecordsPerHost {
-		m.mu.Unlock()
+		st.mu.Unlock()
 		return nil, nil
 	}
 
 	buf = append(buf, bufferedEntry{attrs: attrs, requestHash: reqHash})
-	m.buffers[host] = buf
+	st.buffers[host] = buf
 
 	if len(buf) >= flushThreshold {
 		// Take ownership of buffer and clear it
 		batch := buf
-		delete(m.buffers, host)
-		m.mu.Unlock()
+		delete(st.buffers, host)
+		st.mu.Unlock()
 
 		m.rankAndUpdate(batch, scanCtx)
 	} else {
-		m.mu.Unlock()
+		st.mu.Unlock()
 	}
 
 	return nil, nil
@@ -133,10 +145,14 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 // Flush implements modules.Flusher. Called after all workers finish to rank
 // any remaining buffered records.
 func (m *Module) Flush(scanCtx *modkit.ScanContext) {
-	m.mu.Lock()
-	remaining := m.buffers
-	m.buffers = make(map[string][]bufferedEntry)
-	m.mu.Unlock()
+	st := m.scans.Take(scanCtx)
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	remaining := st.buffers
+	st.buffers = nil
+	st.mu.Unlock()
 
 	for _, batch := range remaining {
 		if len(batch) < minBatchSize {
