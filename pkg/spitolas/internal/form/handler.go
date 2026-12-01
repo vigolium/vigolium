@@ -11,6 +11,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/vigolium/vigolium/internal/redact"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/config"
@@ -1116,13 +1117,10 @@ func leftUntouched(input *DetectedInput) bool {
 	}
 }
 
-// redactedLogValue stands in for a password field's value in a log line.
-const redactedLogValue = "<redacted>"
-
 // LogValue is what a log line may show for the value typed into input: the
-// value itself, or "<redacted>" when input is a password field — its type is
-// password, or its name/id/placeholder/label classifies it as one. The
-// crawl password, an operator-configured password and a trained one all pass
+// value itself, or redact.Placeholder ("<redacted>") when input is a password
+// field — its type is password, or its name/id/placeholder/label classifies it
+// as one. The crawl password, an operator-configured password and a trained one all pass
 // through the fill path, and none of them belongs in a log. It decides only
 // what is logged, never what is typed.
 func LogValue(input *DetectedInput, value string) string {
@@ -1130,7 +1128,7 @@ func LogValue(input *DetectedInput, value string) string {
 		return value
 	}
 	if input.Type == action.InputTypePassword || classifyField(input) == SemPassword {
-		return redactedLogValue
+		return redact.Placeholder
 	}
 	return value
 }
