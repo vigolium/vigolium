@@ -3,6 +3,7 @@ package nextjs_version_audit
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
 	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
 // vulnNextBody fingerprints the host as Next.js (via __NEXT_DATA__) and embeds
@@ -22,9 +24,21 @@ const vulnNextBody = `<html><body>
 <script>var NEXT_VERSION = "15.0.0";</script>
 </body></html>`
 
+// assertVersionCandidate checks the shape every advisory match is filed in: a
+// version match is an inference, so it is a Suspect/Tentative candidate that
+// keeps the advisory's own rating in its metadata.
+func assertVersionCandidate(t *testing.T, r *output.ResultEvent) {
+	t.Helper()
+	assert.Equal(t, output.RecordKindCandidate, r.RecordKind, "a version match is a candidate: %s", r.Info.Name)
+	assert.Equal(t, severity.Suspect, r.Info.Severity, r.Info.Name)
+	assert.Equal(t, severity.Tentative, r.Info.Confidence, r.Info.Name)
+	assert.True(t, strings.HasPrefix(r.Info.Name, "Potential Next.js "), "name=%q", r.Info.Name)
+	assert.NotEmpty(t, r.Metadata["advisory_severity"], "the advisory's own rating must be kept: %s", r.Info.Name)
+}
+
 // TestScanPerHost_FlagsVulnerableVersion drives the real scan method against a
 // Next.js host whose body discloses an affected version and asserts a CVE
-// finding is reported.
+// candidate is reported.
 func TestScanPerHost_FlagsVulnerableVersion(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -37,9 +51,46 @@ func TestScanPerHost_FlagsVulnerableVersion(t *testing.T) {
 
 	res, err := New().ScanPerHost(rr, client, &modkit.ScanContext{})
 	require.NoError(t, err)
-	require.NotEmpty(t, res, "expected at least one advisory finding for Next.js 15.0.0")
+	require.NotEmpty(t, res, "expected at least one advisory match for Next.js 15.0.0")
 	assert.Equal(t, ModuleID, res[0].ModuleID)
-	assert.Equal(t, output.RecordKindCandidate, res[0].RecordKind, "feature-conditioned advisories require applicability confirmation")
+	for _, r := range res {
+		assertVersionCandidate(t, r)
+	}
+}
+
+// TestScanPerHost_NoPrerequisiteAdvisoryIsStillCandidate is the regression test
+// for the version-only High finding: CVE-2024-39693 lists no prerequisites, and
+// 13.4.0 sits inside its reviewed interval (13.3.1 to 13.5.0). The match is
+// still only a version inference, so it must be a candidate like the rest.
+func TestScanPerHost_NoPrerequisiteAdvisoryIsStillCandidate(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	body := `<html><body>
+<script id="__NEXT_DATA__" type="application/json">{"buildId":"abc"}</script>
+<script>var NEXT_VERSION = "13.4.0";</script>
+</body></html>`
+
+	client := modtest.Requester(t)
+	rr := modtest.Response(modtest.Request(t, srv.URL+"/"), "text/html", body)
+
+	res, err := New().ScanPerHost(rr, client, &modkit.ScanContext{})
+	require.NoError(t, err)
+
+	var dos *output.ResultEvent
+	for _, r := range res {
+		if r.Metadata["cve"] == "CVE-2024-39693" {
+			dos = r
+			break
+		}
+	}
+	require.NotNil(t, dos, "Next.js 13.4.0 must match CVE-2024-39693")
+	assert.Empty(t, dos.Metadata["prerequisites"], "the advisory under test has no prerequisites")
+	assertVersionCandidate(t, dos)
+	assert.Equal(t, severity.High.String(), dos.Metadata["advisory_severity"])
 }
 
 // TestScanPerHost_PatchedVersionNoFinding ensures a Next.js host running a

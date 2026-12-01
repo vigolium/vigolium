@@ -99,17 +99,16 @@ func (m *Module) ScanPerHost(
 			continue
 		}
 
-		kind := output.RecordKindFinding
-		grade := output.EvidenceGradeCandidate
-		confidence := severity.Firm
+		// A version match is an inference, never a proof: every advisory is
+		// filed as a candidate, with the advisory's own rating in the metadata.
 		description := fmt.Sprintf(
 			"Next.js %s falls in the reviewed affected interval %s for %s: %s.",
 			evidence.version, formatVersionRange(matchedRange), adv.cve, adv.description,
 		)
 		if len(adv.prerequisites) > 0 {
-			kind = output.RecordKindCandidate
-			confidence = severity.Tentative
 			description += " Exploitability additionally requires: " + strings.Join(adv.prerequisites, "; ") + "."
+		} else {
+			description += " This is a version inference: a backported patch or a vendor build can make it wrong, so confirm the running version before acting."
 		}
 
 		results = append(results, &output.ResultEvent{
@@ -117,8 +116,8 @@ func (m *Module) ScanPerHost(
 			Host:          host,
 			URL:           target,
 			Matched:       target,
-			RecordKind:    kind,
-			EvidenceGrade: grade,
+			RecordKind:    output.RecordKindCandidate,
+			EvidenceGrade: output.EvidenceGradeCandidate,
 			ExtractedResults: []string{
 				fmt.Sprintf("Detected version: Next.js %s", evidence.version),
 				fmt.Sprintf("Version evidence: %s", evidence.source),
@@ -127,19 +126,20 @@ func (m *Module) ScanPerHost(
 				fmt.Sprintf("Patched boundary for this branch: %s", matchedRange.fixed),
 			},
 			Info: output.Info{
-				Name:        fmt.Sprintf("Next.js %s (%s)", adv.cve, adv.title),
+				Name:        fmt.Sprintf("Potential Next.js %s (%s)", adv.cve, adv.title),
 				Description: description,
-				Severity:    adv.severity,
-				Confidence:  confidence,
+				Severity:    severity.Suspect,
+				Confidence:  severity.Tentative,
 				Tags:        []string{"nextjs", "outdated", "cve", "version-audit"},
 				Reference:   []string{adv.reference},
 			},
 			Metadata: map[string]any{
-				"cve":              adv.cve,
-				"detected_version": evidence.version,
-				"version_source":   evidence.source,
-				"fixed_version":    matchedRange.fixed,
-				"prerequisites":    adv.prerequisites,
+				"cve":               adv.cve,
+				"advisory_severity": adv.severity.String(),
+				"detected_version":  evidence.version,
+				"version_source":    evidence.source,
+				"fixed_version":     matchedRange.fixed,
+				"prerequisites":     adv.prerequisites,
 			},
 		})
 	}

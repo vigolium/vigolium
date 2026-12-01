@@ -15,8 +15,8 @@ var (
 
 **Fix:** Upgrade Next.js to at or above the fixed version for the matched advisory.`
 
-	ModuleConfirmation = "Version match requires an explicitly Next.js-qualified marker and a reviewed branch-specific interval; prerequisite-dependent advisories remain candidates"
-	ModuleSeverity     = severity.High
-	ModuleConfidence   = severity.Firm
+	ModuleConfirmation = "Version match requires an explicitly Next.js-qualified marker and a reviewed branch-specific interval; every match is a version inference filed as a candidate, not a confirmed vulnerability"
+	ModuleSeverity     = severity.Suspect
+	ModuleConfidence   = severity.Tentative
 	ModuleTags         = []string{"nextjs", "javascript", "fingerprint", "light"}
 )
