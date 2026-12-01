@@ -112,6 +112,36 @@ func resolveReportSharedURL(meta HTMLReportMeta) string {
 	return os.Getenv("VIGOLIUM_REPORT_SHARED_URL")
 }
 
+// jsStringContent returns s encoded for the inside of a double-quoted
+// JavaScript string literal in an HTML <script> block. encoding/json escapes
+// quotes, backslashes, control characters, U+2028/U+2029 and — because HTML
+// escaping is on by default — '<', '>' and '&', so the value can neither end
+// the string nor the script element. The surrounding quotes are dropped
+// because the template supplies them.
+func jsStringContent(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil || len(b) < 2 {
+		return ""
+	}
+	return string(b[1 : len(b)-1])
+}
+
+// fillReportHead substitutes the report metadata into the template text that
+// precedes the results array. Values are encoded with jsStringContent, and a
+// single-pass replacer is used so a value that itself contains a placeholder
+// is never expanded a second time.
+func fillReportHead(head, title, generatedAt string, meta HTMLReportMeta) string {
+	return strings.NewReplacer(
+		"{{.Title}}", jsStringContent(title),
+		"{{.GeneratedAt}}", jsStringContent(generatedAt),
+		"{{.ScanDuration}}", jsStringContent(meta.ScanDuration),
+		"{{.ScanTarget}}", jsStringContent(meta.ScanTarget),
+		"{{.VigoliumVersion}}", jsStringContent(meta.Version),
+		"{{.ReportSharedURL}}", jsStringContent(resolveReportSharedURL(meta)),
+		"{{.DataExpected}}", "true",
+	).Replace(head)
+}
+
 // GenerateHTMLReport renders the embedded template.html template
 // with the provided items to outputPath. If title is empty it defaults
 // to "Vigolium Scan Report".
@@ -158,17 +188,12 @@ func GenerateHTMLReport(items []any, outputPath string, meta HTMLReportMeta) err
 	if generatedAt == "" {
 		generatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	}
-	before := strings.Replace(parts[0], "{{.Title}}", title, 1)
-	before = strings.Replace(before, "{{.GeneratedAt}}", generatedAt, 1)
-	before = strings.Replace(before, "{{.ScanDuration}}", meta.ScanDuration, 1)
-	before = strings.Replace(before, "{{.ScanTarget}}", meta.ScanTarget, 1)
-	before = strings.Replace(before, "{{.VigoliumVersion}}", meta.Version, 1)
-	before = strings.Replace(before, "{{.ReportSharedURL}}", resolveReportSharedURL(meta), 1)
-	// Signal to the viewer that real data WAS generated. If the data array below
-	// is too large for the browser to parse, that <script> throws and leaves
+	// fillReportHead also sets the data-expected sentinel, signalling to the
+	// viewer that real data WAS generated. If the data array below is too large
+	// for the browser to parse, that <script> throws and leaves
 	// window.__VIGOLIUM_REPORT__ undefined — the sentinel lets the viewer show a
 	// "failed to load" error instead of silently rendering its demo data.
-	before = strings.ReplaceAll(before, "{{.DataExpected}}", "true")
+	before := fillReportHead(parts[0], title, generatedAt, meta)
 	if _, err := w.WriteString(before); err != nil {
 		return err
 	}
@@ -234,13 +259,7 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 	if generatedAt == "" {
 		generatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	}
-	before := strings.Replace(parts[0], "{{.Title}}", title, 1)
-	before = strings.Replace(before, "{{.GeneratedAt}}", generatedAt, 1)
-	before = strings.Replace(before, "{{.ScanDuration}}", meta.ScanDuration, 1)
-	before = strings.Replace(before, "{{.ScanTarget}}", meta.ScanTarget, 1)
-	before = strings.Replace(before, "{{.VigoliumVersion}}", meta.Version, 1)
-	before = strings.Replace(before, "{{.ReportSharedURL}}", resolveReportSharedURL(meta), 1)
-	before = strings.ReplaceAll(before, "{{.DataExpected}}", "true")
+	before := fillReportHead(parts[0], title, generatedAt, meta)
 
 	aw := &reportArrayWriter{budget: int64(htmlReportBodyBudgetBytes)}
 	err = atomicfile.Write(outputPath, func(w *bufio.Writer) error {
