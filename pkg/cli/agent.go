@@ -285,6 +285,14 @@ func runAgentQuery(cmd *cobra.Command, args []string) error {
 	// Create session directory for agent artifacts. Created before engine.Run
 	// so we can tee the stream into {sessionDir}/runtime.log for `vigolium log`.
 	queryAgenticScanUUID := pinnedOrNewUUID(globalScanUUID)
+	projectUUID, _ := resolveProjectUUID()
+	// A pinned UUID that names an earlier run is refused before its session
+	// directory, runtime.log or row can be touched.
+	if !agentDryRun && globalScanUUID != "" {
+		if err := claimPinnedAgentRun(ctx, repo, queryAgenticScanUUID, projectUUID, "query"); err != nil {
+			return err
+		}
+	}
 	var sessionDir string
 	if !agentDryRun {
 		var sdErr error
@@ -302,7 +310,6 @@ func runAgentQuery(cmd *cobra.Command, args []string) error {
 	// The query's own agentic_scans row, so `agent session`, `log ls` and
 	// `finding --agentic-scan` find it like any other agent run. A dry run
 	// renders a prompt only and records nothing.
-	projectUUID, _ := resolveProjectUUID()
 	startedAt := time.Now()
 	if !agentDryRun {
 		_, model := settings.Agent.BackendMeta()
@@ -336,7 +343,7 @@ func runAgentQuery(cmd *cobra.Command, args []string) error {
 			end.Err = nil
 		}
 		dbStatus, _ := agentRunStatus(end)
-		fin := agenticScanRowFinish{Status: dbStatus}
+		fin := agenticScanRowFinish{Status: dbStatus, ProjectUUID: projectUUID}
 		if err != nil {
 			fin.ErrorMessage = err.Error()
 		}
