@@ -170,7 +170,7 @@ func sendRawHTTPWith(ctx context.Context, client *gohttp.Client, raw []byte, t s
 	hops := 0
 	policy := client.CheckRedirect
 	if policy == nil {
-		policy = RedirectLimit(maxReplayRedirects)
+		policy = RedirectLimit(MaxRedirects)
 	}
 	sendClient := *client
 	sendClient.CheckRedirect = func(next *gohttp.Request, via []*gohttp.Request) error {
@@ -231,9 +231,9 @@ func sendRawHTTPWith(ctx context.Context, client *gohttp.Client, raw []byte, t s
 	return out
 }
 
-// maxReplayRedirects is how many redirects a replay follows (net/http's own
+// MaxRedirects is how many redirects a replay follows (net/http's own
 // default).
-const maxReplayRedirects = 10
+const MaxRedirects = 10
 
 // RedirectLimit is a CheckRedirect policy that stops after n requests in a
 // redirect chain (net/http's counting: the first request included).
