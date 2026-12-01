@@ -92,9 +92,11 @@ jobs:
     name: Unit tests (race detector)
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    # Non-blocking while existing races are burned down (plan H2: two weeks).
-    # To make it gate merges, delete this line and move `race` from ADVISORY to
-    # the required set in the ci-ok job below.
+    # Advisory (non-blocking). Added 2026-10-10 as a two-week burn-down of
+    # existing races; that window has passed. Status on 2026-12-01: still
+    # advisory, and the repository records no list of remaining races. To make
+    # it gate: delete this line and move `race` from ADVISORY to the required
+    # set in the ci-ok job below.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v6
@@ -111,8 +113,10 @@ jobs:
     name: PostgreSQL e2e
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    # Best-effort for two weeks (decision D22), then required: delete this line
-    # and move `postgres` from ADVISORY to the required set in ci-ok.
+    # Advisory (non-blocking). Added 2026-10-10 as a two-week best-effort job;
+    # that window has passed. Status on 2026-12-01: still advisory. To make it
+    # required: delete this line and move `postgres` from ADVISORY to the
+    # required set in ci-ok.
     continue-on-error: true
     services:
       # Mirrors test/testdata/postgres/docker-compose.yaml (what
