@@ -45,6 +45,36 @@ func TestRiskyPayloadsAllowed(t *testing.T) {
 	}
 }
 
+// TestRiskyPayloadsDeniedUnderSafe checks what the runner hands the executor:
+// --safe sets the veto (and allows nothing) even at --intensity deep or with
+// the opt-in, while a non-safe scan never sets it.
+func TestRiskyPayloadsDeniedUnderSafe(t *testing.T) {
+	yes := true
+	cases := []struct {
+		name        string
+		r           *Runner
+		wantDenied  bool
+		wantAllowed bool
+	}{
+		{"safe deep", &Runner{options: &types.Options{Safe: true, Intensity: "deep"}, settings: config.DefaultSettings()}, true, false},
+		{"safe deep opt-in", &Runner{options: &types.Options{Safe: true, Intensity: "deep", AllowRiskyPayloads: &yes}, settings: config.DefaultSettings()}, true, false},
+		{"deep", &Runner{options: &types.Options{Intensity: "deep"}, settings: config.DefaultSettings()}, false, true},
+		{"default", &Runner{options: &types.Options{}, settings: config.DefaultSettings()}, false, false},
+		{"nil runner", (*Runner)(nil), false, false},
+		{"nil options", &Runner{}, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.r.riskyPayloadsDenied(); got != c.wantDenied {
+				t.Errorf("riskyPayloadsDenied() = %v, want %v", got, c.wantDenied)
+			}
+			if got := c.r.riskyPayloadsAllowed(); got != c.wantAllowed {
+				t.Errorf("riskyPayloadsAllowed() = %v, want %v", got, c.wantAllowed)
+			}
+		})
+	}
+}
+
 func TestFilterRiskHighModules(t *testing.T) {
 	r := &Runner{}
 	active := []modules.ActiveModule{

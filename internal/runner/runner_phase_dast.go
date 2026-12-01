@@ -318,6 +318,7 @@ func (r *Runner) runDynamicAssessmentPhase(ctx context.Context, infra *phaseInfr
 		DeepScan:             strings.EqualFold(r.options.Intensity, "deep"),
 		ExternalFetcher:      r.externalFetcher(),
 		AllowRiskyPayloads:   r.riskyPayloadsAllowed(),
+		DenyRiskyPayloads:    r.riskyPayloadsDenied(),
 		AllowWrites:          r.options.AllowWrites,
 		NoParamDedup:         r.options.NoParamDedup,
 		HeaderPointsAll:      r.headerPointsAll(),

@@ -151,6 +151,14 @@ func (r *Runner) riskyPayloadsAllowed() bool {
 	return RiskyPayloadsAllowed(r.options, r.settings)
 }
 
+// riskyPayloadsDenied reports --safe's veto for the executor. The module-level
+// check (ScanContext.RiskyPayloadsAllowed) also honours DeepScan, which a
+// --safe scan at --intensity deep still sets, so "not allowed" has to be said
+// explicitly.
+func (r *Runner) riskyPayloadsDenied() bool {
+	return r != nil && r.options != nil && r.options.Safe
+}
+
 // loginCredsPolicy resolves the spider's common-credential login pass for an
 // intensity in one place: enabled off at quick/lite (a fast pass never makes
 // active login attempts), on with the full documented list at deep/full, and on
