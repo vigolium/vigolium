@@ -20,6 +20,8 @@ package httpmsg
 import (
 	"fmt"
 	"strconv"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"go.uber.org/zap"
 )
@@ -605,15 +607,24 @@ func unescapeJSON(s string) string {
 				result = append(result, '\t')
 				i += 2
 			case 'u':
-				// Unicode escape: \uXXXX
-				if i+5 < len(s) {
-					hex := s[i+2 : i+6]
-					if val, err := strconv.ParseInt(hex, 16, 32); err == nil {
-						// For simplicity, just append as UTF-8
-						result = append(result, byte(val))
-						i += 6
-						continue
+				// Unicode escape: \uXXXX, appended as UTF-8. A high surrogate
+				// followed by a low one (\uD83D\uDE00) is one code point.
+				if r, ok := parseHex4(s, i+2); ok {
+					i += 6
+					if utf16.IsSurrogate(r) {
+						if lo, ok := parseHex4(s, i+2); ok && i+1 < len(s) && s[i] == '\\' && s[i+1] == 'u' {
+							if dec := utf16.DecodeRune(r, lo); dec != utf8.RuneError {
+								r = dec
+								i += 6
+							} else {
+								r = utf8.RuneError
+							}
+						} else {
+							r = utf8.RuneError
+						}
 					}
+					result = utf8.AppendRune(result, r)
+					continue
 				}
 				// Invalid unicode escape, keep as-is
 				result = append(result, '\\')
@@ -630,4 +641,16 @@ func unescapeJSON(s string) string {
 	}
 
 	return string(result)
+}
+
+// parseHex4 reads the four hex digits of a \uXXXX escape starting at s[at].
+func parseHex4(s string, at int) (rune, bool) {
+	if at < 0 || at+4 > len(s) {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s[at:at+4], 16, 16)
+	if err != nil {
+		return 0, false
+	}
+	return rune(v), true
 }

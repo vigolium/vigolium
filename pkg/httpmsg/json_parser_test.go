@@ -77,6 +77,48 @@ func TestJSONParser_EscapedStrings(t *testing.T) {
 			},
 		},
 		{
+			name:          "unicode escape above ASCII",
+			json:          `{"t":"caf\u00e9"}`,
+			expectedCount: 1,
+			expectations: map[string]struct {
+				value    string
+				metadata string
+			}{
+				"t": {
+					value:    "café", // Two UTF-8 bytes (c3 a9), not the single byte e9
+					metadata: "t",
+				},
+			},
+		},
+		{
+			name:          "unicode escape BMP",
+			json:          `{"t":"\u4e2d"}`,
+			expectedCount: 1,
+			expectations: map[string]struct {
+				value    string
+				metadata string
+			}{
+				"t": {
+					value:    "中", // Three UTF-8 bytes (e4 b8 ad)
+					metadata: "t",
+				},
+			},
+		},
+		{
+			name:          "unicode surrogate pair",
+			json:          `{"t":"\ud83d\ude00"}`,
+			expectedCount: 1,
+			expectations: map[string]struct {
+				value    string
+				metadata string
+			}{
+				"t": {
+					value:    "\U0001F600", // One code point (f0 9f 98 80) from two escapes
+					metadata: "t",
+				},
+			},
+		},
+		{
 			name:          "complex nested with escapes",
 			json:          `{"user":{"name":"John \"The Boss\" Smith","title":"CEO\\CFO"}}`,
 			expectedCount: 2,
