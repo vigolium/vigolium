@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/diagnostics"
+	"github.com/vigolium/vigolium/pkg/nucleitemplates"
 	"github.com/vigolium/vigolium/pkg/selfupdate"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"go.uber.org/zap"
@@ -201,7 +202,8 @@ func runUpdateCmd(cmd *cobra.Command, args []string) error {
 		updateSay("%s %s\n", terminal.InfoSymbol(), terminal.White(msg))
 	case doTemplates:
 		updateSay("\n%s %s\n", terminal.BoldCyan(terminal.SymbolStart), terminal.White("Updating nuclei templates..."))
-		if msg, terr := updateNucleiTemplates(templatesDir); terr != nil {
+		pin := nucleitemplates.Pin{Version: settings.KnownIssueScan.TemplatesVersion, SHA256: settings.KnownIssueScan.TemplatesSHA256}
+		if msg, terr := updateNucleiTemplates(templatesDir, pin); terr != nil {
 			out.Steps = append(out.Steps, updateStepResult{Step: "templates", Status: stepFailed, Message: terr.Error()})
 			if firstErr == nil {
 				firstErr = terr
@@ -361,41 +363,92 @@ func installDirPathWarning(step updateStepResult) string {
 		exe, filepath.Dir(step.Path))
 }
 
-// updateNucleiTemplates refreshes the templates checkout in place when it is an
-// existing git clone, clones it fresh when absent, and refuses to touch a path
-// that exists but is not a git repository (it may hold user data).
+// updateNucleiTemplates refreshes the templates at dir. With a pin
+// (known_issue_scan.templates_version / templates_sha256) it installs that
+// release through the shared installer, replacing a git checkout if one is
+// there — a pin names a release archive, a git checkout tracks a branch — and
+// downloads nothing when the installer's marker already records the pinned
+// release. Without a pin, a directory the installer wrote gets the latest
+// release through the installer, while a git checkout is refreshed in place and
+// an absent directory is cloned, as before. A directory that is neither a git
+// checkout nor installer-written is left alone (it may hold user data).
 //
 // The codebase clones with --depth 1, so a plain `git pull` is unsafe; a
 // shallow fetch followed by `reset --hard FETCH_HEAD` is the robust shallow
 // update and does not depend on knowing the default branch name.
-func updateNucleiTemplates(dir string) (string, error) {
+func updateNucleiTemplates(dir string, pin nucleitemplates.Pin) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), updateStepTimeout)
 	defer cancel()
 
+	wantVersion, wantSHA := strings.TrimSpace(pin.Version), strings.TrimSpace(pin.SHA256)
+	pinned := wantVersion != "" || wantSHA != ""
+
 	info, err := os.Stat(dir)
 	switch {
-	case err == nil && info.IsDir():
-		if gi, gerr := os.Stat(filepath.Join(dir, ".git")); gerr != nil || !gi.IsDir() {
-			return "", fmt.Errorf("%s exists but is not a git repository; remove it (or point known_issue_scan.templates_dir elsewhere) and re-run", config.ContractPath(dir))
+	case err == nil && !info.IsDir():
+		return "", fmt.Errorf("%s exists but is not a directory", config.ContractPath(dir))
+	case err != nil && !os.IsNotExist(err):
+		return "", fmt.Errorf("cannot stat %s: %w", config.ContractPath(dir), err)
+	}
+
+	// What an existing directory is: a git checkout, one the shared installer
+	// wrote (it carries a readable marker), or neither.
+	var isGit bool
+	var marker *nucleitemplates.Marker
+	if err == nil {
+		if gi, gerr := os.Stat(filepath.Join(dir, ".git")); gerr == nil && gi.IsDir() {
+			isGit = true
 		}
-		if e := runGit(ctx, dir, "fetch", "--quiet", "--depth", "1", "origin"); e != nil {
+		if m, merr := nucleitemplates.ReadMarker(dir); merr == nil {
+			marker = m
+		}
+		if !isGit && marker == nil {
+			return "", fmt.Errorf("%s exists but is neither a git checkout nor a vigolium-installed templates directory; remove it (or point known_issue_scan.templates_dir elsewhere) and re-run", config.ContractPath(dir))
+		}
+	}
+
+	switch {
+	case pinned:
+		if marker != nil && wantVersion != "" && wantVersion == marker.Version &&
+			(wantSHA == "" || strings.EqualFold(wantSHA, marker.SHA256)) {
+			return fmt.Sprintf("nuclei templates already at pinned %s at %s", marker.Version, config.ContractPath(dir)), nil
+		}
+		return installTemplatesRelease(ctx, dir, pin)
+	case marker != nil && !isGit:
+		return installTemplatesRelease(ctx, dir, nucleitemplates.Pin{})
+	case isGit:
+		if e := gitRun(ctx, dir, "fetch", "--quiet", "--depth", "1", "origin"); e != nil {
 			return "", fmt.Errorf("git fetch failed: %w", e)
 		}
-		if e := runGit(ctx, dir, "reset", "--quiet", "--hard", "FETCH_HEAD"); e != nil {
+		if e := gitRun(ctx, dir, "reset", "--quiet", "--hard", "FETCH_HEAD"); e != nil {
 			return "", fmt.Errorf("git reset failed: %w", e)
 		}
 		return fmt.Sprintf("nuclei templates updated at %s", config.ContractPath(dir)), nil
-	case err == nil && !info.IsDir():
-		return "", fmt.Errorf("%s exists but is not a directory", config.ContractPath(dir))
-	case os.IsNotExist(err):
-		if e := runGit(ctx, "", "clone", "--quiet", "--depth", "1", nucleiTemplatesRepo, dir); e != nil {
+	default: // absent
+		if e := gitRun(ctx, "", "clone", "--quiet", "--depth", "1", nucleiTemplatesRepo, dir); e != nil {
 			return "", fmt.Errorf("git clone failed: %w", e)
 		}
 		return fmt.Sprintf("nuclei templates cloned to %s", config.ContractPath(dir)), nil
-	default:
-		return "", fmt.Errorf("cannot stat %s: %w", config.ContractPath(dir), err)
 	}
 }
+
+// installTemplatesRelease installs the release pin selects (the latest when it
+// is the zero Pin) through the shared installer and words the outcome for the
+// templates step.
+func installTemplatesRelease(ctx context.Context, dir string, pin nucleitemplates.Pin) (string, error) {
+	m, err := installNucleiTemplates(ctx, dir, pin)
+	if err != nil {
+		return "", fmt.Errorf("install nuclei templates: %w", err)
+	}
+	return fmt.Sprintf("nuclei templates %s installed at %s", m.Version, config.ContractPath(dir)), nil
+}
+
+// installNucleiTemplates is nucleitemplates.Install and gitRun is runGit; both
+// are variables so tests can replace them. Nothing in production reassigns them.
+var (
+	installNucleiTemplates = nucleitemplates.Install
+	gitRun                 = runGit
+)
 
 // runGit runs git with output wired to stderr. When dir is non-empty it is
 // passed via -C so the command operates on that working tree.
