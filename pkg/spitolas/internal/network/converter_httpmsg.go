@@ -68,10 +68,7 @@ func buildRawRequest(entry *TrafficEntry, u *url.URL) []byte {
 		if strings.EqualFold(k, "Host") {
 			continue
 		}
-		b.WriteString(k)
-		b.WriteString(": ")
-		b.WriteString(v)
-		b.WriteString("\r\n")
+		writeHeaderLines(&b, k, v)
 	}
 
 	// End of headers
@@ -103,10 +100,7 @@ func buildRawResponse(entry *TrafficEntry) []byte {
 	// Headers
 	if entry.Response.Headers != nil {
 		for k, v := range entry.Response.Headers {
-			b.WriteString(k)
-			b.WriteString(": ")
-			b.WriteString(v)
-			b.WriteString("\r\n")
+			writeHeaderLines(&b, k, v)
 		}
 	}
 
@@ -168,5 +162,25 @@ func statusText(code int) string {
 		return "Service Unavailable"
 	default:
 		return "Unknown"
+	}
+}
+
+// writeHeaderLines writes one "Name: value" line per value of a header. The
+// browser protocol reports a header that occurred several times (Set-Cookie
+// above all) as a single value joined with "\n"; written verbatim, that puts a
+// bare line feed inside the header block and every value after the first is no
+// longer a header line to whatever parses the stored message. A header value
+// can never legitimately contain CR or LF, so splitting on both is always
+// right. An empty value still produces its line.
+func writeHeaderLines(b *strings.Builder, name, value string) {
+	values := strings.FieldsFunc(value, func(r rune) bool { return r == '\n' || r == '\r' })
+	if len(values) == 0 {
+		values = []string{""}
+	}
+	for _, v := range values {
+		b.WriteString(name)
+		b.WriteString(": ")
+		b.WriteString(v)
+		b.WriteString("\r\n")
 	}
 }
