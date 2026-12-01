@@ -191,6 +191,9 @@ type ExecutorConfig struct {
 	// dynamic-assessment.allow_risky_payloads) into ScanContext, unlocking
 	// risk:high payloads below deep.
 	AllowRiskyPayloads bool
+	// DenyRiskyPayloads mirrors --safe into ScanContext.RiskyPayloadsDenied: no
+	// risk:high payload, even when DeepScan is set.
+	DenyRiskyPayloads bool
 	// NoParamDedup mirrors --no-param-dedup into ScanContext: modules sharing
 	// a vuln class stop skipping parameters another module already reported
 	// (dispatch-time, in-task and in-module checks alike).

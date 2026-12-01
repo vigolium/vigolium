@@ -420,6 +420,7 @@ func NewExecutor(
 	e.scanCtx.DeepScan = cfg.DeepScan
 	e.scanCtx.ExternalFetcher = cfg.ExternalFetcher
 	e.scanCtx.AllowRiskyPayloads = cfg.AllowRiskyPayloads
+	e.scanCtx.RiskyPayloadsDenied = cfg.DenyRiskyPayloads
 	e.scanCtx.NoParamDedup = cfg.NoParamDedup
 	// Header insertion-point gate.
 	e.scanCtx.HeaderPointsAll = cfg.HeaderPointsAll
