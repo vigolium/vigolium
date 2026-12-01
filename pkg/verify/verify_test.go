@@ -19,11 +19,14 @@ import (
 	"github.com/uptrace/bun/driver/sqliteshim"
 
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/pkg/core"
+	"github.com/vigolium/vigolium/pkg/core/services"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/jsext"
 	"github.com/vigolium/vigolium/pkg/modules"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
+	"github.com/vigolium/vigolium/pkg/output"
 )
 
 const (
@@ -230,6 +233,99 @@ func TestRun_UnreachableIsInconclusive(t *testing.T) {
 	})
 	res := Run(ctx, Reconstruct(ctx, repo, database.DefaultProjectUUID, f, nil), RunOptions{Requester: modtest.Requester(t)})
 	assert.Equal(t, database.VerdictInconclusive, res.Verdict, res.Reason)
+}
+
+// TestRun_ThrottledIsInconclusive: a target that answers every probe with 429
+// never let the module test the point, so the clean run is inconclusive — not
+// not_reproduced, which --mark would turn into false_positive.
+func TestRun_ThrottledIsInconclusive(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("id") != "1" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = io.WriteString(w, "<html>normal page</html>")
+	}))
+	t.Cleanup(srv.Close)
+
+	base := withResponse(modtest.Request(t, srv.URL+"/item?id=1&q=x"), "item page")
+	baseUUID := saveRecord(t, repo, base, "scanner")
+	f := saveFinding(t, repo, &database.Finding{
+		ModuleID: sqliModule, ModuleName: "SQL Injection (Error-Based)", URL: srv.URL + "/item?id=1&q=x",
+		Request: payloadRequest(t, base, "id", "1'"), OriginRecordUUID: baseUUID,
+		InsertionPoint: &database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id"},
+	})
+
+	res := Run(ctx, Reconstruct(ctx, repo, database.DefaultProjectUUID, f, nil),
+		RunOptions{Requester: modtest.RequesterNoThrottlePause(t)})
+	require.Equal(t, database.VerdictInconclusive, res.Verdict, res.Reason)
+	assert.Contains(t, res.Reason, "throttled")
+	assert.Zero(t, res.Matched)
+}
+
+func TestInconclusiveSkip(t *testing.T) {
+	cases := []struct {
+		name              string
+		skips             map[string]int64
+		methodPolicySkips int64
+		want              string // substring of the reason; "" means no reason
+	}{
+		{name: "nothing skipped", skips: nil, want: ""},
+		{name: "throttled", skips: map[string]int64{core.SkipReasonInconclusiveThrottled: 1}, want: "throttled"},
+		{name: "header gated", skips: map[string]int64{core.SkipReasonHeaderGated: 2}, want: "header gate"},
+		{name: "method policy", skips: map[string]int64{}, methodPolicySkips: 1, want: "traffic policy"},
+		{name: "other reasons are not its business", skips: map[string]int64{core.SkipReasonTimeout: 1}, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := inconclusiveSkip(tc.skips, tc.methodPolicySkips)
+			if tc.want == "" {
+				assert.Empty(t, got)
+				return
+			}
+			require.NotEmpty(t, got)
+			assert.Contains(t, got, tc.want)
+		})
+	}
+}
+
+// TestRunExecutorConfig_HeaderGateOffForSinglePoint: the header gate is off
+// only when the run is narrowed to one named point; with no point filter it
+// stays on, or the module would test every header of the record.
+func TestRunExecutorConfig_HeaderGateOffForSinglePoint(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	base := withResponse(modtest.Request(t, "http://app.test/item?id=1&q=x"), "item page")
+	baseUUID := saveRecord(t, repo, base, "scanner")
+	headerPointsAll := func(p *Plan) bool {
+		return p.executorConfig(RunOptions{}, &services.Services{}, false, new(atomic.Int64), func(*output.ResultEvent) {}).HeaderPointsAll
+	}
+
+	withPoint := saveFinding(t, repo, &database.Finding{
+		ModuleID: sqliModule, ModuleName: "SQLi", FindingHash: strings.Repeat("01", 20),
+		URL: "http://app.test/item?id=1&q=x", Request: payloadRequest(t, base, "id", "1'"),
+		OriginRecordUUID: baseUUID, InsertionPoint: &database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id"}, Payload: "1'",
+	})
+	p := Reconstruct(ctx, repo, database.DefaultProjectUUID, withPoint, nil)
+	require.Empty(t, p.Verdict, p.Reason)
+	require.NotNil(t, p.InsertionPoint)
+	assert.True(t, headerPointsAll(p), "a single-point re-run must not be header-gated")
+
+	noPoint := saveFinding(t, repo, &database.Finding{
+		ModuleID: sqliModule, ModuleName: "SQLi", FindingHash: strings.Repeat("02", 20),
+		URL: "http://app.test/item?id=1&q=x", OriginRecordUUID: baseUUID,
+	})
+	p = Reconstruct(ctx, repo, database.DefaultProjectUUID, noPoint, nil)
+	require.Empty(t, p.Verdict, p.Reason)
+	require.Nil(t, p.InsertionPoint)
+	assert.False(t, headerPointsAll(p), "without a point filter the header gate stays on")
+}
+
+func TestMarkStatus_InconclusiveChangesNothing(t *testing.T) {
+	assert.Empty(t, MarkStatus(database.VerdictInconclusive))
+	assert.Equal(t, database.StatusFalsePositive, MarkStatus(database.VerdictNotReproduced))
 }
 
 // TestRun_PassiveUsesStoredRecord: a passive verify re-analyzes the stored
