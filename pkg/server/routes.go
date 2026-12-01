@@ -77,6 +77,13 @@ func registerRoutes(app *fiber.App, handlers *Handlers, cfg ServerConfig) {
 		app.Use(cors.New(corsCfg))
 	}
 
+	// With no API key the browser's Origin and Host are the only caller
+	// identity there is, so no-auth mode checks them. Registered after CORS
+	// so preflights are still answered there.
+	if cfg.NoAuth {
+		app.Use(NoAuthBrowserGuard(cfg.ServiceAddr, cfg.CORSAllowedOrigins))
+	}
+
 	// Swagger UI (before auth so docs are publicly accessible)
 	if !cfg.NoSwagger {
 		app.Get("/swagger/doc.json", handlers.HandleSwaggerSpec)

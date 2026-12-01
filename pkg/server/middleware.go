@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -244,6 +246,132 @@ func RoleGuard(allowed ...string) fiber.Handler {
 func hasRole(c fiber.Ctx, roles ...string) bool {
 	user := getAuthUser(c)
 	return user == nil || slices.Contains(roles, user.Role)
+}
+
+// noAuthBrowserPolicy is what an unauthenticated server knows about itself.
+type noAuthBrowserPolicy struct {
+	loopbackBind bool                // the API listens on a loopback address
+	origins      map[string]struct{} // explicit server.cors_allowed_origins entries, lower-cased
+	hosts        map[string]struct{} // the hostnames of those entries, lower-cased
+}
+
+// newNoAuthBrowserPolicy reads the policy off the listen address and the CORS
+// setting. Only an explicit origin list names anyone: "", "*" and
+// "reflect-origin" say nothing about which sites the operator trusts.
+func newNoAuthBrowserPolicy(serviceAddr, corsAllowedOrigins string) noAuthBrowserPolicy {
+	p := noAuthBrowserPolicy{
+		origins: map[string]struct{}{},
+		hosts:   map[string]struct{}{},
+	}
+	if host, _, err := net.SplitHostPort(serviceAddr); err == nil && host != "" {
+		p.loopbackBind = IsLoopbackHost(host)
+	}
+	switch corsAllowedOrigins {
+	case "", "*", "reflect-origin":
+		return p
+	}
+	for entry := range strings.SplitSeq(corsAllowedOrigins, ",") {
+		u, err := url.Parse(strings.TrimSpace(entry))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		// Keyed as scheme://host[:port], the form a browser sends, so an entry
+		// written with a trailing slash still matches.
+		p.origins[strings.ToLower(u.Scheme+"://"+u.Host)] = struct{}{}
+		p.hosts[strings.ToLower(u.Hostname())] = struct{}{}
+	}
+	return p
+}
+
+// allows decides one request. host is the raw Host header, origin and
+// secFetchSite the request headers of those names, apiPath whether the path
+// is under /api/.
+func (p noAuthBrowserPolicy) allows(host, origin, secFetchSite string, apiPath bool) bool {
+	// Neither header: not a browser, as far as this server can tell. A browser
+	// attaches Sec-Fetch-Site only to https and loopback URLs, and Origin only
+	// to cross-origin or non-GET requests, so a same-origin GET over plain
+	// http under a non-loopback name also lands here.
+	if origin == "" && secFetchSite == "" {
+		return true
+	}
+
+	// DNS rebinding: a page that pointed its own hostname at this machine is
+	// same-origin to the browser, but it reached a loopback listener under a
+	// name that is neither loopback nor one the operator listed.
+	if p.loopbackBind {
+		name := hostHeaderName(host)
+		if _, listed := p.hosts[strings.ToLower(name)]; !listed && !IsLoopbackHost(name) {
+			return false
+		}
+	}
+
+	// The dashboard's own pages and assets; a link from another site may open them.
+	if !apiPath {
+		return true
+	}
+
+	if origin != "" {
+		// A sandboxed frame, or any other page with an opaque origin.
+		if strings.EqualFold(origin, "null") {
+			return false
+		}
+		// A browser serializes an origin as scheme://host[:port]; anything
+		// else names no one.
+		u, err := url.Parse(origin)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return false
+		}
+		// A browser extension (chrome-extension://, moz-extension://, ...).
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return true
+		}
+		if _, listed := p.origins[strings.ToLower(origin)]; listed {
+			return true
+		}
+		if IsLoopbackHost(u.Hostname()) {
+			return true
+		}
+		// Same origin: the page was served by the host it is calling.
+		return strings.EqualFold(u.Host, host)
+	}
+
+	// No Origin: a same-origin read or an address-bar visit, unless the
+	// browser says another site started it.
+	return !strings.EqualFold(secFetchSite, "cross-site")
+}
+
+// hostHeaderName returns the hostname in a Host header value: without the
+// port, and without the brackets around an IPv6 literal.
+func hostHeaderName(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		return h
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+}
+
+// NoAuthBrowserGuard refuses browser requests a server running without
+// authentication should not act on: another site's page reaching the API, or
+// a page that reached the server under a name that is not its own (DNS
+// rebinding). With no API key, the browser's Origin and Host are the only
+// evidence of who is asking. Non-browser clients are never refused.
+func NoAuthBrowserGuard(serviceAddr, corsAllowedOrigins string) fiber.Handler {
+	const apiPrefix = "/api/"
+	policy := newNoAuthBrowserPolicy(serviceAddr, corsAllowedOrigins)
+	return func(c fiber.Ctx) error {
+		// The Host header as sent: fiber's own host accessors may honour
+		// X-Forwarded-Host, which page script can set.
+		host := string(c.Request().Header.Host())
+		// Folded, because the router is: it matches paths case-insensitively,
+		// so /API/findings reaches the same handler as /api/findings.
+		path := c.Path()
+		apiPath := len(path) >= len(apiPrefix) && strings.EqualFold(path[:len(apiPrefix)], apiPrefix)
+		if policy.allows(host, c.Get(fiber.HeaderOrigin), c.Get("Sec-Fetch-Site"), apiPath) {
+			return c.Next()
+		}
+		return respondErrorMsg(c, fiber.StatusForbidden,
+			"request refused: this server runs without authentication and only answers browser requests from its own origin",
+			"add the page's origin to server.cors_allowed_origins, or run the server with an API key")
+	}
 }
 
 // DebugRequestMiddleware logs the raw request body, URL/query parameters,
