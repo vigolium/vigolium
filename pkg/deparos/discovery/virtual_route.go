@@ -91,15 +91,20 @@ func sameKind(own, other routeAnswer, prefix string) bool {
 }
 
 // dirControl is a host's answer to a random directory; ok is false when it
-// could not be fetched.
+// could not be fetched. path is the control's own request path (/<r1>/<r2>/).
 type dirControl struct {
 	answer routeAnswer
+	path   string
 	ok     bool
 }
 
 // answersAnyDirectory reports whether dir's host answers a random,
 // nonexistent directory /<r1>/<r2>/ the same way it answers dir, which makes
-// the virtual-route probe uninformative. The control is fetched once per host.
+// the virtual-route probe uninformative. "The same way" is either the same
+// kind of hit (a 2xx with the same media type, a redirect to the same fixed
+// target) or a redirect made by the same rule that carries the request path
+// (see sameRedirectRule): a host that strips the trailing slash sends every
+// directory to its own slashless path. The control is fetched once per host.
 // A control that cannot be fetched counts as uninformative too, so the
 // directory is kept.
 func (e *Engine) answersAnyDirectory(dir *url.URL, own routeAnswer) bool {
@@ -116,7 +121,7 @@ func (e *Engine) answersAnyDirectory(dir *url.URL, own routeAnswer) bool {
 		e.dirCatchAll[key] = c
 		e.dirCatchAllMu.Unlock()
 	}
-	return !c.ok || sameKind(own, c.answer, "")
+	return !c.ok || sameKind(own, c.answer, "") || sameRedirectRule(dir.Path, own, c.path, c.answer)
 }
 
 func (e *Engine) fetchDirControl(dir *url.URL) dirControl {
@@ -127,7 +132,7 @@ func (e *Engine) fetchDirControl(dir *url.URL) dirControl {
 	}
 	control := url.URL{Scheme: dir.Scheme, Host: dir.Host, Path: "/" + a + "/" + b + "/"}
 	answer, ok := e.answerRoute(&control)
-	return dirControl{answer: answer, ok: ok}
+	return dirControl{answer: answer, path: control.Path, ok: ok}
 }
 
 // sameRedirect reports whether two redirects are the same rule: both point to
@@ -138,6 +143,39 @@ func sameRedirect(own, other *url.URL, prefix string) bool {
 		return false
 	}
 	return own.Path == other.Path || other.Path == prefix+own.Path
+}
+
+// sameRedirectRule reports whether the control was redirected by the same
+// path-preserving rule as the directory: each Location is its own request path
+// put through one transformation. A host that strips the trailing slash sends
+// /admin/ to /admin and /<r1>/<r2>/ to /<r1>/<r2>. Such a rule fires for any
+// directory, real or not, so it says nothing about this one.
+func sameRedirectRule(ownPath string, own routeAnswer, controlPath string, control routeAnswer) bool {
+	if own.status < 300 || own.status >= 400 || control.status < 300 || control.status >= 400 {
+		return false
+	}
+	if own.location == nil || control.location == nil ||
+		own.location.Host != control.location.Host || own.location.RawQuery != control.location.RawQuery {
+		return false
+	}
+	ownRule, ownCarries := redirectRule(ownPath, own.location.Path)
+	controlRule, controlCarries := redirectRule(controlPath, control.location.Path)
+	return ownCarries && controlCarries && ownRule == controlRule
+}
+
+// redirectRule replaces the request path inside a Location path with a
+// placeholder and reports whether the Location carried the request path at
+// all. /admin/ → /admin and /x/y/ → /x/y both reduce to "/\x00".
+func redirectRule(requestPath, locationPath string) (string, bool) {
+	segment := strings.Trim(requestPath, "/")
+	if segment == "" {
+		return locationPath, false
+	}
+	i := strings.Index(locationPath, segment)
+	if i < 0 {
+		return locationPath, false
+	}
+	return locationPath[:i] + "\x00" + locationPath[i+len(segment):], true
 }
 
 // answerRoute sends one GET (redirects are not followed by the engine client)

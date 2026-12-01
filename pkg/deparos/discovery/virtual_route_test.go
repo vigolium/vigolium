@@ -137,3 +137,68 @@ func TestOnDirectoryDiscovered_KeepsDirectoriesOnCatchAllHosts(t *testing.T) {
 		})
 	}
 }
+
+// A host that strips the trailing slash from EVERY path redirects /admin/ to
+// /admin and /<random>/admin/ to /<random>/admin. That rule fires for any
+// directory, real or not, so it proves nothing about this one: the directory
+// must still be explored.
+func TestOnDirectoryDiscovered_KeepsDirectoriesOnStripSlashHosts(t *testing.T) {
+	var controls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if controlPath.MatchString(p) {
+			controls.Add(1)
+		}
+		if p != "/" && strings.HasSuffix(p, "/") {
+			http.Redirect(w, r, strings.TrimSuffix(p, "/"), http.StatusPermanentRedirect)
+			return
+		}
+		switch p {
+		case "/admin", "/admin/users":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<html>admin</html>"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	cfg := testConfig(server.URL)
+	cfg.Filenames.UseObservedNames = true
+	engine, err := testEngineWithConfig(cfg)
+	require.NoError(t, err)
+	engine.AddObservedName("index")
+
+	for _, dir := range []string{"/admin/", "/reports/"} {
+		before := engine.taskQueue.Size()
+		require.NoError(t, engine.OnDirectoryDiscovered(server.URL+dir, 0))
+		require.Greater(t, engine.taskQueue.Size(), before, "%s on a strip-slash host must still be recursed into", dir)
+	}
+	require.Equal(t, int32(1), controls.Load(), "the random-directory control must be fetched once per host")
+}
+
+// redirectRule reduces a Location to the rule that made it only when the
+// Location carries the request path; a redirect to a target that does not (a
+// rewritten sibling, a fixed page) is left as it is and reported as such.
+func TestRedirectRule(t *testing.T) {
+	cases := []struct {
+		name         string
+		requestPath  string
+		locationPath string
+		wantRule     string
+		wantCarries  bool
+	}{
+		{"strip slash", "/admin/", "/admin", "/\x00", true},
+		{"strip slash, nested", "/a/b/", "/a/b", "/\x00", true},
+		{"append index", "/admin/", "/admin/index.html", "/\x00/index.html", true},
+		{"rewritten sibling", "/comments/rss/", "/comments/feed/", "/comments/feed/", false},
+		{"root request", "/", "/login", "/login", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rule, carries := redirectRule(tc.requestPath, tc.locationPath)
+			require.Equal(t, tc.wantRule, rule)
+			require.Equal(t, tc.wantCarries, carries)
+		})
+	}
+}
