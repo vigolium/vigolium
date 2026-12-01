@@ -51,6 +51,11 @@ those two files:
   fingerprint byte search). `ensure-jstangle-dist` also requires every `.pin`
   to record the current fingerprint, which is what keeps it visible to the
   npm gate in the vigolium binary now that the blob bytes are compressed.
+  `ensure-jstangle-dist` first runs `make verify-jstangle` (pinned Bun from
+  `platform/jstangle/.bun-version`, `tsc --noEmit`, `vitest`) and finishes
+  with `make verify-jstangle-corpus` (the corpus golden against the staged
+  host helper). The fingerprint covers shipped sources plus the Bun version,
+  not tests.
 - Never leave a raw `vigolium-audit` in `pkg/audit/bin/_bin/`. `go:embed
   all:_bin` would embed it uncompressed, and `TestEmbedCarriesOnlyCompressedBlob`
   fails if you do. `make ensure-audit` repacks a leftover one.
