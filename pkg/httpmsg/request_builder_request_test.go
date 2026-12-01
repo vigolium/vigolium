@@ -2336,6 +2336,39 @@ func TestGetURLFromService_AbsoluteForm(t *testing.T) {
 	}
 }
 
+// A Service stores an IPv6 literal without brackets; the URL built from it must
+// carry them, or the address's own colons read as a port separator.
+func TestGetURLFromService_IPv6Host(t *testing.T) {
+	raw := []byte("GET /a?x=1 HTTP/1.1\r\nHost: ignored\r\n\r\n")
+	tests := []struct {
+		name     string
+		host     string
+		port     int
+		protocol string
+		want     string
+	}{
+		{"ipv6 non-default port", "::1", 8080, "http", "http://[::1]:8080/a?x=1"},
+		{"ipv6 default port", "2001:db8::1", 443, "https", "https://[2001:db8::1]/a?x=1"},
+		{"ipv4 unchanged", "127.0.0.1", 8080, "http", "http://127.0.0.1:8080/a?x=1"},
+		{"hostname unchanged", "example.com", 443, "https", "https://example.com/a?x=1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, err := NewService(tt.host, tt.port, tt.protocol)
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+			u, err := GetURLFromService(raw, svc)
+			if err != nil {
+				t.Fatalf("GetURLFromService() error = %v", err)
+			}
+			if u.String() != tt.want {
+				t.Errorf("URL = %q, want %q", u.String(), tt.want)
+			}
+		})
+	}
+}
+
 func TestLowercaseScheme(t *testing.T) {
 	cases := map[string]string{
 		"HTTP://host/path":   "http://host/path",

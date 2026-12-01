@@ -176,10 +176,10 @@ func GetURLFromService(request []byte, httpService *Service) (*urlutil.URL, erro
 	// Build "scheme://host[:port]path" with a strings.Builder rather than two
 	// fmt.Sprintf calls (reflection overhead per probe).
 	var b strings.Builder
-	b.Grow(len(scheme) + 3 + len(host) + 6 + len(path))
+	b.Grow(len(scheme) + 3 + len(host) + 8 + len(path))
 	b.WriteString(scheme)
 	b.WriteString("://")
-	b.WriteString(host)
+	writeURLHost(&b, host)
 	// Append :port only for non-default ports.
 	if (scheme == "http" && port != 80) || (scheme == "https" && port != 443) {
 		b.WriteByte(':')
@@ -189,6 +189,19 @@ func GetURLFromService(request []byte, httpService *Service) (*urlutil.URL, erro
 
 	// Parse into urlutil.URL to populate all fields (including Params)
 	return urlutil.ParseAbsoluteURL(b.String(), false)
+}
+
+// writeURLHost writes host as the host of a URL authority. A Service stores an
+// IPv6 literal without brackets ("::1"); in a URL it must be bracketed
+// (RFC 3986 section 3.2.2) or its colons read as a port separator.
+func writeURLHost(b *strings.Builder, host string) {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		b.WriteByte('[')
+		b.WriteString(host)
+		b.WriteByte(']')
+		return
+	}
+	b.WriteString(host)
 }
 
 // isAbsoluteFormTarget reports whether a request-line target is in absolute form
