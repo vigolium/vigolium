@@ -100,25 +100,7 @@ func runStrategy(cmd *cobra.Command, _ []string) error {
 		bInfo(),
 		terminal.Blue("Select a strategy:"),
 		terminal.White("vigolium scan --strategy <name>"))
-	fmt.Printf("%s %s\n", bInfo(), terminal.Blue("Available phases:"))
-	fmt.Printf("  %s %s\n", terminal.Blue(terminal.SymbolBowtie), terminal.Blue("ingestion (in background)"))
-	fmt.Printf("    %s\n", terminal.White("Continuously ingest inputs from multiple sources such as URLs,"))
-	fmt.Printf("    %s\n", terminal.White("OpenAPI specs, Burp exports, and others into the database"))
-	fmt.Printf("  %s %s\n", bList(), terminal.Blue("discovery"))
-	fmt.Printf("    %s\n", terminal.White("Enumerate and uncover directories, files, and hidden endpoints"))
-	fmt.Printf("    %s\n", terminal.White("using the Deparos adaptive content discovery engine"))
-	fmt.Printf("  %s %s\n", bList(), terminal.Blue("external-harvest"))
-	fmt.Printf("    %s\n", terminal.White("Aggregate known URLs from external intelligence sources such as"))
-	fmt.Printf("    %s\n", terminal.White("Wayback Machine, Common Crawl, AlienVault OTX"))
-	fmt.Printf("  %s %s\n", bList(), terminal.Blue("spidering"))
-	fmt.Printf("    %s\n", terminal.White("Crawl the target using a headless browser to discover dynamic"))
-	fmt.Printf("    %s\n", terminal.White("content, JavaScript-driven routes, and client-side state transitions"))
-	fmt.Printf("  %s %s\n", bList(), terminal.Blue("known-issue-scan"))
-	fmt.Printf("    %s\n", terminal.White("Perform a known issue scan leveraging Nuclei templates"))
-	fmt.Printf("    %s\n", terminal.White("and trusted third-party validation checks"))
-	fmt.Printf("  %s %s\n", bList(), terminal.Blue("dynamic-assessment"))
-	fmt.Printf("    %s\n", terminal.White("The core Vigolium engine for executing dynamic security assessments"))
-	fmt.Printf("    %s\n", terminal.White("through coordinated active and passive scanning modules"))
+	printStrategyPhases()
 	fmt.Printf("%s %s %s or %s\n",
 		bInfo(),
 		terminal.Blue("Run a single phase:"),
