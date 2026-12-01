@@ -73,6 +73,8 @@ runs:
     # hit means the helper's embedded sourceHash matches the tree. The host leg
     # re-checks that anyway via `make ensure-jstangle` below. go:embed takes the
     # zstd-packed .zst and its .pin, so those are cached with the raw blob.
+    # Tests and fixtures are excluded exactly as in scripts/fingerprint-inputs.ts,
+    # and .bun-version stands in for the Bun version the fingerprint mixes in.
     - name: Restore jstangle helper
       id: cache
       if: steps.target.outputs.available == 'true'
@@ -82,7 +84,7 @@ runs:
           ${{ steps.target.outputs.path }}
           ${{ steps.target.outputs.path }}.zst
           ${{ steps.target.outputs.path }}.pin
-        key: jstangle-zst-${{ steps.target.outputs.target }}-${{ hashFiles('platform/jstangle/src/**', 'platform/jstangle/scripts/**', 'platform/jstangle/package.json', 'platform/jstangle/bun.lock', 'platform/jstangle/tsconfig.json', 'platform/jstangle/tsconfig.build.json', 'platform/jstangle/vitest.config.ts') }}
+        key: jstangle-zst-${{ steps.target.outputs.target }}-${{ hashFiles('platform/jstangle/src/**', '!platform/jstangle/src/**/test/**', '!platform/jstangle/src/**/testdata/**', 'platform/jstangle/scripts/**', '!platform/jstangle/scripts/**/test/**', 'platform/jstangle/package.json', 'platform/jstangle/bun.lock', 'platform/jstangle/tsconfig.json', 'platform/jstangle/tsconfig.build.json', 'platform/jstangle/.bun-version') }}
 
     # Host leg: ensure-jstangle is cheap on a hit (it only compares the
     # helper's --capabilities sourceHash with the tree) and rebuilds when the
