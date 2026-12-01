@@ -138,6 +138,32 @@ func TestSender_Post_GivesUpAfterMaxRetries(t *testing.T) {
 	}
 }
 
+// TestSender_Post_TransportErrorRedactsURL pins that a transport failure does
+// not carry the webhook path into the error: net/http puts the whole URL in a
+// *url.Error, and the token of a Slack/Discord/Teams hook lives in the path.
+func TestSender_Post_TransportErrorRedactsURL(t *testing.T) {
+	shrinkBackoff(t)
+	srv, cfg := newServer(func(w http.ResponseWriter, r *http.Request) {})
+	// Closed before use, so every attempt fails with connection refused.
+	srv.Close()
+	cfg.URL += "/services/T000/B000/FAKE-HOOK-SECRET-0001"
+
+	s := NewSender(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	err := s.Post(ctx, ScanCompletedPayload{})
+	if err == nil {
+		t.Fatal("expected a transport error against a closed server")
+	}
+	if strings.Contains(err.Error(), "FAKE-HOOK-SECRET-0001") {
+		t.Errorf("error leaks the webhook path: %v", err)
+	}
+	// The host stays visible so an operator can tell which upstream failed.
+	if !strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("error should keep the host: %v", err)
+	}
+}
+
 func TestSender_Post_NoRetryOn4xx(t *testing.T) {
 	var attempts atomic.Int32
 	srv, cfg := newServer(func(w http.ResponseWriter, r *http.Request) {

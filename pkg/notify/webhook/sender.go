@@ -10,15 +10,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"sync/atomic"
 	"time"
 
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/internal/redact"
 	"go.uber.org/zap"
 )
 
@@ -121,7 +120,10 @@ func (s *Sender) attempt(ctx context.Context, body []byte) (retry bool, err erro
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return true, fmt.Errorf("post webhook: %w", redactURLError(err))
+		// A webhook token embedded in the path or query (Slack
+		// hooks.slack.com/services/T../B../XXX, Discord, Teams) must not reach
+		// the wrapped error message.
+		return true, fmt.Errorf("post webhook: %w", redact.URLError(err))
 	}
 	defer func() { _, _ = io.Copy(io.Discard, resp.Body); _ = resp.Body.Close() }()
 
@@ -132,35 +134,6 @@ func (s *Sender) attempt(ctx context.Context, body []byte) (retry bool, err erro
 		return true, fmt.Errorf("webhook returned %d", resp.StatusCode)
 	}
 	return false, fmt.Errorf("webhook returned %d", resp.StatusCode)
-}
-
-// redactURLError walks an http.Client error chain looking for *url.Error
-// wrappers and rewrites their URL field so a webhook token embedded in
-// the path or query (Slack hooks.slack.com/services/T../B../XXX, Discord,
-// Teams) doesn't leak into the wrapped error message. Returns the original
-// error untouched when it isn't a *url.Error.
-func redactURLError(err error) error {
-	var ue *url.Error
-	if !errors.As(err, &ue) {
-		return err
-	}
-	return &url.Error{Op: ue.Op, URL: redactURL(ue.URL), Err: ue.Err}
-}
-
-// redactURL keeps the scheme, host, and port visible (so operators can
-// tell *which* upstream failed) and replaces the path + query + fragment
-// with a placeholder. Returns the input unchanged when it isn't a valid
-// URL — better to log a malformed string than swallow it.
-func redactURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "<redacted-url>"
-	}
-	u.Path = "/<redacted>"
-	u.RawQuery = ""
-	u.Fragment = ""
-	u.User = nil
-	return u.String()
 }
 
 // inflight counts PostAsync deliveries not yet finished, so Drain can wait for
