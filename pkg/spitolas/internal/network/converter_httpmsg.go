@@ -173,6 +173,14 @@ func statusText(code int) string {
 // can never legitimately contain CR or LF, so splitting on both is always
 // right. An empty value still produces its line.
 func writeHeaderLines(b *strings.Builder, name, value string) {
+	if !strings.ContainsAny(value, "\r\n") {
+		// The common case: one line, no split to allocate.
+		b.WriteString(name)
+		b.WriteString(": ")
+		b.WriteString(value)
+		b.WriteString("\r\n")
+		return
+	}
 	values := strings.FieldsFunc(value, func(r rune) bool { return r == '\n' || r == '\r' })
 	if len(values) == 0 {
 		values = []string{""}
