@@ -67,3 +67,19 @@ func TestNavigableURLAppendsHashFragment(t *testing.T) {
 		t.Fatalf("URL missing hash fragment: %q", url)
 	}
 }
+
+// TestFreshGivesEachScanItsOwnBudget pins the pairing the browser budget relies
+// on: its total is monotonic, so the module must be a new instance per scan.
+func TestFreshGivesEachScanItsOwnBudget(t *testing.T) {
+	m := New()
+	fresh, ok := m.Fresh().(*Module)
+	if !ok {
+		t.Fatalf("Fresh() returned %T, want *Module", m.Fresh())
+	}
+	if fresh == m {
+		t.Fatal("Fresh() returned the same instance")
+	}
+	if fresh.budget == nil || fresh.budget == m.budget {
+		t.Fatal("Fresh() must come with its own browser budget")
+	}
+}

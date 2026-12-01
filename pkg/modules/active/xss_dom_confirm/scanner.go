@@ -33,11 +33,16 @@ const (
 type Module struct {
 	modkit.BaseActiveModule
 	rhm    dedup.Lazy[dedup.RequestHashManager]
-	budget *Budget
+	budget *modkit.BrowserBudget
 
 	// Probe is overridable so tests don't spawn real browsers.
 	Probe func(ctx context.Context, cfg spitolas.ProbeConfig) (*spitolas.ProbeResult, error)
 }
+
+// Fresh implements modules.PerScanModule so the runner gives each scan its own
+// instance — the browser budget's monotonic per-scan probe total and per-host
+// semaphore map are scan-scoped and must not carry across scans.
+func (m *Module) Fresh() any { return New() }
 
 // New returns a module restricted to URL-side insertion points — body and
 // header injections aren't navigable via a single browser GET.
@@ -55,7 +60,7 @@ func New() *Module {
 			modkit.URLParamTypes,
 		),
 		rhm:    dedup.LazyDefaultRHM("xss_dom_confirm"),
-		budget: NewBudget(0, 0),
+		budget: modkit.NewBrowserBudget(0, 0),
 		Probe:  spitolas.ProbeURL,
 	}
 	m.ModuleTags = ModuleTags
