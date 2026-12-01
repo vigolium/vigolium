@@ -178,6 +178,10 @@ type Service struct {
 	closed  atomic.Bool
 	wg      sync.WaitGroup
 
+	// workerFailureLogged keeps the worker-failure warning to one per service:
+	// a broken worker fails every script, and each already carries a diagnostic.
+	workerFailureLogged atomic.Bool
+
 	cacheHits        atomic.Int64
 	cacheMisses      atomic.Int64
 	coalesced        atomic.Int64
@@ -525,6 +529,11 @@ func DefaultService() (*Service, error) {
 		activeServiceConfig = resolveServiceConfig(defaultServiceConfig)
 		resolved := activeServiceConfig
 		defaultService, defaultServiceErr = newServiceFromResolved(&resolved)
+		if defaultServiceErr != nil {
+			// The error is sticky and most callers drop it, so say it once here.
+			zap.L().Warn("jstangle: helper unavailable; JavaScript AST analysis (DOM taint, client-path taint, beautify, JS-derived endpoints) is disabled for this process",
+				zap.Error(defaultServiceErr))
+		}
 	}
 	return defaultService, defaultServiceErr
 }
@@ -684,8 +693,9 @@ func (s *Service) Analyze(ctx context.Context, request AnalysisRequest) (*ScanRe
 			fallbackOptions.Profile = originalProfile
 			result = cheapFallbackAnalysisWithReason(
 				request.Content, fallbackOptions, caps.SourceHash, "worker_failure_fallback",
-				"JavaScript worker analysis failed after its bounded retry; used string and manifest extraction",
+				fmt.Sprintf("JavaScript worker analysis failed (%s); used string and manifest extraction", diagnosticErrorText(err)),
 			)
+			s.logWorkerFailureOnce(err)
 			s.fallbackJobs.Add(1)
 			s.degradedJobs.Add(1)
 			workerFailed = true
@@ -836,6 +846,34 @@ func (s *Service) observeResult(profile AnalysisProfile, inputBytes int, result 
 
 func analysisFailed(result *ScanResult) bool {
 	return result.Status() == "failed"
+}
+
+// maxDiagnosticErrorRunes bounds an error rendered into a diagnostic message. A
+// worker error can carry the worker's stderr, which runs to kilobytes.
+const maxDiagnosticErrorRunes = 300
+
+// diagnosticErrorText renders err for a diagnostic message: on one line with
+// whitespace collapsed to single spaces, cut to maxDiagnosticErrorRunes runes.
+func diagnosticErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := strings.Join(strings.Fields(err.Error()), " ")
+	runes := 0
+	for index := range text {
+		if runes == maxDiagnosticErrorRunes {
+			return text[:index] + "…"
+		}
+		runes++
+	}
+	return text
+}
+
+// logWorkerFailureOnce warns about the first worker failure this service sees.
+func (s *Service) logWorkerFailureOnce(err error) {
+	if s.workerFailureLogged.CompareAndSwap(false, true) {
+		zap.L().Warn("jstangle: worker analysis failed; affected scripts use the string fallback (logged once per service)", zap.Error(err))
+	}
 }
 
 func supportsLexicalFallback(profile AnalysisProfile) bool {

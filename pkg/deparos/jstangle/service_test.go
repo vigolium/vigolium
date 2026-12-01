@@ -8,6 +8,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type fakeServiceBackend struct {
@@ -583,5 +587,101 @@ func TestServiceHardInputLimitRejectsBeforeBackend(t *testing.T) {
 	}
 	if backend.calls.Load() != 0 || service.Stats().RejectedJobs != 1 {
 		t.Fatalf("hard rejection reached backend or lost metrics: calls=%d stats=%+v", backend.calls.Load(), service.Stats())
+	}
+}
+
+// observeWarnings routes the global logger to an observer for the test.
+func observeWarnings(t *testing.T) *observer.ObservedLogs {
+	t.Helper()
+	core, logs := observer.New(zapcore.WarnLevel)
+	t.Cleanup(zap.ReplaceGlobals(zap.New(core)))
+	return logs
+}
+
+// diagnosticWithCode returns the result's first diagnostic carrying code.
+func diagnosticWithCode(result *ScanResult, code string) (Diagnostic, bool) {
+	if result == nil {
+		return Diagnostic{}, false
+	}
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == code {
+			return diagnostic, true
+		}
+	}
+	return Diagnostic{}, false
+}
+
+// The fallback diagnostic used to carry a fixed sentence, so a caller could not
+// tell a crashed worker from a refused input, and nothing was logged at all.
+func TestServiceFallbackDiagnosticCarriesTheError(t *testing.T) {
+	logs := observeWarnings(t)
+	backend := &fakeServiceBackend{scan: func(context.Context, []byte, ScanOptions) (*ScanResult, error) {
+		return nil, errors.New("worker crashed: exit status 137")
+	}}
+	service := testService(backend, 4, 0)
+	defer func() { _ = service.Close() }()
+
+	for _, content := range []string{`fetch("/api/one")`, `fetch("/api/two")`, `fetch("/api/three")`} {
+		result, err := service.ScanWithOptions(context.Background(), []byte(content), ScanOptions{Profile: ProfileDiscovery})
+		if err != nil {
+			t.Fatalf("%s: a discovery scan must fall back when the worker fails: %v", content, err)
+		}
+		diagnostic, ok := diagnosticWithCode(result, "worker_failure_fallback")
+		if !ok {
+			t.Fatalf("%s: no worker_failure_fallback diagnostic: %#v", content, result.Diagnostics)
+		}
+		if !strings.Contains(diagnostic.Message, "exit status 137") {
+			t.Fatalf("%s: diagnostic %q does not carry the worker error", content, diagnostic.Message)
+		}
+	}
+	if got := backend.calls.Load(); got != 3 {
+		t.Fatalf("backend calls = %d, want 3 (one per script)", got)
+	}
+	if got := logs.FilterMessageSnippet("worker analysis failed").Len(); got != 1 {
+		t.Fatalf("worker-failure warnings = %d, want exactly 1 for three failed scripts", got)
+	}
+}
+
+func TestDiagnosticErrorTextIsOneBoundedLine(t *testing.T) {
+	if got := diagnosticErrorText(errors.New("read worker response:\n\tunexpected EOF;  stderr: boom\r\n")); got != "read worker response: unexpected EOF; stderr: boom" {
+		t.Fatalf("whitespace was not collapsed: %q", got)
+	}
+	exact := strings.Repeat("é", maxDiagnosticErrorRunes)
+	if got := diagnosticErrorText(errors.New(exact)); got != exact {
+		t.Fatalf("an error of exactly %d runes was cut: %d bytes", maxDiagnosticErrorRunes, len(got))
+	}
+	if got := diagnosticErrorText(errors.New(exact + "é")); got != exact+"…" {
+		t.Fatalf("a long error was not cut on a rune boundary at %d runes: %q", maxDiagnosticErrorRunes, got)
+	}
+}
+
+// The shared service's construction error is sticky and the passive modules
+// that ask for it drop the error, so the process has to say once why its
+// JavaScript analysis is off.
+func TestDefaultServiceLogsWhenTheHelperIsUnavailable(t *testing.T) {
+	defaultServiceMu.Lock()
+	savedService, savedErr, savedConfig := defaultService, defaultServiceErr, defaultServiceConfig
+	savedActive, savedWarned := activeServiceConfig, configMismatchWarned
+	defaultService, defaultServiceErr = nil, nil
+	defaultServiceMu.Unlock()
+	t.Cleanup(func() {
+		defaultServiceMu.Lock()
+		if defaultService != nil && defaultService != savedService {
+			_ = defaultService.Close()
+		}
+		defaultService, defaultServiceErr, defaultServiceConfig = savedService, savedErr, savedConfig
+		activeServiceConfig, configMismatchWarned = savedActive, savedWarned
+		defaultServiceMu.Unlock()
+	})
+	setEmbeddedForTest(t, nil, nil)
+	logs := observeWarnings(t)
+
+	for call := 1; call <= 2; call++ {
+		if service, err := DefaultService(); err == nil || service != nil {
+			t.Fatalf("call %d: DefaultService = %v, %v; want an error with no helper embedded", call, service, err)
+		}
+	}
+	if got := logs.FilterMessageSnippet("helper unavailable").Len(); got != 1 {
+		t.Fatalf("helper-unavailable warnings = %d, want exactly 1 across two calls", got)
 	}
 }
