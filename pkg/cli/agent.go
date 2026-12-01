@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/agent"
 	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
@@ -363,7 +364,7 @@ func runAgentQuery(cmd *cobra.Command, args []string) error {
 
 	// Save raw output to session directory
 	if sessionDir != "" && result.RawOutput != "" {
-		if err := os.WriteFile(sessionDir+"/output.md", []byte(result.RawOutput), 0644); err != nil {
+		if err := privatefile.WriteFile(filepath.Join(sessionDir, "output.md"), []byte(result.RawOutput)); err != nil {
 			zap.L().Debug("failed to write agent output.md", zap.Error(err))
 		}
 	}

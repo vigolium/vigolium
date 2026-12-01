@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/agent"
 	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
@@ -214,7 +215,7 @@ func runAgentTriage(cmd *cobra.Command, args []string) error {
 	}
 
 	if sessionDir != "" && result.RawOutput != "" {
-		if err := os.WriteFile(filepath.Join(sessionDir, "output.md"), []byte(result.RawOutput), 0o644); err != nil {
+		if err := privatefile.WriteFile(filepath.Join(sessionDir, "output.md"), []byte(result.RawOutput)); err != nil {
 			zap.L().Debug("failed to write triage output.md", zap.Error(err))
 		}
 	}

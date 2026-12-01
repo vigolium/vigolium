@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/internal/privatefile"
 	"github.com/vigolium/vigolium/pkg/agent"
 	"github.com/vigolium/vigolium/pkg/audit/bin"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
@@ -703,7 +704,7 @@ func runAuditDriver(ctx context.Context, name, parentSessionDir, parentUUID, pro
 		sessionDir: filepath.Join(parentSessionDir, name),
 	}
 
-	if err := os.MkdirAll(plan.sessionDir, 0o755); err != nil {
+	if err := privatefile.MkdirAll(plan.sessionDir); err != nil {
 		plan.runErr = fmt.Errorf("create %s session dir: %w", name, err)
 		return plan
 	}
