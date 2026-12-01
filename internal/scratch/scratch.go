@@ -380,6 +380,41 @@ func SweepRoot(maxAge time.Duration) (int, error) {
 	return sweepDir(root, maxAge, time.Time{}, nil)
 }
 
+// PlanRoot lists what SweepRoot(maxAge) would remove, removing nothing. A root
+// SweepRoot would refuse to sweep has nothing to list.
+func PlanRoot(maxAge time.Duration) ([]string, error) {
+	root, ok := sweepableRoot()
+	if !ok {
+		return nil, nil
+	}
+	var paths []string
+	_, err := sweepWalk(root, maxAge, time.Time{}, nil, recordInto(&paths))
+	return paths, err
+}
+
+// PlanLegacy lists what SweepLegacy(maxAge) would remove, removing nothing. It
+// reads the same two directories with the same filters and error handling.
+func PlanLegacy(maxAge time.Duration) ([]string, error) {
+	var paths []string
+	record := recordInto(&paths)
+	_, err := sweepWalk(os.TempDir(), maxAge, time.Time{}, LegacyPrefixes, record)
+
+	profiles := filepath.Join(os.TempDir(), "rod", "user-data")
+	if _, perr := sweepWalk(profiles, maxAge, time.Time{}, nil, record); perr != nil && err == nil && !errors.Is(perr, fs.ErrNotExist) {
+		err = perr
+	}
+	return paths, err
+}
+
+// recordInto returns a sweepWalk collector that appends each path to *paths
+// and counts it as collected, so a dry run reports what a sweep would take.
+func recordInto(paths *[]string) func(string) bool {
+	return func(path string) bool {
+		*paths = append(*paths, path)
+		return true
+	}
+}
+
 // processDirName matches a scratch process directory: p<pid>-<8 hex>.
 //
 // Used to decide which entries are eligible for the liveness checks. Loose
@@ -389,15 +424,27 @@ func SweepRoot(maxAge time.Duration) (int, error) {
 // happened to be live.
 var processDirName = regexp.MustCompile(`^p(\d+)-[0-9a-f]{8}$`)
 
-// sweepDir removes entries in dir older than maxAge, stopping at the deadline.
-// A zero deadline means no limit. A nil prefixes means every entry is a
-// candidate, which is safe only under a directory vigolium owns outright.
+// sweepDir removes what sweepWalk selects and reports how many entries it took.
+func sweepDir(dir string, maxAge time.Duration, deadline time.Time, prefixes []string) (int, error) {
+	return sweepWalk(dir, maxAge, deadline, prefixes, func(path string) bool {
+		return os.RemoveAll(path) == nil
+	})
+}
+
+// sweepWalk visits the entries of dir that a sweep would collect and hands
+// each to collect, counting those it reports as collected. It stops at the
+// deadline (a zero deadline means no limit). A nil prefixes means every entry
+// is a candidate, which is safe only under a directory vigolium owns outright.
+//
+// maxAge is the minimum time an entry must have gone untouched. Zero means no
+// minimum: everything not held by a live owner is a candidate. A negative
+// value is a caller's mistake and falls back to DefaultMaxAge.
 //
 // For a process directory under the scratch root, age is the LAST question
 // asked, not the only one. See the package doc for why mtime was never the
 // liveness proxy it was described as.
-func sweepDir(dir string, maxAge time.Duration, deadline time.Time, prefixes []string) (int, error) {
-	if maxAge <= 0 {
+func sweepWalk(dir string, maxAge time.Duration, deadline time.Time, prefixes []string, collect func(path string) bool) (int, error) {
+	if maxAge < 0 {
 		maxAge = DefaultMaxAge
 	}
 	entries, err := os.ReadDir(dir)
@@ -444,7 +491,7 @@ func sweepDir(dir string, maxAge time.Duration, deadline time.Time, prefixes []s
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			break
 		}
-		if err := os.RemoveAll(path); err == nil {
+		if collect(path) {
 			removed++
 		}
 	}
