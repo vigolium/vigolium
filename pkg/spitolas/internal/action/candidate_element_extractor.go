@@ -296,9 +296,9 @@ func (e *CandidateElementExtractor) logoutRe() *regexp.Regexp {
 	return safety.LogoutRe
 }
 
-// pageURLOf resolves page's URL at most once, on first call: a refusal that
-// is only counted never pays the CDP round trip.
-func pageURLOf(page *browser.Page) func() string {
+// PageURLOnce resolves page's URL at most once, on first call: a refusal that
+// is only counted never pays the CDP round trip. A nil page resolves to "".
+func PageURLOnce(page *browser.Page) func() string {
 	return sync.OnceValue(func() string {
 		if page == nil {
 			return ""
@@ -698,7 +698,7 @@ func shuffleCandidates(candidates []*CandidateElement) {
 
 // extractBySelectors extracts candidate elements using CSS selectors.
 func (e *CandidateElementExtractor) extractBySelectors(page *browser.Page, snap *browser.PierceSnapshot, seen map[string]bool, framePath string) ([]*CandidateElement, error) {
-	pageURL := pageURLOf(page)
+	pageURL := PageURLOnce(page)
 	candidates := make([]*CandidateElement, 0)
 
 	for _, selector := range e.clickSelectors {
@@ -878,7 +878,7 @@ func (e *CandidateElementExtractor) extractHoverMenus(page *browser.Page, seen m
 // CandidateElements with the given event type. Shared by the CDP-listener,
 // semantic/delegated, and hover-menu passes.
 func (e *CandidateElementExtractor) buildCandidatesFromResults(page *browser.Page, results []ClickableResult, seen map[string]bool, framePath string, eventType EventType) []*CandidateElement {
-	pageURL := pageURLOf(page)
+	pageURL := PageURLOnce(page)
 	candidates := make([]*CandidateElement, 0)
 
 	for _, result := range results {

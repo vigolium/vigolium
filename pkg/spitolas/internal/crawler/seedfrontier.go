@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vigolium/vigolium/pkg/httpmsg/pathshape"
+	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
 	"go.uber.org/zap"
 )
@@ -196,7 +197,7 @@ func (c *Crawler) declaredSeedURLs(ctx context.Context, page *browser.Page) []st
 	// destructive guard runs before the selection, so a refused location does not
 	// use up one of the browse slots.
 	c.fetchURLsInPage(ctx, page, inScope, "seed-url")
-	return selectCrawlableSeeds(c.withoutDeniedRequests(inScope, pageURLFunc(page)), c.config.SeedMaxCrawlURLs)
+	return selectCrawlableSeeds(c.withoutDeniedRequests(inScope, action.PageURLOnce(page)), c.config.SeedMaxCrawlURLs)
 }
 
 // crawlSeedURLs navigates to each seed location and folds the resulting page
@@ -365,7 +366,7 @@ func (c *Crawler) crawlPopupSeeds(ctx context.Context, page *browser.Page) int {
 	c.popupSeeded = len(c.stats.PopupURLs)
 	c.mu.Unlock()
 	// A popup URL is browsed with the session attached like any other seed.
-	pending = c.withoutDeniedRequests(pending, pageURLFunc(page))
+	pending = c.withoutDeniedRequests(pending, action.PageURLOnce(page))
 	visited := 0
 	for _, u := range pending {
 		if ctx.Err() != nil || c.shouldTerminate(ctx) {

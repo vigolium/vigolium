@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
 	"go.uber.org/zap"
 )
@@ -72,7 +73,7 @@ func (c *Crawler) primeAnchorLinks(ctx context.Context, page *browser.Page) {
 	if !ok || jsonStr == "" || jsonStr == "<nil>" {
 		return
 	}
-	discovered := c.undeniedLinks(parseLabelledURLs(jsonStr), pageURLFunc(page))
+	discovered := c.undeniedLinks(parseLabelledURLs(jsonStr), action.PageURLOnce(page))
 	if len(discovered) == 0 {
 		return
 	}

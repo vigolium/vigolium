@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vigolium/vigolium/pkg/safety"
+	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/config"
 	"go.uber.org/zap"
@@ -109,7 +110,7 @@ func (c *Crawler) submitGetForms(ctx context.Context, page *browser.Page, alread
 	if !ok || jsonStr == "" || jsonStr == "<nil>" {
 		return
 	}
-	discovered := c.undeniedLinks(parseLabelledURLs(jsonStr), pageURLFunc(page))
+	discovered := c.undeniedLinks(parseLabelledURLs(jsonStr), action.PageURLOnce(page))
 	if len(discovered) == 0 {
 		return
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/grafana/sobek"
 
+	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/config"
 )
 
@@ -63,7 +64,7 @@ func TestSeedsPassTheDestructiveGuard(t *testing.T) {
 	}
 	orig := slices.Clone(in)
 	want := []string{"https://app.example.com/account", "https://app.example.com/reports"}
-	if got := c.withoutDeniedRequests(in, pageURLFunc(nil)); !slices.Equal(got, want) {
+	if got := c.withoutDeniedRequests(in, action.PageURLOnce(nil)); !slices.Equal(got, want) {
 		t.Errorf("kept %v, want %v", got, want)
 	}
 	if n := c.extractor.SkippedDestructive(); n != 4 {
@@ -144,7 +145,7 @@ func TestUndeniedLinksUsesTheLabel(t *testing.T) {
 		{Href: "https://app.example.com/export?fmt=csv", Label: ""},
 	}
 	want := []string{"https://app.example.com/catalog?category=Books", "https://app.example.com/export?fmt=csv"}
-	if got := c.undeniedLinks(links, pageURLFunc(nil)); !slices.Equal(got, want) {
+	if got := c.undeniedLinks(links, action.PageURLOnce(nil)); !slices.Equal(got, want) {
 		t.Errorf("kept %v, want %v", got, want)
 	}
 	if n := c.extractor.SkippedDestructive(); n != 2 {

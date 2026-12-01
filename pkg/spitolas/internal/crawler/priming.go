@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
-	"sync"
 
 	"github.com/vigolium/vigolium/pkg/safety"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
@@ -36,18 +35,6 @@ func filterDestructiveURLs(urls []string, extra *regexp.Regexp) []string {
 		kept = append(kept, raw)
 	}
 	return kept
-}
-
-// pageURLFunc resolves page's URL at most once, on first use: a guard that
-// only counts a refusal never pays the browser round trip.
-func pageURLFunc(page *browser.Page) func() string {
-	return sync.OnceValue(func() string {
-		if page == nil {
-			return ""
-		}
-		u, _ := page.URL()
-		return u
-	})
 }
 
 // withoutDeniedRequests drops the URLs the crawl must not open on its own. A
