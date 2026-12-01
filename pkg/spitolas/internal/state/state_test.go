@@ -263,6 +263,24 @@ func TestStateDOMSize(t *testing.T) {
 	}
 }
 
+func TestStateDropRawHTML(t *testing.T) {
+	ResetCounter()
+
+	rawHTML := "<html><body><div>Hello World</div></body></html>"
+	s := New("http://test.com", rawHTML, "HTML BODY DIV Hello World", 0)
+	s.DropRawHTML()
+
+	if s.RawHTML != "" {
+		t.Errorf("RawHTML = %q after DropRawHTML, want empty", s.RawHTML)
+	}
+	if s.RawSize() != len(rawHTML) {
+		t.Errorf("RawSize() = %d after DropRawHTML, want %d", s.RawSize(), len(rawHTML))
+	}
+	if c := s.Clone(); c.RawSize() != len(rawHTML) {
+		t.Errorf("clone RawSize() = %d, want %d", c.RawSize(), len(rawHTML))
+	}
+}
+
 func TestStateNearDuplicate(t *testing.T) {
 	ResetCounter()
 

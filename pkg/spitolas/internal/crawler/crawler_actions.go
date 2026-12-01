@@ -471,6 +471,7 @@ func (c *Crawler) checkOnURLState(ctx context.Context, w *tabWorker, page *brows
 	currentURL, _ := page.URL()
 
 	newState := state.New(currentURL, combinedDOM, strippedDOM, 1)
+	c.releaseRawHTML(newState)
 	// Marked before the insert: once in the graph the state is visible to the
 	// other tabs, and a later write would race their reads. A clone discards
 	// this copy, so the mark only sticks on a state this call adds.
@@ -578,6 +579,7 @@ func (c *Crawler) captureState(ctx context.Context, page *browser.Page, depth in
 
 	// Create state (stripping is done internally)
 	s := c.comparator.CreateState(url, html, depth)
+	c.releaseRawHTML(s)
 
 	strippedSize := len(s.StrippedDOM)
 	zap.L().Debug("State created",
@@ -643,5 +645,14 @@ func (c *Crawler) recordPopups(urls []string) {
 			continue
 		}
 		c.stats.PopupURLs = append(c.stats.PopupURLs, u)
+	}
+}
+
+// releaseRawHTML drops a new state's full HTML unless the config asks to keep
+// it. Called before the state is added to the graph, while this goroutine is
+// still its only holder.
+func (c *Crawler) releaseRawHTML(s *state.State) {
+	if s != nil && (c.config == nil || !c.config.KeepRawHTML) {
+		s.DropRawHTML()
 	}
 }

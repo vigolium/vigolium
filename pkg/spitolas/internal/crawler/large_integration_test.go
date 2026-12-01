@@ -51,6 +51,7 @@ func TestCrawledElements(t *testing.T) {
 		t.Fatalf("Failed to create config: %v", err)
 	}
 	cfg.Headless = true
+	cfg.KeepRawHTML = true
 	cfg.MaxDepth = 3
 	cfg.MaxDuration = 120 * time.Second
 	cfg.WaitAfterEvent = 200 * time.Millisecond
@@ -100,6 +101,7 @@ func TestForIllegalStates(t *testing.T) {
 		t.Fatalf("Failed to create config: %v", err)
 	}
 	cfg.Headless = true
+	cfg.KeepRawHTML = true
 	cfg.MaxDepth = 3
 	cfg.MaxDuration = 120 * time.Second
 	cfg.WaitAfterEvent = 200 * time.Millisecond
@@ -139,6 +141,7 @@ func TestOracleComparators(t *testing.T) {
 		t.Fatalf("Failed to create config: %v", err)
 	}
 	cfg.Headless = true
+	cfg.KeepRawHTML = true
 	cfg.MaxDepth = 2
 	cfg.MaxDuration = 60 * time.Second
 	cfg.WaitAfterEvent = 200 * time.Millisecond
@@ -184,6 +187,7 @@ func TestWaitCondition(t *testing.T) {
 		t.Fatalf("Failed to create config: %v", err)
 	}
 	cfg.Headless = true
+	cfg.KeepRawHTML = true
 	cfg.MaxDepth = 2
 	cfg.MaxDuration = 60 * time.Second
 	cfg.WaitAfterEvent = 500 * time.Millisecond
@@ -240,6 +244,7 @@ func TestRandomFormInput(t *testing.T) {
 		t.Fatalf("Failed to create config: %v", err)
 	}
 	cfg.Headless = true
+	cfg.KeepRawHTML = true
 	cfg.MaxDepth = 2
 	cfg.MaxDuration = 60 * time.Second
 	cfg.WaitAfterEvent = 200 * time.Millisecond
@@ -290,6 +295,7 @@ func TestManualFormInput(t *testing.T) {
 		t.Fatalf("Failed to create config: %v", err)
 	}
 	cfg.Headless = true
+	cfg.KeepRawHTML = true
 	cfg.MaxDepth = 2
 	cfg.MaxDuration = 60 * time.Second
 	cfg.WaitAfterEvent = 200 * time.Millisecond
@@ -352,6 +358,7 @@ func TestMultipleFormInput(t *testing.T) {
 		t.Fatalf("Failed to create config: %v", err)
 	}
 	cfg.Headless = true
+	cfg.KeepRawHTML = true
 	cfg.MaxDepth = 3
 	cfg.MaxDuration = 120 * time.Second
 	cfg.WaitAfterEvent = 200 * time.Millisecond

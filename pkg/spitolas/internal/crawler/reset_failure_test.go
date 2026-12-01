@@ -84,3 +84,21 @@ func TestExecuteBacksOffWhenResetFails(t *testing.T) {
 		t.Fatalf("a cancelled crawl counted a reset failure: ResetFailures=%d, want 1", got)
 	}
 }
+
+func TestReleaseRawHTML(t *testing.T) {
+	const html = "<html><body>a</body></html>"
+	c := newTestCrawler(t, 0)
+	s := state.New("http://example.com/a", html, "<p>a</p>", 1)
+	c.releaseRawHTML(s)
+	if s.RawHTML != "" || s.RawSize() != len(html) {
+		t.Fatalf("RawHTML=%q RawSize=%d, want the HTML dropped and its size kept", s.RawHTML, s.RawSize())
+	}
+
+	c.config.KeepRawHTML = true
+	kept := state.New("http://example.com/b", html, "<p>b</p>", 1)
+	c.releaseRawHTML(kept)
+	if kept.RawHTML != html {
+		t.Fatal("KeepRawHTML must keep the HTML")
+	}
+	c.releaseRawHTML(nil) // must not panic
+}

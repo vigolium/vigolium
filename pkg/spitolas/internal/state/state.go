@@ -27,8 +27,12 @@ type State struct {
 	StrippedDOM string // Normalized DOM for comparison
 	// StructID is the SimHash of the DOM's tag-path shingles:
 	// renderings of one template sit within a few bits of each other.
-	StructID  uint64
-	RawHTML   string    // Original HTML
+	StructID uint64
+	// RawHTML is the page's full HTML. The crawler clears it once the state is
+	// built (DropRawHTML) unless config.KeepRawHTML is set: nothing in a crawl
+	// reads it, and at the default state cap it held hundreds of megabytes.
+	RawHTML   string
+	rawSize   int       // length of the HTML the state was built from
 	Depth     int       // Crawl depth from index
 	CreatedAt time.Time // When state was discovered
 
@@ -69,6 +73,7 @@ func New(url, rawHTML, strippedDOM string, depth int) *State {
 		StrippedDOM:       strippedDOM,
 		StructID:          StructSimHash(strippedDOM),
 		RawHTML:           rawHTML,
+		rawSize:           len(rawHTML),
 		Depth:             depth,
 		CreatedAt:         time.Now(),
 		NearestStateID:    "",
@@ -113,6 +118,7 @@ func (s *State) Clone() *State {
 		StrippedDOM:       s.StrippedDOM,
 		StructID:          s.StructID,
 		RawHTML:           s.RawHTML,
+		rawSize:           s.rawSize,
 		Depth:             s.Depth,
 		CreatedAt:         s.CreatedAt,
 		NearestStateID:    s.NearestStateID,
@@ -271,9 +277,16 @@ func (s *State) DOMSize() int {
 	return len(s.StrippedDOM)
 }
 
-// RawSize returns the length of the raw HTML.
+// RawSize returns the length of the raw HTML the state was built from, whether
+// or not the HTML itself is still held.
 func (s *State) RawSize() int {
-	return len(s.RawHTML)
+	return s.rawSize
+}
+
+// DropRawHTML releases the full HTML and keeps its size. Call it before the
+// state is shared with other goroutines.
+func (s *State) DropRawHTML() {
+	s.RawHTML = ""
 }
 
 // ResetCounter resets the state counter (for testing).

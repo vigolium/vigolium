@@ -248,6 +248,10 @@ type Config struct {
 	FormFillEnabled bool
 	FormFillMode    FormFillMode
 	FormInputs      []FormInputConfig
+	// KeepRawHTML makes every crawl state keep the page's full HTML (the
+	// RawHTML field of state.State). Off by default: the crawl never reads it.
+	// For debugging and for tests that inspect what a state looked like.
+	KeepRawHTML bool
 
 	// IdentityEmailDomain is the domain of every generated email address
 	// (signup, login and plain email fields), never one derived from the
