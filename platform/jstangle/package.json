@@ -82,5 +82,8 @@
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
   },
+  "overrides": {
+    "@babel/types": "8.0.8"
+  },
   "trustedDependencies": []
 }
