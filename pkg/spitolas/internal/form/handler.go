@@ -1920,77 +1920,44 @@ func getInt(m map[string]interface{}, key string) int {
 	return 0
 }
 
-// getIdentificationKey returns a unique key for the input based on Identification.
-func getIdentificationKey(input *DetectedInput) string {
-	if input.FormInput != nil && input.Identification != nil {
-		return input.Identification.String()
-	}
-	if input.XPath != "" {
-		return "xpath:" + input.XPath
-	}
-	return ""
+// FillInputsPairwise is the fallback the crawler runs when a normal fill left
+// two or more inputs unfilled: it resets the inputs, fills them once more, and
+// returns the ones that filled, so the caller caches a set it can replay.
+//
+// The name is historical. It used to test every pair of inputs — n*(n-1)/2
+// reset-and-fill rounds, thousands of browser calls on a large form, on every
+// new page state — only to learn which inputs fill on their own, which one
+// more pass answers. Every browser call inside is bound to the crawl's context
+// by the page, so the pass also ends promptly at the crawl deadline.
+func (h *Handler) FillInputsPairwise(page *browser.Page, inputs []*DetectedInput) (bool, []*DetectedInput) {
+	return retryFill(
+		func(in []*DetectedInput) { _ = h.ResetInputs(page, in) },
+		func(in []*DetectedInput) *FillInputsResult { return h.FillInputs(page, in) },
+		inputs,
+	)
 }
 
-// FillInputsPairwise tries filling inputs in pairs when full fill fails.
-// IMPORTANT: Caller should already have attempted FillInputs and it failed.
-// This function assumes inputs need pairwise testing, not a full retry.
-// Returns (success, workedInputs) - the inputs that were successfully filled.
-func (h *Handler) FillInputsPairwise(page *browser.Page, inputs []*DetectedInput) (bool, []*DetectedInput) {
-	// Reset all inputs before pairwise testing
-	// (caller already tried FillInputs which failed)
-	_ = h.ResetInputs(page, inputs)
-
-	// Track which inputs work (can be filled without error)
-	workingInputs := make(map[string]bool)
-	testedPairs := make(map[string]bool)
-
-	// Try pairs of inputs to find which ones work together
-	for i := range len(inputs) {
-		for j := i + 1; j < len(inputs); j++ {
-			input1 := inputs[i]
-			input2 := inputs[j]
-
-			// Create unique pair key using Identification
-			key1 := getIdentificationKey(input1)
-			key2 := getIdentificationKey(input2)
-			pairKey := fmt.Sprintf("%s:%s", key1, key2)
-			if testedPairs[pairKey] {
-				continue
-			}
-			testedPairs[pairKey] = true
-
-			// Reset before trying this pair
-			_ = h.ResetInputs(page, []*DetectedInput{input1, input2})
-
-			// Try filling this pair
-			pair := []*DetectedInput{input1, input2}
-			pairResult := h.FillInputs(page, pair)
-
-			if pairResult.Failed == 0 {
-				// Mark both inputs as working
-				workingInputs[key1] = true
-				workingInputs[key2] = true
-			}
+// retryFill resets inputs, fills them once, and returns those that did not
+// fail. An input the policy refused (an upload while uploads are off) is kept,
+// as it always was: a refusal is not a failure. The bool is false when nothing
+// is left.
+func retryFill(reset func([]*DetectedInput), fill func([]*DetectedInput) *FillInputsResult, inputs []*DetectedInput) (bool, []*DetectedInput) {
+	if len(inputs) == 0 {
+		return false, nil
+	}
+	reset(inputs)
+	result := fill(inputs)
+	worked := make([]*DetectedInput, 0, len(inputs))
+	for _, fr := range result.Results {
+		if fr.Error != nil && fr.Outcome != FillUnsupported {
+			continue
 		}
+		worked = append(worked, fr.Input)
 	}
-
-	// Collect working inputs
-	worked := make([]*DetectedInput, 0)
-	for _, input := range inputs {
-		key := getIdentificationKey(input)
-		if workingInputs[key] {
-			worked = append(worked, input)
-		}
+	if len(worked) == 0 {
+		return false, nil
 	}
-
-	// If we found working inputs, reset all and fill them once
-	if len(worked) > 0 {
-		_ = h.ResetInputs(page, inputs)
-		finalResult := h.FillInputs(page, worked)
-		return finalResult.Failed == 0, worked
-	}
-
-	return false, nil
+	return true, worked
 }
 
 // FillFormPairwise fills a form using pairwise strategy if normal fill fails.
