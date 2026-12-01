@@ -260,6 +260,62 @@ func TestGenerateHTMLReportSetsDataExpectedSentinel(t *testing.T) {
 	assert.Contains(t, string(content), `"true" === "true"`, "sentinel must resolve to true")
 }
 
+// htmlReportEscapeMeta carries a title that would end a JavaScript string
+// literal and a scan target that would end the <script> element if either were
+// substituted into the template raw.
+func htmlReportEscapeMeta() HTMLReportMeta {
+	return HTMLReportMeta{
+		Title:        `a"b\c`,
+		ScanTarget:   "https://t.test/</script><script>alert(1)</script>",
+		Version:      "1.0",
+		ScanDuration: "1s",
+	}
+}
+
+// assertHTMLReportMetadataEscaped checks a report rendered with
+// htmlReportEscapeMeta: every metadata value is string content only.
+func assertHTMLReportMetadataEscaped(t *testing.T, content string) {
+	t.Helper()
+	assert.NotContains(t, content, "</script><script>alert(1)", "scan target must not close the script element")
+	assert.Contains(t, content, `\u003c/script\u003e`, "scan target must be embedded with '<' and '>' encoded")
+	assert.Contains(t, content, `title: "a\"b\\c"`, "quote and backslash in the title must be escaped")
+}
+
+// TestGenerateHTMLReportEscapesMetadata is the regression for metadata pasted
+// raw into the template's <script> block: a quote in the title broke the
+// script, and a script-closing sequence in the scan target ran as markup.
+func TestGenerateHTMLReportEscapesMetadata(t *testing.T) {
+	items := []any{
+		map[string]any{"type": "finding", "data": map[string]any{"id": 1, "severity": "high"}},
+	}
+	out := filepath.Join(t.TempDir(), "report.html")
+	require.NoError(t, GenerateHTMLReport(items, out, htmlReportEscapeMeta()))
+
+	content, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assertHTMLReportMetadataEscaped(t, string(content))
+}
+
+// TestGenerateHTMLReportStreamingEscapesMetadata covers the same substitution
+// in the streaming generator.
+func TestGenerateHTMLReportStreamingEscapesMetadata(t *testing.T) {
+	item := map[string]any{"type": "finding", "data": map[string]any{"id": 1, "severity": "high"}}
+	out := filepath.Join(t.TempDir(), "report.html")
+	produce := func(emit func(any) error) error { return emit(item) }
+	require.NoError(t, GenerateHTMLReportStreaming(produce, out, htmlReportEscapeMeta()))
+
+	content, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assertHTMLReportMetadataEscaped(t, string(content))
+}
+
+// TestFillReportHeadSinglePass verifies a placeholder inside a metadata value
+// is not expanded a second time.
+func TestFillReportHeadSinglePass(t *testing.T) {
+	got := fillReportHead("{{.Title}}|{{.ScanTarget}}", "{{.ScanTarget}}", "", HTMLReportMeta{ScanTarget: "T"})
+	assert.Equal(t, "{{.ScanTarget}}|T", got)
+}
+
 func TestTrimReportItemTruncatesOnRuneBoundary(t *testing.T) {
 	budget := int64(htmlReportBodyBudgetBytes)
 	big := "a" + strings.Repeat("é", htmlReportMaxBodyBytes) // 2 bytes per rune, offset by one
