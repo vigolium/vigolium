@@ -62,8 +62,8 @@ var (
 
 // Vars so tests can shorten them; production code must not assign them.
 var (
-	// workerDeadlineGrace is added to a job's own deadline for its run on the
-	// backend, so the worker's internal deadline fires before the service's.
+	// workerDeadlineGrace is how far past the job's own deadline, which the
+	// worker is also given, the service lets a run go before cancelling it.
 	workerDeadlineGrace = 10 * time.Second
 	// maxAdmissionWait bounds how long a job queues for admission before it is
 	// answered as "no worker available".
