@@ -20,6 +20,19 @@ package httpmsg
 import (
 	"fmt"
 	"strconv"
+
+	"go.uber.org/zap"
+)
+
+// Bounds on what one JSON document may contribute. Both exist for hostile or
+// accidental input: nesting drives recursion depth and the per-level path
+// string (quadratic in depth), and every scalar becomes an insertion point that
+// the executor fans out to every per-point module.
+const (
+	// maxJSONDepth is the deepest object/array nesting the parser descends into.
+	maxJSONDepth = 128
+	// maxJSONParams is the most parameters one JSON document yields.
+	maxJSONParams = 4096
 )
 
 // jsonParser is the state machine for character-by-character JSON parsing.
@@ -30,6 +43,8 @@ type jsonParser struct {
 	baseOffset int      // Offset to adjust for position in full request
 	params     []*Param // Collected parameters
 	path       string   // Current JSON path (for metadata)
+	depth      int      // Current object/array nesting depth
+	trimmed    string   // Why parsing stopped early ("" when it did not)
 }
 
 // ParseJSONBody parses application/json body and extracts parameters.
@@ -71,7 +86,34 @@ func ParseJSONBody(request []byte, bodyOffset int) ([]*Param, error) {
 		return []*Param{}, nil // Return empty list on parse errors
 	}
 
+	if p.trimmed != "" {
+		zap.L().Debug("JSON body trimmed for insertion points",
+			zap.String("reason", p.trimmed),
+			zap.Int("params", len(p.params)),
+			zap.Int("body_bytes", len(body)))
+	}
+
 	return p.params, nil
+}
+
+// stop ends parsing early: every loop in the parser re-checks pos against end,
+// so moving pos to end unwinds the whole recursion without further reads.
+func (p *jsonParser) stop(reason string) {
+	if p.trimmed == "" {
+		p.trimmed = reason
+	}
+	p.pos = p.end
+}
+
+// enter records one more level of nesting and reports whether the parser may
+// descend into it.
+func (p *jsonParser) enter() bool {
+	if p.depth >= maxJSONDepth {
+		p.stop("max_depth")
+		return false
+	}
+	p.depth++
+	return true
 }
 
 // parseValue parses a JSON value at current position.
@@ -130,6 +172,11 @@ func (p *jsonParser) parseObject() {
 	if p.pos >= p.end || p.data[p.pos] != '{' {
 		return
 	}
+
+	if !p.enter() {
+		return
+	}
+	defer func() { p.depth-- }()
 
 	p.pos++ // Skip {
 
@@ -216,6 +263,11 @@ func (p *jsonParser) parseArray(keyOffsets []int) {
 	if p.pos >= p.end || p.data[p.pos] != '[' {
 		return
 	}
+
+	if !p.enter() {
+		return
+	}
+	defer func() { p.depth-- }()
 
 	p.pos++ // Skip [
 
@@ -431,6 +483,10 @@ func (p *jsonParser) skipWhitespace() {
 //   - valueType: the detected JSON value type (string, number, bool, null)
 func (p *jsonParser) createParameterWithType(keyOffsets, valueOffsets []int, valueType JSONValueType) {
 	if keyOffsets == nil || valueOffsets == nil {
+		return
+	}
+	if len(p.params) >= maxJSONParams {
+		p.stop("max_params")
 		return
 	}
 

@@ -965,3 +965,41 @@ func TestJSONNumberPointQuotesNonNumbers(t *testing.T) {
 		})
 	}
 }
+
+// One JSON document contributes a bounded number of points from a bounded
+// depth, however it is shaped.
+func TestJSONParser_Bounds(t *testing.T) {
+	nest := func(depth int) string {
+		return strings.Repeat(`{"a":`, depth) + `"x"` + strings.Repeat("}", depth)
+	}
+	count := func(body string) int {
+		params, err := ParseJSONBody([]byte(body), 0)
+		if err != nil {
+			t.Fatalf("ParseJSONBody: %v", err)
+		}
+		return len(params)
+	}
+
+	if got := count(nest(maxJSONDepth)); got != 1 {
+		t.Errorf("depth %d: %d params, want 1 (the cap is inclusive)", maxJSONDepth, got)
+	}
+	if got := count(nest(maxJSONDepth + 1)); got != 0 {
+		t.Errorf("depth %d: %d params, want 0 (past the cap)", maxJSONDepth+1, got)
+	}
+	// Far past the cap: must return promptly instead of recursing 100k deep.
+	if got := count(nest(100_000)); got != 0 {
+		t.Errorf("depth 100000: %d params, want 0", got)
+	}
+	if got := count(`{"a":` + strings.Repeat("[", 100_000)); got != 0 {
+		t.Errorf("100000 nested arrays: %d params, want 0", got)
+	}
+
+	big := `{"ids":[` + strings.TrimSuffix(strings.Repeat("1,", maxJSONParams+500), ",") + `]}`
+	if got := count(big); got != maxJSONParams {
+		t.Errorf("large array: %d params, want the cap %d", got, maxJSONParams)
+	}
+	small := `{"ids":[` + strings.TrimSuffix(strings.Repeat("1,", 100), ",") + `],"k":"v"}`
+	if got := count(small); got != 101 {
+		t.Errorf("small document: %d params, want 101 (caps must not affect it)", got)
+	}
+}
