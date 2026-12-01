@@ -473,6 +473,13 @@ func runFuzz(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Every redirect hop is held to the scope and the cross-host header rule;
+	// --max-redirs (already on the client) or replay's default ends the chain.
+	limit := client.CheckRedirect
+	if limit == nil {
+		limit = replay.RedirectLimit(replay.MaxRedirects)
+	}
+	client.CheckRedirect = gate.redirectPolicy(limit)
 	if bulk != nil {
 		defer bulk.Close()
 	}

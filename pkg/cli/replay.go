@@ -490,6 +490,11 @@ func newReplayRun() (*replayRun, error) {
 	if err != nil {
 		return nil, err
 	}
+	gate, err := newSendScopeGate(replayIgnoreScope)
+	if err != nil {
+		return nil, err
+	}
+	client.CheckRedirect = gate.redirectPolicy(replay.RedirectLimit(replay.MaxRedirects))
 	return &replayRun{
 		rawOverride: rawOverride,
 		client:      client,
