@@ -203,6 +203,13 @@ func drainAndClose(body io.ReadCloser) {
 	_ = body.Close()
 }
 
+// waitFits reports whether a wait of d ends before ctx's deadline (true when
+// ctx has none).
+func waitFits(ctx context.Context, d time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) > d
+}
+
 func (r *retryRoundTripper) RoundTrip(req *nethttp.Request) (*nethttp.Response, error) {
 	var resp *nethttp.Response
 	var err error
@@ -266,6 +273,16 @@ func (r *retryRoundTripper) RoundTrip(req *nethttp.Request) (*nethttp.Response, 
 			}
 		}
 
+		// A wait that outlasts the request's own deadline cannot end in a retry:
+		// the context would expire mid-sleep, and the caller would get a timeout
+		// in place of the answer already in hand — for a 429/503 that turns the
+		// server's throttling into what looks like a network failure. Return
+		// what came instead.
+		backoff := max(r.calculateBackoff(attempt), statusWait)
+		if shouldRetry && !waitFits(req.Context(), backoff) {
+			shouldRetry = false
+		}
+
 		// Whether another attempt is permitted MUST be decided before the response
 		// is disposed of. Closing on retryable status first meant the final attempt
 		// returned a 429/503 whose body was already closed, so the caller read
@@ -289,9 +306,6 @@ func (r *retryRoundTripper) RoundTrip(req *nethttp.Request) (*nethttp.Response, 
 			}
 			return resp, nil
 		}
-
-		// Calculate backoff with exponential increase
-		backoff := max(r.calculateBackoff(attempt), statusWait)
 
 		// Wait before retry (respect context cancellation)
 		select {
@@ -320,14 +334,16 @@ func (r *retryRoundTripper) calculateBackoff(attempt int) time.Duration {
 }
 
 // statusRetryWait is the minimum wait before retrying resp's retryable status:
-// its Retry-After when present, else MinStatusBackoff. ok is false when the
-// server asked for longer than MaxRetryAfter, which is not retried.
+// its Retry-After when present, never less than MinStatusBackoff (a
+// "Retry-After: 0" is not leave to re-ask at once), else MinStatusBackoff. ok
+// is false when the server asked for longer than MaxRetryAfter, which is not
+// retried.
 func (r *retryRoundTripper) statusRetryWait(resp *nethttp.Response) (wait time.Duration, ok bool) {
 	if after, found := httpmsg.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); found {
 		if r.config.MaxRetryAfter > 0 && after > r.config.MaxRetryAfter {
 			return 0, false
 		}
-		return after, true
+		return max(after, r.config.MinStatusBackoff), true
 	}
 	return r.config.MinStatusBackoff, true
 }

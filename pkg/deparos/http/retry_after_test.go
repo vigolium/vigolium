@@ -55,6 +55,7 @@ func TestRetryStatusWait(t *testing.T) {
 		{"429 without Retry-After waits MinStatusBackoff", nethttp.StatusTooManyRequests, "", 200, 2, 80 * time.Millisecond, 0},
 		{"Retry-After within the cap is honored", nethttp.StatusServiceUnavailable, "1", 200, 2, time.Second, 0},
 		{"Retry-After beyond the cap is not retried", nethttp.StatusTooManyRequests, "120", nethttp.StatusTooManyRequests, 1, 0, time.Second},
+		{"Retry-After of zero still waits MinStatusBackoff", nethttp.StatusTooManyRequests, "0", 200, 2, 80 * time.Millisecond, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, n := retryServer(t, tc.status, tc.retryAfter)
@@ -75,5 +76,29 @@ func TestRetryStatusWait(t *testing.T) {
 				t.Errorf("returned after %v, want under %v", elapsed, tc.maxWait)
 			}
 		})
+	}
+}
+
+// A retry wait that outlasts the request's own deadline cannot end in a retry.
+// Sleeping into it turned the 429 already in hand into a client timeout, which
+// the caller counts as a network failure; the response must come back at once
+// instead.
+func TestRetryDoesNotSleepPastRequestDeadline(t *testing.T) {
+	srv, n := retryServer(t, nethttp.StatusTooManyRequests, "1")
+	client := retryClient(statusRetryConfig())
+	client.Timeout = 300 * time.Millisecond
+
+	start := time.Now()
+	resp, err := client.Get(srv.URL)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Get after %v: %v, want the 429 the server answered", elapsed, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != nethttp.StatusTooManyRequests || n.Load() != 1 {
+		t.Fatalf("status %d after %d attempts, want %d after 1", resp.StatusCode, n.Load(), nethttp.StatusTooManyRequests)
+	}
+	if elapsed > 250*time.Millisecond {
+		t.Errorf("returned after %v, want under 250ms (no sleep toward the deadline)", elapsed)
 	}
 }
