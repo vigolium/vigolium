@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/uptrace/bun"
 	"github.com/vigolium/vigolium/internal/atomicfile"
+	"github.com/vigolium/vigolium/internal/scratch"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/output"
@@ -276,6 +277,12 @@ func writeDBExport(ctx context.Context, db *database.DB, dateFrom, dateTo *time.
 
 // writeDBExportCounted is writeDBExport reporting how many records the query
 // selected, for the -j receipt.
+//
+// Every format is written as the records are read, one page at a time
+// (dbExportPageSize), never from the whole selection in memory: `db export` of
+// a store with hundreds of thousands of records and their bodies used to load
+// all of them before writing the first byte. The output is the same bytes the
+// materialized path wrote.
 func writeDBExportCounted(ctx context.Context, db *database.DB, dateFrom, dateTo *time.Time, out io.Writer) (int, error) {
 	filters, err := dbExportFilters(db, dateFrom, dateTo)
 	if err != nil {
@@ -283,34 +290,112 @@ func writeDBExportCounted(ctx context.Context, db *database.DB, dateFrom, dateTo
 	}
 
 	qb := database.NewQueryBuilder(db, filters)
-	records, err := qb.Execute(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to query database: %w", err)
+	// The formats that print metadata alone do not read the bodies, which are
+	// most of a record's bytes.
+	if !dbExportNeedsBodies() {
+		qb = qb.OmitBodies()
 	}
-
-	if exportRecordUUID != "" && len(records) == 0 {
+	src := &dbExportSource{pager: qb.Pager(dbExportPageSize)}
+	// The first page is read before anything is written, so --uuid naming a
+	// record the other filters exclude is still an error with no output.
+	if err := src.prefetch(ctx); err != nil {
+		return 0, err
+	}
+	if exportRecordUUID != "" && len(src.head) == 0 {
 		return 0, fmt.Errorf("record UUID %s not found", exportRecordUUID)
 	}
 
 	switch exportFormat {
 	case "jsonl":
-		err = exportDBEnvelopes(ctx, db, filters, records, out)
+		err = exportDBEnvelopes(ctx, db, filters, src, out)
 	case "nuclei":
-		err = exportJSONL(ctx, db, records, out)
+		err = exportJSONL(ctx, db, src, out)
 	case "json":
-		err = exportJSON(records, out)
+		err = exportJSON(ctx, src, out)
 	case "raw":
-		err = exportRaw(records, out)
+		err = exportRaw(ctx, src, out)
 	case "csv":
-		err = exportCSV(records, out)
+		err = exportCSV(ctx, src, out)
 	case "markdown":
-		err = exportMarkdown(records, out)
+		err = exportMarkdown(ctx, src, out)
 	case "markdown-table":
-		err = exportMarkdownTable(records, out)
+		err = exportMarkdownTable(ctx, src, out)
 	default:
 		return 0, usageErrorf("unsupported export format: %s", exportFormat)
 	}
-	return len(records), err
+	return src.count, err
+}
+
+// dbExportPageSize is how many records `db export` holds at once. A variable
+// so a test can drive the paging with a selection of a handful of records.
+var dbExportPageSize = 200
+
+// dbExportPageRead, when set, is told the size of every page `db export`
+// reads: the test seam that proves the selection is never held whole.
+var dbExportPageRead func(n int)
+
+// dbExportNeedsBodies reports whether the format renders the raw request and
+// response. csv, markdown-table and nuclei print metadata only, and jsonl
+// --table findings writes no record lines at all.
+func dbExportNeedsBodies() bool {
+	switch exportFormat {
+	case "csv", "markdown-table", "nuclei":
+		return false
+	case "jsonl":
+		return dbExportScope().includes("http")
+	}
+	return true
+}
+
+// dbExportSource is the selection of one `db export` iteration, read page by
+// page from the store.
+type dbExportSource struct {
+	pager *database.RecordPager
+	// head is the first page, read ahead by prefetch; fetched says it was.
+	head    []*database.HTTPRecord
+	fetched bool
+	// count is how many records each has yielded, for the -j receipt.
+	count int
+}
+
+func (s *dbExportSource) prefetch(ctx context.Context) error {
+	if s.fetched {
+		return nil
+	}
+	page, err := s.pager.Next(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to query database: %w", err)
+	}
+	s.head, s.fetched = page, true
+	return nil
+}
+
+// each calls fn with every selected record in order. Only the current page is
+// referenced: the previous one is released before the next is read. It can run
+// once.
+func (s *dbExportSource) each(ctx context.Context, fn func(*database.HTTPRecord) error) error {
+	if err := s.prefetch(ctx); err != nil {
+		return err
+	}
+	page := s.head
+	s.head = nil
+	for len(page) > 0 {
+		if dbExportPageRead != nil {
+			dbExportPageRead(len(page))
+		}
+		for _, rec := range page {
+			s.count++
+			if err := fn(rec); err != nil {
+				return err
+			}
+		}
+		next, err := s.pager.Next(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to query database: %w", err)
+		}
+		page = next
+	}
+	return nil
 }
 
 // runDBExportFS writes the filtered records + findings to a flat
@@ -366,60 +451,70 @@ func validateDBExportTable() error {
 // http_record envelopes, then the confirmed findings linked to them as finding
 // envelopes (each once, --severity applied), in the dialect `vigolium export`
 // writes and `vigolium import` reads.
-func exportDBEnvelopes(ctx context.Context, db *database.DB, filters database.QueryFilters, records []*database.HTTPRecord, out io.Writer) error {
+//
+// The findings are read with one cursor over "linked to a record of this
+// selection", the selection expressed as a subquery (BuildRecordUUIDsQuery), so
+// neither the records nor their uuids are held to look them up. A finding
+// linked to several selected records is one row of that query, so it is
+// written once without a seen-set.
+func exportDBEnvelopes(ctx context.Context, db *database.DB, filters database.QueryFilters, src *dbExportSource, out io.Writer) error {
 	scope := dbExportScope()
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
-	if scope.includes("http") {
-		for _, rec := range records {
-			if err := enc.Encode(exportEnvelope{Type: "http_record", Data: rec}); err != nil {
-				return fmt.Errorf("failed to write output: %w", err)
-			}
+	writeRecords := scope.includes("http")
+	// Walked even under --table findings: the receipt counts the selected
+	// records, and an empty selection has no linked findings to look up.
+	if err := src.each(ctx, func(rec *database.HTTPRecord) error {
+		if !writeRecords {
+			return nil
 		}
+		if err := enc.Encode(exportEnvelope{Type: "http_record", Data: rec}); err != nil {
+			return fmt.Errorf("failed to write output: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	if !scope.includes("findings") || len(records) == 0 {
+	if !scope.includes("findings") || src.count == 0 {
 		return nil
 	}
-	uuids := make([]string, 0, len(records))
-	for _, rec := range records {
-		uuids = append(uuids, rec.UUID)
+	selection := database.NewQueryBuilder(db, filters).BuildRecordUUIDsQuery()
+	q := scopeProjectBun(db.NewSelect().Model((*database.Finding)(nil)), filters.ProjectUUID).
+		Where("f.id IN (SELECT finding_id FROM finding_records WHERE record_uuid IN (?))", selection).
+		Where("(f.record_kind IS NULL OR f.record_kind = '' OR f.record_kind = ?)", database.RecordKindFinding).
+		OrderExpr("f.found_at DESC").
+		OrderExpr("f.id DESC")
+	if len(filters.Severity) > 0 {
+		sevs := make([]string, 0, len(filters.Severity))
+		for _, s := range filters.Severity {
+			sevs = append(sevs, strings.ToLower(strings.TrimSpace(s)))
+		}
+		q = q.Where("LOWER(f.severity) IN (?)", bun.List(sevs))
 	}
-	seen := make(map[int64]struct{})
-	// Chunked so a large page stays under the driver's bound-parameter limit.
-	for start := 0; start < len(uuids); start += 500 {
-		chunk := uuids[start:min(start+500, len(uuids))]
-		var findings []*database.Finding
-		q := scopeProjectBun(db.NewSelect().Model(&findings), filters.ProjectUUID).
-			Where("f.id IN (SELECT finding_id FROM finding_records WHERE record_uuid IN (?))", bun.List(chunk)).
-			Where("(f.record_kind IS NULL OR f.record_kind = '' OR f.record_kind = ?)", database.RecordKindFinding).
-			OrderExpr("f.found_at DESC")
-		if len(filters.Severity) > 0 {
-			sevs := make([]string, 0, len(filters.Severity))
-			for _, s := range filters.Severity {
-				sevs = append(sevs, strings.ToLower(strings.TrimSpace(s)))
-			}
-			q = q.Where("LOWER(f.severity) IN (?)", bun.List(sevs))
+	rows, err := q.Rows(ctx)
+	if err != nil {
+		return fmt.Errorf("export linked findings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		f := new(database.Finding)
+		if err := db.ScanRow(ctx, rows, f); err != nil {
+			return fmt.Errorf("export linked findings: scan row: %w", err)
 		}
-		if err := q.Scan(ctx); err != nil {
-			return fmt.Errorf("export linked findings: %w", err)
+		if err := enc.Encode(exportEnvelope{Type: "finding", Data: f}); err != nil {
+			return fmt.Errorf("failed to write output: %w", err)
 		}
-		for _, f := range findings {
-			if _, dup := seen[f.ID]; dup {
-				continue
-			}
-			seen[f.ID] = struct{}{}
-			if err := enc.Encode(exportEnvelope{Type: "finding", Data: f}); err != nil {
-				return fmt.Errorf("failed to write output: %w", err)
-			}
-		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("export linked findings: %w", err)
 	}
 	return nil
 }
 
 // exportJSONL writes the nuclei-style dialect (--format nuclei): one
 // ResultEvent per finding linked to each record.
-func exportJSONL(ctx context.Context, db *database.DB, records []*database.HTTPRecord, out io.Writer) error {
-	for _, rec := range records {
+func exportJSONL(ctx context.Context, db *database.DB, src *dbExportSource, out io.Writer) error {
+	return src.each(ctx, func(rec *database.HTTPRecord) error {
 		// Fetch findings for this record
 		var findings []*database.Finding
 		_ = db.NewSelect().
@@ -437,29 +532,56 @@ func exportJSONL(ctx context.Context, db *database.DB, records []*database.HTTPR
 				return fmt.Errorf("failed to write output: %w", err)
 			}
 		}
+		return nil
+	})
+}
+
+// exportJSON writes {"export_date", "records": [...], "total_records"} — the
+// document json.Encoder with a two-space indent made of the whole selection —
+// one record at a time. The keys are written in the order the encoder sorted
+// them, which puts total_records after the array, so the count is known by the
+// time it is written. Each record is indented at the depth it sits in the
+// document; json.MarshalIndent escapes HTML exactly as the encoder did.
+func exportJSON(ctx context.Context, src *dbExportSource, out io.Writer) error {
+	date, err := json.Marshal(time.Now().Format(time.RFC3339))
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "{\n  \"export_date\": %s,\n  \"records\": [", date); err != nil {
+		return fmt.Errorf("failed to write output: %w", err)
+	}
+	sep := "\n    "
+	if err := src.each(ctx, func(rec *database.HTTPRecord) error {
+		b, err := json.MarshalIndent(rec, "    ", "  ")
+		if err != nil {
+			return fmt.Errorf("failed to marshal record: %w", err)
+		}
+		if _, err := io.WriteString(out, sep); err != nil {
+			return fmt.Errorf("failed to write output: %w", err)
+		}
+		sep = ",\n    "
+		if _, err := out.Write(b); err != nil {
+			return fmt.Errorf("failed to write output: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	closeArray := "]"
+	if src.count > 0 {
+		closeArray = "\n  ]"
+	}
+	if _, err := fmt.Fprintf(out, "%s,\n  \"total_records\": %d\n}\n", closeArray, src.count); err != nil {
+		return fmt.Errorf("failed to write output: %w", err)
 	}
 	return nil
 }
 
-func exportJSON(records []*database.HTTPRecord, out io.Writer) error {
-	result := map[string]interface{}{
-		"export_date":   time.Now().Format(time.RFC3339),
-		"total_records": len(records),
-		"records":       records,
-	}
-
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(result)
-}
-
-func exportRaw(records []*database.HTTPRecord, out io.Writer) error {
-	for _, rec := range records {
-		if exportRequestOnly || !exportRequestOnly {
-			if len(rec.RawRequest) > 0 {
-				_, _ = fmt.Fprintln(out, string(rec.RawRequest))
-				_, _ = fmt.Fprintln(out)
-			}
+func exportRaw(ctx context.Context, src *dbExportSource, out io.Writer) error {
+	return src.each(ctx, func(rec *database.HTTPRecord) error {
+		if len(rec.RawRequest) > 0 {
+			_, _ = fmt.Fprintln(out, string(rec.RawRequest))
+			_, _ = fmt.Fprintln(out)
 		}
 
 		if !exportRequestOnly {
@@ -471,26 +593,26 @@ func exportRaw(records []*database.HTTPRecord, out io.Writer) error {
 			_, _ = fmt.Fprintln(out, "────────────────────────────────────────")
 			_, _ = fmt.Fprintln(out)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // exportCSV writes the records through the shared safe CSV writer: quoted by
 // encoding/csv (commas, quotes, CR/LF) and guarded against formula injection,
 // since paths, sources and remarks come from scanned traffic.
-func exportCSV(records []*database.HTTPRecord, out io.Writer) error {
+func exportCSV(ctx context.Context, src *dbExportSource, out io.Writer) error {
 	cw := output.NewSafeCSVWriter(out)
 	if err := cw.Write([]string{"uuid", "hostname", "port", "method", "path", "status_code", "response_time_ms", "content_type", "source", "risk_score", "surface_score", "remarks", "created_at"}); err != nil {
 		return err
 	}
-	for _, rec := range records {
+	if err := src.each(ctx, func(rec *database.HTTPRecord) error {
 		statusCode := ""
 		responseTime := ""
 		if rec.HasResponse {
 			statusCode = strconv.Itoa(rec.StatusCode)
 			responseTime = strconv.FormatInt(int64(rec.ResponseTimeMs), 10)
 		}
-		if err := cw.Write([]string{
+		return cw.Write([]string{
 			rec.UUID,
 			rec.Hostname,
 			strconv.Itoa(rec.Port),
@@ -504,9 +626,9 @@ func exportCSV(records []*database.HTTPRecord, out io.Writer) error {
 			strconv.Itoa(rec.SurfaceScore),
 			strings.Join(rec.Remarks, "; "),
 			rec.CreatedAt.Format(time.RFC3339),
-		}); err != nil {
-			return err
-		}
+		})
+	}); err != nil {
+		return err
 	}
 	return cw.Flush()
 }
@@ -564,24 +686,27 @@ func parseSeverity(s string) severity.Severity {
 	}
 }
 
-func exportMarkdown(records []*database.HTTPRecord, out io.Writer) error {
-	for i, rec := range records {
-		renderRecordMarkdown(rec, out, exportRequestOnly, false)
-		// Divider between records (skip after last)
-		if i < len(records)-1 {
+func exportMarkdown(ctx context.Context, src *dbExportSource, out io.Writer) error {
+	first := true
+	return src.each(ctx, func(rec *database.HTTPRecord) error {
+		// Divider between records: written before every record but the first,
+		// which is the same bytes as after every record but the last.
+		if !first {
 			_, _ = fmt.Fprintln(out, "---")
 			_, _ = fmt.Fprintln(out)
 		}
-	}
-	return nil
+		first = false
+		renderRecordMarkdown(rec, out, exportRequestOnly, false)
+		return nil
+	})
 }
 
-func exportMarkdownTable(records []*database.HTTPRecord, out io.Writer) error {
+func exportMarkdownTable(ctx context.Context, src *dbExportSource, out io.Writer) error {
 	// Header
 	_, _ = fmt.Fprintln(out, "| HOST | METHOD | PATH | STATUS | TIME | SIZE | CONTENT_TYPE | SOURCE |")
 	_, _ = fmt.Fprintln(out, "|------|--------|------|--------|------|------|--------------|--------|")
 
-	for _, rec := range records {
+	return src.each(ctx, func(rec *database.HTTPRecord) error {
 		host := fmt.Sprintf("%s://%s:%d", rec.Scheme, rec.Hostname, rec.Port)
 
 		status := ""
@@ -604,8 +729,8 @@ func exportMarkdownTable(records []*database.HTTPRecord, out io.Writer) error {
 			mdEscape(clicommon.Truncate(rec.ResponseContentType, 30)),
 			mdEscape(rec.Source),
 		)
-	}
-	return nil
+		return nil
+	})
 }
 
 // mdEscape escapes pipe characters for markdown table cells.
@@ -636,141 +761,98 @@ func exportDBBundle(ctx context.Context, db *database.DB, projectUUID string) (d
 	return stats, nil
 }
 
+// renderDBBundleHTML renders the db export bundle's report.html from a stream
+// of envelopes; a package var so a test can make the render fail.
+var renderDBBundleHTML = output.GenerateHTMLReportStreaming
+
 // writeDBBundleMembers writes every archive member into tw.
+//
+// data.jsonl and report.html are each the size of the store, so neither is
+// built in memory. One pass over the tables writes every envelope to a scratch
+// data.jsonl and hands the same envelope to the streaming HTML renderer, which
+// writes its own scratch file; both files are then copied into the archive (a
+// tar member's size is in its header, so it must be known before the member is
+// written). The records are read a page at a time and the findings with a row
+// cursor; only the small tables are loaded whole.
 func writeDBBundleMembers(ctx context.Context, db *database.DB, projectUUID string, tw *tar.Writer) (dbBundleStats, error) {
 	stats := dbBundleStats{counts: make(map[string]int)}
 	counts := stats.counts
-	var dataLines []byte
-	var envelopes []any
 
-	appendEnvelope := func(typeName string, item any) error {
-		env := exportEnvelope{Type: typeName, Data: item}
-		line, err := json.Marshal(env)
-		if err != nil {
-			return err
-		}
-		dataLines = append(dataLines, line...)
-		dataLines = append(dataLines, '\n')
-		envelopes = append(envelopes, env)
-		counts[typeName]++
-		return nil
-	}
-
-	projectFilter := func(q *bun.SelectQuery) *bun.SelectQuery {
-		if projectUUID != "" {
-			return q.Where("project_uuid = ?", projectUUID)
-		}
-		return q
-	}
-
-	// --- HTTP Records ---
-	qb := database.NewQueryBuilder(db, database.QueryFilters{ProjectUUID: projectUUID})
-	records, err := qb.Execute(ctx)
+	dataFile, err := scratch.CreateTemp("vigolium-db-bundle-*.jsonl")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s Failed to query HTTP records: %v\n", terminal.WarningSymbol(), err)
-	} else {
-		for _, r := range records {
-			if err := appendEnvelope("http_record", r); err != nil {
-				return stats, err
-			}
-		}
+		return stats, fmt.Errorf("stage data.jsonl for the bundle: %w", err)
 	}
-
-	// --- Findings ---
-	var findings []*database.Finding
-	fq := projectFilter(db.NewSelect().Model(&findings).OrderExpr("found_at DESC"))
-	if err := fq.Scan(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "%s Failed to query findings: %v\n", terminal.WarningSymbol(), err)
-	} else {
-		for _, fi := range findings {
-			if err := appendEnvelope("finding", fi); err != nil {
-				return stats, err
-			}
-		}
+	dataPath := dataFile.Name()
+	defer func() { _ = dataFile.Close(); _ = os.Remove(dataPath) }()
+	htmlFile, err := scratch.CreateTemp("vigolium-db-bundle-*.html")
+	if err != nil {
+		return stats, fmt.Errorf("stage report.html for the bundle: %w", err)
 	}
+	htmlPath := htmlFile.Name()
+	_ = htmlFile.Close()
+	defer func() { _ = os.Remove(htmlPath) }()
 
-	// --- Scans ---
+	data := bufio.NewWriter(dataFile)
 	var scans []*database.Scan
-	sq := projectFilter(db.NewSelect().Model(&scans).OrderExpr("created_at DESC"))
-	if err := sq.Scan(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "%s Failed to query scans: %v\n", terminal.WarningSymbol(), err)
-	} else {
-		for _, s := range scans {
-			if err := appendEnvelope("scan", s); err != nil {
-				return stats, err
-			}
-		}
-	}
-
-	// --- Agentic Scans ---
 	var agenticScans []*database.AgenticScan
-	aq := projectFilter(db.NewSelect().Model(&agenticScans).OrderExpr("created_at DESC"))
-	if err := aq.Scan(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "%s Failed to query agentic scans: %v\n", terminal.WarningSymbol(), err)
-	} else {
-		for _, a := range agenticScans {
-			if err := appendEnvelope("agentic_scan", a); err != nil {
-				return stats, err
+	// produceErr keeps a failure of the read or of data.jsonl apart from a
+	// failure of the renderer, which is reported as the report's.
+	var produceErr error
+	produce := func(emit func(any) error) error {
+		emitItem := func(typeName string, item any) error {
+			env := exportEnvelope{Type: typeName, Data: item}
+			line, err := json.Marshal(env)
+			if err != nil {
+				return err
 			}
+			if _, err := data.Write(line); err != nil {
+				return fmt.Errorf("write data.jsonl: %w", err)
+			}
+			if err := data.WriteByte('\n'); err != nil {
+				return fmt.Errorf("write data.jsonl: %w", err)
+			}
+			counts[typeName]++
+			return emit(env)
 		}
+		produceErr = streamDBBundleItems(ctx, db, projectUUID, emitItem, &scans, &agenticScans)
+		return produceErr
 	}
 
-	// --- OAST Interactions ---
-	var interactions []*database.OASTInteraction
-	oq := projectFilter(db.NewSelect().Model(&interactions).OrderExpr("interacted_at DESC"))
-	if err := oq.Scan(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "%s Failed to query OAST interactions: %v\n", terminal.WarningSymbol(), err)
-	} else {
-		for _, i := range interactions {
-			if err := appendEnvelope("oast_interaction", i); err != nil {
-				return stats, err
-			}
+	autoTarget, autoDuration := computeReportMeta(ctx, db, projectUUID)
+	meta := output.HTMLReportMeta{
+		Title:           "Vigolium Export Report",
+		Version:         getVersion(),
+		ScanDuration:    autoDuration,
+		ScanTarget:      autoTarget,
+		ReportSharedURL: exportReportURL,
+	}
+	// report.html is a member of the archive, not a bonus: a bundle without it
+	// is not the artifact the operator asked for, and warning about it on
+	// stderr while publishing the archive anyway meant nothing downstream could
+	// tell the two apart. Same decision as `vigolium export --format bundle`.
+	if err := renderDBBundleHTML(produce, htmlPath, meta); err != nil {
+		if produceErr != nil {
+			return stats, produceErr
 		}
+		return stats, fmt.Errorf("render report.html for bundle: %w", err)
+	}
+	if err := data.Flush(); err != nil {
+		return stats, fmt.Errorf("write data.jsonl: %w", err)
 	}
 
-	// --- Scopes ---
-	var scopes []*database.Scope
-	scq := projectFilter(db.NewSelect().Model(&scopes).Where("enabled = ?", true).OrderExpr("priority ASC"))
-	if err := scq.Scan(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "%s Failed to query scopes: %v\n", terminal.WarningSymbol(), err)
-	} else {
-		for _, s := range scopes {
-			if err := appendEnvelope("scope", s); err != nil {
-				return stats, err
-			}
-		}
-	}
-
-	// Write data.jsonl into the archive. One mtime for every member, so the
-	// archive's own timestamps describe one export rather than three moments
-	// inside it.
+	// One mtime for every member, so the archive's own timestamps describe one
+	// export rather than three moments inside it. An empty store has neither
+	// member, as before.
 	now := time.Now()
-	if len(dataLines) > 0 {
-		if err := writeTarBytes(tw, "data.jsonl", dataLines, now); err != nil {
+	total := 0
+	for _, c := range counts {
+		total += c
+	}
+	if total > 0 {
+		if err := writeTarFile(tw, "data.jsonl", dataPath, now); err != nil {
 			return stats, fmt.Errorf("failed to write data.jsonl into the bundle: %w", err)
 		}
-	}
-
-	// --- HTML report ---
-	if len(envelopes) > 0 {
-		autoTarget, autoDuration := computeReportMeta(ctx, db, projectUUID)
-		meta := output.HTMLReportMeta{
-			Title:           "Vigolium Export Report",
-			Version:         getVersion(),
-			ScanDuration:    autoDuration,
-			ScanTarget:      autoTarget,
-			ReportSharedURL: exportReportURL,
-		}
-		// report.html is a member of the archive, not a bonus: a bundle without
-		// it is not the artifact the operator asked for, and warning about it on
-		// stderr while publishing the archive anyway meant nothing downstream
-		// could tell the two apart. Same decision as `vigolium export --format
-		// bundle`; renderBundleHTML is the shared renderer.
-		htmlData, err := renderBundleHTML(envelopes, meta)
-		if err != nil {
-			return stats, fmt.Errorf("render report.html for bundle: %w", err)
-		}
-		if err := writeTarBytes(tw, "report.html", htmlData, now); err != nil {
+		if err := writeTarFile(tw, "report.html", htmlPath, now); err != nil {
 			return stats, fmt.Errorf("failed to write report.html into the bundle: %w", err)
 		}
 	}
@@ -802,14 +884,14 @@ func writeDBBundleMembers(ctx context.Context, db *database.DB, projectUUID stri
 	}
 
 	// Write metadata.json
-	meta := map[string]any{
+	metaDoc := map[string]any{
 		"export_date":          time.Now().Format(time.RFC3339),
 		"project_uuid":         projectUUID,
 		"counts":               counts,
 		"session_count":        sessionCount,
 		"native_session_count": nativeSessionCount,
 	}
-	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
+	metaBytes, _ := json.MarshalIndent(metaDoc, "", "  ")
 	metaBytes = append(metaBytes, '\n')
 	if err := writeTarBytes(tw, "metadata.json", metaBytes, now); err != nil {
 		return stats, fmt.Errorf("failed to write metadata.json into the bundle: %w", err)
@@ -818,6 +900,127 @@ func writeDBBundleMembers(ctx context.Context, db *database.DB, projectUUID stri
 	stats.sessionCount = sessionCount
 	stats.nativeSessionCount = nativeSessionCount
 	return stats, nil
+}
+
+// streamDBBundleItems emits the bundle's envelopes in archive order: records,
+// findings, scans, agentic scans, OAST interactions, scopes. scans and
+// agenticScans are filled for the session-directory members.
+//
+// A table that cannot be queried is warned about and left out, as it always
+// was. A failure after a table's first rows were emitted is returned instead:
+// the archive would otherwise be published holding half a table.
+func streamDBBundleItems(ctx context.Context, db *database.DB, projectUUID string, emitItem func(string, any) error,
+	scans *[]*database.Scan, agenticScans *[]*database.AgenticScan) error {
+	projectFilter := func(q *bun.SelectQuery) *bun.SelectQuery {
+		if projectUUID != "" {
+			return q.Where("project_uuid = ?", projectUUID)
+		}
+		return q
+	}
+	warn := func(what string, err error) {
+		fmt.Fprintf(os.Stderr, "%s Failed to query %s: %v\n", terminal.WarningSymbol(), what, err)
+	}
+
+	// --- HTTP Records (paged) ---
+	pager := database.NewQueryBuilder(db, database.QueryFilters{ProjectUUID: projectUUID}).Pager(dbExportPageSize)
+	for first := true; ; first = false {
+		page, err := pager.Next(ctx)
+		if err != nil {
+			if !first {
+				return fmt.Errorf("export http records: %w", err)
+			}
+			warn("HTTP records", err)
+			break
+		}
+		if len(page) == 0 {
+			break
+		}
+		if dbExportPageRead != nil {
+			dbExportPageRead(len(page))
+		}
+		for _, r := range page {
+			if err := emitItem("http_record", r); err != nil {
+				return err
+			}
+		}
+	}
+
+	// --- Findings (row cursor) ---
+	fq := projectFilter(db.NewSelect().Model((*database.Finding)(nil)).OrderExpr("found_at DESC"))
+	if rows, err := fq.Rows(ctx); err != nil {
+		warn("findings", err)
+	} else {
+		err := func() error {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				f := new(database.Finding)
+				if err := db.ScanRow(ctx, rows, f); err != nil {
+					return fmt.Errorf("export findings: scan row: %w", err)
+				}
+				if err := emitItem("finding", f); err != nil {
+					return err
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("export findings: %w", err)
+			}
+			return nil
+		}()
+		if err != nil {
+			return err
+		}
+	}
+
+	// --- Scans ---
+	sq := projectFilter(db.NewSelect().Model(scans).OrderExpr("created_at DESC"))
+	if err := sq.Scan(ctx); err != nil {
+		warn("scans", err)
+	} else {
+		for _, s := range *scans {
+			if err := emitItem("scan", s); err != nil {
+				return err
+			}
+		}
+	}
+
+	// --- Agentic Scans ---
+	aq := projectFilter(db.NewSelect().Model(agenticScans).OrderExpr("created_at DESC"))
+	if err := aq.Scan(ctx); err != nil {
+		warn("agentic scans", err)
+	} else {
+		for _, a := range *agenticScans {
+			if err := emitItem("agentic_scan", a); err != nil {
+				return err
+			}
+		}
+	}
+
+	// --- OAST Interactions ---
+	var interactions []*database.OASTInteraction
+	oq := projectFilter(db.NewSelect().Model(&interactions).OrderExpr("interacted_at DESC"))
+	if err := oq.Scan(ctx); err != nil {
+		warn("OAST interactions", err)
+	} else {
+		for _, i := range interactions {
+			if err := emitItem("oast_interaction", i); err != nil {
+				return err
+			}
+		}
+	}
+
+	// --- Scopes ---
+	var scopes []*database.Scope
+	scq := projectFilter(db.NewSelect().Model(&scopes).Where("enabled = ?", true).OrderExpr("priority ASC"))
+	if err := scq.Scan(ctx); err != nil {
+		warn("scopes", err)
+	} else {
+		for _, s := range scopes {
+			if err := emitItem("scope", s); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // printDBBundleSummary reports what the published archive contains. Called after

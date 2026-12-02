@@ -296,8 +296,8 @@ func encodeItemsAsJSONL(items []any) ([]byte, error) {
 
 // renderBundleHTML is the bundle's HTML renderer, indirected through a package
 // var so a test can make the render fail and assert that the archive is not
-// published. Both bundle writers (`export --format bundle` and `db export
-// --format bundle`) go through it.
+// published. `db export --format bundle` streams its report instead, through
+// renderDBBundleHTML.
 var renderBundleHTML = renderHTMLToBytes
 
 // renderHTMLToBytes calls output.GenerateHTMLReport with a temp file, reads
@@ -443,4 +443,28 @@ func writeTarBytes(tw *tar.Writer, name string, data []byte, mtime time.Time) er
 		return err
 	}
 	return nil
+}
+
+// writeTarFile is writeTarBytes for a member staged on disk: it is copied into
+// the archive rather than read into memory first.
+func writeTarFile(tw *tar.Writer, name, path string, mtime time.Time) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if err := tw.WriteHeader(&tar.Header{
+		Name:    name,
+		Mode:    0o644,
+		Size:    info.Size(),
+		ModTime: mtime,
+	}); err != nil {
+		return err
+	}
+	_, err = io.Copy(tw, f)
+	return err
 }

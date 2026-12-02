@@ -222,3 +222,89 @@ func (qb *QueryBuilder) KeysetAt(ctx context.Context, rec *HTTPRecord) (*Keyset,
 	}
 	return qb.keysetOrder().position(ctx, qb.db.NewSelect().Model((*HTTPRecord)(nil)), rec.UUID)
 }
+
+// RecordPager reads a QueryBuilder's selection one keyset page at a time, in
+// the order Execute returns it, honoring the filters' Offset (skipped once,
+// before the first page) and Limit (the total across every page). It exists
+// for the readers that must not hold the whole selection at once — an export
+// of a store with hundreds of thousands of records and their bodies — and
+// unlike a row cursor it holds no connection between pages, so the caller can
+// run its own queries (linked findings, say) while it renders a page.
+//
+// Pages are positioned after the last row of the previous one (KeysetAt), not
+// by offset: an offset page under a store that is still being written repeats
+// or skips rows, and costs a scan of every skipped row per page.
+type RecordPager struct {
+	qb        *QueryBuilder
+	order     keysetOrder
+	pageSize  int
+	remaining int // rows the Limit still allows; -1 for no limit
+	after     *Keyset
+	started   bool
+	done      bool
+}
+
+// Pager returns a RecordPager over this builder's selection with pages of at
+// most pageSize rows (a non-positive size reads everything in one page).
+func (qb *QueryBuilder) Pager(pageSize int) *RecordPager {
+	remaining := -1
+	if qb.filters.Limit > 0 {
+		remaining = qb.filters.Limit
+	}
+	return &RecordPager{qb: qb, order: qb.keysetOrder(), pageSize: pageSize, remaining: remaining}
+}
+
+// Next reads the next page. It returns an empty page, with a nil error, once
+// the selection is exhausted.
+func (p *RecordPager) Next(ctx context.Context) ([]*HTTPRecord, error) {
+	if p.done {
+		return nil, nil
+	}
+	n := p.pageSize
+	if p.remaining >= 0 && (n <= 0 || p.remaining < n) {
+		n = p.remaining
+	}
+	if p.remaining == 0 {
+		p.done = true
+		return nil, nil
+	}
+	records := make([]*HTTPRecord, 0, max(n, 0))
+	query := p.qb.db.NewSelect().Model(&records)
+	if p.qb.omitBodies {
+		query = query.ExcludeColumn(recordBodyColumns...)
+	}
+	p.qb.applyFilters(query)
+	p.order.after(query, p.after)
+	p.order.apply(query)
+	offset := 0
+	if !p.started {
+		offset = p.qb.filters.Offset
+	}
+	applyRecordWindow(query, n, offset)
+	p.started = true
+	if err := query.Scan(ctx); err != nil {
+		return nil, err
+	}
+	if p.remaining >= 0 {
+		p.remaining -= len(records)
+	}
+	if n <= 0 || len(records) < n || p.remaining == 0 {
+		p.done = true
+		return records, nil
+	}
+	// The next page starts after the last row still stored; a row removed since
+	// this page was read has no position, so fall back to the one before it.
+	for i := len(records) - 1; i >= 0; i-- {
+		k, ok, err := p.qb.KeysetAt(ctx, records[i])
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			p.after = k
+			return records, nil
+		}
+	}
+	// Every row of the page was removed under us: there is nothing to position
+	// after, and ending here would pass a truncated read off as a complete one.
+	return nil, errors.New("record pager: every row of the page was removed before the next page could be positioned")
+}

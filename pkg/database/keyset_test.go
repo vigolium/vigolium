@@ -213,6 +213,68 @@ func TestRecordKeysetPagesMatchFullOrder(t *testing.T) {
 	}
 }
 
+// RecordPager reads the selection Execute returns, in Execute's order, with
+// the filters' offset and limit applied across pages, and the uuid subquery
+// selects the same rows.
+func TestRecordPagerMatchesExecute(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	base := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 9; i++ {
+		id := fmt.Sprintf("rec-%02d", i)
+		at := base.Add(time.Duration(i/3) * time.Second) // ties broken by uuid
+		if _, err := db.NewInsert().Model(&HTTPRecord{
+			UUID: id, ProjectUUID: DefaultProjectUUID, Scheme: "https", Hostname: "h.com", Port: 443,
+			Method: "GET", Path: fmt.Sprintf("/p%d", i), URL: fmt.Sprintf("https://h.com/p%d", i), HTTPVersion: "HTTP/1.1",
+			RequestHash: id, StatusCode: 200, HasResponse: true, SentAt: at, CreatedAt: at,
+		}).Exec(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, window := range []struct{ limit, offset int }{{0, 0}, {4, 0}, {0, 2}, {5, 3}, {20, 8}, {3, 9}} {
+		filters := QueryFilters{ProjectUUID: DefaultProjectUUID, Limit: window.limit, Offset: window.offset}
+		all, err := NewQueryBuilder(db, filters).Execute(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for _, r := range all {
+			want = append(want, r.UUID)
+		}
+		var inSub []string
+		if err := db.NewSelect().Model((*HTTPRecord)(nil)).Column("uuid").
+			Where("uuid IN (?)", NewQueryBuilder(db, filters).BuildRecordUUIDsQuery()).
+			OrderExpr("created_at DESC, uuid DESC").Scan(ctx, &inSub); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(inSub, want) {
+			t.Errorf("window %+v: subquery selects %v, Execute %v", window, inSub, want)
+		}
+		for _, size := range []int{1, 2, 4, 100} {
+			pager := NewQueryBuilder(db, filters).Pager(size)
+			var got []string
+			for {
+				page, err := pager.Next(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(page) == 0 {
+					break
+				}
+				if len(page) > size {
+					t.Fatalf("page of %d rows exceeds the page size %d", len(page), size)
+				}
+				for _, r := range page {
+					got = append(got, r.UUID)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("window %+v size %d: pages %v, Execute %v", window, size, got, want)
+			}
+		}
+	}
+}
+
 // KeysetAt reports a row that is no longer stored.
 func TestKeysetAtMissingRow(t *testing.T) {
 	db := newTestDB(t)

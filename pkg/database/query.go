@@ -379,15 +379,41 @@ func (qb *QueryBuilder) BuildRecordsQuery() *bun.SelectQuery {
 
 	qb.applyFilters(query)
 	qb.applySorting(query)
+	return applyRecordWindow(query, qb.filters.Limit, qb.filters.Offset)
+}
 
-	if qb.filters.Limit > 0 {
-		query = query.Limit(int64(qb.filters.Limit))
-	}
-	if qb.filters.Offset > 0 {
-		query = query.Offset(int64(qb.filters.Offset))
-	}
+// noLimit is the LIMIT that stands for "no limit" beside an OFFSET: SQLite
+// accepts OFFSET only after a LIMIT, and bun writes none for a zero limit, so
+// `--offset N` alone was a syntax error there.
+const noLimit = int64(1<<63 - 1)
 
+// applyRecordWindow applies a selection's limit and offset (each ignored when
+// not positive).
+func applyRecordWindow(query *bun.SelectQuery, limit, offset int) *bun.SelectQuery {
+	if limit > 0 {
+		query = query.Limit(int64(limit))
+	}
+	if offset > 0 {
+		if limit <= 0 {
+			query = query.Limit(noLimit)
+		}
+		query = query.Offset(int64(offset))
+	}
 	return query
+}
+
+// BuildRecordUUIDsQuery selects the uuid of every record BuildRecordsQuery
+// selects, limit and offset included, for use as a subquery: a reader that
+// joins on the selection ("the findings linked to these records") without
+// holding the selection's uuids in memory.
+func (qb *QueryBuilder) BuildRecordUUIDsQuery() *bun.SelectQuery {
+	query := qb.db.NewSelect().Model((*HTTPRecord)(nil)).ColumnExpr("r.uuid")
+	qb.applyFilters(query)
+	// The order only decides membership when a window cuts the selection.
+	if qb.filters.Limit > 0 || qb.filters.Offset > 0 {
+		qb.applySorting(query)
+	}
+	return applyRecordWindow(query, qb.filters.Limit, qb.filters.Offset)
 }
 
 // Count returns total number of matching records

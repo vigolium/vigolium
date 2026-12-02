@@ -33,7 +33,7 @@ func TestDBExportJSONLWritesEnvelopes(t *testing.T) {
 
 	withDBExportTable(t, "jsonl", "")
 	var buf bytes.Buffer
-	require.NoError(t, exportDBEnvelopes(ctx, db, filters, records, &buf))
+	require.NoError(t, exportDBEnvelopes(ctx, db, filters, dbExportSourceOf(db, filters), &buf))
 	got := countEnvelopeTypes(t, buf.Bytes())
 	require.Equal(t, map[string]int{"http_record": 1, "finding": 1}, got)
 
@@ -46,11 +46,11 @@ func TestDBExportJSONLWritesEnvelopes(t *testing.T) {
 	withDBExportTable(t, "jsonl", "findings")
 	require.NoError(t, validateDBExportTable())
 	buf.Reset()
-	require.NoError(t, exportDBEnvelopes(ctx, db, filters, records, &buf))
+	require.NoError(t, exportDBEnvelopes(ctx, db, filters, dbExportSourceOf(db, filters), &buf))
 	require.Equal(t, map[string]int{"finding": 1}, countEnvelopeTypes(t, buf.Bytes()))
 
 	buf.Reset()
-	require.NoError(t, exportJSONL(ctx, db, records, &buf))
+	require.NoError(t, exportJSONL(ctx, db, dbExportSourceOf(db, filters), &buf))
 	require.Contains(t, buf.String(), `"template-id"`)
 }
 
