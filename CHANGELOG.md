@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 - `vigolium.http.authTest` accepts record UUIDs and `ctx.record`.
 - jstangle diagnostics `ast_node_limit_reached`, `chunk_total_limit_reached`, `bundle_module_scan_incomplete` and `worker_unavailable_fallback`.
 - `make verify-jstangle` gates releases on tsc, vitest, the corpus golden and the pinned Bun (`platform/jstangle/.bun-version`).
+- `server.allowed_hosts` lists extra Host names a loopback-bound server answers to.
+- Insertion points carry a unique id (`URL_PARAM:id#2`, `JSON_PARAM:user.id`) on result events, stored findings and proof recipes.
 
 ### Changed
 
@@ -53,6 +55,12 @@ All notable changes to this project will be documented in this file.
 - `vigolium update -j` reports an already-installed pinned templates release as `current`, not changed.
 - The jstangle helper is cached per build (`<user-cache>/jstangle/<sha12>/`); copies unused for 30 days are pruned.
 - Wayback Machine queries use https.
+- A plain insertion-point name that matches several points is an error for `--point`, `--insertion` and replay mutations; use the id.
+- Findings on a repeated parameter or a nested JSON key are keyed by the point id, so they re-key as new rows when re-detected.
+- Chunked or gzip/deflate/br/zstd request bodies get insertion points in the decoded document and are sent decoded.
+- `db export` streams every format page by page; memory no longer grows with the store.
+- Ctrl-C on `agent swarm`, `audit`, `fuzz`, `replay` and `dns` stops cleanly (row `cancelled`, `--db-isolate` merged, exit 5).
+- Framed captures fold as structural duplicates only when their largest single document has 30 elements.
 
 ### Security
 
@@ -71,6 +79,7 @@ All notable changes to this project will be documented in this file.
 - Anonymous probes and `authTest` session replays no longer send a carried browser session (cookies or bearer token).
 - `vigolium.http.authTest` strips every credential header (API keys, tokens, CSRF) from a record before a session replay.
 - Result uploads skip symlinks instead of bundling files from outside the folder.
+- A loopback-bound server refuses any request whose Host is not a loopback name or listed (DNS rebinding), with or without an API key.
 
 ### Fixed
 
@@ -100,6 +109,12 @@ All notable changes to this project will be documented in this file.
 - A cookie both host-bound and in the jar is sent once during discovery.
 - An archive write or close failure fails the result upload instead of sending a truncated bundle.
 - Tests no longer depend on an exported `VIGOLIUM_STATE_DIR`; six browser integration tests pass again.
+- `agent swarm --db-isolate --scan-uuid` checks the destination database, not only the temporary one.
+- `db export --offset` without `--limit` works on SQLite.
+
+### Removed
+
+- About 4,960 lines of unreachable spidering fragment code.
 
 ## [v0.5.9] - 2026-11-30
 
