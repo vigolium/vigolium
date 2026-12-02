@@ -48,6 +48,11 @@ All notable changes to this project will be documented in this file.
 - `db clean --all` empties every project-owned table in one transaction.
 - JSONL import gives each finding a fresh id.
 - `server --db <file>` opens that SQLite file even when the config names Postgres.
+- `agent audit` and `agent swarm` refuse a `--scan-uuid` of another project's run, another mode's run or a finished run (`swarm --start-from` may re-enter its own).
+- `vigolium dns` exits 1 when no resolver answered and 5 when some queries failed; NXDOMAIN is not a failure.
+- `vigolium update -j` reports an already-installed pinned templates release as `current`, not changed.
+- The jstangle helper is cached per build (`<user-cache>/jstangle/<sha12>/`); copies unused for 30 days are pruned.
+- Wayback Machine queries use https.
 
 ### Security
 
@@ -63,6 +68,9 @@ All notable changes to this project will be documented in this file.
 - GitHub Action inputs reach scripts through `env:`; `args` is no longer shell-expanded.
 - Folder bundles skip symlinks instead of storing files from outside the folder.
 - `vigolium.http.authTest` session replays carry only the session's own credentials.
+- Anonymous probes and `authTest` session replays no longer send a carried browser session (cookies or bearer token).
+- `vigolium.http.authTest` strips every credential header (API keys, tokens, CSRF) from a record before a session replay.
+- Result uploads skip symlinks instead of bundling files from outside the folder.
 
 ### Fixed
 
@@ -82,6 +90,16 @@ All notable changes to this project will be documented in this file.
 - `/dev/null` is no longer taken for a terminal; `oast ingest` and `agent query --stdin` reads are bounded.
 - `js --format text` prints decoded strings; `storage results` writes atomically.
 - Windows: console detection, system resolvers, stop, self-update, the PATH pin, scratch liveness and the queue lock.
+- Empty-valued query parameters keep their `=` on the wire (`?a=&b=1` was sent as `?a&b=1`).
+- Whole-body insertion points report the right payload span for LF-only requests.
+- `vigolium server --host ::1` binds the IPv6 loopback.
+- `vigolium scan <url> -i spec.json` uses the positional URL as the spec's base URL.
+- `finding verify` reports a re-run cut short by the request budget as `inconclusive`.
+- The agent `write_file` tool refuses a missing `content` instead of emptying the file.
+- PostgreSQL credentials containing `@`, `/`, `:` or `%` work for the discovery store.
+- A cookie both host-bound and in the jar is sent once during discovery.
+- An archive write or close failure fails the result upload instead of sending a truncated bundle.
+- Tests no longer depend on an exported `VIGOLIUM_STATE_DIR`; six browser integration tests pass again.
 
 ## [v0.5.9] - 2026-11-30
 
