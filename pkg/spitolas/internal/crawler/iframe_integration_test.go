@@ -22,27 +22,46 @@ import (
 //     again from that state;
 //   - backtracking records a "reload" edge from the state it leaves to the index
 //     (the state the crawl ends in has none).
+//
+// One behaviour removes states Crawljax has: structural near-duplicate
+// detection (state.StructSimHash, docs/native-scan/phases/spidering.md). Every
+// element on this site only rewrites the text of a #content div or a button's
+// value, so every page a click reaches has the index's tag structure. While the
+// captured DOM stays under minStructElements (the frames not crawled) each
+// reached page is still its own state; once the four frame documents are
+// flattened into it (CrawlFrames) it has enough elements to get a StructID,
+// and every page after the first is a structural clone of the first.
 // =============================================================================
 
+// iframeSiteClicks is the number of click edges per frame context a depth-one
+// crawl of the whole iframe site records: one per clickable element. A click
+// edge is recorded only when the click changed the captured DOM, so a frame's
+// count also shows that a change inside that frame was seen.
+var iframeSiteClicks = map[string]int{
+	"":               3, // index.html: #top-click-1..3
+	"frame0":         2, // iframe.html: 2 anchors
+	"frame0.nested":  3, // page0-0-0.html: 1 anchor + button001, button002
+	"frame1":         2, // iframe2.html: 2 anchors
+	"frame1.frame10": 1, // subiframe.html: 1 anchor
+}
+
 // TestIFrameCrawlable tests crawling into iframes, including nested ones.
-// Expected: 12 states, 21 edges
+// Expected: 2 states, 12 edges
 //
-// The site has 11 clickable elements across five frame contexts:
-// - index.html: 3 anchors (#top-click-1, #top-click-2, #top-click-3)
-// - iframe.html (frame0): 2 anchors
-// - page0-0-0.html (frame0.nested): 1 anchor + 2 inputs (button001, button002)
-// - iframe2.html (frame1): 2 anchors
-// - subiframe.html (frame1.frame10): 1 anchor
+// The site has 11 clickable elements across five frame contexts (see
+// iframeSiteClicks).
 //
 // MaxDepth is 1: with per-state click-once every state reached re-offers all
 // eleven elements, so a deeper crawl of this site does not converge within any
 // reasonable budget and its counts would only measure how far it got. At depth
-// one each element is clicked once from the index (11 states + the index, 11
-// click edges) and every state but the last backtracks (10 reload edges).
+// one each element is clicked once from the index (11 click edges). The first
+// click's page is a new state; the other ten are its structural clones (see
+// above), so the crawl has 2 states, and its backtracks are one reload edge
+// from that state to the index.
 func TestIFrameCrawlable(t *testing.T) {
 	const (
-		NUMBER_OF_STATES = 12
-		NUMBER_OF_EDGES  = 21
+		NUMBER_OF_STATES = 2
+		NUMBER_OF_EDGES  = 12
 	)
 
 	server := testutil.IFrameSiteServer()
@@ -72,7 +91,7 @@ func TestIFrameCrawlable(t *testing.T) {
 		t.Fatalf("Crawl failed: %v", err)
 	}
 
-	assertCrawledFrames(t, result, []string{"", "frame0", "frame0.nested", "frame1", "frame1.frame10"}, nil)
+	assertFrameClicks(t, result, iframeSiteClicks)
 
 	if result.StateCount() != NUMBER_OF_STATES {
 		t.Errorf("StateCount() = %d, want %d",
@@ -85,25 +104,33 @@ func TestIFrameCrawlable(t *testing.T) {
 	}
 }
 
-// assertCrawledFrames checks which frame contexts the crawl clicked in: every
-// frame in want must have at least one click edge, and none in excluded may.
-// The top-level document is "".
-func assertCrawledFrames(t *testing.T, result *Result, want, excluded []string) {
+// assertFrameClicks checks the click edges per frame context of a depth-one
+// crawl: each frame must have exactly want[frame] of them (a frame not in want,
+// none), and every one must leave the index state. The top-level document is "".
+func assertFrameClicks(t *testing.T, result *Result, want map[string]int) {
 	t.Helper()
+	index := result.GetIndexState()
+	if index == nil {
+		t.Fatal("crawl has no index state")
+	}
 	clicked := make(map[string]int)
 	for _, e := range result.Graph.AllEdges() {
-		if e.EventType == action.EventTypeClick {
-			clicked[e.RelatedFrame]++
+		if e.EventType != action.EventTypeClick {
+			continue
+		}
+		clicked[e.RelatedFrame]++
+		if e.SourceStateID != index.ID {
+			t.Errorf("click edge in frame %q leaves state %s, not the index", e.RelatedFrame, e.SourceStateID)
 		}
 	}
-	for _, f := range want {
-		if clicked[f] == 0 {
-			t.Errorf("no click edge in frame %q; clicks per frame: %v", f, clicked)
+	for f, n := range want {
+		if clicked[f] != n {
+			t.Errorf("frame %q has %d click edge(s), want %d; clicks per frame: %v", f, clicked[f], n, clicked)
 		}
 	}
-	for _, f := range excluded {
-		if clicked[f] != 0 {
-			t.Errorf("excluded frame %q was clicked %d time(s)", f, clicked[f])
+	for f, n := range clicked {
+		if _, ok := want[f]; !ok {
+			t.Errorf("frame %q was clicked %d time(s), want none", f, n)
 		}
 	}
 }
@@ -259,13 +286,15 @@ func TestIFramesWildcardsNotCrawled(t *testing.T) {
 
 // TestCrawlingOnlySubFrames tests excluding a nested frame path while its
 // parent frame is still crawled.
-// Expected: NUMBER_OF_STATES = 11, NUMBER_OF_EDGES = 19 — TestIFrameCrawlable's
-// depth-one crawl minus the one element inside frame1.frame10 (one state, its
-// click edge and its reload edge). See TestIFrameCrawlable for why MaxDepth is 1.
+// Expected: NUMBER_OF_STATES = 2, NUMBER_OF_EDGES = 11 — TestIFrameCrawlable's
+// depth-one crawl minus the click edge of the one element inside
+// frame1.frame10. The excluded frame's document is still captured, so the
+// remaining ten clicks fold into one state exactly as there. See
+// TestIFrameCrawlable for why MaxDepth is 1.
 func TestCrawlingOnlySubFrames(t *testing.T) {
 	const (
-		NUMBER_OF_STATES = 11
-		NUMBER_OF_EDGES  = 19
+		NUMBER_OF_STATES = 2
+		NUMBER_OF_EDGES  = 11
 	)
 
 	server := testutil.IFrameSiteServer()
@@ -298,7 +327,13 @@ func TestCrawlingOnlySubFrames(t *testing.T) {
 		t.Fatalf("Crawl failed: %v", err)
 	}
 
-	assertCrawledFrames(t, result, []string{"", "frame0", "frame0.nested", "frame1"}, []string{"frame1.frame10"})
+	want := make(map[string]int, len(iframeSiteClicks))
+	for f, n := range iframeSiteClicks {
+		if f != "frame1.frame10" {
+			want[f] = n
+		}
+	}
+	assertFrameClicks(t, result, want)
 
 	if result.StateCount() != NUMBER_OF_STATES {
 		t.Errorf("StateCount() = %d, want %d",
