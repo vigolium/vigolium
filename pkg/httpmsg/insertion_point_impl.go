@@ -866,6 +866,9 @@ func BuildRequestWithPayloads(request []byte, payloads PayloadMap) ([][]byte, er
 	if len(payloads) == 0 {
 		return [][]byte{request}, nil
 	}
+	// The points' offsets are into the base the factory built them on: the
+	// normalized message when request is chunked or content-encoded.
+	request = prepareInsertionBase(request).raw
 
 	groups := splitIntoNonConflictingGroups(payloads)
 

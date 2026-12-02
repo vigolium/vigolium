@@ -177,6 +177,47 @@ func TestBuildRequest_StripsCapturedFramingHeaders(t *testing.T) {
 	assert.Contains(t, out, "X-Keep: yes", "unrelated captured headers must be preserved")
 }
 
+// TestBuildRequest_RawFramingUnaffectedByInsertionPoints: insertion points
+// are built against a normalized copy of a chunked capture (decoded body, no
+// Transfer-Encoding). That must not reach this module: the item's raw request
+// stays the chunked capture, and the probe still goes out with exactly its own
+// crafted framing.
+func TestBuildRequest_RawFramingUnaffectedByInsertionPoints(t *testing.T) {
+	capture := "POST /x HTTP/1.1\r\nHost: example.com\r\nContent-Type: application/x-www-form-urlencoded\r\n" +
+		"Transfer-Encoding: chunked\r\n\r\n3\r\na=1\r\n0\r\n\r\n"
+	ctx, err := httpmsg.ParseRawRequest(capture)
+	require.NoError(t, err)
+
+	// What the executor does for every item before the per-point stage.
+	ips, err := httpmsg.CreateAllInsertionPoints(ctx.Request().Raw(), true)
+	require.NoError(t, err)
+	require.NotNil(t, httpmsg.FindInsertionPointByID(ips, "BODY_PARAM:a"))
+	assert.Equal(t, capture, string(ctx.Request().Raw()), "the item's raw request keeps its chunked framing")
+
+	for _, p := range probes {
+		raw, ok := buildRequest(ctx, p)
+		require.True(t, ok)
+		want, _, _, err := httpmsg.ExtractAllHeaders(raw)
+		require.NoError(t, err)
+		var framing []string
+		for _, h := range want[1:] {
+			name, _, _ := strings.Cut(h, ":")
+			if strings.EqualFold(strings.TrimSpace(name), "Transfer-Encoding") || strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
+				framing = append(framing, h)
+			}
+		}
+		var probeFraming []string
+		for _, h := range p.headers {
+			name, _, _ := strings.Cut(h.String(), ":")
+			if strings.EqualFold(strings.TrimSpace(name), "Transfer-Encoding") || strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
+				probeFraming = append(probeFraming, h.String())
+			}
+		}
+		assert.Equal(t, probeFraming, framing, "probe %q carries exactly its own framing", p.name)
+		assert.True(t, strings.HasSuffix(string(raw), "\r\n\r\n"+p.body), "probe %q body is sent verbatim", p.name)
+	}
+}
+
 // engagementReadings are the real timing series from the request-smuggling
 // findings this module produced across a live engagement. Every one was a false
 // positive: the "well-formed control" was within 1.08x-1.52x of the probe, so

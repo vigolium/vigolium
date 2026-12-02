@@ -53,6 +53,14 @@ package httpmsg
 //   - RequestInfo with all parsed data
 //   - Error if parsing fails
 func AnalyzeRequest(request []byte) (*RequestInfo, error) {
+	return analyzeRequest(request, true)
+}
+
+// analyzeRequest is AnalyzeRequest; parseBody false skips the body parsers,
+// for a body the insertion-point factory could not decode (a framing or
+// content-coding it does not take apart, see insertion_base.go), whose bytes
+// are not the document they claim to be.
+func analyzeRequest(request []byte, parseBody bool) (*RequestInfo, error) {
 	info := NewRequestInfo()
 
 	if len(request) == 0 {
@@ -113,8 +121,10 @@ func AnalyzeRequest(request []byte) (*RequestInfo, error) {
 	// Step 7: Dispatch to appropriate body parser based on Content-Type
 	if bodyOffset < len(request) {
 		info.HasBody = true
-		bodyParams := parseBodyByContentType(request, bodyOffset, bodyType, boundary)
-		info.Parameters = append(info.Parameters, bodyParams...)
+		if parseBody {
+			bodyParams := parseBodyByContentType(request, bodyOffset, bodyType, boundary)
+			info.Parameters = append(info.Parameters, bodyParams...)
+		}
 	}
 
 	return info, nil

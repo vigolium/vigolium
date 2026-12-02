@@ -164,8 +164,13 @@ func CreateAllInsertionPoints(request []byte, includeNested bool) ([]InsertionPo
 func createInsertionPoints(request []byte, o InsertionPointOptions) ([]InsertionPoint, error) {
 	includeNested := o.IncludeNested
 
+	// Step 0: a chunked or content-encoded body is decoded into a normalized
+	// base, so the parsers read the document and not its framing
+	// (insertion_base.go). The caller's bytes are never modified.
+	base := prepareInsertionBase(request)
+
 	// Step 1: Analyze request to extract all parameters
-	info, err := AnalyzeRequest(request)
+	info, err := analyzeRequest(base.raw, !base.opaqueBody)
 	if err != nil {
 		return nil, err
 	}
@@ -173,8 +178,22 @@ func createInsertionPoints(request []byte, o InsertionPointOptions) ([]Insertion
 	// Single clone shared across all insertion points from this call, along with
 	// the Content-Length layout they all resolve against.
 	// BuildRequest() never mutates baseRequest (it allocates a new result slice),
-	// so sharing without synchronization is safe.
-	shared := newSharedBaseRequest(bytes.Clone(request))
+	// so sharing without synchronization is safe. A normalized base is already
+	// a fresh buffer.
+	raw := base.raw
+	if !base.owned {
+		raw = bytes.Clone(raw)
+	}
+	shared := newSharedBaseRequest(raw)
+	if base.opaqueBody {
+		// No point may write into a body it could not decode.
+		o.EntireBody = false
+		if o.NewParam != nil {
+			if loc := ResolveNewParamLocation(raw, o.NewParam.Location); loc == NewParamBody || loc == NewParamJSON {
+				o.NewParam = nil
+			}
+		}
+	}
 
 	// Step 2: Create standard insertion points for each parameter
 	points := make([]InsertionPoint, 0, len(info.Parameters))
