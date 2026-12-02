@@ -250,7 +250,7 @@ func (s *SwarmRunner) selectTriageSkills(cfg SwarmConfig, result *SwarmResult) *
 // persistPhase updates the agent run's current phase in the database.
 func (s *SwarmRunner) persistPhase(ctx context.Context, agenticScan *database.AgenticScan) {
 	if s.repo != nil {
-		if err := s.repo.UpdateAgenticScan(ctx, agenticScan); err != nil {
+		if err := s.repo.UpdateAgenticScanInProject(ctx, agenticScan, agenticScan.ProjectUUID); err != nil {
 			zap.L().Debug("Failed to persist phase update", zap.Error(err))
 		}
 	}
@@ -340,9 +340,11 @@ func (s *SwarmRunner) Run(ctx context.Context, cfg SwarmConfig) (*SwarmResult, e
 		// Upsert: when the API handler / CLI pre-inserted a row under our
 		// agenticScanUUID, double-inserting would hit the unique constraint and log
 		// a spurious warning. Probe first; update-with-OmitZero keeps any
-		// caller-set fields (target_url, parent_run_uuid, …) intact.
+		// caller-set fields (target_url, parent_run_uuid, …) intact. Every
+		// update of the row is confined to the run's project, so a pinned UUID
+		// that names another project's run never rewrites (or moves) it.
 		if existing, _ := s.repo.GetAgenticScan(ctx, agenticScanUUID); existing != nil {
-			if err := s.repo.UpdateAgenticScan(ctx, agenticScan); err != nil {
+			if err := s.repo.UpdateAgenticScanInProject(ctx, agenticScan, agenticScan.ProjectUUID); err != nil {
 				zap.L().Warn("Failed to seed existing agent run record", zap.Error(err))
 			}
 		} else {
@@ -447,7 +449,7 @@ func (s *SwarmRunner) Run(ctx context.Context, cfg SwarmConfig) (*SwarmResult, e
 	}
 
 	if s.repo != nil {
-		if updateErr := s.repo.UpdateAgenticScan(finalizeCtx, agenticScan); updateErr != nil {
+		if updateErr := s.repo.UpdateAgenticScanInProject(finalizeCtx, agenticScan, agenticScan.ProjectUUID); updateErr != nil {
 			zap.L().Warn("Failed to update agent run record", zap.Error(updateErr))
 		}
 	}

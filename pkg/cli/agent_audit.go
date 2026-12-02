@@ -426,17 +426,45 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 	if auditDryRun {
 		return printAuditDryRun(cmd, settings, authOverride)
 	}
+
+	parentUUID := pinnedOrNewUUID(globalScanUUID)
+	projectUUID, _ := resolveProjectUUID()
+
+	// The store the run records into. Interactive mode records nothing.
+	var db *database.DB
+	var repo *database.Repository
+	if !auditInteractive {
+		// Write intent: the opener makes the schema ready, so no CreateSchema here.
+		var dbErr error
+		db, dbErr = getDBFor(clicommon.IntentWrite)
+		if dbErr == nil {
+			repo = database.NewRepository(db)
+		} else {
+			zap.L().Warn("Database unavailable; continuing without persistence", zap.Error(dbErr))
+		}
+	}
+	// A pinned UUID that names an earlier run is refused (a usage error, so
+	// ahead of the driver check) before its session directory or row can be
+	// touched. audit never resumes.
+	if globalScanUUID != "" {
+		claimRepo := repo
+		if auditInteractive {
+			if rdb, rerr := getDBFor(clicommon.IntentRead); rerr == nil {
+				claimRepo = database.NewRepository(rdb)
+			}
+		}
+		if err := claimPinnedAgentRun(context.Background(), claimRepo, parentUUID, projectUUID, "audit"); err != nil {
+			return err
+		}
+	}
 	if err := ensureAuditDriversFeasible(auditDriver); err != nil {
 		return err
 	}
 
-	parentUUID := pinnedOrNewUUID(globalScanUUID)
 	parentSessionDir, err := agent.EnsureSessionDir(settings.Agent.EffectiveSessionsDir(), parentUUID)
 	if err != nil {
 		return fmt.Errorf("create parent session dir: %w", err)
 	}
-
-	projectUUID, _ := resolveProjectUUID()
 
 	// One source resolve, two drivers — avoids cloning the same git URL twice.
 	resolveSource := auditSource
@@ -516,15 +544,6 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 		return runErr
 	}
 
-	var repo *database.Repository
-	// Write intent: the opener makes the schema ready, so no CreateSchema here.
-	db, dbErr := getDBFor(clicommon.IntentWrite)
-	if dbErr == nil {
-		repo = database.NewRepository(db)
-	} else {
-		zap.L().Warn("Database unavailable; continuing without persistence", zap.Error(dbErr))
-	}
-
 	startedAt := time.Now()
 	startAgenticScanRow(context.Background(), repo, &database.AgenticScan{
 		UUID:        parentUUID,
@@ -586,22 +605,14 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 	auditEnd := database.AgenticRunEnd{FailedDrivers: failed, TotalDrivers: len(plans)}
 	auditRunEndFromContext(ctx, &auditEnd)
 	auditDBStatus, _ := agentRunStatus(auditEnd)
-	if repo != nil {
-		now := time.Now()
-		totalParsed, totalSaved, _ := driverTotals(plans)
-		parentUpdate := &database.AgenticScan{
-			UUID:         parentUUID,
-			Status:       auditDBStatus,
-			ErrorMessage: errMsg,
-			CompletedAt:  now,
-			DurationMs:   now.Sub(startedAt).Milliseconds(),
-			FindingCount: totalParsed,
-			SavedCount:   totalSaved,
-		}
-		if err := repo.UpdateAgenticScan(context.Background(), parentUpdate); err != nil {
-			zap.L().Debug("Failed to update parent audit AgenticScan", zap.Error(err))
-		}
-	}
+	totalParsed, totalSaved, costUSD := driverTotals(plans)
+	finishAgenticScanRow(repo, parentUUID, startedAt, agenticScanRowFinish{
+		Status:       auditDBStatus,
+		ErrorMessage: errMsg,
+		FindingCount: totalParsed,
+		SavedCount:   totalSaved,
+		ProjectUUID:  projectUUID,
+	})
 
 	allOK, allFailed := driverOutcomes(plans)
 
@@ -621,7 +632,6 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 
 	webhook.FireAgenticScan(settings, repo, parentUUID)
 
-	_, totalSaved, costUSD := driverTotals(plans)
 	outcome := &agentRunOutcome{
 		Mode:            "audit",
 		AgenticScanUUID: parentUUID,

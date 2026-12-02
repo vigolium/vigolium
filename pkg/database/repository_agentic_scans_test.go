@@ -85,3 +85,42 @@ func TestUpdateAgenticScan_OmitZeroPreservesCallerFields(t *testing.T) {
 		t.Errorf("source_type clobbered: got %q want %q", got.SourceType, original.SourceType)
 	}
 }
+
+// UpdateAgenticScanInProject leaves a row of another project untouched (and
+// does not move it into the caller's project); an empty project matches any.
+func TestUpdateAgenticScanInProject(t *testing.T) {
+	db := newTestDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+	const otherProject = "11111111-1111-4111-8111-111111111111"
+
+	id := uuid.NewString()
+	if err := repo.CreateAgenticScan(ctx, &AgenticScan{UUID: id, ProjectUUID: otherProject, Mode: "swarm", AgentName: "olium", Status: "completed"}); err != nil {
+		t.Fatalf("CreateAgenticScan: %v", err)
+	}
+
+	if err := repo.UpdateAgenticScanInProject(ctx, &AgenticScan{UUID: id, ProjectUUID: DefaultProjectUUID, Status: "running"}, DefaultProjectUUID); err != nil {
+		t.Fatalf("UpdateAgenticScanInProject: %v", err)
+	}
+	got, err := repo.GetAgenticScan(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "completed" || got.ProjectUUID != otherProject {
+		t.Fatalf("another project's row changed: status %q project %q", got.Status, got.ProjectUUID)
+	}
+
+	if err := repo.UpdateAgenticScanInProject(ctx, &AgenticScan{UUID: id, Status: "failed"}, otherProject); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.GetAgenticScan(ctx, id); got.Status != "failed" {
+		t.Fatalf("own project's row not updated: status %q", got.Status)
+	}
+
+	if err := repo.UpdateAgenticScanInProject(ctx, &AgenticScan{UUID: id, Status: "cancelled"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.GetAgenticScan(ctx, id); got.Status != "cancelled" {
+		t.Fatalf("unscoped update not applied: status %q", got.Status)
+	}
+}

@@ -72,7 +72,18 @@ func (r *Repository) GetAgenticScan(ctx context.Context, uuid string) (*AgenticS
 // pass partial structs without zeroing fields they don't intend to touch.
 // To explicitly clear a field, use a column-list update via NewUpdate().
 func (r *Repository) UpdateAgenticScan(ctx context.Context, run *AgenticScan) error {
-	_, err := r.db.NewUpdate().Model(run).OmitZero().Where("uuid = ?", run.UUID).Exec(ctx)
+	return r.UpdateAgenticScanInProject(ctx, run, "")
+}
+
+// UpdateAgenticScanInProject is UpdateAgenticScan confined to a row of
+// projectUUID: a row with that UUID in another project is left untouched. An
+// empty projectUUID matches the row in any project, as UpdateAgenticScan does.
+func (r *Repository) UpdateAgenticScanInProject(ctx context.Context, run *AgenticScan, projectUUID string) error {
+	q := r.db.NewUpdate().Model(run).OmitZero().Where("uuid = ?", run.UUID)
+	if projectUUID != "" {
+		q = q.Where("project_uuid = ?", projectUUID)
+	}
+	_, err := q.Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to update agent run: %w", err)
 	}

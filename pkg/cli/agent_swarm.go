@@ -420,6 +420,16 @@ func runAgentSwarm(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
+	// A pinned UUID that names another project's run, a run of another mode,
+	// or a finished run is refused before its session directory or row can be
+	// touched. --start-from re-enters a run, so a finished swarm of this
+	// project is allowed back in then.
+	if globalScanUUID != "" {
+		if err := claimPinnedAgentRunResuming(ctx, repo, globalScanUUID, projectUUID, "swarm", swarmStartFrom != ""); err != nil {
+			return err
+		}
+	}
+
 	// swarmInstruction is populated only by --plan-file (above); the raw prompt
 	// (--prompt / positional) is layered in front as the verbatim prefix.
 	instruction := prependVerbatimPrompt(swarmInstruction, swarmInstructionPrefix)

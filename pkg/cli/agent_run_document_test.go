@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/agent"
 	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
@@ -492,6 +493,107 @@ func TestClaimPinnedAgentRun(t *testing.T) {
 	t.Run("nil repo", func(t *testing.T) {
 		require.NoError(t, claimPinnedAgentRun(ctx, nil, "x", "", "query"))
 	})
+}
+
+// A mode that resumes (swarm --start-from) may re-enter a finished run of its
+// own project and mode; nothing else changes.
+func TestClaimPinnedAgentRunResuming(t *testing.T) {
+	db := newExportTestDB(t)
+	ctx := context.Background()
+	const otherProject = "11111111-1111-4111-8111-111111111111"
+	for _, sc := range []database.AgenticScan{
+		{UUID: "swarm-live", ProjectUUID: database.DefaultProjectUUID, Mode: "swarm", AgentName: "olium", Status: "running"},
+		{UUID: "swarm-done", ProjectUUID: database.DefaultProjectUUID, Mode: "swarm", AgentName: "olium", Status: "completed"},
+		{UUID: "swarm-other", ProjectUUID: otherProject, Mode: "swarm", AgentName: "olium", Status: "completed"},
+		{UUID: "audit-done", ProjectUUID: database.DefaultProjectUUID, Mode: "audit", AgentName: "audit", Status: "failed"},
+	} {
+		s := sc
+		_, err := db.NewInsert().Model(&s).Exec(ctx)
+		require.NoError(t, err)
+	}
+	repo := database.NewRepository(db)
+
+	cases := []struct {
+		name, uuid, mode string
+		resuming         bool
+		contains         string // empty: allowed
+	}{
+		{name: "fresh uuid", uuid: "fresh-uuid", mode: "swarm"},
+		{name: "unfinished run of the same mode", uuid: "swarm-live", mode: "swarm"},
+		{name: "finished run, not resuming", uuid: "swarm-done", mode: "swarm", contains: "already finished"},
+		{name: "finished run, resuming", uuid: "swarm-done", mode: "swarm", resuming: true},
+		{name: "another project, resuming", uuid: "swarm-other", mode: "swarm", resuming: true, contains: "another project"},
+		{name: "another mode, resuming", uuid: "audit-done", mode: "swarm", resuming: true, contains: `existing "audit" run`},
+		{name: "finished audit run", uuid: "audit-done", mode: "audit", contains: "already finished"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := claimPinnedAgentRunResuming(ctx, repo, tc.uuid, database.DefaultProjectUUID, tc.mode, tc.resuming)
+			if tc.contains == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, ExitUsageError, classifyExitCode(err))
+			assert.Contains(t, err.Error(), tc.contains)
+		})
+	}
+}
+
+// `agent audit` and `agent swarm` refuse a --scan-uuid that names an earlier
+// run before any session directory, row, driver or LLM is touched.
+func TestAgentAuditSwarmRefuseForeignPinnedScanUUID(t *testing.T) {
+	st := seedC6Store(t)
+	const (
+		otherProject = "11111111-1111-4111-8111-111111111111"
+		auditDone    = "a0d17000-0000-4000-8000-000000000001"
+		swarmDone    = "5a000000-0000-4000-8000-000000000002"
+		swarmOther   = "5a000000-0000-4000-8000-000000000003"
+	)
+	cfg := config.DefaultDatabaseConfig()
+	cfg.Driver = "sqlite"
+	cfg.SQLite.Path = st.db
+	db, err := database.NewDB(cfg)
+	require.NoError(t, err)
+	ctx := context.Background()
+	_, err = db.NewInsert().Model(&database.Project{UUID: otherProject, Name: "other"}).Exec(ctx)
+	require.NoError(t, err)
+	for _, sc := range []database.AgenticScan{
+		{UUID: auditDone, ProjectUUID: database.DefaultProjectUUID, Mode: "audit", AgentName: "audit", Status: "completed"},
+		{UUID: swarmDone, ProjectUUID: database.DefaultProjectUUID, Mode: "swarm", AgentName: "olium", Status: "completed"},
+		{UUID: swarmOther, ProjectUUID: otherProject, Mode: "swarm", AgentName: "olium", Status: "running"},
+	} {
+		s := sc
+		_, err := db.NewInsert().Model(&s).Exec(ctx)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	src := t.TempDir()
+	cases := []struct {
+		name     string
+		args     []string
+		contains string
+	}{
+		{"audit, finished audit run", []string{"agent", "audit", "--source", src, "--scan-uuid", auditDone}, "already finished"},
+		{"audit, a swarm run", []string{"agent", "audit", "--source", src, "--scan-uuid", swarmDone}, `existing "swarm" run`},
+		{"swarm, finished swarm run", []string{"agent", "swarm", "-t", "http://127.0.0.1:9", "--scan-uuid", swarmDone}, "already finished"},
+		{"swarm, another project's run", []string{"agent", "swarm", "-t", "http://127.0.0.1:9", "--scan-uuid", swarmOther, "--start-from", "plan"}, "another project"},
+		{"swarm, an audit run", []string{"agent", "swarm", "-t", "http://127.0.0.1:9", "--scan-uuid", auditDone, "--start-from", "plan"}, `existing "audit" run`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := st.run(t, tc.args...)
+			require.Equal(t, ExitUsageError, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+			require.Contains(t, stdout+stderr, tc.contains)
+		})
+	}
+
+	// None of the refused runs created a session directory.
+	for _, u := range []string{auditDone, swarmDone, swarmOther} {
+		matches, _ := filepath.Glob(filepath.Join(st.home, ".vigolium", "*", u))
+		require.Empty(t, matches, "session dir created for refused run %s", u)
+	}
 }
 
 func TestFinishAgenticScanRowIsProjectScoped(t *testing.T) {

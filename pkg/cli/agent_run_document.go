@@ -382,9 +382,19 @@ func startAgenticScanRow(ctx context.Context, repo *database.Repository, row *da
 // output.md and rewrite its status, counts and usage. Refused as a usage
 // error, before the session directory is touched.
 //
-// Only the modes that never resume call this (query, triage). autopilot
-// --resume reuses a finished run's UUID on purpose and does not.
+// query, triage and audit never resume and call this. swarm calls
+// claimPinnedAgentRunResuming, which lets --start-from re-enter a finished
+// run. autopilot --resume reuses a finished run's UUID on purpose and calls
+// neither.
 func claimPinnedAgentRun(ctx context.Context, repo *database.Repository, uuid, projectUUID, mode string) error {
+	return claimPinnedAgentRunResuming(ctx, repo, uuid, projectUUID, mode, false)
+}
+
+// claimPinnedAgentRunResuming is claimPinnedAgentRun for a mode that can
+// resume a run: when resuming is set, a finished run of the same project and
+// mode may be re-entered. Another project's run, or a run of another mode, is
+// refused all the same.
+func claimPinnedAgentRunResuming(ctx context.Context, repo *database.Repository, uuid, projectUUID, mode string, resuming bool) error {
 	if repo == nil || uuid == "" {
 		return nil
 	}
@@ -405,7 +415,7 @@ func claimPinnedAgentRun(ctx context.Context, repo *database.Repository, uuid, p
 		return usageErrorf("--scan-uuid %s names an agentic scan of another project; omit --scan-uuid or pick a new UUID", uuid)
 	case existing.Mode != mode:
 		return usageErrorf("--scan-uuid %s names an existing %q run, not a new %s run; omit --scan-uuid or pick a new UUID", uuid, existing.Mode, mode)
-	case database.IsTerminalAgenticScanStatus(existing.Status):
+	case !resuming && database.IsTerminalAgenticScanStatus(existing.Status):
 		return usageErrorf("--scan-uuid %s names a run that already finished (%s); omit --scan-uuid or pick a new UUID", uuid, existing.Status)
 	}
 	return nil
@@ -419,7 +429,8 @@ type agenticScanRowFinish struct {
 	SavedCount   int
 	Usage        agentRunUsage
 	// ProjectUUID, when set, confines the closing update to a row of that
-	// project. The modes that take a caller-pinned UUID (query, triage) set it.
+	// project. The modes that take a caller-pinned UUID (query, triage, audit)
+	// set it.
 	ProjectUUID string
 }
 
