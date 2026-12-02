@@ -110,6 +110,69 @@ func TestEntireBodyInsertionPoint(t *testing.T) {
 	}
 }
 
+// TestEntireBodyPayloadOffsets pins PayloadOffsets to the body span of the
+// built request under the same separator rule the builder uses (CRLF CRLF or
+// LF LF, whichever comes first), so LF-only requests and payloads that carry
+// their own CRLF CRLF report the real body.
+func TestEntireBodyPayloadOffsets(t *testing.T) {
+	cases := []struct {
+		name    string
+		req     string
+		payload string
+		start   int // expected body start in the built request
+	}{
+		{
+			name:    "crlf request",
+			req:     "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nold",
+			payload: "new-body",
+			start:   len("POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 8\r\n\r\n"),
+		},
+		{
+			name:    "crlf request, payload holds crlf crlf",
+			req:     "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nold",
+			payload: "x\r\n\r\ny",
+			start:   len("POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 6\r\n\r\n"),
+		},
+		{
+			name:    "lf-only request",
+			req:     "POST /a HTTP/1.1\nHost: h\nContent-Length: 3\n\nold",
+			payload: "new-body",
+			start:   len("POST /a HTTP/1.1\nHost: h\nContent-Length: 8\n\n"),
+		},
+		{
+			name:    "lf-only request, payload holds crlf crlf",
+			req:     "POST /a HTTP/1.1\nHost: h\nContent-Length: 3\n\nold",
+			payload: "x\r\n\r\ny",
+			start:   len("POST /a HTTP/1.1\nHost: h\nContent-Length: 6\n\n"),
+		},
+		{
+			name:    "lf-only request, original body holds crlf crlf",
+			req:     "POST /a HTTP/1.1\nHost: h\nContent-Length: 6\n\na\r\n\r\nb",
+			payload: "z",
+			start:   len("POST /a HTTP/1.1\nHost: h\nContent-Length: 1\n\n"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ips := extraPoints(t, tc.req, InsertionPointOptions{EntireBody: true}, INS_ENTIRE_BODY)
+			if len(ips) != 1 {
+				t.Fatalf("want 1 entire-body point, got %d", len(ips))
+			}
+			built := ips[0].BuildRequest([]byte(tc.payload))
+			off := ips[0].PayloadOffsets([]byte(tc.payload))
+			if len(off) != 2 {
+				t.Fatalf("offsets = %v for built request %q", off, built)
+			}
+			if off[0] != tc.start || off[1] != tc.start+len(tc.payload) {
+				t.Fatalf("offsets = %v, want [%d %d] for built request %q", off, tc.start, tc.start+len(tc.payload), built)
+			}
+			if got := string(built[off[0]:off[1]]); got != tc.payload {
+				t.Errorf("span = %q, want %q", got, tc.payload)
+			}
+		})
+	}
+}
+
 func newParamPoint(t *testing.T, req string, loc NewParamLocation) *NewParamInsertionPoint {
 	t.Helper()
 	ips, err := CreateInsertionPoints([]byte(req), InsertionPointOptions{NewParam: &NewParamSpec{Location: loc, Value: "c4n"}})

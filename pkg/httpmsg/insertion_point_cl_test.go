@@ -58,7 +58,7 @@ func TestBuildRequest_ContentLengthFastPath(t *testing.T) {
 // with UpdateContentLength, across a range of payload sizes.
 func TestBuildRequest_ContentLengthFastPathMatchesSlowPath(t *testing.T) {
 	request := []byte("POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\na=12345")
-	bodyOffset := findBodyOffsetStrict(request, 0)
+	bodyOffset := FindHeaderBodySeparator(request, 0)
 	if bodyOffset == -1 {
 		t.Fatal("could not locate body offset")
 	}
@@ -101,7 +101,7 @@ func TestBuildRequest_NoContentLengthUsesSlowPath(t *testing.T) {
 // collapsed exactly as before.
 func TestComputeCLRewrite_DuplicateContentLengthFallsBack(t *testing.T) {
 	request := []byte("POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello")
-	bodyOffset := findBodyOffsetStrict(request, 0)
+	bodyOffset := FindHeaderBodySeparator(request, 0)
 	param := NewParsedParam(ParamBody, "0", "hello", bodyOffset, bodyOffset, bodyOffset, bodyOffset+5)
 	ip := NewParameterInsertionPoint(request, param)
 	if ip.cl.fast {
@@ -121,7 +121,7 @@ func benchBodyIP() (*ParameterInsertionPoint, []byte) {
 		"Cookie: session=abcdef123456\r\n" +
 		"\r\n" +
 		"username=admin&password=test")
-	bodyOffset := findBodyOffsetStrict(request, 0)
+	bodyOffset := FindHeaderBodySeparator(request, 0)
 	// value "test" at the end (password=test)
 	valueStart := len(request) - 4
 	param := NewParsedParam(ParamBody, "password", "test", bodyOffset+15, bodyOffset+23, valueStart, len(request))
@@ -159,7 +159,7 @@ func BenchmarkBuildRequest_SlowPath(b *testing.B) {
 // Content-Length header value equals the actual body byte length.
 func assertContentLengthMatchesBody(t *testing.T, request []byte) {
 	t.Helper()
-	bodyOffset := findBodyOffsetStrict(request, 0)
+	bodyOffset := FindHeaderBodySeparator(request, 0)
 	if bodyOffset == -1 {
 		t.Fatalf("built request has no header/body separator: %q", request)
 	}

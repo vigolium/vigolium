@@ -6,7 +6,7 @@ import (
 )
 
 // ==================== HELPER FUNCTION TESTS ====================
-// Tests for helper functions: findHeaderEndPosition, findBodyOffsetStrict, removeHeaderFromList
+// Tests for helper functions: findHeaderEndPosition, removeHeaderFromList
 
 // TestFindHeaderEndPosition tests finding header end position
 func TestFindHeaderEndPosition(t *testing.T) {
@@ -95,92 +95,6 @@ func TestFindHeaderEndPosition(t *testing.T) {
 			result := findHeaderEndPosition(tt.message, tt.startOffset)
 			if result != tt.expected {
 				t.Errorf("findHeaderEndPosition() = %d, want %d", result, tt.expected)
-			}
-		})
-	}
-}
-
-// TestFindBodyOffsetStrict tests strict body offset finding
-func TestFindBodyOffsetStrict(t *testing.T) {
-	tests := []struct {
-		name        string
-		message     []byte
-		startOffset int
-		expected    int
-	}{
-		{
-			name:        "CRLF CRLF separator",
-			message:     []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\nBODY"),
-			startOffset: 0,
-			expected:    37, // Position after CRLF CRLF (i+4 where i=33)
-		},
-		{
-			name:        "LF LF separator rejected",
-			message:     []byte("GET / HTTP/1.1\nHost: example.com\n\nBODY"),
-			startOffset: 0,
-			expected:    -1, // Strict mode requires CRLF CRLF
-		},
-		{
-			name:        "No separator",
-			message:     []byte("GET / HTTP/1.1\r\nHost: example.com"),
-			startOffset: 0,
-			expected:    -1,
-		},
-		{
-			name:        "Nil message",
-			message:     nil,
-			startOffset: 0,
-			expected:    -1,
-		},
-		{
-			name:        "Empty message",
-			message:     []byte{},
-			startOffset: 0,
-			expected:    -1,
-		},
-		{
-			name:        "CRLF CRLF at beginning",
-			message:     []byte("\r\n\r\nBODY"),
-			startOffset: 0,
-			expected:    4,
-		},
-		{
-			name:        "Start offset in middle",
-			message:     []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\nBODY"),
-			startOffset: 16,
-			expected:    37, // Still finds separator
-		},
-		{
-			name:        "Message too short",
-			message:     []byte("GET"),
-			startOffset: 0,
-			expected:    -1,
-		},
-		{
-			name:        "Only CRLF CR LF (not CRLF CRLF)",
-			message:     []byte("GET / HTTP/1.1\r\n\r \nBODY"),
-			startOffset: 0,
-			expected:    -1,
-		},
-		{
-			name:        "LF CRLF LF not accepted",
-			message:     []byte("GET / HTTP/1.1\n\r\n\nBODY"),
-			startOffset: 0,
-			expected:    -1,
-		},
-		{
-			name:        "Multiple CRLF CRLF sequences - find first",
-			message:     []byte("GET / HTTP/1.1\r\n\r\nBODY\r\n\r\nMORE"),
-			startOffset: 0,
-			expected:    18, // First CRLF CRLF at positions 14-17, return 18
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := findBodyOffsetStrict(tt.message, tt.startOffset)
-			if result != tt.expected {
-				t.Errorf("findBodyOffsetStrict() = %d, want %d", result, tt.expected)
 			}
 		})
 	}

@@ -245,34 +245,6 @@ func findHeaderEndPosition(message []byte, startOffset int) int {
 	return -1
 }
 
-// findBodyOffsetStrict finds body offset with strict CRLF CRLF checking.
-//
-// Algorithm:
-//  1. Only look for CRLF CRLF sequence (13 10 13 10)
-//  2. Do NOT accept LF LF as alternative
-//  3. Return offset after separator
-//  4. Return -1 if not found
-//
-// This is used by UpdateContentLength which needs strict checking.
-func findBodyOffsetStrict(message []byte, startOffset int) int {
-	if message == nil {
-		return -1
-	}
-
-	length := len(message)
-
-	// Search for CRLF CRLF only
-	for i := startOffset; i < length-3; i++ {
-		if message[i] == CR && message[i+1] == LF &&
-			message[i+2] == CR && message[i+3] == LF {
-			// Body starts after all 4 separator bytes
-			return i + 4
-		}
-	}
-
-	return -1
-}
-
 // removeHeaderFromList removes a header from a header list (case-insensitive).
 // Helper for UpdateContentLength and RemoveHeader.
 //

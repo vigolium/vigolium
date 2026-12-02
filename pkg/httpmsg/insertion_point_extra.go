@@ -214,10 +214,13 @@ func (e *EntireBodyInsertionPoint) BuildRequest(payload []byte) []byte {
 	return out
 }
 
-// PayloadOffsets returns the body span of the built request.
+// PayloadOffsets returns the body span of the built request. The body starts
+// where FindHeaderBodySeparator puts it (CRLF CRLF or LF LF, whichever comes
+// first), the rule BuildRequest itself splices by, so an LF-only request or a
+// payload carrying its own CRLF CRLF still yields the real body span.
 func (e *EntireBodyInsertionPoint) PayloadOffsets(payload []byte) []int {
 	built := e.BuildRequest(payload)
-	start := findBodyOffsetStrict(built, 0)
+	start := FindHeaderBodySeparator(built, 0)
 	if start < 0 {
 		return nil
 	}
