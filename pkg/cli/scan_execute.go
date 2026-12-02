@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -310,13 +311,17 @@ func runNativeScanInput(cmd *cobra.Command, settings *config.Settings, db *datab
 	// If -i was explicitly provided, use two-phase ingest-then-scan
 	hasInputFile := globalInput != "" && globalInput != "-"
 	if hasInputFile {
+		// The positional and -t targets, before the -T lines join them: those
+		// are what the input source ingests beside the -i file and what names a
+		// spec's base URL.
+		cliTargets := slices.Clone(scanOpts.Targets)
 		// A -T list given alongside -i names the scan's targets: promote it so
 		// the runner scopes to those hosts. Without this the list was dropped
 		// and every host in the input file was scanned.
 		if err := seedTargetsForFileInput(scanOpts); err != nil {
 			return err
 		}
-		return runScanWithIngest(settings, db, repo, scanStart)
+		return runScanWithIngest(settings, db, repo, scanStart, cliTargets)
 	}
 
 	// If no targets/input/stdin, scan the DB records. runScanCmd has already
@@ -535,8 +540,10 @@ func skipDeferredJSONLExport(err error, stateless bool, statelessOutputPath stri
 
 // runScanWithIngest delegates to the Runner's 3-phase pipeline when -i is provided.
 // The Runner's Phase 1 ingests the input file, Phase 2 runs KnownIssueScan if enabled,
-// and Phase 3 scans from DB with all modules.
-func runScanWithIngest(settings *config.Settings, db *database.DB, repo *database.Repository, scanStart time.Time) error {
+// and Phase 3 scans from DB with all modules. cliTargets are the targets named
+// on the command line (positional URLs and -t, merged by runScanCmd), not the
+// -T lines promoted into scanOpts.Targets for scoping.
+func runScanWithIngest(settings *config.Settings, db *database.DB, repo *database.Repository, scanStart time.Time, cliTargets []string) error {
 	// Auto-detect format from file extension
 	// -I given: the operator's format stands (no sniffing, even for -I urls).
 	inputFormat := resolveScanInputFormat()
@@ -550,7 +557,7 @@ func runScanWithIngest(settings *config.Settings, db *database.DB, repo *databas
 	// production, staging and a vendor sandbox no longer scans all three.
 	useSpecServers := globalSpecURL
 	specBaseURL := ""
-	if source.IsOpenAPIFormat(inputFormat) && len(globalTargets) == 0 && !useSpecServers {
+	if source.IsOpenAPIFormat(inputFormat) && len(cliTargets) == 0 && !useSpecServers {
 		if config.ResolveCLIOriginMode(settings.Scope.CLIOriginMode) == "all" {
 			useSpecServers = true
 			zap.L().Info("Auto-enabled --spec-url (no -t provided, --scope-origin all)")
@@ -567,7 +574,7 @@ func runScanWithIngest(settings *config.Settings, db *database.DB, repo *databas
 
 	// Create InputSource from the input file
 	inputSource, err := source.NewInputSource(source.SourceConfig{
-		Targets:        globalTargets,
+		Targets:        cliTargets,
 		FilePath:       globalInput,
 		Format:         inputFormat,
 		FormatExplicit: scanOpts.InputFileModeExplicit,
@@ -579,12 +586,13 @@ func runScanWithIngest(settings *config.Settings, db *database.DB, repo *databas
 	}
 
 	// Configure spec-format options (OpenAPI, WSDL, Postman) on the file
-	// parser, even when -t is combined with -i. The -t target is the OpenAPI
-	// BaseURL / WSDL endpoint host override / Postman {{baseUrl}}; the shared
-	// --spec-header / --spec-var flags carry headers and field values.
+	// parser, even when -t is combined with -i. The first command-line target
+	// (positional or -t) is the OpenAPI BaseURL / WSDL endpoint host override /
+	// Postman {{baseUrl}}; the shared --spec-header / --spec-var flags carry
+	// headers and field values.
 	targetURL := specBaseURL
-	if len(globalTargets) > 0 {
-		targetURL = globalTargets[0]
+	if len(cliTargets) > 0 {
+		targetURL = cliTargets[0]
 	}
 	source.ApplySpecOptions(inputSource, source.SpecOptions{
 		BaseURL:              targetURL,
