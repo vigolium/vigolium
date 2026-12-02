@@ -779,8 +779,8 @@ func TestCDPDetectionNoDuplicates(t *testing.T) {
 // This is the same page that caused the TestPopups failure (got 4 edges, want 3) when
 // CDP was enabled by default, because it was finding elements via both CSS and XPath.
 func TestCDPDetectionOnPopupPage(t *testing.T) {
-	// Use the demo-site popup page from testdata/html/site/popup
-	server := httptest.NewServer(http.FileServer(http.Dir("../../testdata/html/site")))
+	// Use the popup page from test/spitolas/testdata/html/site/popup
+	server := httptest.NewServer(http.FileServer(http.Dir(fixtureDir(t, "site"))))
 	defer server.Close()
 
 	cfg, _ := config.New(server.URL)

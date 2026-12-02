@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -16,21 +17,29 @@ import (
 // =============================================================================
 // =============================================================================
 
-// getProjectRoot returns project root for test data access.
-func getProjectRoot() string {
-	// Go up from internal/action to project root
-	return filepath.Join("..", "..")
+// fixtureDir returns the shared spitolas HTML fixture directory name
+// (test/spitolas/testdata/html/<name> at the repository root; this package is
+// pkg/spitolas/internal/action). It fails the test when the directory is
+// missing: http.FileServer answers 404 for a directory that does not exist, and
+// a page that 404s has no candidates, so a wrong path would otherwise read as
+// "the extractor found nothing".
+func fixtureDir(t *testing.T, name string) string {
+	t.Helper()
+	dir := filepath.Join("..", "..", "..", "..", "test", "spitolas", "testdata", "html", name)
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		t.Fatalf("fixture directory %s is missing: %v", dir, err)
+	}
+	return dir
 }
 
 // setupDemoSiteServer creates a test server serving demo-site files.
-func setupDemoSiteServer() *httptest.Server {
-	baseDir := filepath.Join(getProjectRoot(), "testdata", "html", "demo-site")
-	return httptest.NewServer(http.FileServer(http.Dir(baseDir)))
+func setupDemoSiteServer(t *testing.T) *httptest.Server {
+	return httptest.NewServer(http.FileServer(http.Dir(fixtureDir(t, "demo-site"))))
 }
 
 // setupSiteServer creates a test server serving site files.
-func setupSiteServer() *httptest.Server {
-	baseDir := filepath.Join(getProjectRoot(), "testdata", "html", "site")
+func setupSiteServer(t *testing.T) *httptest.Server {
+	baseDir := fixtureDir(t, "site")
 	mux := http.NewServeMux()
 	libServer := http.FileServer(http.Dir(filepath.Join(baseDir, "lib")))
 	mux.Handle("/lib/", http.StripPrefix("/lib/", libServer))
@@ -66,7 +75,7 @@ func TestExtractDemoSite(t *testing.T) {
 		NUMBER_OF_CANDIDATES = 15
 	)
 
-	server := setupDemoSiteServer()
+	server := setupDemoSiteServer(t)
 	defer server.Close()
 
 	b := setupTestBrowser(t, server.URL)
@@ -105,7 +114,7 @@ func TestExtractDemoSiteExcludeMenubar(t *testing.T) {
 		NUMBER_OF_CANDIDATES = 11
 	)
 
-	server := setupDemoSiteServer()
+	server := setupDemoSiteServer(t)
 	defer server.Close()
 
 	b := setupTestBrowser(t, server.URL)
@@ -145,7 +154,7 @@ func TestExtractIframeContents(t *testing.T) {
 		NUMBER_OF_CANDIDATES = 9
 	)
 
-	server := setupSiteServer()
+	server := setupSiteServer(t)
 	defer server.Close()
 
 	b := setupTestBrowser(t, server.URL)
@@ -184,7 +193,7 @@ func TestExtractClickablesWithCDP(t *testing.T) {
 		NUMBER_OF_CANDIDATES = 1
 	)
 
-	server := setupDemoSiteServer()
+	server := setupDemoSiteServer(t)
 	defer server.Close()
 
 	b := setupTestBrowser(t, server.URL)
