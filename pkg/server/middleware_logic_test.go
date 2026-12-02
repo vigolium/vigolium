@@ -188,7 +188,7 @@ func runNoAuthGuardCases(t *testing.T, p noAuthBrowserPolicy, cases []noAuthGuar
 
 func TestNoAuthBrowserGuard_Policy(t *testing.T) {
 	const self = "127.0.0.1:9002"
-	p := newNoAuthBrowserPolicy(self, "reflect-origin")
+	p := newNoAuthBrowserPolicy("reflect-origin")
 
 	runNoAuthGuardCases(t, p, []noAuthGuardCase{
 		// Neither header: curl, a script, a proxy plugin. The Host is not consulted.
@@ -209,18 +209,13 @@ func TestNoAuthBrowserGuard_Policy(t *testing.T) {
 		{name: "cross-site request without Origin", host: self, secFetchSite: "cross-site", apiPath: true, want: false},
 		{name: "link to the dashboard", host: self, secFetchSite: "cross-site", apiPath: false, want: true},
 		{name: "browser extension", host: self, origin: "chrome-extension://abc", apiPath: true, want: true},
-
-		// DNS rebinding: same-origin to the browser, but not a name this
-		// loopback listener answers to. Pages are refused too, not just the API.
-		{name: "rebound name calling the API", host: "rebind.example:9002", origin: "http://rebind.example:9002", apiPath: true, want: false},
-		{name: "rebound name loading a page", host: "rebind.example:9002", secFetchSite: "same-origin", apiPath: false, want: false},
 	})
 }
 
 func TestNoAuthBrowserGuard_ExplicitOrigins(t *testing.T) {
 	const self = "127.0.0.1:9002"
 
-	listed := newNoAuthBrowserPolicy(self, "https://ui.example.test, https://b.example.test")
+	listed := newNoAuthBrowserPolicy("https://ui.example.test, https://b.example.test")
 	runNoAuthGuardCases(t, listed, []noAuthGuardCase{
 		{name: "listed origin", host: self, origin: "https://ui.example.test", apiPath: true, want: true},
 		{name: "second listed origin", host: self, origin: "https://b.example.test", apiPath: true, want: true},
@@ -228,18 +223,11 @@ func TestNoAuthBrowserGuard_ExplicitOrigins(t *testing.T) {
 		{name: "listed host", host: "ui.example.test", secFetchSite: "same-origin", apiPath: true, want: true},
 		{name: "unlisted origin", host: self, origin: "https://evil.example", apiPath: true, want: false},
 	})
-
-	// Without a known loopback bind there is no Host rule, so a page served
-	// under any name is same-origin with the API it calls.
-	unknownBind := newNoAuthBrowserPolicy("", "reflect-origin")
-	runNoAuthGuardCases(t, unknownBind, []noAuthGuardCase{
-		{name: "same origin on an unknown bind", host: "rebind.example:9002", origin: "http://rebind.example:9002", apiPath: true, want: true},
-	})
 }
 
 func TestNoAuthBrowserGuard_Middleware(t *testing.T) {
 	app := fiber.New()
-	app.Use(NoAuthBrowserGuard("127.0.0.1:9002", "reflect-origin"))
+	app.Use(NoAuthBrowserGuard("reflect-origin"))
 	app.Post("/api/x", func(c fiber.Ctx) error { return c.SendString("ok") })
 	app.Get("/", func(c fiber.Ctx) error { return c.SendString("ui") })
 
@@ -294,43 +282,165 @@ func TestNoAuthBrowserGuard_Middleware(t *testing.T) {
 			t.Errorf("status = %d, want 403", status)
 		}
 	})
-
-	t.Run("spoofed X-Forwarded-Host does not stand in for Host", func(t *testing.T) {
-		status, _ := call(http.MethodGet, "/", "rebind.example:9002", map[string]string{
-			"Sec-Fetch-Site":   "same-origin",
-			"X-Forwarded-Host": "127.0.0.1",
-		})
-		if status != http.StatusForbidden {
-			t.Errorf("status = %d, want 403", status)
-		}
-	})
 }
 
 // TestNoAuthBrowserGuard_OnlyInNoAuthMode: the guard stands in for the missing
-// API key and for nothing else. With authentication on, the same request is
-// the bearer check's business.
+// API key and for nothing else. With authentication on, the same cross-site
+// request is the bearer check's business (401, not the guard's 403).
 func TestNoAuthBrowserGuard_OnlyInNoAuthMode(t *testing.T) {
-	health := func(cfg ServerConfig) int {
+	status := func(cfg ServerConfig) int {
 		app := fiber.New()
 		registerRoutes(app, &Handlers{}, cfg)
 
-		req := httptest.NewRequest(http.MethodGet, "/health", nil)
-		req.Host = "rebind.example:9002"
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req := httptest.NewRequest(http.MethodGet, "/api/info", nil)
+		req.Host = "127.0.0.1:9002"
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
 		resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
 		if err != nil {
-			t.Fatalf("GET /health: %v", err)
+			t.Fatalf("GET /api/info: %v", err)
 		}
 		defer func() { _ = resp.Body.Close() }()
 		return resp.StatusCode
 	}
 
-	if status := health(ServerConfig{NoAuth: true, ServiceAddr: "127.0.0.1:9002"}); status != http.StatusForbidden {
-		t.Errorf("no-auth status = %d, want 403", status)
+	if got := status(ServerConfig{NoAuth: true, ServiceAddr: "127.0.0.1:9002"}); got != http.StatusForbidden {
+		t.Errorf("no-auth status = %d, want 403", got)
 	}
-	if status := health(ServerConfig{ServiceAddr: "127.0.0.1:9002", APIKeys: []string{"k"}}); status != http.StatusOK {
-		t.Errorf("authenticated status = %d, want 200", status)
+	if got := status(ServerConfig{ServiceAddr: "127.0.0.1:9002", APIKeys: []string{"k"}}); got != http.StatusUnauthorized {
+		t.Errorf("authenticated status = %d, want 401", got)
 	}
+}
+
+// -----------------------------------------------------------------------------
+// LoopbackHostGuard
+// -----------------------------------------------------------------------------
+
+func TestLoopbackHostPolicy(t *testing.T) {
+	loopback := newLoopbackHostPolicy("127.0.0.1:9002", "https://ui.example.test", []string{"vigolium.lan", " Dev.Example.Test:8080 "})
+	for _, tc := range []struct {
+		host string
+		want bool
+	}{
+		// Loopback names, with and without a port.
+		{"127.0.0.1:9002", true},
+		{"127.0.0.1", true},
+		{"127.0.0.2:9002", true},
+		{"localhost:9002", true},
+		{"LOCALHOST", true},
+		{"[::1]:9002", true},
+		{"::1", true},
+		// No Host at all (HTTP/1.0): no browser sends that.
+		{"", true},
+		// server.allowed_hosts, case-insensitive, port ignored on both sides.
+		{"vigolium.lan:9002", true},
+		{"VIGOLIUM.LAN", true},
+		{"dev.example.test:9002", true},
+		// The host of an explicit server.cors_allowed_origins entry.
+		{"ui.example.test", true},
+		// DNS rebinding: a name pointed at this machine.
+		{"rebind.example:9002", false},
+		{"rebind.example", false},
+		{"localhost.rebind.example:9002", false},
+		{"127.0.0.1.nip.io:9002", false},
+		{"10.0.0.5:9002", false},
+		{"vigolium.lan.rebind.example", false},
+	} {
+		if got := loopback.allows(tc.host); got != tc.want {
+			t.Errorf("loopback bind: allows(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+
+	for _, bind := range []string{"[::1]:9002", "localhost:9002", "127.0.0.2:9002"} {
+		if p := newLoopbackHostPolicy(bind, "", nil); !p.loopbackBind || p.allows("rebind.example:9002") {
+			t.Errorf("bind %s: loopbackBind=%v, rebinding name allowed=%v; want a loopback bind that refuses it",
+				bind, p.loopbackBind, p.allows("rebind.example:9002"))
+		}
+	}
+
+	// A routable bind (or an unparseable one) has no Host rule.
+	for _, bind := range []string{"0.0.0.0:9002", ":9002", "192.0.2.10:9002", ""} {
+		if p := newLoopbackHostPolicy(bind, "", nil); !p.allows("rebind.example:9002") {
+			t.Errorf("bind %q: rebinding name refused, want non-loopback binds unaffected", bind)
+		}
+	}
+}
+
+// TestLoopbackHostGuard_Routes drives the full route stack: a rebinding Host
+// is refused for every client in every auth mode on a loopback bind, and a
+// routable bind is unaffected.
+func TestLoopbackHostGuard_Routes(t *testing.T) {
+	do := func(cfg ServerConfig, host string, headers map[string]string) (int, string) {
+		app := fiber.New()
+		registerRoutes(app, &Handlers{}, cfg)
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req.Host = host
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("GET /health: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	noAuth := ServerConfig{NoAuth: true, ServiceAddr: "127.0.0.1:9002"}
+	withKey := ServerConfig{ServiceAddr: "127.0.0.1:9002", APIKeys: []string{"k"}}
+	listed := ServerConfig{NoAuth: true, ServiceAddr: "127.0.0.1:9002", AllowedHosts: []string{"vigolium.lan"}}
+	routable := ServerConfig{ServiceAddr: "0.0.0.0:9002", APIKeys: []string{"k"}}
+
+	t.Run("curl-style rebinding request refused with a JSON error naming the setting", func(t *testing.T) {
+		status, body := do(noAuth, "rebind.example:9002", nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", status)
+		}
+		var e ErrorResponse
+		if err := json.Unmarshal([]byte(body), &e); err != nil {
+			t.Fatalf("body is not a JSON error: %v (%q)", err, body)
+		}
+		if !strings.Contains(e.Error, "server.allowed_hosts") {
+			t.Errorf("error = %q, want it to name server.allowed_hosts", e.Error)
+		}
+		// The Host header is caller-supplied text.
+		if strings.Contains(body, "rebind.example") {
+			t.Errorf("refusal echoes the offending host: %q", body)
+		}
+	})
+
+	t.Run("refused with an API key too", func(t *testing.T) {
+		if status, _ := do(withKey, "rebind.example:9002", nil); status != http.StatusForbidden {
+			t.Errorf("status = %d, want 403", status)
+		}
+	})
+
+	t.Run("spoofed X-Forwarded-Host does not stand in for Host", func(t *testing.T) {
+		status, _ := do(noAuth, "rebind.example:9002", map[string]string{"X-Forwarded-Host": "127.0.0.1"})
+		if status != http.StatusForbidden {
+			t.Errorf("status = %d, want 403", status)
+		}
+	})
+
+	for _, host := range []string{"127.0.0.1:9002", "localhost:9002", "127.0.0.2:9002", "[::1]:9002"} {
+		t.Run("loopback name "+host+" passes", func(t *testing.T) {
+			if status, _ := do(noAuth, host, nil); status != http.StatusOK {
+				t.Errorf("status = %d, want 200", status)
+			}
+		})
+	}
+
+	t.Run("listed name passes", func(t *testing.T) {
+		if status, _ := do(listed, "vigolium.lan:9002", nil); status != http.StatusOK {
+			t.Errorf("status = %d, want 200", status)
+		}
+	})
+
+	t.Run("non-loopback bind unaffected", func(t *testing.T) {
+		if status, _ := do(routable, "rebind.example:9002", nil); status != http.StatusOK {
+			t.Errorf("status = %d, want 200", status)
+		}
+	})
 }
 
 // -----------------------------------------------------------------------------

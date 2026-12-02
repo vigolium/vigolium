@@ -29,15 +29,21 @@ type ServerConfig struct {
 	// accepts; empty allows every client. --proxy-allow replaces it.
 	IngestProxyAllow   []string `yaml:"ingest_proxy_allow"`
 	CORSAllowedOrigins string   `yaml:"cors_allowed_origins"`
-	EnableMetrics      bool     `yaml:"enable_metrics"`
-	DisableSwagger     bool     `yaml:"disable_swagger"`
-	AgentHeavyMax      int      `yaml:"agent_heavy_max"`     // max concurrent heavy agent runs (autopilot/swarm); 0 = default 5
-	AgentLightMax      int      `yaml:"agent_light_max"`     // max concurrent light agent runs (query/chat); 0 = default 10
-	AgentQueueTimeout  string   `yaml:"agent_queue_timeout"` // max wait when all agent slots busy; 0/empty = default 30s
-	License            string   `yaml:"license"`             // license identifier surfaced in /server-info for UI display
-	MirrorFSPath       string   `yaml:"mirror_fs_path"`      // when set, mirror ingested traffic + findings to this dir as a live filesystem tree (see --mirror-fs)
-	EnableBurpBridge   bool     `yaml:"enable_burp_bridge"`  // opt in to merging live Burp Proxy history into /api/http-records using BurpBridgeURL (see -B/--burp-bridge-url)
-	BurpBridgeURL      string   `yaml:"burp_bridge_url"`     // loopback Burp bridge address used when EnableBurpBridge is set; -B/--burp-bridge-url and $VIGOLIUM_BURP_BRIDGE_URL take precedence
+	// AllowedHosts lists extra hostnames (no scheme, no port) the REST API
+	// answers to when it listens on a loopback address. Loopback names and the
+	// hosts of explicit cors_allowed_origins entries are always accepted; any
+	// other Host header gets 403 (DNS-rebinding defence). Ignored on a
+	// non-loopback bind.
+	AllowedHosts      []string `yaml:"allowed_hosts"`
+	EnableMetrics     bool     `yaml:"enable_metrics"`
+	DisableSwagger    bool     `yaml:"disable_swagger"`
+	AgentHeavyMax     int      `yaml:"agent_heavy_max"`     // max concurrent heavy agent runs (autopilot/swarm); 0 = default 5
+	AgentLightMax     int      `yaml:"agent_light_max"`     // max concurrent light agent runs (query/chat); 0 = default 10
+	AgentQueueTimeout string   `yaml:"agent_queue_timeout"` // max wait when all agent slots busy; 0/empty = default 30s
+	License           string   `yaml:"license"`             // license identifier surfaced in /server-info for UI display
+	MirrorFSPath      string   `yaml:"mirror_fs_path"`      // when set, mirror ingested traffic + findings to this dir as a live filesystem tree (see --mirror-fs)
+	EnableBurpBridge  bool     `yaml:"enable_burp_bridge"`  // opt in to merging live Burp Proxy history into /api/http-records using BurpBridgeURL (see -B/--burp-bridge-url)
+	BurpBridgeURL     string   `yaml:"burp_bridge_url"`     // loopback Burp bridge address used when EnableBurpBridge is set; -B/--burp-bridge-url and $VIGOLIUM_BURP_BRIDGE_URL take precedence
 	// APIVersionDefault is the REST response version for requests that do not
 	// negotiate one (Accept: application/vnd.vigolium.v2+json,
 	// Vigolium-Api-Version: 2 or ?api_version=2). 0/1 = v1 (this release's

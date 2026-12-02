@@ -33,6 +33,7 @@ The server is `pkg/server/` (Fiber). It owns no scan logic of its own — it wra
 
 Every request except `/`, `/health`, `/ready`, `/metrics`, `/swagger*`, and `POST /api/auth/login` passes the authenticated API middleware:
 
+0. **Loopback Host allow-list** — on a loopback bind, every request (all paths, every auth mode) whose `Host` is not a loopback name, a `server.allowed_hosts` entry, or the host of an explicit CORS origin gets 403 (DNS-rebinding defence). Non-loopback binds skip it.
 1. **CORS** — `server.cors_allowed_origins`: `reflect-origin` (default, credentialed echo), `*` (wildcard, no credentials), explicit comma-separated allowlist, or empty (disabled).
 2. **Auth** — `Authorization: Bearer <key>`; key resolves `VIGOLIUM_API_KEY` env > `server.auth_api_key` config. `vigolium server -A` disables auth (development only).
 3. **Project resolution** — `X-Project-UUID` selects the data partition; the

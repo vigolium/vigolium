@@ -248,39 +248,99 @@ func hasRole(c fiber.Ctx, roles ...string) bool {
 	return user == nil || slices.Contains(roles, user.Role)
 }
 
-// noAuthBrowserPolicy is what an unauthenticated server knows about itself.
-type noAuthBrowserPolicy struct {
-	loopbackBind bool                // the API listens on a loopback address
-	origins      map[string]struct{} // explicit server.cors_allowed_origins entries, lower-cased
-	hosts        map[string]struct{} // the hostnames of those entries, lower-cased
-}
-
-// newNoAuthBrowserPolicy reads the policy off the listen address and the CORS
-// setting. Only an explicit origin list names anyone: "", "*" and
+// explicitCORSOrigins parses an explicit server.cors_allowed_origins list
+// into its origins (scheme://host[:port], the form a browser sends, so an
+// entry written with a trailing slash still matches) and their hostnames, all
+// lower-cased. Only an explicit list names anyone: "", "*" and
 // "reflect-origin" say nothing about which sites the operator trusts.
-func newNoAuthBrowserPolicy(serviceAddr, corsAllowedOrigins string) noAuthBrowserPolicy {
-	p := noAuthBrowserPolicy{
-		origins: map[string]struct{}{},
-		hosts:   map[string]struct{}{},
-	}
-	if host, _, err := net.SplitHostPort(serviceAddr); err == nil && host != "" {
-		p.loopbackBind = IsLoopbackHost(host)
-	}
+func explicitCORSOrigins(corsAllowedOrigins string) (origins, hosts map[string]struct{}) {
+	origins, hosts = map[string]struct{}{}, map[string]struct{}{}
 	switch corsAllowedOrigins {
 	case "", "*", "reflect-origin":
-		return p
+		return origins, hosts
 	}
 	for entry := range strings.SplitSeq(corsAllowedOrigins, ",") {
 		u, err := url.Parse(strings.TrimSpace(entry))
 		if err != nil || u.Host == "" {
 			continue
 		}
-		// Keyed as scheme://host[:port], the form a browser sends, so an entry
-		// written with a trailing slash still matches.
-		p.origins[strings.ToLower(u.Scheme+"://"+u.Host)] = struct{}{}
-		p.hosts[strings.ToLower(u.Hostname())] = struct{}{}
+		origins[strings.ToLower(u.Scheme+"://"+u.Host)] = struct{}{}
+		hosts[strings.ToLower(u.Hostname())] = struct{}{}
+	}
+	return origins, hosts
+}
+
+// loopbackHostPolicy is the Host allow-list of an API listening on a
+// loopback address. Such a listener is only reachable from this machine, so
+// a Host naming anything else means a name was pointed at 127.0.0.1 - DNS
+// rebinding, which turns a hostile page into a same-origin caller.
+type loopbackHostPolicy struct {
+	loopbackBind bool                // the API listens on a loopback address
+	hosts        map[string]struct{} // server.allowed_hosts plus the hosts of explicit CORS origins, lower-cased
+}
+
+func newLoopbackHostPolicy(serviceAddr, corsAllowedOrigins string, allowedHosts []string) loopbackHostPolicy {
+	_, hosts := explicitCORSOrigins(corsAllowedOrigins)
+	p := loopbackHostPolicy{hosts: hosts}
+	if host, _, err := net.SplitHostPort(serviceAddr); err == nil && host != "" {
+		p.loopbackBind = IsLoopbackHost(host)
+	}
+	for _, h := range allowedHosts {
+		if h = strings.ToLower(hostHeaderName(strings.TrimSpace(h))); h != "" {
+			p.hosts[h] = struct{}{}
+		}
 	}
 	return p
+}
+
+// allows decides one request by its raw Host header. A non-loopback bind
+// accepts every Host. A request with no Host at all (HTTP/1.0) passes: every
+// browser sends one, and rebinding needs a browser.
+func (p loopbackHostPolicy) allows(host string) bool {
+	if !p.loopbackBind || host == "" {
+		return true
+	}
+	name := hostHeaderName(host)
+	if IsLoopbackHost(name) {
+		return true
+	}
+	_, listed := p.hosts[strings.ToLower(name)]
+	return listed
+}
+
+// LoopbackHostGuard refuses every request, browser or not, that reached a
+// loopback-bound API under a Host name that is neither a loopback name nor
+// one the operator listed in server.allowed_hosts (or as an explicit
+// server.cors_allowed_origins entry). It runs in every auth mode: without an
+// API key it is the DNS-rebinding defence, with one it is defence in depth.
+// Non-loopback binds are not checked.
+func LoopbackHostGuard(serviceAddr, corsAllowedOrigins string, allowedHosts []string) fiber.Handler {
+	policy := newLoopbackHostPolicy(serviceAddr, corsAllowedOrigins, allowedHosts)
+	if !policy.loopbackBind {
+		return func(c fiber.Ctx) error { return c.Next() }
+	}
+	return func(c fiber.Ctx) error {
+		// The Host header as sent: fiber's own host accessors may honour
+		// X-Forwarded-Host, which page script can set.
+		if policy.allows(string(c.Request().Header.Host())) {
+			return c.Next()
+		}
+		// The refusal names no host: the Host header is caller-supplied text.
+		return respondErrorMsg(c, fiber.StatusForbidden,
+			"request refused: this server listens on a loopback address and answers only to loopback Host names and those in server.allowed_hosts",
+			"add the hostname to server.allowed_hosts if this server is reached through it on purpose (a reverse proxy, a local DNS name)")
+	}
+}
+
+// noAuthBrowserPolicy is what an unauthenticated server knows about itself.
+type noAuthBrowserPolicy struct {
+	origins map[string]struct{} // explicit server.cors_allowed_origins entries, lower-cased
+}
+
+// newNoAuthBrowserPolicy reads the policy off the CORS setting.
+func newNoAuthBrowserPolicy(corsAllowedOrigins string) noAuthBrowserPolicy {
+	origins, _ := explicitCORSOrigins(corsAllowedOrigins)
+	return noAuthBrowserPolicy{origins: origins}
 }
 
 // allows decides one request. host is the raw Host header, origin and
@@ -295,15 +355,8 @@ func (p noAuthBrowserPolicy) allows(host, origin, secFetchSite string, apiPath b
 		return true
 	}
 
-	// DNS rebinding: a page that pointed its own hostname at this machine is
-	// same-origin to the browser, but it reached a loopback listener under a
-	// name that is neither loopback nor one the operator listed.
-	if p.loopbackBind {
-		name := hostHeaderName(host)
-		if _, listed := p.hosts[strings.ToLower(name)]; !listed && !IsLoopbackHost(name) {
-			return false
-		}
-	}
+	// DNS rebinding (a same-origin page under a name pointed at this machine)
+	// is LoopbackHostGuard's business; it runs before this guard.
 
 	// The dashboard's own pages and assets; a link from another site may open them.
 	if !apiPath {
@@ -350,13 +403,14 @@ func hostHeaderName(host string) string {
 }
 
 // NoAuthBrowserGuard refuses browser requests a server running without
-// authentication should not act on: another site's page reaching the API, or
-// a page that reached the server under a name that is not its own (DNS
-// rebinding). With no API key, the browser's Origin and Host are the only
-// evidence of who is asking. Non-browser clients are never refused.
-func NoAuthBrowserGuard(serviceAddr, corsAllowedOrigins string) fiber.Handler {
+// authentication should not act on: another site's page reaching the API.
+// With no API key, the browser's Origin is the only evidence of who is
+// asking. Non-browser clients are never refused. A page that reached the
+// server under a name that is not its own (DNS rebinding) is refused earlier,
+// by LoopbackHostGuard.
+func NoAuthBrowserGuard(corsAllowedOrigins string) fiber.Handler {
 	const apiPrefix = "/api/"
-	policy := newNoAuthBrowserPolicy(serviceAddr, corsAllowedOrigins)
+	policy := newNoAuthBrowserPolicy(corsAllowedOrigins)
 	return func(c fiber.Ctx) error {
 		// The Host header as sent: fiber's own host accessors may honour
 		// X-Forwarded-Host, which page script can set.

@@ -875,6 +875,7 @@ server:
   ingest_proxy_token: ""           # Proxy-Authorization secret; --proxy-token wins
   ingest_proxy_allow: []           # client CIDRs/IPs; --proxy-allow replaces
   cors_allowed_origins: reflect-origin
+  allowed_hosts: []                # extra Host names a loopback-bound API answers to
   enable_metrics: true
   enable_burp_bridge: false        # opt in to merging live Burp Proxy history into /api/http-records
   burp_bridge_url: 'http://127.0.0.1:9009'
@@ -901,6 +902,17 @@ otherwise every config would silently enable it. Precedence is
 `--caido-bridge-url` is an alias of the same flag (a Caido plugin exposing the
 same loopback bridge); both spellings set the same value and read the same env
 var and config key.
+
+`allowed_hosts` lists hostnames (no scheme or port; case-insensitive) the
+REST API answers to when it listens on a loopback address. On a loopback bind
+every request, browser or not and in every auth mode, whose `Host` header is
+neither a loopback name (`localhost`, `127.0.0.0/8`, `::1`), a listed name,
+nor the host of an explicit `cors_allowed_origins` entry gets a 403 that names
+this setting. This stops DNS rebinding: a page whose hostname was pointed at
+127.0.0.1 is same-origin to the browser, so only the `Host` gives it away. Add
+a name here when you reach the API through a reverse proxy or a local DNS
+name. A non-loopback bind does not check `Host`. See
+[Authentication](api-references/authentication.md#disabling-authentication).
 
 The REST API binds `127.0.0.1` unless `--host` or `$VIGOLIUM_SERVER_HOST` says
 otherwise. The ingest proxy binds `ingest_proxy_host` (default `127.0.0.1`); a

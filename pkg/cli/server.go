@@ -611,6 +611,7 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 		IdleTimeout:        120 * time.Second,
 		ShutdownTimeout:    30 * time.Second,
 		CORSAllowedOrigins: settings.Server.CORSAllowedOrigins,
+		AllowedHosts:       settings.Server.AllowedHosts,
 		EnableMetrics:      settings.Server.EnableMetrics,
 		NoSwagger:          serverOpts.NoSwagger || settings.Server.DisableSwagger,
 		NoAgent:            serverOpts.NoAgent,

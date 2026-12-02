@@ -38,6 +38,7 @@ type ServerConfig struct {
 	// framework before the route exemption runs. 0 = default (512 MiB).
 	MaxUploadBytes     int
 	CORSAllowedOrigins string
+	AllowedHosts       []string      // Extra Host names a loopback-bound API answers to (server.allowed_hosts)
 	UserStore          *UserStore    // File-based user store (nil = legacy auth only)
 	ScanQueueCapacity  int           // 0 = reject with 409 when busy (default), >0 = per-project queue depth
 	NoAgent            bool          // If true, disable all agent endpoints and warm sessions

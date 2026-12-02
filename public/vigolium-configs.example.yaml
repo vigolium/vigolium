@@ -47,6 +47,13 @@ server:
   # Default: reflect-origin
   cors_allowed_origins: reflect-origin
 
+  # Extra hostnames (no scheme or port) the API answers to when it listens on
+  # a loopback address, e.g. a reverse proxy or local DNS name in front of it.
+  # Loopback names (localhost, 127.0.0.0/8, ::1) and the hosts of explicit
+  # cors_allowed_origins entries are always accepted; any other Host header
+  # gets 403 (DNS-rebinding defence). Ignored on a non-loopback bind.
+  allowed_hosts: []
+
   # Enable Prometheus metrics endpoint at /metrics.
   # Exposes server, queue, scan, module, and database metrics
   # in Prometheus text format for monitoring and alerting.

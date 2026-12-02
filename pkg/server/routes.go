@@ -40,6 +40,11 @@ func registerRoutes(app *fiber.App, handlers *Handlers, cfg ServerConfig) {
 		app.Use(DebugRequestMiddleware())
 	}
 
+	// A loopback listener answers only to loopback names and the hosts the
+	// operator listed, in every auth mode: a Host naming anything else is a
+	// DNS-rebinding page. Before CORS, so a rebinding preflight is refused too.
+	app.Use(LoopbackHostGuard(cfg.ServiceAddr, cfg.CORSAllowedOrigins, cfg.AllowedHosts))
+
 	// CORS
 	if cfg.CORSAllowedOrigins != "" {
 		corsCfg := cors.Config{
@@ -77,11 +82,11 @@ func registerRoutes(app *fiber.App, handlers *Handlers, cfg ServerConfig) {
 		app.Use(cors.New(corsCfg))
 	}
 
-	// With no API key the browser's Origin and Host are the only caller
-	// identity there is, so no-auth mode checks them. Registered after CORS
-	// so preflights are still answered there.
+	// With no API key the browser's Origin is the only caller identity there
+	// is, so no-auth mode checks it. Registered after CORS so preflights are
+	// still answered there.
 	if cfg.NoAuth {
-		app.Use(NoAuthBrowserGuard(cfg.ServiceAddr, cfg.CORSAllowedOrigins))
+		app.Use(NoAuthBrowserGuard(cfg.CORSAllowedOrigins))
 	}
 
 	// Swagger UI (before auth so docs are publicly accessible)
