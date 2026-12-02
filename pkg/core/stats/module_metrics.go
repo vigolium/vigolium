@@ -75,7 +75,8 @@ func (ms *ModuleStats) Record(duration time.Duration, findings int, err error) {
 }
 
 // RecordInconclusive counts one module call whose result is inconclusive
-// (completed while throttled, nothing found). Safe on a nil receiver.
+// (completed while throttled or cut short by the request budget, nothing
+// found). Safe on a nil receiver.
 func (mm *ModuleMetrics) RecordInconclusive(moduleID string) {
 	if mm == nil {
 		return

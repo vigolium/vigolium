@@ -66,14 +66,16 @@ func TestRunActiveWithTimeout_ThrottledCallIsInconclusive(t *testing.T) {
 // A module call that had a request refused by the request budget
 // (CallStats.BudgetRefused > 0) and found nothing is not recorded as covered:
 // the refused requests never reached the target, so a resumed scan has to run
-// the call again. A finding the same call reported stands, and a call the
-// budget never touched is a clean pass.
+// the call again, and it is counted as an inconclusive_budget skip. A finding
+// the same call reported stands, and a call the budget never touched is a
+// clean pass.
 func TestRunActiveWithTimeout_BudgetRefusedCallIsNotCovered(t *testing.T) {
 	reqClient := newAbandonTestRequester(t)
 	_, item := makeTestItem("example.com", "/", "ok")
 
+	var e *Executor
 	run := func(id string, refused bool, events []*output.ResultEvent) callOutcome {
-		e := &Executor{
+		e = &Executor{
 			cfg:           ExecutorConfig{ActiveModuleTimeout: 5 * time.Second},
 			moduleMetrics: &stats.ModuleMetrics{},
 		}
@@ -99,9 +101,19 @@ func TestRunActiveWithTimeout_BudgetRefusedCallIsNotCovered(t *testing.T) {
 	if res := run("budget-clean", true, nil); res.coverageDone() {
 		t.Fatal("a budget-refused call with no finding counted as covered")
 	}
+	// Counted on the skip ledger, which finding verify reads its verdict from.
+	if got := e.ModuleSkips()["budget-clean"][SkipReasonInconclusiveBudget]; got != 1 {
+		t.Fatalf("inconclusive_budget = %d, want 1", got)
+	}
+	if got := e.ModuleMetrics()["budget-clean"].Inconclusive; got != 1 {
+		t.Fatalf("metrics Inconclusive = %d, want 1", got)
+	}
 	finding := &output.ResultEvent{RecordKind: output.RecordKindFinding}
 	if res := run("budget-found", true, []*output.ResultEvent{finding}); !res.coverageDone() {
 		t.Fatal("a budget-refused call that reported a finding did not count as covered")
+	}
+	if got := e.ModuleSkips()["budget-found"][SkipReasonInconclusiveBudget]; got != 0 {
+		t.Fatalf("a budget-refused call with a finding counted inconclusive (%d)", got)
 	}
 	if res := run("untouched", false, nil); !res.coverageDone() {
 		t.Fatal("a call the budget never refused did not count as covered")

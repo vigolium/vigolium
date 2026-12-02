@@ -595,9 +595,9 @@ func (e *Executor) runActiveWithTimeout(
 			}
 			// Keep whatever the module confirmed before it failed.
 			return callOutcome{events: r.events, completed: true, err: r.err, stats: callStats,
-				inconclusive: budgetRefusedCall(callStats, r.events)}
+				inconclusive: e.noteBudgetRefusedCall(module, callStats, r.events)}
 		}
-		inconclusive := e.noteThrottledCall(module, reqClient, r.events) || budgetRefusedCall(callStats, r.events)
+		inconclusive := e.noteThrottledCall(module, reqClient, r.events) || e.noteBudgetRefusedCall(module, callStats, r.events)
 		return callOutcome{events: r.events, completed: true, stats: callStats, inconclusive: inconclusive}
 	case <-timeoutC:
 		// The scan goroutine outlives this wrapper and still holds item, whose

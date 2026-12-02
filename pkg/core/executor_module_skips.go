@@ -23,6 +23,7 @@ const (
 	SkipReasonMethodPolicy          = database.SkipMethodPolicy
 	SkipReasonHeaderGated           = database.SkipHeaderGated
 	SkipReasonInconclusiveThrottled = database.SkipInconclusiveThrottled
+	SkipReasonInconclusiveBudget    = database.SkipInconclusiveBudget
 )
 
 // skipReasonIndex fixes each reason's slot in a module's counter slice.
@@ -107,6 +108,20 @@ func (e *Executor) noteThrottledCall(module modules.Module, client *http.Request
 		}
 	}
 	e.noteModuleSkip(module.ID(), SkipReasonInconclusiveThrottled)
+	e.moduleMetrics.RecordInconclusive(module.ID())
+	return true
+}
+
+// noteBudgetRefusedCall classifies a completed module call the request budget
+// cut short (budgetRefusedCall): counted as inconclusive_budget, as a
+// throttled call is counted inconclusive_throttled, so readers of the skip
+// ledger (finding verify) see that its clean result is not a negative.
+// Returns true when the call was classified inconclusive.
+func (e *Executor) noteBudgetRefusedCall(module modules.Module, cs *http.CallStats, events []*output.ResultEvent) bool {
+	if !budgetRefusedCall(cs, events) {
+		return false
+	}
+	e.noteModuleSkip(module.ID(), SkipReasonInconclusiveBudget)
 	e.moduleMetrics.RecordInconclusive(module.ID())
 	return true
 }

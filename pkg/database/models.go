@@ -934,7 +934,8 @@ type ModuleStat struct {
 	Errors      int64 `json:"errors,omitempty"`
 	// Skips counts the module calls not made, by reason. Reasons (stable,
 	// add-only): tech_filter, cannot_process, param_already_found, ip_type,
-	// quarantined, timeout, method_policy, header_gated, inconclusive_throttled.
+	// quarantined, timeout, method_policy, header_gated, inconclusive_throttled,
+	// inconclusive_budget.
 	Skips map[string]int64 `json:"skips,omitempty"`
 }
 
@@ -949,10 +950,13 @@ const (
 	SkipMethodPolicy          = "method_policy"
 	SkipHeaderGated           = "header_gated"
 	SkipInconclusiveThrottled = "inconclusive_throttled"
+	// SkipInconclusiveBudget: the call found nothing and the request budget
+	// refused at least one of its requests, so its negative is not one.
+	SkipInconclusiveBudget = "inconclusive_budget"
 )
 
 // ModuleSkipReasons lists every skip reason once.
 var ModuleSkipReasons = []string{
 	SkipTechFilter, SkipCannotProcess, SkipParamAlreadyFound, SkipIPType, SkipQuarantined,
-	SkipTimeout, SkipMethodPolicy, SkipHeaderGated, SkipInconclusiveThrottled,
+	SkipTimeout, SkipMethodPolicy, SkipHeaderGated, SkipInconclusiveThrottled, SkipInconclusiveBudget,
 }

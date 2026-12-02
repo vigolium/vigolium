@@ -60,8 +60,9 @@ type Result struct {
 }
 
 // Run executes a reconstructed plan and returns the verdict. It writes
-// nothing. A run the target throttled, the header gate refused or the traffic
-// policy kept out of the active stage is inconclusive, not not_reproduced.
+// nothing. A run the target throttled, the request budget cut short, the header
+// gate refused or the traffic policy kept out of the active stage is
+// inconclusive, not not_reproduced.
 func Run(ctx context.Context, p *Plan, opts RunOptions) *Result {
 	res := &Result{ID: p.FindingID, FindingHash: p.FindingHash, ModuleID: p.ModuleID, Plan: p}
 	if p.Verdict != "" {
@@ -139,7 +140,7 @@ func Run(ctx context.Context, p *Plan, opts RunOptions) *Result {
 		}
 	}
 
-	// A throttled, header-gated or policy-refused run is inconclusive: the
+	// A throttled, budget-refused, header-gated or policy-refused run is inconclusive: the
 	// module was kept off the point, so its negative says nothing about the
 	// finding.
 	skipReason := inconclusiveSkip(exec.ModuleSkips()[p.ModuleID], exec.MethodPolicySkips())
@@ -212,6 +213,8 @@ func inconclusiveSkip(skips map[string]int64, methodPolicySkips int64) string {
 	switch {
 	case skips[core.SkipReasonInconclusiveThrottled] > 0:
 		return "the target throttled the re-run (429/503), so a clean result is not reliable; retry later"
+	case skips[core.SkipReasonInconclusiveBudget] > 0:
+		return "the request budget refused some of the re-run's requests, so a clean result is not reliable"
 	case skips[core.SkipReasonHeaderGated] > 0:
 		return "the header gate kept the module off this insertion point"
 	case methodPolicySkips > 0:

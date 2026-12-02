@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,13 +21,17 @@ import (
 
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/core"
+	"github.com/vigolium/vigolium/pkg/core/egress"
+	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/core/services"
 	"github.com/vigolium/vigolium/pkg/database"
+	httpRequester "github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/jsext"
 	"github.com/vigolium/vigolium/pkg/modules"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/types"
 )
 
 const (
@@ -265,6 +270,42 @@ func TestRun_ThrottledIsInconclusive(t *testing.T) {
 	assert.Zero(t, res.Matched)
 }
 
+// TestRun_BudgetRefusedIsInconclusive: a request budget that admits only the
+// baseline refuses every probe, so the module never tested the point. The
+// clean run is inconclusive — not not_reproduced, which --mark would turn into
+// false_positive — although the target would still reproduce the finding.
+func TestRun_BudgetRefusedIsInconclusive(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	var fixed atomic.Bool
+	var hits atomic.Int64
+	srv := sqliServer(t, &fixed, &hits)
+
+	base := withResponse(modtest.Request(t, srv.URL+"/item?id=1&q=x"), "item page")
+	baseUUID := saveRecord(t, repo, base, "scanner")
+	f := saveFinding(t, repo, &database.Finding{
+		ModuleID: sqliModule, ModuleName: "SQL Injection (Error-Based)", URL: srv.URL + "/item?id=1&q=x",
+		Request: payloadRequest(t, base, "id", "1'"), OriginRecordUUID: baseUUID,
+		InsertionPoint: &database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id"},
+	})
+
+	opts := types.DefaultOptions()
+	opts.Timeout = 30 * time.Second
+	opts.Retries = 1
+	require.NoError(t, network.Init(opts))
+	svc := &services.Services{Options: opts}
+	svc.Egress = egress.New(egress.Config{}).WithBudget(egress.NewBudget(1, 0))
+	requester, err := httpRequester.NewRequester(opts, svc)
+	require.NoError(t, err)
+	t.Cleanup(requester.CloseIdleConnections)
+
+	res := Run(ctx, Reconstruct(ctx, repo, database.DefaultProjectUUID, f, nil), RunOptions{Requester: requester})
+	require.Equal(t, database.VerdictInconclusive, res.Verdict, res.Reason)
+	assert.Contains(t, res.Reason, "request budget")
+	assert.Zero(t, res.Matched)
+	assert.Equal(t, int64(1), hits.Load(), "only the baseline should have reached the target")
+}
+
 func TestInconclusiveSkip(t *testing.T) {
 	cases := []struct {
 		name              string
@@ -274,6 +315,7 @@ func TestInconclusiveSkip(t *testing.T) {
 	}{
 		{name: "nothing skipped", skips: nil, want: ""},
 		{name: "throttled", skips: map[string]int64{core.SkipReasonInconclusiveThrottled: 1}, want: "throttled"},
+		{name: "budget refused", skips: map[string]int64{core.SkipReasonInconclusiveBudget: 1}, want: "request budget"},
 		{name: "header gated", skips: map[string]int64{core.SkipReasonHeaderGated: 2}, want: "header gate"},
 		{name: "method policy", skips: map[string]int64{}, methodPolicySkips: 1, want: "traffic policy"},
 		{name: "other reasons are not its business", skips: map[string]int64{core.SkipReasonTimeout: 1}, want: ""},
