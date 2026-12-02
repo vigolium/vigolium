@@ -55,6 +55,11 @@ type Position struct {
 	// Label is a stable, human/agent-readable position type, e.g.
 	// "URL_PARAM", "HEADER", "COOKIE", "MARKER", "METHOD".
 	Label string
+	// ID is an insertion point's identity within the request
+	// (httpmsg.PointID: URL_PARAM:id, URL_PARAM:id#2 for a repeated name,
+	// JSON_PARAM:user.id for a JSON key) — the spelling --point takes. Empty
+	// for markers, the method and an added header.
+	ID string
 	// Base is the original value at this position (empty for markers/method).
 	Base string
 
@@ -141,7 +146,12 @@ type Baseline struct {
 type Result struct {
 	Position     string `json:"position"`
 	PositionType string `json:"position_type"`
-	Payload      string `json:"payload"`
+	// PositionID is the position's insertion-point identity (URL_PARAM:id#2,
+	// JSON_PARAM:user.id), present only when it says more than
+	// position_type:position — a repeated name or a nested JSON key, where
+	// rows would otherwise read the same. Multi-position cases join with "+".
+	PositionID string `json:"position_id,omitempty"`
+	Payload    string `json:"payload"`
 
 	Status      int    `json:"status"`
 	Length      int    `json:"length"`

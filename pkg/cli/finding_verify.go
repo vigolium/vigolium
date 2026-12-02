@@ -367,7 +367,7 @@ func printFindingVerifyResults(results []*verify.Result, notFound []string) {
 		if p := r.Plan; p != nil && (findingVerifyDryRun || globalVerbose) && p.Baseline != nil {
 			fmt.Printf("    baseline: %s %s (%s)\n", p.Baseline.Method, p.Baseline.URL, p.Baseline.Source)
 			if p.InsertionPoint != nil {
-				fmt.Printf("    insertion point: %s:%s (%s)\n", p.InsertionPoint.Type, p.InsertionPoint.Name, p.InsertionPointSource)
+				fmt.Printf("    insertion point: %s (%s)\n", p.InsertionPoint.Spec(), p.InsertionPointSource)
 			}
 			if p.Payload != "" {
 				fmt.Printf("    payload: %s\n", p.Payload)

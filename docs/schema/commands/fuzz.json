@@ -332,6 +332,9 @@
         "position_type": {
           "type": "string"
         },
+        "position_id": {
+          "type": "string"
+        },
         "payload": {
           "type": "string"
         },

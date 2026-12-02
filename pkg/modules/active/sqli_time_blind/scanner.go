@@ -96,7 +96,7 @@ func (m *Module) ScanPerRequest(
 ipScan:
 	for _, ip := range points {
 		// Another module of this vuln class already reported this param here.
-		if scanCtx.ParamAlreadyFound(ctx, ip.Name(), m.VulnClass()) {
+		if scanCtx.ParamAlreadyFound(ctx, ip, m.VulnClass()) {
 			continue
 		}
 		baseValue := ip.BaseValue()

@@ -43,7 +43,7 @@ func TestTimingProofRecipe(t *testing.T) {
 	assert.Equal(t, timeRounds, r.Oracle.Repeat)
 	assert.Equal(t, "1 AND SLEEP(6)", r.Request.PayloadTemplate)
 	assert.Equal(t, "1 AND SLEEP(0)", r.Control.PayloadTemplate)
-	assert.Equal(t, output.ProofInsertionPoint{Type: "URL_PARAM", Name: "id"}, r.Request.InsertionPoint)
+	assert.Equal(t, output.ProofInsertionPoint{Type: "URL_PARAM", Name: "id", ID: "URL_PARAM:id"}, r.Request.InsertionPoint)
 	assert.True(t, r.Preconditions.MethodSafe)
 
 	// A cookie point would need the Cookie header a recipe never carries.

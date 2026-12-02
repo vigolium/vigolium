@@ -76,7 +76,7 @@ func reflectionCanary(base string) string {
 }
 
 // ReflectionProfile probes ip once with a type-preserving canary and reports
-// where it came back. Memoised per (record, point type, point name) for the
+// where it came back. Memoised per (record, point identity) for the
 // scan, with concurrent callers collapsed (EndpointMemo), so every
 // reflection-dependent module on the point shares one request. A
 // transport error is returned and not cached; a blocked answer is cached as
@@ -86,7 +86,7 @@ func (sc *ScanContext) ReflectionProfile(ctx context.Context, item *httpmsg.Http
 		return nil, nil
 	}
 	var probeErr error
-	name := "reflection-v1\x00" + ip.Type().String() + "\x00" + ip.Name()
+	name := "reflection-v2\x00" + httpmsg.PointID(ip)
 	v := sc.EndpointMemo(name, item, 0, func() (any, bool) {
 		canary := reflectionCanary(ip.BaseValue())
 		req := httpmsg.NewRequestResponseRaw(ip.BuildRequest([]byte(canary)), item.Service())

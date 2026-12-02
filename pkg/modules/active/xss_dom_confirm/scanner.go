@@ -91,7 +91,7 @@ func (m *Module) ScanPerInsertionPoint(
 		return nil, nil
 	}
 
-	if scanCtx.ParamAlreadyFound(ctx, ip.Name(), vulnClass) {
+	if scanCtx.ParamAlreadyFound(ctx, ip, vulnClass) {
 		return nil, nil
 	}
 
@@ -112,7 +112,7 @@ func (m *Module) ScanPerInsertionPoint(
 	// universal HTML payload (payload.Hash) doubles as a DOM-source navigation.
 	evt, plain := m.attempt(ctx, ip, httpClient, urlx.Host, payload, payload.Body, payload.Hash)
 	if evt != nil {
-		scanCtx.MarkParamFound(ctx, ip.Name(), vulnClass)
+		scanCtx.MarkParamFound(ctx, ip, vulnClass)
 		return []*output.ResultEvent{evt}, nil
 	}
 
@@ -131,7 +131,7 @@ func (m *Module) ScanPerInsertionPoint(
 		mevt, _ := m.attempt(ctx, ip, httpClient, urlx.Host, payload, v.Value, payload.Hash)
 		if mevt != nil {
 			mevt.Info.Description += fmt.Sprintf(" [waf-bypass: %s/%s]", wafType, v.Name)
-			scanCtx.MarkParamFound(ctx, ip.Name(), vulnClass)
+			scanCtx.MarkParamFound(ctx, ip, vulnClass)
 			return []*output.ResultEvent{mevt}, nil
 		}
 	}
@@ -148,7 +148,7 @@ func (m *Module) ScanPerInsertionPoint(
 				jevt, _ := m.attempt(ctx, ip, httpClient, urlx.Host, payload, body, "")
 				if jevt != nil {
 					jevt.Info.Description += " [js-string-breakout]"
-					scanCtx.MarkParamFound(ctx, ip.Name(), vulnClass)
+					scanCtx.MarkParamFound(ctx, ip, vulnClass)
 					return []*output.ResultEvent{jevt}, nil
 				}
 			}

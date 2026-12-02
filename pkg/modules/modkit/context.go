@@ -55,6 +55,28 @@ func (r *ParameterFindingRegistry) HasFinding(hostPath, paramName, vulnTag strin
 	return r.cache().Contains(hostPath + "|" + paramName + "|" + vulnTag)
 }
 
+// MarkPointFound records a finding of vulnTag on ip at hostPath, keyed by the
+// point's identity (httpmsg.PointID), so a second `id` in the query, a body
+// `id` or a JSON `user.id` stays open after `?id=` is found.
+func (r *ParameterFindingRegistry) MarkPointFound(hostPath string, ip httpmsg.InsertionPoint, vulnTag string) {
+	if r == nil || ip == nil {
+		return
+	}
+	r.MarkFound(hostPath, httpmsg.PointID(ip), vulnTag)
+}
+
+// HasPointFinding reports whether vulnTag was already found on ip at
+// hostPath: marked by the point's identity, or by its plain name. A name mark
+// comes from a finding that named only its parameter (a request-scope module's
+// FuzzingParameter), which cannot say which same-named point it was on, so it
+// covers them all.
+func (r *ParameterFindingRegistry) HasPointFinding(hostPath string, ip httpmsg.InsertionPoint, vulnTag string) bool {
+	if r == nil || ip == nil {
+		return false
+	}
+	return r.HasFinding(hostPath, httpmsg.PointID(ip), vulnTag) || r.HasFinding(hostPath, ip.Name(), vulnTag)
+}
+
 // RequestFeeder allows modules to inject discovered requests back into the scanning pipeline.
 type RequestFeeder interface {
 	// Feed submits a new request for scanning. Returns true if accepted, false if dropped.

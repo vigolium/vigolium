@@ -123,11 +123,20 @@ AMF_PARAM  HEADER  PATH_FOLDER  PATH_FILENAME  PARAM_NAME_URL  PARAM_NAME_BODY
 ENTIRE_BODY
 ```
 
+`--point` takes a point's **identity**, `TYPE:name[#n]`. A name repeated in one
+request is told apart by occurrence — `?id=1&id=2` is `URL_PARAM:id` and
+`URL_PARAM:id#2` — and a JSON key by its dotted path (`JSON_PARAM:user.id`).
+A plain name that only one point carries still works (`JSON_PARAM:id` for the
+only `id`); one that several carry (`:id` with a query and a body `id`) is
+refused with the identities to pick from. `--dry-run` lists every position's
+`id`, and result rows add `position_id` when `position_type:position` alone
+would read the same for two rows.
+
 A wrong `--point` is a hard error that **lists what was actually available** —
 cheaper than guessing:
 
 ```
---point "URL_PARAM:page" not found; available: URL_PARAM:id, HEADER:User-Agent, …
+--point "URL_PARAM:page" not found; available: URL_PARAM:id, URL_PARAM:id#2, HEADER:User-Agent, …
 ```
 
 `--fuzz-header` **injects** a header the request doesn't carry instead of

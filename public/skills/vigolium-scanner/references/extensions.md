@@ -153,7 +153,7 @@ vigolium ext test ./my-extensions/check.js -j   # items = cases; passed / failed
 
 - `ext run -j`: `items` are the results (`module_id, name, severity, confidence, url, matched, description, param, payload, request, response`), with the module's defaults filled in as a scan fills them. Top level: `module_id, record_uuid, handler, handlers, calls, errors[{handler, insertion, message}], network_allowed, network_calls_blocked, duration_ms`. A handler that threw makes `ok` false and exits `1`; each error message ends with the script position (`check.js:12:9`). An unknown record exits `2` with `record_not_found`, and an extension that does not load exits `2` with `extension_load_failed`.
 - Offline is the default. Every `vigolium.http.*` call throws `network disabled in ext eval; pass --allow-network`, and every refused request counts in `network_calls_blocked`. The database is opened read-only: `vigolium.db.*` reads work, while `ctx.record.annotate`/`addRemarks` and `vigolium.ingest.*` return false. `vigolium.oast` and `vigolium.agent` are not available.
-- Without `--handler`, every handler the `scanTypes` declare runs. `scanPerInsertionPoint` runs on every point the module accepts, unless `--insertion TYPE:name` picks one. An unknown point exits `2` and lists the available ones.
+- Without `--handler`, every handler the `scanTypes` declare runs. `scanPerInsertionPoint` runs on every point the module accepts, unless `--insertion TYPE:name` picks one (`URL_PARAM:id#2` for the second of a repeated name, `JSON_PARAM:user.id` for a JSON key by path; a name several points carry is refused). An unknown point exits `2` and lists the available ones.
 
 Fixture layout:
 

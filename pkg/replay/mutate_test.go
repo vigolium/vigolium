@@ -90,6 +90,29 @@ func TestApplyMutationsBasic(t *testing.T) {
 	}
 }
 
+// TestApplyMutationsRepeatedName: `?id=1&id=2` — id#2 mutates the second
+// occurrence only, and a typeless name a query and a body point share is
+// refused rather than applied to the first.
+func TestApplyMutationsRepeatedName(t *testing.T) {
+	raw := []byte("GET /?id=1&id=2 HTTP/1.1\r\nHost: example.com\r\n\r\n")
+	mutated, _, unmatched, _, err := applyMutations(raw, []Mutation{{Name: "id#2", Payload: "999"}})
+	if err != nil || len(unmatched) != 0 {
+		t.Fatalf("applyMutations: %v %v", err, unmatched)
+	}
+	if !contains(string(mutated), "GET /?id=1&id=999 ") {
+		t.Fatalf("want the second id mutated, got: %s", mutated)
+	}
+
+	raw = []byte("POST /?id=1 HTTP/1.1\r\nHost: example.com\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\r\nid=2")
+	if _, _, _, _, err := applyMutations(raw, []Mutation{{Name: "id", Payload: "999"}}); err == nil || !contains(err.Error(), "ambiguous") {
+		t.Fatalf("want an ambiguity error, got %v", err)
+	}
+	mutated, _, _, _, err = applyMutations(raw, []Mutation{{Name: "id", Type: "BODY_PARAM", Payload: "999"}})
+	if err != nil || !contains(string(mutated), "\r\n\r\nid=999") || !contains(string(mutated), "/?id=1 ") {
+		t.Fatalf("typed mutation: %v %s", err, mutated)
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && indexOf(s, sub) >= 0
 }

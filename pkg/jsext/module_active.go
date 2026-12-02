@@ -377,6 +377,7 @@ func buildInsertionPointObject(vm *sobek.Runtime, ip httpmsg.InsertionPoint) sob
 	_ = obj.Set("name", ip.Name())
 	_ = obj.Set("baseValue", ip.BaseValue())
 	_ = obj.Set("type", ip.Type().String())
+	_ = obj.Set("id", httpmsg.PointID(ip))
 
 	_ = obj.Set("buildRequest", func(call sobek.FunctionCall) sobek.Value {
 		payload := call.Argument(0).String()

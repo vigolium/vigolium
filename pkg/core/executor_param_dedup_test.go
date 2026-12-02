@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func (m *classedIPStub) ScanPerInsertionPoint(item *httpmsg.HttpRequestResponse,
 	m.calls.Add(1)
 	if m.gate != nil {
 		<-m.gate
-		scanCtx.MarkParamFound(item, ip.Name(), m.class)
+		scanCtx.MarkParamFound(item, ip, m.class)
 	}
 	return nil, nil
 }
@@ -110,7 +111,7 @@ func TestRunActivePerIP_DispatchSkipsMarkedParam(t *testing.T) {
 	e := NewExecutor(ExecutorConfig{Workers: 1}, nil, []modules.ActiveModule{mod}, nil)
 	_, item := makeTestItem("Example.COM", "/item?id=1", "")
 	// Marked through the module-facing helper; the executor must see the same key.
-	e.scanCtx.MarkParamFound(item, "id", "ssti")
+	e.scanCtx.MarkParamFound(item, queryPoint(t, item, "id"), "ssti")
 
 	elig := computeEligibility(item)
 	tr := e.newItemTracker(context.Background(), work.NewWithModules(item, nil), false)
@@ -129,11 +130,108 @@ func TestProcessResults_MarkUsesModuleKey(t *testing.T) {
 	}}, mod, nil, nil)
 
 	_, item := makeTestItem("example.com", "/users?id=2", "")
-	assert.True(t, e.scanCtx.ParamAlreadyFound(item, "id", "xss"),
+	id := queryPoint(t, item, "id")
+	assert.True(t, e.scanCtx.ParamAlreadyFound(item, id, "xss"),
 		"executor post-emit mark and module check must share one key")
 
 	e.scanCtx.NoParamDedup = true
-	assert.False(t, e.scanCtx.ParamAlreadyFound(item, "id", "xss"))
+	assert.False(t, e.scanCtx.ParamAlreadyFound(item, id, "xss"))
+}
+
+// queryPoint returns item's point named by identity locator loc in the query.
+func queryPoint(t *testing.T, item *httpmsg.HttpRequestResponse, loc string) httpmsg.InsertionPoint {
+	t.Helper()
+	pts, err := httpmsg.CreateAllInsertionPoints(item.Request().Raw(), true)
+	require.NoError(t, err)
+	ip := httpmsg.FindInsertionPointByID(pts, "URL_PARAM:"+loc)
+	require.NotNil(t, ip, "no URL_PARAM:%s", loc)
+	return ip
+}
+
+// sameNameReporter is a per-insertion-point module with a vuln class that
+// reports a finding on every query point it is handed.
+type sameNameReporter struct {
+	classedIPStub
+	mu   sync.Mutex
+	seen []string
+}
+
+func (m *sameNameReporter) ScanPerInsertionPoint(_ *httpmsg.HttpRequestResponse, ip httpmsg.InsertionPoint, _ *protohttp.Requester, _ *modules.ScanContext) ([]*output.ResultEvent, error) {
+	m.mu.Lock()
+	m.seen = append(m.seen, httpmsg.PointID(ip))
+	m.mu.Unlock()
+	return []*output.ResultEvent{{
+		ModuleID:         m.id,
+		URL:              "https://example.com/item",
+		FuzzingParameter: ip.Name(),
+		Request:          string(ip.BuildRequest([]byte("x'"))),
+		Info:             output.Info{Name: "same-name"},
+	}}, nil
+}
+
+// TestRunActivePerIP_MarkedFirstOccurrenceKeepsSecond: with the first `id` of
+// `?id=1&id=2` already found for a class, a same-class module is dispatched on
+// the second `id` and only on it.
+func TestRunActivePerIP_MarkedFirstOccurrenceKeepsSecond(t *testing.T) {
+	mod := &sameNameReporter{classedIPStub: classedIPStub{activeStub: activeStub{id: "late", scopes: modules.ScanScopeInsertionPoint}, class: "sqli"}}
+	e := NewExecutor(ExecutorConfig{Workers: 1}, nil, []modules.ActiveModule{mod}, nil)
+	_, item := makeTestItem("example.com", "/item?id=1&id=2", "")
+	e.scanCtx.MarkParamFound(item, queryPoint(t, item, "id"), "sqli")
+
+	elig := computeEligibility(item)
+	tr := e.newItemTracker(context.Background(), work.NewWithModules(item, nil), false)
+	e.runActivePerInsertionPoint(context.Background(), nil, item, &allModulesFilter, &elig, tr, "")
+	tr.done()
+	<-tr.finished
+	assert.Equal(t, []string{"URL_PARAM:id#2"}, mod.seen)
+}
+
+// TestProcessResults_SecondOccurrenceNotDeduplicated: `?id=1&id=2` is two
+// points. A finding on each is two findings — stamped with their own
+// identities, stored as two rows — and the first one's param-dedup mark does
+// not close the second for a later same-class module.
+func TestProcessResults_SecondOccurrenceNotDeduplicated(t *testing.T) {
+	e, db := newRepoExecutor(t)
+	var mu sync.Mutex
+	var got []*output.ResultEvent
+	e.cfg.OnResult = func(r *output.ResultEvent) {
+		mu.Lock()
+		got = append(got, r)
+		mu.Unlock()
+	}
+	_, item := makeTestItem("example.com", "/item?id=1&id=2", "<html></html>")
+	first, second := queryPoint(t, item, "id"), queryPoint(t, item, "id#2")
+
+	mod := &sameNameReporter{classedIPStub: classedIPStub{activeStub: activeStub{id: "reporter", scopes: modules.ScanScopeInsertionPoint}, class: "sqli"}}
+	e.processResults(context.Background(), mustScan(t, mod, item, first), mod, item, first)
+	e.processResults(context.Background(), mustScan(t, mod, item, second), mod, item, second)
+
+	require.Len(t, got, 2, "the finding on the second id must not collapse into the first")
+	assert.Equal(t, "URL_PARAM:id", got[0].InsertionPointID)
+	assert.Equal(t, "URL_PARAM:id#2", got[1].InsertionPointID)
+	assert.Equal(t, "id", got[1].FuzzingParameter, "the name stays the plain parameter name")
+	assert.NotEqual(t, got[0].ID(), got[1].ID())
+	findings := loadFindings(t, db)
+	require.Len(t, findings, 2)
+	ids := []string{findings[0].InsertionPoint.ID, findings[1].InsertionPoint.ID}
+	assert.ElementsMatch(t, []string{"URL_PARAM:id", "URL_PARAM:id#2"}, ids)
+
+	// A same-class module still tests a point no finding was made on (a fresh
+	// store: the first finding above is already recorded and would not emit).
+	fresh, _ := newRepoExecutor(t)
+	sc := &modkit.ScanContext{ParamFindings: &modkit.ParameterFindingRegistry{}}
+	fresh.scanCtx = sc
+	fresh.processResults(context.Background(), mustScan(t, mod, item, first), mod, item, first)
+	assert.True(t, sc.ParamAlreadyFound(item, first, "sqli"))
+	assert.False(t, sc.ParamAlreadyFound(item, second, "sqli"),
+		"a finding on the first id must not mark the second id found")
+}
+
+func mustScan(t *testing.T, m *sameNameReporter, item *httpmsg.HttpRequestResponse, ip httpmsg.InsertionPoint) []*output.ResultEvent {
+	t.Helper()
+	res, err := m.ScanPerInsertionPoint(item, ip, nil, nil)
+	require.NoError(t, err)
+	return res
 }
 
 func TestSortActiveByPriority_OrdersWithinVulnClass(t *testing.T) {

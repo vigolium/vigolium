@@ -136,6 +136,7 @@ func extraInsertionPoints(shared *sharedBaseRequest, params []*Param, o Insertio
 // ParamNameInsertionPoint replaces an existing URL or form-body parameter's
 // NAME with the payload, keeping its value.
 type ParamNameInsertionPoint struct {
+	pointIdentity
 	base  []byte
 	param *Param
 }
@@ -188,6 +189,7 @@ func (p *ParamNameInsertionPoint) PayloadOffsets(payload []byte) []int {
 // EntireBodyInsertionPoint replaces the whole request body with the payload and
 // refreshes Content-Length.
 type EntireBodyInsertionPoint struct {
+	pointIdentity
 	base     []byte
 	original string
 }
@@ -234,6 +236,7 @@ func (e *EntireBodyInsertionPoint) PayloadOffsets(payload []byte) []int {
 // parameter discovery (Arjun's semantics) expressed as an insertion point, so
 // fuzz's baseline, calibration and anomaly machinery apply unchanged.
 type NewParamInsertionPoint struct {
+	pointIdentity
 	base     []byte
 	location NewParamLocation
 	value    string

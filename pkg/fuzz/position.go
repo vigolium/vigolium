@@ -252,9 +252,12 @@ func resolveNamed(ips []httpmsg.InsertionPoint, sel Selectors) ([]Position, erro
 	for _, np := range sel.NamedPoints {
 		typeName, name, ok := strings.Cut(np, ":")
 		if !ok {
-			return nil, fmt.Errorf("bad --point %q (want TYPE:name, e.g. URL_PARAM:id)", np)
+			return nil, fmt.Errorf("bad --point %q (want TYPE:name, e.g. URL_PARAM:id, URL_PARAM:id#2)", np)
 		}
-		ip := httpmsg.FindInsertionPoint(ips, typeName, name)
+		ip, err := httpmsg.ResolveInsertionPoint(ips, typeName, name)
+		if err != nil {
+			return nil, fmt.Errorf("--point: %w", err)
+		}
 		if ip == nil {
 			return nil, fmt.Errorf("--point %q not found; available: %s", np, availablePoints(ips))
 		}
@@ -287,21 +290,22 @@ func ipToPosition(ip httpmsg.InsertionPoint) Position {
 	return Position{
 		Name:  ip.Name(),
 		Label: label,
+		ID:    httpmsg.PointID(ip),
 		Base:  ip.BaseValue(),
 		kind:  kindInsertionPoint,
 		ip:    ip,
 	}
 }
 
+// availablePoints lists the points by identity — the spelling --point takes,
+// which tells a repeated name apart (URL_PARAM:id, URL_PARAM:id#2).
 func availablePoints(ips []httpmsg.InsertionPoint) string {
 	var b strings.Builder
 	for i, ip := range ips {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		b.WriteString(ip.Type().String())
-		b.WriteByte(':')
-		b.WriteString(ip.Name())
+		b.WriteString(httpmsg.PointID(ip))
 	}
 	if b.Len() == 0 {
 		return "(none)"

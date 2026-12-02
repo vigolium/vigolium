@@ -111,7 +111,7 @@ func (m *Module) ScanPerRequest(
 				continue
 			}
 			// Another open-redirect module already reported this param here.
-			if scanCtx.ParamAlreadyFound(ctx, ip.Name(), m.VulnClass()) {
+			if scanCtx.ParamAlreadyFound(ctx, ip, m.VulnClass()) {
 				continue
 			}
 			foundIssues, match, err := checkWithAllModules(ctx.Request().Raw(), ip, urlx, ctx.Service(), httpClient)
@@ -139,7 +139,7 @@ func (m *Module) ScanPerRequest(
 	if len(bodyPoints) > 0 {
 		newParamNames := []string{}
 		for _, ip := range bodyPoints {
-			if checkedParams[ip.Name()] || scanCtx.ParamAlreadyFound(ctx, ip.Name(), m.VulnClass()) {
+			if checkedParams[ip.Name()] || scanCtx.ParamAlreadyFound(ctx, ip, m.VulnClass()) {
 				continue
 			}
 			paramValue := ip.BaseValue()

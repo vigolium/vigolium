@@ -609,11 +609,27 @@ type Finding struct {
 }
 
 // FindingInsertionPoint names the insertion point a module mutated, e.g.
-// {type: "URL_PARAM", name: "id"}. Type uses the httpmsg insertion-point type
-// names.
+// {type: "URL_PARAM", name: "id", id: "URL_PARAM:id#2"}. Type uses the httpmsg
+// insertion-point type names; Name is the plain parameter name; ID is the
+// point's identity within the request (httpmsg.PointID), which tells a
+// repeated name or a nested JSON key apart. ID is empty on findings stored
+// before it was recorded and on findings no insertion point produced.
 type FindingInsertionPoint struct {
 	Type string `json:"type"`
 	Name string `json:"name,omitempty"`
+	ID   string `json:"id,omitempty"`
+}
+
+// Spec is the point's selector spelling: its identity when recorded, else
+// TYPE:name.
+func (p *FindingInsertionPoint) Spec() string {
+	if p == nil {
+		return ""
+	}
+	if p.ID != "" {
+		return p.ID
+	}
+	return p.Type + ":" + p.Name
 }
 
 // Verification verdicts recorded in FindingVerification.Verdict.

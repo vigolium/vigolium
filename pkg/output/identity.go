@@ -129,8 +129,24 @@ func (r *ResultEvent) identityFields() IdentityFields {
 		Method:   RequestMethod(r.Request),
 		URL:      loc,
 		IPType:   r.InsertionPointType,
-		Param:    r.FuzzingParameter,
+		Param:    IdentityParam(r.InsertionPointID, r.FuzzingParameter),
 	}
+}
+
+// IdentityParam is the point half of a v2 identity: the locator of the
+// point's identity (httpmsg.PointID without its TYPE: prefix — id, id#2,
+// user.id) when one was recorded, else the plain parameter name. A point whose
+// name is unique in its request has locator == name, so its key is the one it
+// always had; a repeated name (id#2) or a nested JSON key (user.id) gets its
+// own finding instead of collapsing into the first point that shares the name.
+func IdentityParam(pointID, name string) string {
+	if pointID == "" {
+		return name
+	}
+	if _, loc, ok := strings.Cut(pointID, ":"); ok {
+		return loc
+	}
+	return pointID
 }
 
 // IdentityKey is the finding's identity in clear text: the DedupKey when the

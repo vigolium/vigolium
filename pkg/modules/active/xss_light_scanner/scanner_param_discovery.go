@@ -152,7 +152,7 @@ func (m *ParamDiscoveryModule) scanDiscoveredParameters(
 
 	// Scan each discovered parameter
 	for _, ip := range points {
-		if scanCtx.ParamAlreadyFound(ctx, ip.Name(), m.VulnClass()) {
+		if scanCtx.ParamAlreadyFound(ctx, ip, m.VulnClass()) {
 			continue // another xss module already reported this param here
 		}
 		result, err := m.scanInsertionPointWithPrefixes(modifiedParsed, ip, baseBody, httpClient)

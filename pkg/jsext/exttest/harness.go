@@ -204,7 +204,9 @@ type RunOptions struct {
 	// module's scanTypes declare.
 	Handler string
 	// Insertion selects one insertion point as TYPE:name (URL_PARAM:id), or
-	// :name / name for any type. Empty runs scanPerInsertionPoint on every
+	// :name / name for any type; TYPE:name#2 selects the second point of a
+	// repeated name and JSON_PARAM:user.id a JSON key by its path (see
+	// httpmsg.PointID). Empty runs scanPerInsertionPoint on every
 	// point the module accepts. Implies Handler scanPerInsertionPoint.
 	Insertion string
 	// RecordUUID is what ctx.record.uuid reports (empty: no record).
@@ -360,14 +362,18 @@ func (x *Extension) insertionPoints(rr *httpmsg.HttpRequestResponse, selector st
 	if !found {
 		typeName, name = "", selector
 	}
-	ip := httpmsg.FindInsertionPoint(accepted, typeName, name)
+	ip, err := httpmsg.ResolveInsertionPoint(accepted, typeName, name)
+	if err != nil {
+		return nil, usageErrorf("%v", err)
+	}
 	if ip == nil {
 		return nil, usageErrorf("insertion point %q not found; available: %s", selector, availablePoints(accepted))
 	}
 	return []httpmsg.InsertionPoint{ip}, nil
 }
 
-// availablePoints lists points as TYPE:name for an error message.
+// availablePoints lists points by identity (TYPE:name, TYPE:name#2 for a
+// repeated name) for an error message.
 func availablePoints(ips []httpmsg.InsertionPoint) string {
 	if len(ips) == 0 {
 		return "(none)"
@@ -386,7 +392,7 @@ func availablePoints(ips []httpmsg.InsertionPoint) string {
 }
 
 func pointLabel(ip httpmsg.InsertionPoint) string {
-	return ip.Type().String() + ":" + ip.Name()
+	return httpmsg.PointID(ip)
 }
 
 // guarded runs fn, turning a Go panic in a module into an error.

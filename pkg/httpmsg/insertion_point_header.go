@@ -49,6 +49,7 @@ var syntheticHeaders = []syntheticHeader{
 // AddOrReplaceHeader (RemoveHeader+AddHeader) does — an HTTP-semantically
 // irrelevant difference, the same trade-off buildWithContentLength makes.
 type HeaderInsertionPoint struct {
+	pointIdentity
 	headerName  string
 	baseValue   string
 	baseRequest []byte // shared reference from sharedBaseRequest

@@ -219,6 +219,10 @@ func createInsertionPoints(request []byte, o InsertionPointOptions) ([]Insertion
 		return insertionPointPriority(points[i].Type()) < insertionPointPriority(points[j].Type())
 	})
 
+	// Every point gets its identity (TYPE:locator[#n]) on the final order, so
+	// a repeated name is told apart by occurrence (insertion_point_identity.go).
+	assignPointIDs(points)
+
 	return points, nil
 }
 

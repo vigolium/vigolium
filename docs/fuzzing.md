@@ -50,6 +50,12 @@ is a marker combined with a position flag.
   discovered insertion point). Headers the request does not carry are left out
   unless `--fuzz headers:synthetic`.
 - Or target one point: `--point URL_PARAM:id`, or `--fuzz-header X-Forwarded-For`.
+  `--point` takes the point's identity, `TYPE:name[#n]`: a repeated name is
+  told apart by occurrence (`?id=1&id=2` → `URL_PARAM:id`, `URL_PARAM:id#2`)
+  and a JSON key by its dotted path (`JSON_PARAM:user.id`). A plain name more
+  than one point carries is refused with the identities to choose from;
+  `--dry-run` lists each position's `id`, and a result row carries
+  `position_id` when its `position_type:position` would not tell it apart.
 - Three kinds the default set never includes, each its own selector:
   - `--fuzz param-name` **renames** an existing query or form parameter
     (`?id=1` → `?PAYLOAD=1`); positions are `PARAM_NAME_URL` / `PARAM_NAME_BODY`.

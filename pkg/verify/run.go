@@ -248,6 +248,10 @@ func (p *Plan) pointFilter() func(httpmsg.InsertionPoint) bool {
 		if want.Type != "" && !strings.EqualFold(ip.Type().String(), want.Type) {
 			return false
 		}
+		if want.ID != "" {
+			// The identity names one point among same-named ones.
+			return httpmsg.FindInsertionPointByID([]httpmsg.InsertionPoint{ip}, want.ID) != nil
+		}
 		if ip.Type() == httpmsg.INS_HEADER {
 			return strings.EqualFold(ip.Name(), want.Name)
 		}
@@ -273,6 +277,9 @@ func (p *Plan) matches(r *output.ResultEvent) bool {
 	}
 	if ip := p.InsertionPoint; ip != nil && ip.Name != "" && r.FuzzingParameter != "" && r.FuzzingParameter != ip.Name {
 		return false
+	}
+	if ip := p.InsertionPoint; ip != nil && ip.ID != "" && r.InsertionPointID != "" && r.InsertionPointID != ip.ID {
+		return false // the same name, another occurrence
 	}
 	if p.ModuleType == database.ModuleTypePassive && r.Info.Name != f.ModuleName {
 		return false

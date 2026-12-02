@@ -1114,7 +1114,7 @@ Evaluate JavaScript code with vigolium.* APIs available
 | `--allow-network` | - | bool | `false` | Let the extension send requests (default: every request fails and is counted) |
 | `--ext-file` | - | string | - | Path to JS file to evaluate |
 | `--handler` | - | string | - | Handler to call: scanPerRequest, scanPerHost or scanPerInsertionPoint (default: every handler the module declares) |
-| `--insertion` | - | string | - | Insertion point for scanPerInsertionPoint as TYPE:name, e.g. URL_PARAM:id (default: every point) |
+| `--insertion` | - | string | - | Insertion point for scanPerInsertionPoint as TYPE:name[#n], e.g. URL_PARAM:id, URL_PARAM:id#2 (default: every point) |
 | `--record-uuid` | `-u` | string | - | Stored HTTP record to run the extension against (UUID or unique prefix; see vigolium traffic) |
 | `--stdin` | - | bool | `false` | Read JS code from stdin |
 | `--timeout` | - | duration | `30s` | Execution timeout |
@@ -1194,7 +1194,7 @@ Run one extension against a stored record (offline unless --allow-network)
 | `--compact` | - | bool | `false` | With --json, drop the bulky keys of each row and of the envelope (plan, query, generated_at, db_path) |
 | `--fields` | - | stringSlice | - | Restrict --json items to these keys (comma-separated). An unknown name is an error, not a silent drop |
 | `--handler` | - | string | - | Handler to call: scanPerRequest, scanPerHost or scanPerInsertionPoint (default: every handler the module declares) |
-| `--insertion` | - | string | - | Insertion point for scanPerInsertionPoint as TYPE:name, e.g. URL_PARAM:id (default: every point) |
+| `--insertion` | - | string | - | Insertion point for scanPerInsertionPoint as TYPE:name[#n], e.g. URL_PARAM:id, URL_PARAM:id#2 (default: every point) |
 | `--limit` | `-n` | int | `0` | With --json, return at most N rows (0 = all; follow output_budget.next_offset with --offset) |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--offset` | - | int | `0` | With --json, skip the first N rows (follow output_budget.next_offset) |
@@ -1560,7 +1560,7 @@ Inject payloads into a request and report per-payload response anomalies
 | `--output` | `-o` | string | - | Write the per-payload JSONL stream to this file (stdout keeps the human table, or the -j envelope) |
 | `--path-as-is` | - | bool | `false` | Send the path byte-for-byte (already the case; see pkg/replay wire fidelity) — accepted for curl compatibility |
 | `--payload` | `-p` | stringArray | - | Inline payload literal (repeatable) |
-| `--point` | - | stringArray | - | Explicit insertion point 'TYPE:name' e.g. URL_PARAM:id (repeatable) |
+| `--point` | - | stringArray | - | Explicit insertion point by identity 'TYPE:name[#n]' e.g. URL_PARAM:id, URL_PARAM:id#2, JSON_PARAM:user.id (repeatable) |
 | `--rate-limit` | `-r` | float64 | `100` | Max requests/second across all workers, counting baseline and calibration sends (0 = unlimited; fractions allowed, e.g. 0.5). Not taken from scanning config |
 | `--record-uuid` | `-u` | string | - | Use a stored HTTP record (UUID or unique 8+ char prefix) as the request to fuzz |
 | `--referer` | - | string | - | Referer header, curl's -e |

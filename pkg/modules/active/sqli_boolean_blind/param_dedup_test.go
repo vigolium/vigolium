@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
 )
@@ -32,7 +33,7 @@ func TestScanPerRequest_SkipsParamAlreadyFoundForClass(t *testing.T) {
 	client := modtest.Requester(t)
 	rr := modtest.Request(t, srv.URL+"/item?id=1")
 	scanCtx := &modkit.ScanContext{ParamFindings: &modkit.ParameterFindingRegistry{}}
-	scanCtx.MarkParamFound(rr, "id", modkit.VulnClassSQLi)
+	scanCtx.MarkParamFound(rr, modtest.InsertionPointByType(t, rr, httpmsg.INS_PARAM_URL), modkit.VulnClassSQLi)
 
 	res, err := New().ScanPerRequest(rr, client, scanCtx)
 	require.NoError(t, err)

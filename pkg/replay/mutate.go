@@ -22,7 +22,13 @@ func applyMutations(raw []byte, mutations []Mutation) (mutated []byte, payloads 
 	}
 	payloadMap := httpmsg.PayloadMap{}
 	for _, m := range mutations {
-		ip := findInsertionPoint(points, m.Name, m.Type)
+		// Name is a point's identity locator (id, id#2, user.id) or a plain
+		// name one point carries; a name several points share is refused
+		// rather than silently mutating the first.
+		ip, err := httpmsg.ResolveInsertionPoint(points, m.Type, m.Name)
+		if err != nil {
+			return nil, nil, nil, 0, fmt.Errorf("mutation %q: %w", m.Name, err)
+		}
 		if ip == nil {
 			unmatched = append(unmatched, m.Name)
 			continue
@@ -39,18 +45,6 @@ func applyMutations(raw []byte, mutations []Mutation) (mutated []byte, payloads 
 	}
 	additionalGroups = len(built) - 1
 	return built[0], payloads, unmatched, additionalGroups, nil
-}
-
-func findInsertionPoint(points []httpmsg.InsertionPoint, name, typeStr string) httpmsg.InsertionPoint {
-	for _, p := range points {
-		if p.Name() != name {
-			continue
-		}
-		if typeStr == "" || strings.EqualFold(p.Type().String(), typeStr) {
-			return p
-		}
-	}
-	return nil
 }
 
 // overlayHeaders rewrites raw's header block, replacing each named header

@@ -1361,6 +1361,12 @@ interface InsertionPoint {
   baseValue: string;
   /** Insertion point type, e.g. "URL_PARAM", "BODY_PARAM", "HEADER". */
   type: string;
+  /**
+   * The point's identity within the request: "TYPE:name", "TYPE:name#2" for the
+   * second point of a repeated name, "JSON_PARAM:user.id" for a JSON key by its
+   * path. Unique where `name` is not; use it to key per-point state.
+   */
+  id: string;
   /** Build the full raw request with `payload` substituted at this insertion point. */
   buildRequest(payload: string): string;
 }

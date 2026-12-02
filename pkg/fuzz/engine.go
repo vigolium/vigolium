@@ -267,6 +267,7 @@ func makeResult(c Case, sum *replay.Summary, base Baseline, calib *calibrator, m
 	res := Result{
 		Position:      position,
 		PositionType:  positionType,
+		PositionID:    c.positionID(),
 		Payload:       payload,
 		Status:        status,
 		Length:        length,
@@ -455,7 +456,9 @@ func (c *calibrator) forPosition(pos Position) *calibration {
 	if c == nil {
 		return nil
 	}
-	key := pos.Label + "\x00" + pos.Name
+	// Keyed by identity when the position has one, so two same-named points
+	// each learn their own fingerprint.
+	key := pos.Label + "\x00" + pos.Name + "\x00" + pos.ID
 	c.mu.Lock()
 	e, ok := c.byPos[key]
 	if !ok {

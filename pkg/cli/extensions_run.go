@@ -45,6 +45,9 @@ vigolium.oast and vigolium.agent are not available.
 With no --handler, every handler the module's scanTypes declare runs.
 scanPerInsertionPoint runs once per insertion point the module accepts, or
 only on --insertion TYPE:name (URL_PARAM:id, BODY_PARAM:user, HEADER:X-Api-Key).
+A repeated name is told apart by occurrence (URL_PARAM:id#2 is the second id) and
+a JSON key by its path (JSON_PARAM:user.id); a name more than one point carries
+is refused with the identities to choose from.
 
 Exit 1 when a handler threw (the errors list says where); exit 2 for a bad
 command line, an unknown record, or an extension that does not load.`,
@@ -77,7 +80,7 @@ func registerExtRunFlags(c *cobra.Command) {
 	f := c.Flags()
 	f.StringVarP(&extRunRecordUUID, "record-uuid", "u", "", "Stored HTTP record to run the extension against (UUID or unique prefix; see vigolium traffic)")
 	f.StringVar(&extRunHandler, "handler", "", "Handler to call: scanPerRequest, scanPerHost or scanPerInsertionPoint (default: every handler the module declares)")
-	f.StringVar(&extRunInsertion, "insertion", "", "Insertion point for scanPerInsertionPoint as TYPE:name, e.g. URL_PARAM:id (default: every point)")
+	f.StringVar(&extRunInsertion, "insertion", "", "Insertion point for scanPerInsertionPoint as TYPE:name[#n], e.g. URL_PARAM:id, URL_PARAM:id#2 (default: every point)")
 	f.BoolVar(&extRunAllowNetwork, "allow-network", false, "Let the extension send requests (default: every request fails and is counted)")
 }
 

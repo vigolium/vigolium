@@ -124,7 +124,7 @@ func (m *BodyParamsModule) ScanPerRequest(
 	navigable := strings.EqualFold(ctx.Request().Method(), "GET")
 	var results []*output.ResultEvent
 	for _, ip := range bodyPoints {
-		if scanCtx.ParamAlreadyFound(ctx, ip.Name(), m.VulnClass()) {
+		if scanCtx.ParamAlreadyFound(ctx, ip, m.VulnClass()) {
 			continue
 		}
 		result, err := m.scan.scanInsertionPointWithPrefixes(ctx, ip, baseBody, httpClient)

@@ -158,6 +158,45 @@ func TestResolvePositionsSelectors(t *testing.T) {
 	}
 }
 
+// TestResolvePositionsRepeatedName: --point selects one occurrence of a
+// repeated name by identity, the positions carry their identities, and a
+// result row names the occurrence when the plain name cannot.
+func TestResolvePositionsRepeatedName(t *testing.T) {
+	raw := []byte("GET /?id=1&id=2 HTTP/1.1\r\nHost: acme.test\r\n\r\n")
+
+	pos, err := ResolvePositions(raw, Selectors{NamedPoints: []string{"URL_PARAM:id#2"}})
+	if err != nil {
+		t.Fatalf("--point id#2: %v", err)
+	}
+	if len(pos) != 1 || pos[0].ID != "URL_PARAM:id#2" || pos[0].Name != "id" || pos[0].Base != "2" {
+		t.Fatalf("positions = %+v", pos)
+	}
+	if got := string(pos[0].build(raw, "X")); !strings.HasPrefix(got, "GET /?id=1&id=X ") {
+		t.Fatalf("built %q", got)
+	}
+	if id := (Case{Assignments: []CaseAssignment{{Position: pos[0], Payload: "X"}}}).positionID(); id != "URL_PARAM:id#2" {
+		t.Fatalf("positionID = %q", id)
+	}
+
+	if _, err := ResolvePositions(raw, Selectors{NamedPoints: []string{"URL_PARAM:id#3"}}); err == nil ||
+		!strings.Contains(err.Error(), "URL_PARAM:id#2") {
+		t.Fatalf("an unknown point lists the identities, got %v", err)
+	}
+
+	all, err := ResolvePositions(raw, Selectors{Mode: "params"})
+	if err != nil || len(all) != 2 || all[0].ID == all[1].ID {
+		t.Fatalf("params = %+v, %v", all, err)
+	}
+	if id := (Case{Assignments: []CaseAssignment{{Position: all[0]}}}).positionID(); id != "" {
+		t.Fatalf("the first occurrence reads as position_type:position; positionID = %q", id)
+	}
+
+	body := []byte("POST /?id=1 HTTP/1.1\r\nHost: acme.test\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\r\nid=2")
+	if _, err := ResolvePositions(body, Selectors{NamedPoints: []string{":id"}}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("a typeless name two points carry must be refused, got %v", err)
+	}
+}
+
 // eqPreds builds exact-equality predicates, the shape the old []int matchers had.
 func eqPreds(values ...int) NumPredicates {
 	tokens := make([]string, len(values))

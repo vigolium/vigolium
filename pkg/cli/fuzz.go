@@ -119,6 +119,10 @@ POSITIONS (what to fuzz — one way, required):
   marker, --fuzz method|path|params|headers|cookies|all, --point TYPE:name (e.g.
   URL_PARAM:id) or --fuzz-header Name. A request with neither is refused, and so is
   a marker combined with a position flag.
+  --point takes a point's identity: TYPE:name, TYPE:name#2 for the second point
+  of a repeated name (?id=1&id=2), and a JSON key by its dotted path
+  (JSON_PARAM:user.id). A plain name that more than one point carries is refused
+  with the identities to choose from; --dry-run lists them.
   Headers the request does not carry are left out unless --fuzz headers:synthetic.
   Opt-in kinds the default set never includes:
     --fuzz param-name                rename an existing query/form parameter (?id=1 → ?PAYLOAD=1)
@@ -195,7 +199,7 @@ func init() {
 
 	// Positions.
 	f.StringVar(&fuzzSelector, "fuzz", "", "What to fuzz: "+fuzz.SelectorNames+" (default: all insertion points; param-name renames a parameter, new-param adds one, body replaces the body)")
-	f.StringArrayVar(&fuzzPoints, "point", nil, "Explicit insertion point 'TYPE:name' e.g. URL_PARAM:id (repeatable)")
+	f.StringArrayVar(&fuzzPoints, "point", nil, "Explicit insertion point by identity 'TYPE:name[#n]' e.g. URL_PARAM:id, URL_PARAM:id#2, JSON_PARAM:user.id (repeatable)")
 	f.StringArrayVar(&fuzzFuzzHeaders, "fuzz-header", nil, "Fuzz a specific header by name (repeatable)")
 	f.StringVar(&fuzzKeyword, "keyword", fuzz.DefaultKeyword, "Marker keyword replaced by each payload when present in the request")
 
@@ -826,8 +830,11 @@ type fuzzDryRunReport struct {
 }
 
 type fuzzDryRunPos struct {
-	Type    string `json:"type"`
-	Name    string `json:"name"`
+	Type string `json:"type"`
+	Name string `json:"name"`
+	// ID is the insertion point's identity, the spelling --point takes
+	// (URL_PARAM:id#2 for a repeated name); empty for a marker or the method.
+	ID      string `json:"id,omitempty"`
 	Base    string `json:"base_value,omitempty"`
 	Example string `json:"example_request"`
 }
@@ -863,6 +870,7 @@ func emitFuzzDryRun(cmd *cobra.Command, src *replaySource, positions []fuzz.Posi
 		report.Positions = append(report.Positions, fuzzDryRunPos{
 			Type:    p.Label,
 			Name:    p.Name,
+			ID:      p.ID,
 			Base:    p.Base,
 			Example: string(fuzz.BuildAt(p, src.BaselineRequest, probe)),
 		})
@@ -879,7 +887,11 @@ func emitFuzzDryRun(cmd *cobra.Command, src *replaySource, positions []fuzz.Posi
 	fmt.Printf("%s dry run — %d position(s), %s, %d sends, pace: %s, nothing sent\n\n",
 		terminal.InfoSymbol(), len(positions), fuzzMode, report.Sends, report.Pace)
 	for _, p := range report.Positions {
-		fmt.Printf("  %s:%s\n", p.Type, p.Name)
+		if p.ID != "" {
+			fmt.Printf("  %s\n", p.ID)
+		} else {
+			fmt.Printf("  %s:%s\n", p.Type, p.Name)
+		}
 		if p.Base != "" {
 			fmt.Printf("    base value: %q\n", p.Base)
 		}

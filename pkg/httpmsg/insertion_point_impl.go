@@ -51,6 +51,7 @@ func newSharedBaseRequest(raw []byte) *sharedBaseRequest {
 // - XML parameters: No encoding (raw injection)
 // - Cookie parameters: URL-encode
 type ParameterInsertionPoint struct {
+	pointIdentity
 	parameter     *Param             // b: parameter object
 	baseRequest   []byte             // original request (for rebuilding)
 	insertionType InsertionPointType // cached insertion point type
@@ -495,6 +496,7 @@ func wrapAsJSONString(payload []byte) []byte {
 // 2. Prefix/suffix handling
 // 3. Context-aware encoding
 type EncodedInsertionPoint struct {
+	pointIdentity
 	name          string             // insertion point name
 	baseRequest   []byte             // b: original request bytes (cloned)
 	startOffset   int                // q: start of replacement range
@@ -686,6 +688,7 @@ func (e *EncodedInsertionPoint) SetEncoder(encoder Encoder) {
 //  2. Apply encoding to parent parameter with encoded1 as input → get encoded2
 //  3. Return encoded2 (double-encoded result)
 type NestedInsertionPoint struct {
+	pointIdentity
 	parentParam  InsertionPoint        // p: outer insertion point
 	parentNested *NestedInsertionPoint // parent nested IP if multi-level chain
 	childParam   InsertionPoint        // n: inner insertion point

@@ -684,7 +684,7 @@ func (f *Finding) FromResultEvent(event *output.ResultEvent) error {
 	// Replay context for `finding verify` (see output.ResultEvent).
 	f.OriginRecordUUID = event.OriginRecordUUID
 	if event.InsertionPointType != "" || event.FuzzingParameter != "" {
-		f.InsertionPoint = &FindingInsertionPoint{Type: event.InsertionPointType, Name: event.FuzzingParameter}
+		f.InsertionPoint = &FindingInsertionPoint{Type: event.InsertionPointType, Name: event.FuzzingParameter, ID: event.InsertionPointID}
 	}
 	f.Payload = event.Payload
 	f.Proof = event.Proof

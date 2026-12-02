@@ -192,7 +192,7 @@ func (e *Executor) runActivePerInsertionPoint(ctx context.Context, reqClient *ht
 
 			// Cross-module dedup: skip if another module already found this vuln
 			// class on this param.
-			if vulnClass != "" && e.scanCtx.ParamFindings.HasFinding(itemKey, ip.Name(), vulnClass) {
+			if vulnClass != "" && e.scanCtx.ParamFindings.HasPointFinding(itemKey, ip, vulnClass) {
 				e.noteModuleSkip(module.ID(), SkipReasonParamAlreadyFound)
 				continue
 			}
@@ -212,7 +212,7 @@ func (e *Executor) runActivePerInsertionPoint(ctx context.Context, reqClient *ht
 				// Re-check when the task actually runs: it may have waited on the
 				// scheduler queue while a same-class module confirmed this
 				// param, and the dispatch-time check above could not see that.
-				if vulnClass != "" && e.scanCtx.ParamFindings.HasFinding(itemKey, pt.Name(), vulnClass) {
+				if vulnClass != "" && e.scanCtx.ParamFindings.HasPointFinding(itemKey, pt, vulnClass) {
 					e.noteModuleSkip(mod.ID(), SkipReasonParamAlreadyFound)
 					releaseSlot()
 					return callOutcome{completed: true}

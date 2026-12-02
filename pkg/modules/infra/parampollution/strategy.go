@@ -204,6 +204,10 @@ func (v VariantInsertionPoint) BaseValue() string { return v.base.BaseValue() }
 // header vs param — behave exactly as on the plain point).
 func (v VariantInsertionPoint) Type() httpmsg.InsertionPointType { return v.base.Type() }
 
+// PointID returns the base point's identity (httpmsg.PointID), so a finding
+// on a polluted variant keys to the occurrence it was built from.
+func (v VariantInsertionPoint) PointID() string { return httpmsg.PointID(v.base) }
+
 // BuildRequest builds the polluted request injecting payload into this variant's
 // attack slot.
 func (v VariantInsertionPoint) BuildRequest(payload []byte) []byte {

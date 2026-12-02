@@ -161,7 +161,7 @@ func (m *URLParamsModule) scanConvertedRequest(
 
 	// Scan each URL parameter
 	for _, ip := range urlPoints {
-		if scanCtx.ParamAlreadyFound(ctx, ip.Name(), m.VulnClass()) {
+		if scanCtx.ParamAlreadyFound(ctx, ip, m.VulnClass()) {
 			continue // another xss module already reported this param here
 		}
 		result, err := m.scanInsertionPointWithPrefixes(parsedReq, ip, baseBody, httpClient)
@@ -233,7 +233,7 @@ func (m *URLParamsModule) scanURLParameters(
 
 	// Scan each URL parameter
 	for _, ip := range urlPoints {
-		if scanCtx.ParamAlreadyFound(ctx, ip.Name(), m.VulnClass()) {
+		if scanCtx.ParamAlreadyFound(ctx, ip, m.VulnClass()) {
 			continue // another xss module already reported this param here
 		}
 		// An empty base value cannot be checked against the stored page; the

@@ -42,7 +42,7 @@ func BuildProofRecipe(
 		return nil
 	}
 	sentinel := proofSentinel()
-	point := output.ProofInsertionPoint{Type: ip.Type().String(), Name: ip.Name()}
+	point := output.ProofInsertionPoint{Type: ip.Type().String(), Name: ip.Name(), ID: httpmsg.PointID(ip)}
 
 	req, ok := proofRequest(ctx.Service(), ip, attack(sentinel), sentinel)
 	if !ok {

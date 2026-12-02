@@ -85,7 +85,7 @@ func (m *Module) ScanPerInsertionPoint(
 		return nil, nil
 	}
 
-	if scanCtx.ParamAlreadyFound(ctx, ip.Name(), vulnClass) {
+	if scanCtx.ParamAlreadyFound(ctx, ip, vulnClass) {
 		return nil, nil
 	}
 
@@ -112,7 +112,7 @@ func (m *Module) ScanPerInsertionPoint(
 
 	// The finding's URL is the render page, not the scanned item, so the
 	// executor's post-emit mark lands on a different key; mark the item's too.
-	scanCtx.MarkParamFound(ctx, ip.Name(), vulnClass)
+	scanCtx.MarkParamFound(ctx, ip, vulnClass)
 
 	return []*output.ResultEvent{m.buildResult(ctx, ip, payload, bodyUsed, probeURL, *dialog)}, nil
 }

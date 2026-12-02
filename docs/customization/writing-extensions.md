@@ -708,6 +708,7 @@ Assigning or deleting a property changes only the JS view. In a pre-hook, return
 insertion.name              // "id" (parameter name)
 insertion.baseValue         // "1" (original value)
 insertion.type              // "url_param" | "body_param" | "header" | "cookie"
+insertion.id                // "URL_PARAM:id", "URL_PARAM:id#2" (second id), "JSON_PARAM:user.id": unique per request
 insertion.buildRequest(val) // returns raw request string with val injected
 ```
 
@@ -1110,7 +1111,7 @@ vigolium ext run --ext my_scanner.js --record-uuid 3f2a9c1e --handler scanPerIns
 vigolium ext run --ext my_scanner.js --record-uuid 3f2a9c1e --allow-network -j
 ```
 
-- Without `--handler`, every handler the module's `scanTypes` select is called. `scanPerInsertionPoint` runs once per insertion point the module accepts, or only on `--insertion TYPE:name` (`URL_PARAM:id`, `BODY_PARAM:user`, `HEADER:X-Api-Key`). An unknown point exits `2` and lists the available ones.
+- Without `--handler`, every handler the module's `scanTypes` select is called. `scanPerInsertionPoint` runs once per insertion point the module accepts, or only on `--insertion TYPE:name` (`URL_PARAM:id`, `BODY_PARAM:user`, `HEADER:X-Api-Key`). A repeated name is selected by occurrence (`URL_PARAM:id#2`) and a JSON key by its path (`JSON_PARAM:user.id`); a name several points carry is refused. An unknown point exits `2` and lists the available ones.
 - **Offline by default.** Every request fails with `network disabled in ext eval; pass --allow-network`, and `vigolium.http.*` throws it, so the handler stops at the first call and you see where. Each refused request counts in `network_calls_blocked`. `--allow-network` sends them through the normal HTTP stack (`--proxy` applies).
 - **Read-only database.** `vigolium.db.*` reads work. `ctx.record.uuid` is the record, but `annotate`, `addRiskScore`, `addRemarks` and `vigolium.ingest.*` return `false`. `vigolium.oast` and `vigolium.agent` are not available.
 - **Exit codes.** A handler that threw exits `1`. An unknown record exits `2` (`record_not_found`), and an extension that does not load exits `2` (`extension_load_failed`).

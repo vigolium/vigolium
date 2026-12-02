@@ -13,9 +13,12 @@ import (
 // when they're looking at a truncated view.
 const DefaultExcerptCap = 4 * 1024
 
-// Mutation is one insertion-point payload override. Type is optional
-// and only used to disambiguate when the same name exists in multiple
-// positions (e.g. URL_PARAM + HEADER + JSON_PARAM).
+// Mutation is one insertion-point payload override. Name is the point's
+// name, or its identity locator when the name repeats (id#2 for the second
+// `id`, user.id for a nested JSON key — see httpmsg.PointID). Type is
+// optional and narrows the match to one position kind (e.g. URL_PARAM +
+// HEADER + JSON_PARAM). A name several points share is refused, not applied
+// to the first.
 type Mutation struct {
 	Name    string `json:"name"`
 	Type    string `json:"type,omitempty"`

@@ -82,26 +82,43 @@ func (sc *ScanContext) ParamDedupEnabled() bool {
 }
 
 // ParamAlreadyFound reports whether a finding of vulnClass was already
-// recorded for paramName at item's location (by any module, or by the
-// executor after an emit). Request-scope modules call it at the top of their
-// per-insertion-point loop and skip the point when it returns true. Always
-// false when dedup is disabled or vulnClass is empty.
-func (sc *ScanContext) ParamAlreadyFound(item *httpmsg.HttpRequestResponse, paramName, vulnClass string) bool {
-	if vulnClass == "" || !sc.ParamDedupEnabled() {
+// recorded for the point ip at item's location (by any module, or by the
+// executor after an emit). The point is matched by its identity
+// (httpmsg.PointID), so a finding on the first `id` does not close a second
+// `id`, a body `id` or a JSON `user.id`; a mark that named only the parameter
+// covers every point of that name (ParameterFindingRegistry.HasPointFinding).
+// Request-scope modules call it at the top of their per-insertion-point loop
+// and skip the point when it returns true. Always false when dedup is disabled
+// or vulnClass is empty.
+func (sc *ScanContext) ParamAlreadyFound(item *httpmsg.HttpRequestResponse, ip httpmsg.InsertionPoint, vulnClass string) bool {
+	if vulnClass == "" || ip == nil || !sc.ParamDedupEnabled() {
 		return false
 	}
-	return sc.ParamFindings.HasFinding(ParamFindingKey(item), paramName, vulnClass)
+	return sc.ParamFindings.HasPointFinding(ParamFindingKey(item), ip, vulnClass)
 }
 
-// MarkParamFound records a finding of vulnClass for paramName at item's
-// location. The executor already marks every emitted finding that carries a
-// FuzzingParameter; modules call this only when their finding's URL differs
-// from the scanned item's (e.g. a stored-XSS render page) or when they want
-// the mark visible before their results are processed. No-op when dedup is
-// disabled or vulnClass/paramName is empty.
-func (sc *ScanContext) MarkParamFound(item *httpmsg.HttpRequestResponse, paramName, vulnClass string) {
-	if vulnClass == "" || paramName == "" || !sc.ParamDedupEnabled() {
+// MarkParamFound records a finding of vulnClass on the point ip at item's
+// location, keyed by the point's identity. The executor already marks every
+// emitted finding that carries a FuzzingParameter; modules call this only when
+// their finding's URL differs from the scanned item's (e.g. a stored-XSS render
+// page) or when they want the mark visible before their results are processed.
+// No-op when dedup is disabled, vulnClass is empty or ip is nil.
+func (sc *ScanContext) MarkParamFound(item *httpmsg.HttpRequestResponse, ip httpmsg.InsertionPoint, vulnClass string) {
+	if vulnClass == "" || ip == nil || !sc.ParamDedupEnabled() {
 		return
 	}
-	sc.ParamFindings.MarkFound(ParamFindingKey(item), paramName, vulnClass)
+	sc.ParamFindings.MarkPointFound(ParamFindingKey(item), ip, vulnClass)
+}
+
+// ParamFindingMark is the registry parameter key an emitted finding is marked
+// under: its point identity when the executor recorded one, else the plain
+// FuzzingParameter a module reported. "" when the result names no parameter.
+func ParamFindingMark(result *output.ResultEvent) string {
+	if result == nil {
+		return ""
+	}
+	if result.InsertionPointID != "" {
+		return result.InsertionPointID
+	}
+	return result.FuzzingParameter
 }

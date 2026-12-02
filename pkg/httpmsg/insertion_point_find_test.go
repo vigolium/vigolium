@@ -14,8 +14,11 @@ func TestFindInsertionPoint(t *testing.T) {
 	if ip := FindInsertionPoint(ips, "body_param", "id"); ip == nil || ip.BaseValue() != "two" {
 		t.Fatalf("type names match case-insensitively; BODY_PARAM:id = %v", ip)
 	}
-	if ip := FindInsertionPoint(ips, "", "id"); ip == nil || ip.Type() != INS_PARAM_URL {
-		t.Fatalf("an empty type takes the first point with the name, got %v", ip)
+	if ip := FindInsertionPoint(ips, "", "id"); ip != nil {
+		t.Fatalf("an empty type with a name two points carry is ambiguous, not the first: got %v", ip)
+	}
+	if ip := FindInsertionPoint(ips, "", "x-token"); ip == nil || ip.Type() != INS_HEADER {
+		t.Fatalf("an empty type resolves a name one point carries, got %v", ip)
 	}
 	if ip := FindInsertionPoint(ips, "HEADER", "x-token"); ip == nil || ip.BaseValue() != "abc" {
 		t.Fatalf("header names match case-insensitively, got %v", ip)

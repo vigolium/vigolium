@@ -139,7 +139,7 @@ func TestReconstruct(t *testing.T) {
 		assert.Equal(t, baseUUID, p.Baseline.RecordUUID)
 		require.NotNil(t, p.InsertionPoint)
 		assert.Equal(t, PointDiffering, p.InsertionPointSource)
-		assert.Equal(t, database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id"}, *p.InsertionPoint)
+		assert.Equal(t, database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id", ID: "URL_PARAM:id"}, *p.InsertionPoint)
 	})
 
 	t.Run("legacy: linked record is the evidence", func(t *testing.T) {
@@ -475,4 +475,39 @@ func TestSingleDifferingPoint(t *testing.T) {
 	require.NotNil(t, ip, "an injected header is the point it was injected at")
 	assert.Equal(t, "X-Forwarded-Host", ip.Name())
 	assert.Nil(t, singleDifferingPoint(base, base))
+
+	// A repeated name is two points: the second `id` changed is that point,
+	// not "the id" the first occurrence would have overwritten.
+	dup := []byte("GET /a?id=1&id=2 HTTP/1.1\r\nHost: h\r\n\r\n")
+	dupSecond := []byte("GET /a?id=1&id=2'-- HTTP/1.1\r\nHost: h\r\n\r\n")
+	ip = singleDifferingPoint(dup, dupSecond)
+	require.NotNil(t, ip)
+	assert.Equal(t, "URL_PARAM:id#2", httpmsg.PointID(ip))
+	assert.Equal(t, "URL_PARAM:id#2", findingPoint(ip).ID)
+	dupFirst := []byte("GET /a?id=1'--&id=2 HTTP/1.1\r\nHost: h\r\n\r\n")
+	ip = singleDifferingPoint(dup, dupFirst)
+	require.NotNil(t, ip)
+	assert.Equal(t, "URL_PARAM:id", httpmsg.PointID(ip))
+}
+
+// TestPointFilterByIdentity: a stored identity narrows the re-run to that one
+// occurrence; a finding stored with only TYPE:name still matches by name.
+func TestPointFilterByIdentity(t *testing.T) {
+	ips, err := httpmsg.CreateAllInsertionPoints([]byte("GET /a?id=1&id=2 HTTP/1.1\r\nHost: h\r\n\r\n"), true)
+	require.NoError(t, err)
+	match := func(want database.FindingInsertionPoint) []string {
+		p := &Plan{InsertionPoint: &want}
+		var got []string
+		for _, ip := range ips {
+			if p.pointFilter()(ip) {
+				got = append(got, httpmsg.PointID(ip))
+			}
+		}
+		return got
+	}
+	assert.Equal(t, []string{"URL_PARAM:id#2"}, match(database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id", ID: "URL_PARAM:id#2"}))
+	assert.Equal(t, []string{"URL_PARAM:id", "URL_PARAM:id#2"}, match(database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id"}))
+	second := lookupPoint(ips, &database.FindingInsertionPoint{Type: "URL_PARAM", Name: "id", ID: "URL_PARAM:id#2"})
+	require.NotNil(t, second)
+	assert.Equal(t, "2", second.BaseValue())
 }

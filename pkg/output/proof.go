@@ -97,10 +97,13 @@ type ProofRequest struct {
 
 // ProofInsertionPoint names the point a payload goes: an httpmsg
 // insertion-point type name (URL_PARAM, BODY_PARAM, JSON_PARAM, HEADER, …) and
-// the parameter or header name.
+// the parameter or header name, plus the point's identity within the request
+// (httpmsg.PointID: URL_PARAM:id#2 for the second `id`), which tells
+// same-named points apart.
 type ProofInsertionPoint struct {
 	Type string `json:"type"`
 	Name string `json:"name,omitempty"`
+	ID   string `json:"id,omitempty"`
 }
 
 // ProofControl is either a request of the attack's shape with a benign value,

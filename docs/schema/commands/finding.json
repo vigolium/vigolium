@@ -654,6 +654,9 @@
         },
         "name": {
           "type": "string"
+        },
+        "id": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -739,6 +742,9 @@
           "type": "string"
         },
         "name": {
+          "type": "string"
+        },
+        "id": {
           "type": "string"
         }
       },

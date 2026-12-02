@@ -113,6 +113,27 @@ func (c Case) label() (position, positionType, payload string) {
 	return strings.Join(names, "+"), strings.Join(types, "+"), strings.Join(payloads, " | ")
 }
 
+// positionID is Result.PositionID: the assignments' insertion-point
+// identities, "" unless one of them differs from its Label:Name (a repeated
+// name or a nested JSON key), so ordinary rows stay as short as they were.
+func (c Case) positionID() string {
+	ids := make([]string, len(c.Assignments))
+	telling := false
+	for i, a := range c.Assignments {
+		p := a.Position
+		ids[i] = p.ID
+		if ids[i] == "" {
+			ids[i] = p.Label + ":" + p.Name
+		} else if ids[i] != p.Label+":"+p.Name {
+			telling = true
+		}
+	}
+	if !telling {
+		return ""
+	}
+	return strings.Join(ids, "+")
+}
+
 // MaxCases bounds how many sends one invocation may expand to. Clusterbomb is
 // multiplicative — three markers against 500-word lists is 125 million sends —
 // and the whole plan is materialized before the first byte goes out, so

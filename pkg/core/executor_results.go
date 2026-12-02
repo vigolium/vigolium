@@ -89,11 +89,13 @@ func (e *Executor) processResults(ctx context.Context, results []*output.ResultE
 
 		emitted := e.emitResult(ctx, result, baselineReq, baselineResp)
 
-		// Cross-module finding dedup: mark (URL, param, vuln_class) as found
+		// Cross-module finding dedup: mark (URL, point, vuln_class) as found
 		// so that lower-priority modules with the same vuln class can skip.
+		// The point is its identity when the executor stamped one, so a
+		// finding on the first `id` leaves a second `id` open.
 		if emitted.outcome == emissionFinding && emitted.event != nil {
 			if vc, ok := m.(modules.VulnClassifier); ok && e.scanCtx.ParamDedupEnabled() {
-				param := emitted.event.FuzzingParameter
+				param := modkit.ParamFindingMark(emitted.event)
 				if class := vc.VulnClass(); param != "" && class != "" {
 					e.scanCtx.ParamFindings.MarkFound(modkit.ParamFindingKeyFromResult(emitted.event), param, class)
 				}
@@ -184,6 +186,12 @@ func (e *Executor) setReplayContext(result *output.ResultEvent, item *httpmsg.Ht
 	if result.InsertionPointType == "" {
 		result.InsertionPointType = ip.Type().String()
 	}
+	// The identity tells this point from another of the same name (a second
+	// `id`, a body `id`, a nested JSON `id`): the finding's v2 identity, the
+	// param-dedup mark and `finding verify` all key on it.
+	if result.InsertionPointID == "" && result.InsertionPointType == ip.Type().String() {
+		result.InsertionPointID = httpmsg.PointID(ip)
+	}
 	if result.Payload == "" && result.Request != "" && result.Request != string(item.Request().Raw()) {
 		result.Payload = injectedValue(result.Request, ip)
 	}
@@ -196,7 +204,7 @@ func injectedValue(rawRequest string, ip httpmsg.InsertionPoint) string {
 	if err != nil {
 		return ""
 	}
-	found := httpmsg.FindInsertionPoint(pts, ip.Type().String(), ip.Name())
+	found := httpmsg.FindInsertionPointByID(pts, httpmsg.PointID(ip))
 	if found == nil || found.BaseValue() == ip.BaseValue() {
 		return ""
 	}

@@ -97,11 +97,14 @@ type ResultEvent struct {
 	// module exactly: OriginRecordUUID is the http_record of the item the
 	// module scanned (empty when the run stores nothing), InsertionPointType
 	// names the point it mutated (an httpmsg.InsertionPointType.String() value;
-	// the point's name is FuzzingParameter), and Payload is the value it
-	// injected there. Persisted as findings.origin_record_uuid,
-	// insertion_point and payload.
+	// the point's name is FuzzingParameter), InsertionPointID is the point's
+	// identity within the request (httpmsg.PointID: URL_PARAM:id,
+	// URL_PARAM:id#2 for a repeated name, JSON_PARAM:user.id for a JSON key),
+	// and Payload is the value it injected there. Persisted as
+	// findings.origin_record_uuid, insertion_point and payload.
 	OriginRecordUUID   string `json:"origin_record_uuid,omitempty"`
 	InsertionPointType string `json:"insertion_point_type,omitempty"`
+	InsertionPointID   string `json:"insertion_point_id,omitempty"`
 	Payload            string `json:"payload,omitempty"`
 
 	// Proof is the module's decision as a recipe a caller re-runs itself

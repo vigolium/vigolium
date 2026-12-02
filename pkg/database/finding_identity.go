@@ -298,7 +298,7 @@ func (db *DB) RekeyFindingIdentities(ctx context.Context, projectUUID string) (R
 		row.v2 = output.HashIdentityV2(output.IdentityFields{
 			Kind: kind, ModuleID: row.ModuleID, Rule: row.ModuleName,
 			Method: output.RequestMethod(row.RequestHead), URL: loc,
-			IPType: ip.Type, Param: ip.Name,
+			IPType: ip.Type, Param: output.IdentityParam(ip.ID, ip.Name),
 		})
 		if row.FindingHash != v1 && row.FindingHash != row.v2 {
 			continue // a DedupKey identity: keep it

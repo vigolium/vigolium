@@ -49,7 +49,7 @@ func TestBuildProofRecipeURLParam(t *testing.T) {
 	if r.Request.PayloadTemplate != "<b>"+output.MarkerPlaceholder+"</b>" {
 		t.Errorf("payload_template = %q", r.Request.PayloadTemplate)
 	}
-	if r.Request.InsertionPoint != (output.ProofInsertionPoint{Type: "URL_PARAM", Name: "q"}) {
+	if r.Request.InsertionPoint != (output.ProofInsertionPoint{Type: "URL_PARAM", Name: "q", ID: "URL_PARAM:q"}) {
 		t.Errorf("insertion_point = %+v", r.Request.InsertionPoint)
 	}
 	if r.Control.PayloadTemplate != output.MarkerPlaceholder || !strings.Contains(r.Control.URL, "q="+output.MarkerPlaceholder) {

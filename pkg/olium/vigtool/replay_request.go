@@ -97,7 +97,7 @@ func (*replayRequestTool) Schema() map[string]any {
 					"properties": map[string]any{
 						"name": map[string]any{
 							"type":        "string",
-							"description": "Insertion-point name (parameter or header name). Match against inspect_record output.",
+							"description": "Insertion-point name (parameter or header name). Match against inspect_record output. A repeated name takes its occurrence (id#2 is the second 'id') and a nested JSON key its dotted path (user.id); a name several points share is refused.",
 						},
 						"type": map[string]any{
 							"type":        "string",

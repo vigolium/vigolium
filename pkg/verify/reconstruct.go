@@ -221,7 +221,7 @@ func (p *Plan) findBaseline(ctx context.Context, repo *database.Repository, proj
 			p.item = item
 			p.Baseline = &Baseline{Source: BaselineMatchedRecord, RecordUUID: rec.UUID}
 			if p.InsertionPoint == nil && f.InsertionPoint == nil && ip != nil {
-				p.InsertionPoint = &database.FindingInsertionPoint{Type: ip.Type().String(), Name: ip.Name()}
+				p.InsertionPoint = findingPoint(ip)
 				p.InsertionPointSource = PointDiffering
 			}
 			return true
@@ -245,7 +245,7 @@ func (p *Plan) findInsertionPoint(passive bool) {
 	} else if p.InsertionPoint == nil && f.Request != "" && p.item != nil && p.item.Request() != nil &&
 		!bytes.Equal(p.item.Request().Raw(), []byte(f.Request)) {
 		if ip := singleDifferingPoint(p.item.Request().Raw(), []byte(f.Request)); ip != nil {
-			p.InsertionPoint = &database.FindingInsertionPoint{Type: ip.Type().String(), Name: ip.Name()}
+			p.InsertionPoint = findingPoint(ip)
 			p.InsertionPointSource = PointDiffering
 		}
 	}
@@ -256,11 +256,26 @@ func (p *Plan) findInsertionPoint(passive bool) {
 	// baseline still has it so a renamed parameter is not reported as fixed.
 	if am, ok := p.module.(modules.ActiveModule); ok && am.ScanScopes()&modules.ScanScopeInsertionPoint != 0 {
 		ips, err := httpmsg.CreateAllInsertionPoints(p.item.Request().Raw(), true)
-		if err != nil || httpmsg.FindInsertionPoint(ips, p.InsertionPoint.Type, p.InsertionPoint.Name) == nil {
-			p.decide(database.VerdictInconclusive, fmt.Sprintf("insertion point %s:%s is not in the baseline request",
-				p.InsertionPoint.Type, p.InsertionPoint.Name))
+		if err != nil || lookupPoint(ips, p.InsertionPoint) == nil {
+			p.decide(database.VerdictInconclusive, fmt.Sprintf("insertion point %s is not in the baseline request",
+				p.InsertionPoint.Spec()))
 		}
 	}
+}
+
+// findingPoint is the stored form of ip: type, plain name and identity.
+func findingPoint(ip httpmsg.InsertionPoint) *database.FindingInsertionPoint {
+	return &database.FindingInsertionPoint{Type: ip.Type().String(), Name: ip.Name(), ID: httpmsg.PointID(ip)}
+}
+
+// lookupPoint finds the stored point in ips: by its identity when recorded (a
+// repeated name or a nested JSON key names exactly one point), else by
+// TYPE:name for a finding stored before identities were.
+func lookupPoint(ips []httpmsg.InsertionPoint, want *database.FindingInsertionPoint) httpmsg.InsertionPoint {
+	if want.ID != "" {
+		return httpmsg.FindInsertionPointByID(ips, want.ID)
+	}
+	return httpmsg.FindInsertionPoint(ips, want.Type, want.Name)
 }
 
 // loadRecord loads a record and converts it to an item; nil when either fails.
@@ -349,16 +364,19 @@ func differingPoint(baselineRaw, findingRaw []byte, nested bool) httpmsg.Inserti
 	if err != nil {
 		return nil
 	}
+	// Points are keyed by identity (httpmsg.PointID), so `?id=1&id=2` is two
+	// points, not one whose value the second overwrites. A header's locator is
+	// its name, compared case-insensitively.
 	type key struct {
-		t    httpmsg.InsertionPointType
-		name string
+		t   httpmsg.InsertionPointType
+		loc string
 	}
 	norm := func(ip httpmsg.InsertionPoint) key {
-		name := ip.Name()
+		loc := httpmsg.PointLocator(httpmsg.PointID(ip))
 		if ip.Type() == httpmsg.INS_HEADER {
-			name = strings.ToLower(name)
+			loc = strings.ToLower(loc)
 		}
-		return key{ip.Type(), name}
+		return key{ip.Type(), loc}
 	}
 	// Header points are also offered for headers a request does not carry
 	// (X-Forwarded-Host, a Referer derived from the URL, ...); such a point's
@@ -371,7 +389,7 @@ func differingPoint(baselineRaw, findingRaw []byte, nested bool) httpmsg.Inserti
 		return inBase || inMutated
 	}
 	ignored := func(k key) bool {
-		return k.t == httpmsg.INS_HEADER && (k.name == "content-length" || !literal(k.name))
+		return k.t == httpmsg.INS_HEADER && (k.loc == "content-length" || !literal(k.loc))
 	}
 
 	values := make(map[key]string, len(mutated))
