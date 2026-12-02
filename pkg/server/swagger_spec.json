@@ -2283,6 +2283,9 @@
           "insertion_point": {
             "nullable": true,
             "properties": {
+              "id": {
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -2356,6 +2359,9 @@
                   "insertion_point": {
                     "nullable": true,
                     "properties": {
+                      "id": {
+                        "type": "string"
+                      },
                       "name": {
                         "type": "string"
                       },
@@ -2426,6 +2432,9 @@
                   },
                   "insertion_point": {
                     "properties": {
+                      "id": {
+                        "type": "string"
+                      },
                       "name": {
                         "type": "string"
                       },
@@ -4125,6 +4134,9 @@
               "insertion_point": {
                 "nullable": true,
                 "properties": {
+                  "id": {
+                    "type": "string"
+                  },
                   "name": {
                     "type": "string"
                   },
