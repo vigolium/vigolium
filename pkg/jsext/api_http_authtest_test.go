@@ -25,8 +25,8 @@ import (
 // in api_http_helpers_test.go.
 //
 // authTest first replays each record as it was given (the "original"), then
-// once per session: the record's Cookie and Authorization are removed, the
-// session's headers are written over what remains, and the replay is sent
+// once per session: the record's credential headers (every header
+// redact.IsSensitiveHeader flags) are removed, the session's headers are written over what remains, and the replay is sent
 // through a credential-free view of the requester, so the scan's own
 // credentials are not added to it. A session is "accessible" when its response
 // has the original's status class and a body similarity above 0.8.
@@ -78,11 +78,12 @@ const (
 	ownerCookie        = "sid=OWNER-COOKIE-FIXTURE"
 	userAuthorization  = "Bearer USER-TOKEN-FIXTURE"
 	userCookie         = "sid=USER-COOKIE-FIXTURE"
+	ownerAPIKey        = "OWNER-API-KEY-FIXTURE"
 )
 
-// credentialRecord is a stored request that carries its owner's Cookie and
-// Authorization, plus one header that is not a credential.
-const credentialRecord = `{uuid: "rec-1", request: "GET /item/1 HTTP/1.1\r\nHost: " + HOST + "\r\nCookie: sid=OWNER-COOKIE-FIXTURE\r\nAuthorization: Bearer OWNER-TOKEN-FIXTURE\r\nX-Trace: keep-me\r\n\r\n"}`
+// credentialRecord is a stored request that carries its owner's Cookie,
+// Authorization and X-Api-Key, plus one header that is not a credential.
+const credentialRecord = `{uuid: "rec-1", request: "GET /item/1 HTTP/1.1\r\nHost: " + HOST + "\r\nCookie: sid=OWNER-COOKIE-FIXTURE\r\nAuthorization: Bearer OWNER-TOKEN-FIXTURE\r\nX-Api-Key: OWNER-API-KEY-FIXTURE\r\nX-Trace: keep-me\r\n\r\n"}`
 
 // newBearerServer serves itemBody to a request whose Authorization header is
 // one of allowed and answers 403 "forbidden" to every other request.
@@ -192,8 +193,8 @@ func TestHTTPHelper_AuthTest_SingleSession(t *testing.T) {
 }
 
 // A session's replay carries the session's credentials and none of the
-// record's: authTest removes the record's Cookie and Authorization before it
-// applies the session's headers. The original keeps them; it is the baseline.
+// record's: authTest removes the record's credential headers (Cookie,
+// Authorization, X-Api-Key, ...) before it applies the session's headers. The original keeps them; it is the baseline.
 func TestHTTPHelper_AuthTest_ReplayCarriesOnlyTheSessionsCredentials(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -242,18 +243,20 @@ func TestHTTPHelper_AuthTest_ReplayCarriesOnlyTheSessionsCredentials(t *testing.
 
 			assert.Equal(t, []string{ownerAuthorization}, reqs[0].Header.Values("Authorization"), "the original keeps the record's token")
 			assert.Equal(t, []string{ownerCookie}, reqs[0].Header.Values("Cookie"), "the original keeps the record's cookie")
+			assert.Equal(t, []string{ownerAPIKey}, reqs[0].Header.Values("X-Api-Key"), "the original keeps the record's API key")
 
 			assert.Equal(t, tc.wantAuth, reqs[1].Header.Values("Authorization"))
 			assert.Equal(t, tc.wantCookie, reqs[1].Header.Values("Cookie"))
+			assert.Empty(t, reqs[1].Header.Values("X-Api-Key"), "the record's API key is removed from the replay")
 			assert.Equal(t, "keep-me", reqs[1].Header.Get("X-Trace"), "a header that is not a credential is kept")
 		})
 	}
 }
 
-// Only Cookie and Authorization are removed. A credential carried in any other
-// header (X-Api-Key, or the X-Role these fixtures use) stays on the replay
-// unless the session sets a header of the same name, so an empty session still
-// replays it.
+// Only headers the shared credential classifier flags are removed. A header it
+// does not flag (the X-Role these fixtures use to stand for a privilege) stays
+// on the replay unless the session sets a header of the same name, so an empty
+// session still replays it.
 func TestHTTPHelper_AuthTest_OtherHeadersOfTheRecordAreKept(t *testing.T) {
 	srv := newItemServer(t, "admin", "user")
 	vm := helperVM(t, srv)
@@ -278,14 +281,14 @@ func TestHTTPHelper_AuthTest_StripRecordCredentials(t *testing.T) {
 			want: "POST /a HTTP/1.1\r\nHost: h\r\nX-Keep: 1\r\nContent-Length: 2\r\n\r\nhi",
 		},
 		{
+			name: "every header the shared classifier flags",
+			in:   "GET /a HTTP/1.1\r\nHost: h\r\nX-Api-Key: placeholder\r\nProxy-Authorization: Basic x\r\nX-Session-Token: t\r\nX-Csrf-Token: c\r\nAccept: */*\r\nX-Keep: 1\r\n\r\n",
+			want: "GET /a HTTP/1.1\r\nHost: h\r\nAccept: */*\r\nX-Keep: 1\r\n\r\n",
+		},
+		{
 			name: "nothing to remove returns the input unchanged",
 			in:   "GET /a HTTP/1.1\nHost: h\nX-Keep: 1\n\n",
 			want: "GET /a HTTP/1.1\nHost: h\nX-Keep: 1\n\n",
-		},
-		{
-			name: "a name that only contains the word is kept",
-			in:   "GET /a HTTP/1.1\r\nHost: h\r\nX-Cookie-Consent: yes\r\nProxy-Authorization: Basic x\r\n\r\n",
-			want: "GET /a HTTP/1.1\r\nHost: h\r\nX-Cookie-Consent: yes\r\nProxy-Authorization: Basic x\r\n\r\n",
 		},
 		{
 			name: "empty input",
@@ -295,7 +298,9 @@ func TestHTTPHelper_AuthTest_StripRecordCredentials(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, stripRecordCredentials(tc.in))
+			got, ok := stripRecordCredentials(tc.in)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }

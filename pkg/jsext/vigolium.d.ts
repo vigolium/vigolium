@@ -152,13 +152,16 @@ declare namespace vigolium {
      * Each record is first replayed as the scan would send it, with the record's own
      * credentials and the scan's own (the operator's -H headers, the scan's cookie jar, a
      * live login session): that response is the baseline. It is then replayed once per
-     * session, and a session's replay carries only that session's own credentials. The
-     * record's Cookie and Authorization headers are removed and the session's headers are
-     * applied; the scan's own credentials (operator credential headers such as
-     * Authorization or X-Api-Key, cookies in the scan's cookie jar, a live login session,
-     * and the cookies and Authorization of a browser session the scan carries from its
-     * spidering phase or --browser-session-file) are not sent on it. A session with no
-     * headers is an unauthenticated request.
+     * session, and a session's replay carries only that session's own credentials. Every
+     * credential header of the record is removed (Cookie, Authorization,
+     * Proxy-Authorization, X-Api-Key, and any other name ending in -key or containing
+     * token, secret, session, auth, cookie, csrf or signature: the rule the scanner uses
+     * to redact headers, so it over-matches a name such as X-Cookie-Consent) and
+     * the session's headers are applied; the scan's own credentials (operator credential
+     * headers such as Authorization or X-Api-Key, cookies in the scan's cookie jar, a live
+     * login session, and the cookies and Authorization of a browser session the scan
+     * carries from its spidering phase or --browser-session-file) are not sent on it. A
+     * session with no headers is an unauthenticated request.
      *
      * Every other header of the record is kept; a session replaces one by setting a
      * header of the same name. An operator -H header that is not a credential is sent

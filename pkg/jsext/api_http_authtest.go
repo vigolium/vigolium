@@ -12,6 +12,7 @@ import (
 	gohttp "github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/jsext/api/parse"
+	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"go.uber.org/zap"
 )
 
@@ -208,13 +209,16 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						origStatus, origBody := rawResponseStatusBody(doRawRequestBytesTo(httpClient, rec.rawReq, rec.targetURL))
 
 						// Build each session's request here, on the calling goroutine.
-						// The record's own Cookie and Authorization are removed first,
-						// so a replay is authenticated only by what its session
-						// supplies. The original above keeps them: it is the baseline.
-						baseReq := stripRecordCredentials(rec.rawReq)
+						// The record's own credential headers are removed first, so a
+						// replay is authenticated only by what its session supplies.
+						// The original above keeps them: it is the baseline. A record
+						// that cannot be stripped has no session replays sent.
+						baseReq, stripped := stripRecordCredentials(rec.rawReq)
 						sessionReqs := make([]string, numSessions)
-						for si, sess := range sessions {
-							sessionReqs[si] = injectSessionHeaders(vm, baseReq, sess.obj)
+						if stripped {
+							for si, sess := range sessions {
+								sessionReqs[si] = injectSessionHeaders(vm, baseReq, sess.obj)
+							}
 						}
 
 						// Send them concurrently, each through its session's own view
@@ -223,8 +227,9 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						var wg sync.WaitGroup
 						for si, sessionReq := range sessionReqs {
 							client := sessionClients[si]
-							if client == nil {
-								// No view for this session: report it as not sent.
+							if client == nil || !stripped {
+								// No view for this session, or no credential-free
+								// request to send: report it as not sent.
 								slots[si] = respSlot{err: true}
 								continue
 							}
@@ -386,39 +391,19 @@ func rawResponseStatusBody(slot respSlot) (int, string) {
 }
 
 // stripRecordCredentials returns rawReq without the headers that carry the
-// captured identity: Cookie and Authorization. Every other header and the body
-// are kept. A request that has neither header is returned unchanged.
-func stripRecordCredentials(rawReq string) string {
-	headerSection, body := parse.SplitHTTPMessage(rawReq)
-	lines := parse.SplitHeaderLines(headerSection)
-	if len(lines) == 0 {
-		return rawReq
+// captured identity: every header the shared credential classifier
+// (redact.IsSensitiveHeader, via modkit.StripCredentialHeaders) flags, such as
+// Cookie, Authorization, Proxy-Authorization, X-Api-Key and *-Token. The other
+// headers and the body are kept; a request with none of them is returned
+// unchanged. ok is false only when the request cannot be rewritten, and the
+// caller then must not send it: falling back to rawReq would replay the
+// record's own credentials as the session's.
+func stripRecordCredentials(rawReq string) (stripped string, ok bool) {
+	clean, err := modkit.StripCredentialHeaders([]byte(rawReq))
+	if err != nil {
+		return "", false
 	}
-
-	var sb strings.Builder
-	sb.WriteString(lines[0])
-	sb.WriteString("\r\n")
-	removed := false
-	for _, line := range lines[1:] {
-		if idx := strings.IndexByte(line, ':'); idx > 0 {
-			name := strings.TrimSpace(line[:idx])
-			if strings.EqualFold(name, "Cookie") || strings.EqualFold(name, "Authorization") {
-				removed = true
-				continue
-			}
-		}
-		sb.WriteString(line)
-		sb.WriteString("\r\n")
-	}
-	if !removed {
-		return rawReq
-	}
-
-	sb.WriteString("\r\n")
-	if body != "" {
-		sb.WriteString(body)
-	}
-	return sb.String()
+	return string(clean), true
 }
 
 // jaccardSimilarity computes word-level Jaccard similarity between two strings.
