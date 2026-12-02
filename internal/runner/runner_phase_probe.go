@@ -396,13 +396,13 @@ func probePassiveModules() []modules.PassiveModule {
 		append(modules.ResolveModuleTags(probePassiveTags), probeExtraPassiveModuleIDs...))
 }
 
-// probeDNSConcurrency bounds the prefetch stage. Resolution is cheaper and more
-// parallel than an HTTP round trip, so it runs wider than the request
-// concurrency — but nowhere near unbounded: the pure-Go resolver still costs a
-// goroutine and a socket per lookup, and a local recursive resolver starts
-// dropping UDP under load, which presents as multi-second timeouts rather than
-// as an error. Capped so a huge target list cannot turn the prefetch into the
-// slowest part of the sweep.
+// probeDNSConcurrency sizes the barrier stages' worker pools (sweepFanOut):
+// per-endpoint work cheaper and more parallel than an HTTP round trip - a TLS
+// handshake, a cache read - so it runs wider than the request concurrency, and
+// capped so a huge target list cannot turn the prefetch into the slowest part
+// of the sweep. It does not set how many lookups run at once: blocking lookups
+// share database.dnsSweepSem whatever the pool's width, because a wide burst of
+// them loses answers.
 const (
 	probeDNSConcurrencyFactor = 4
 	probeDNSConcurrencyMax    = 128
@@ -694,15 +694,17 @@ func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int
 
 	var https, dead, filtered, unresolved int
 	for _, res := range out {
-		switch {
-		case res.unresolved:
+		switch res.outcome {
+		case sweepUnresolved:
 			unresolved++
-		case res.timedOut:
+		case sweepFiltered:
 			filtered++
-		case !res.reachable:
+		case sweepClosed:
 			dead++
-		case strings.HasPrefix(res.url, "https://"):
-			https++
+		case sweepOpen:
+			if strings.HasPrefix(res.url, "https://") {
+				https++
+			}
 		}
 	}
 	// Only worth a line when it changed something. On a list of explicit URLs

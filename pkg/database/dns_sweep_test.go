@@ -4,19 +4,36 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// withLookups swaps the resolver calls for one test.
-func withLookups(t *testing.T, host func(context.Context, string) ([]string, error)) {
+// withLookups swaps the address lookup for one test's host; every other name
+// (a background resolve another test left in flight) keeps the real resolver.
+func withLookups(t *testing.T, owned func(string) bool, host func(context.Context, string) ([]string, error)) {
 	t.Helper()
-	prevHost, prevCNAME := lookupHost, lookupCNAME
-	lookupHost = host
-	lookupCNAME = func(_ context.Context, name string) (string, error) { return name + ".", nil }
-	t.Cleanup(func() { lookupHost, lookupCNAME = prevHost, prevCNAME })
+	prev := resolver.Load()
+	resolver.Store(&dnsResolver{
+		host: func(ctx context.Context, name string) ([]string, error) {
+			if owned(name) {
+				return host(ctx, name)
+			}
+			return prev.host(ctx, name)
+		},
+		cname: func(ctx context.Context, name string) (string, error) {
+			if owned(name) {
+				return name + ".", nil
+			}
+			return prev.cname(ctx, name)
+		},
+	})
+	t.Cleanup(func() { resolver.Store(prev) })
 }
+
+// only is the owned predicate for one host.
+func only(host string) func(string) bool { return func(n string) bool { return n == host } }
 
 var errLost = &net.DNSError{Err: "i/o timeout", IsTimeout: true}
 
@@ -26,7 +43,7 @@ func TestResolveHostnameNowRetriesALostAnswer(t *testing.T) {
 	const host = "retry.sweep.invalid"
 	t.Cleanup(func() { dnsCache.Remove(host) })
 	calls := 0
-	withLookups(t, func(context.Context, string) ([]string, error) {
+	withLookups(t, only(host), func(context.Context, string) ([]string, error) {
 		calls++
 		if calls == 1 {
 			return nil, errLost
@@ -44,7 +61,7 @@ func TestResolveHostnameNowRetriesALostAnswer(t *testing.T) {
 func TestResolveHostnameNowDoesNotCacheALostAnswer(t *testing.T) {
 	const host = "lost.sweep.invalid"
 	t.Cleanup(func() { dnsCache.Remove(host) })
-	withLookups(t, func(context.Context, string) ([]string, error) { return nil, errLost })
+	withLookups(t, only(host), func(context.Context, string) ([]string, error) { return nil, errLost })
 	if a, _, _ := ResolveHostnameNow(context.Background(), host); len(a) != 0 {
 		t.Fatalf("a=%v; want nothing", a)
 	}
@@ -58,7 +75,7 @@ func TestResolveHostnameNowAsksADefiniteAnswerOnce(t *testing.T) {
 	const host = "nx.sweep.invalid"
 	t.Cleanup(func() { dnsCache.Remove(host) })
 	calls := 0
-	withLookups(t, func(context.Context, string) ([]string, error) {
+	withLookups(t, only(host), func(context.Context, string) ([]string, error) {
 		calls++
 		return nil, &net.DNSError{Err: "no such host", IsNotFound: true}
 	})
@@ -76,7 +93,7 @@ func TestResolveHostnameNowAsksADefiniteAnswerOnce(t *testing.T) {
 func TestResolveHostnameNowBoundsLookupsInFlight(t *testing.T) {
 	var mu sync.Mutex
 	inFlight, widest := 0, 0
-	withLookups(t, func(context.Context, string) ([]string, error) {
+	withLookups(t, func(n string) bool { return strings.HasSuffix(n, ".sweep.invalid") }, func(context.Context, string) ([]string, error) {
 		mu.Lock()
 		inFlight++
 		widest = max(widest, inFlight)

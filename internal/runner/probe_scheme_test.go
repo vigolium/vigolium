@@ -37,7 +37,7 @@ func TestResolveSweepSchemePlaintextPort(t *testing.T) {
 
 	host, port := hostPortOf(t, srv.URL)
 	got := resolveSweepScheme(context.Background(), host, port, "")
-	if !got.reachable {
+	if got.outcome != sweepOpen {
 		t.Fatal("an open plaintext port must be reachable")
 	}
 	if want := "http://" + net.JoinHostPort(host, port); got.url != want {
@@ -57,7 +57,7 @@ func TestResolveSweepSchemeTLSPort(t *testing.T) {
 
 	host, port := hostPortOf(t, srv.URL)
 	got := resolveSweepScheme(context.Background(), host, port, "")
-	if !got.reachable {
+	if got.outcome != sweepOpen {
 		t.Fatal("an open TLS port must be reachable")
 	}
 	if want := "https://" + net.JoinHostPort(host, port); got.url != want {
@@ -84,8 +84,8 @@ func TestSplitSweepTargetCarriesPath(t *testing.T) {
 func TestApplyResolvedSchemes(t *testing.T) {
 	targets := []string{"http://guessed.test", "http://explicit.test", "http://dead.test"}
 	resolved := map[string]sweepScheme{
-		"http://guessed.test": {url: "https://guessed.test", reachable: true},
-		"http://dead.test":    {},
+		"http://guessed.test": {url: "https://guessed.test", outcome: sweepOpen},
+		"http://dead.test":    {outcome: sweepClosed},
 	}
 	out, dropped := applyResolvedSchemes(targets, resolved)
 	want := []string{"https://guessed.test", "http://explicit.test"}
@@ -109,7 +109,7 @@ func TestResolveSweepSchemeUnresolved(t *testing.T) {
 	sweepLookup = func(context.Context, string) (a, aaaa, cname []string) { return nil, nil, nil }
 	t.Cleanup(func() { sweepLookup = prev })
 	got := resolveSweepScheme(context.Background(), "gone.test", "", "")
-	if !got.unresolved || got.reachable {
+	if got.outcome != sweepUnresolved {
 		t.Errorf("%+v; a name with no address is unresolved and unreachable", got)
 	}
 }
@@ -124,7 +124,7 @@ func TestResolveSweepSchemeDialsTheLookedUpAddress(t *testing.T) {
 	sweepLookup = func(context.Context, string) (a, aaaa, cname []string) { return []string{"127.0.0.1"}, nil, nil }
 	t.Cleanup(func() { sweepLookup = prev })
 	got := resolveSweepScheme(context.Background(), "never-resolves.invalid", port, "")
-	if !got.reachable || got.url != "http://never-resolves.invalid:"+port {
+	if got.outcome != sweepOpen || got.url != "http://never-resolves.invalid:"+port {
 		t.Errorf("%+v; want the looked-up address dialled and the name kept in the URL", got)
 	}
 }

@@ -34,12 +34,10 @@ type SchemeOptions struct {
 	// almost always sent over TLS, so scan-request asks for https first.
 	PreferTLS bool
 	// Addrs are the host's addresses, already resolved: the connects go to
-	// them, in order, rather than to the name, so no lookup runs inside a
-	// connect's timeout. Empty dials the name (a caller with no resolver).
-	//
-	// A lookup inside the connect is what turned slow DNS into dead hosts: a
-	// burst of lookups loses answers, and a lookup that misses the 3s connect
-	// bound reads as a port that never answered.
+	// them, in order, rather than to the name. Empty dials the name (a caller
+	// with no resolver). A lookup inside the connect would count DNS time
+	// against the 3s connect bound, and under a burst of lookups a slow answer
+	// reads as a port that never answered.
 	Addrs []string
 }
 
@@ -146,15 +144,14 @@ func ResolveScheme(ctx context.Context, host, port, rest string, opts SchemeOpti
 // schemeDial connects to port on addrs (or on host when there are none) and
 // says which answer it got (see dialTCP). The first address that accepts wins;
 // each gets SchemeConnectTimeout on its own context, so cancellation propagates
-// and the dialer does not arm a second timer for the same bound. Two addresses
-// at most: the first of each family is what the resolver lists first, and a
-// filtered host with many addresses would otherwise hold its worker for each.
+// and the dialer does not arm a second timer for the same bound. The caller
+// decides how many addresses are worth a connect.
 func schemeDial(ctx context.Context, host string, addrs []string, port int) dialOutcome {
 	if len(addrs) == 0 {
 		addrs = []string{host}
 	}
 	outcome := dialClosed
-	for _, addr := range addrs[:min(len(addrs), 2)] {
+	for _, addr := range addrs {
 		if ctx.Err() != nil {
 			return dialClosed
 		}

@@ -11,6 +11,7 @@ import (
 	neturl "net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -162,7 +163,7 @@ func scheduleHostnameResolve(key string) {
 			return // congestion, not an answer; the next record retries
 		}
 		defer func() { <-dnsBackgroundSem }()
-		_, _ = resolveAndCache(ctx, key, false)
+		_, _ = resolveAndCache(ctx, key, false, nil)
 	}()
 }
 
@@ -202,15 +203,7 @@ func ResolveHostnameNow(ctx context.Context, hostname string) (ipv4, ipv6, cname
 	// answer, and resolveAndCache already has it in hand. Returning half of it
 	// forced the caller into a second CachedDNS round trip to read back the entry
 	// this call had just written.
-	// Charged before the flight, so dnsLookupTimeout starts once a slot is held
-	// rather than running down while the caller queues.
-	select {
-	case dnsSweepSem <- struct{}{}:
-	case <-ctx.Done():
-		return nil, nil, nil
-	}
-	defer func() { <-dnsSweepSem }()
-	entry, _ := resolveAndCache(ctx, key, true)
+	entry, _ := resolveAndCache(ctx, key, true, dnsSweepSem)
 	return entry.a, entry.aaaa, entry.cname
 }
 
@@ -234,7 +227,12 @@ func ResolveHostnameNow(ctx context.Context, hostname string) (ipv4, ipv6, cname
 // resolution out from under all the others. dnsLookupTimeout is what bounds the
 // flight, and an abandoned flight still finishes and populates the cache, which
 // is the useful outcome for the next caller.
-func resolveAndCache(ctx context.Context, key string, wantCNAME bool) (dnsEntry, error) {
+//
+// slots, when set, is charged by the flight itself - only the caller doing the
+// lookup holds a slot, never one waiting on another's flight - and before its
+// first attempt, so dnsLookupTimeout starts once a slot is held. nil for a
+// caller that charges its own budget (scheduleHostnameResolve).
+func resolveAndCache(ctx context.Context, key string, wantCNAME bool, slots chan struct{}) (dnsEntry, error) {
 	// The singleflight key carries wantCNAME. Sharing one flight per hostname
 	// meant an in-flight address-only resolve could hand its (chain-less) result
 	// to a caller that asked for the chain - the same completeness hole as the
@@ -245,6 +243,10 @@ func resolveAndCache(ctx context.Context, key string, wantCNAME bool) (dnsEntry,
 		group = key + "\x00cname"
 	}
 	ch := dnsGroup.DoChan(group, func() (any, error) {
+		if slots != nil {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+		}
 		var entry dnsEntry
 		timedOut := false
 		for range dnsLookupAttempts {
@@ -331,12 +333,11 @@ func lookupHostname(ctx context.Context, hostname string, wantCNAME bool) (entry
 	// takes no deadline and inherits whatever the system resolver was configured
 	// with, so a misconfigured resolv.conf turned every dead host into a
 	// multi-second hold on a concurrency slot that nothing could interrupt.
-	addrs, err := lookupHost(ctx, hostname)
-	if err != nil {
-		var dnsErr *net.DNSError
-		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &dnsErr) && dnsErr.IsTimeout) {
-			return entry, true
-		}
+	r := resolver.Load()
+	addrs, err := r.host(ctx, hostname)
+	// A net.DNSError and context.DeadlineExceeded both report Timeout().
+	if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
+		return entry, true
 	}
 	if err == nil {
 		for _, a := range addrs {
@@ -366,7 +367,7 @@ func lookupHostname(ctx context.Context, hostname string, wantCNAME bool) (entry
 	if !wantCNAME {
 		return entry, false
 	}
-	if cname, cerr := lookupCNAME(ctx, hostname); cerr == nil {
+	if cname, cerr := r.cname(ctx, hostname); cerr == nil {
 		if trimmed := strings.TrimSuffix(cname, "."); trimmed != "" && !strings.EqualFold(trimmed, hostname) {
 			entry.cname = []string{trimmed}
 		}
@@ -374,12 +375,20 @@ func lookupHostname(ctx context.Context, hostname string, wantCNAME bool) (entry
 	return entry, false
 }
 
-// lookupHost and lookupCNAME are the resolver calls lookupHostname makes,
-// swapped by tests for a resolver that drops answers.
-var (
-	lookupHost  = net.DefaultResolver.LookupHost
-	lookupCNAME = net.DefaultResolver.LookupCNAME
-)
+// dnsResolver is the pair of resolver calls lookupHostname makes.
+type dnsResolver struct {
+	host  func(context.Context, string) ([]string, error)
+	cname func(context.Context, string) (string, error)
+}
+
+// resolver holds them behind an atomic pointer: lookups run on detached
+// goroutines (scheduleHostnameResolve, singleflight), so a test that swaps the
+// resolver must not race the reads of one still in flight.
+var resolver atomic.Pointer[dnsResolver]
+
+func init() {
+	resolver.Store(&dnsResolver{host: net.DefaultResolver.LookupHost, cname: net.DefaultResolver.LookupCNAME})
+}
 
 // literalIPEntry builds the cache entry for a hostname that is already an IP
 // literal: it resolves to itself, in its own family, with no CNAME.

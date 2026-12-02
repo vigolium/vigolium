@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"net"
 	"net/url"
 	"strings"
 
@@ -10,20 +9,28 @@ import (
 	"github.com/vigolium/vigolium/pkg/portsweep"
 )
 
+// sweepOutcome is what the scheme stage learned about one target. Every
+// outcome but sweepOpen skips the HTTP request instead of paying its read
+// timeout; the summary counts the three apart.
+type sweepOutcome int
+
+const (
+	// sweepOpen: a port accepted a connect.
+	sweepOpen sweepOutcome = iota
+	// sweepClosed: every connect was refused.
+	sweepClosed
+	// sweepFiltered: nothing accepted and at least one connect timed out.
+	sweepFiltered
+	// sweepUnresolved: the name has no address, so nothing was connected to.
+	sweepUnresolved
+)
+
 // sweepScheme is the resolved transport for one schemeless sweep target.
 type sweepScheme struct {
-	// url is the target rewritten with a concrete scheme and port. Empty when
-	// reachable is false.
-	url string
-	// reachable is false when no port answered a TCP connect, so the sweep can
-	// skip the HTTP request entirely instead of paying the read timeout.
-	reachable bool
-	// timedOut is set when no port accepted a connect and at least one connect
-	// timed out rather than being refused: filtered, counted apart from closed.
-	timedOut bool
-	// unresolved is set when the name has no address: never connected to, and
-	// counted apart from a closed port.
-	unresolved bool
+	// url is the target rewritten with a concrete scheme and port. Empty
+	// unless the outcome is sweepOpen.
+	url     string
+	outcome sweepOutcome
 }
 
 // splitSweepTarget breaks a normalized target URL into the parts the resolver
@@ -63,29 +70,31 @@ func splitSweepTarget(raw string) (host, port, pathAndRest string, ok bool) {
 // and the `http -> 301 -> https` hop an https-first guess would skip past is a
 // signal some consumers read in its own right.
 //
-// The name is resolved FIRST, through the process's shared DNS cache
-// (database.ResolveHostnameNow, bounded and retried there), and the connects go
-// to its addresses. A lookup inside the connect's 3s bound is what turned slow
-// DNS into dead hosts: a sweep of one zone keeps its nameservers busy, a burst
-// of lookups loses answers, and a lookup that missed the bound read as a port
-// that never answered. The answer is the one the DNS prefetch stage reads back,
-// so each name is looked up once.
+// The name is resolved first, through the process's shared DNS cache
+// (database.ResolveHostnameNow, which bounds and retries lookups and answers an
+// IP literal as itself), and the connects go to its first address of each
+// family (portsweep.SchemeOptions.Addrs). The DNS prefetch stage reads the same
+// answer back, so each name is looked up once.
 func resolveSweepScheme(ctx context.Context, host, port, rest string) sweepScheme {
+	a, aaaa, _ := sweepLookup(ctx, host)
 	var addrs []string
-	if net.ParseIP(host) == nil {
-		a, aaaa, _ := sweepLookup(ctx, host)
-		if len(a) > 0 {
-			addrs = append(addrs, a[0])
-		}
-		if len(aaaa) > 0 {
-			addrs = append(addrs, aaaa[0])
-		}
-		if len(addrs) == 0 {
-			return sweepScheme{unresolved: true}
-		}
+	if len(a) > 0 {
+		addrs = append(addrs, a[0])
+	}
+	if len(aaaa) > 0 {
+		addrs = append(addrs, aaaa[0])
+	}
+	if len(addrs) == 0 {
+		return sweepScheme{outcome: sweepUnresolved}
 	}
 	res := portsweep.ResolveScheme(ctx, host, port, rest, portsweep.SchemeOptions{Addrs: addrs})
-	return sweepScheme{url: res.URL, reachable: res.Reachable, timedOut: res.TimedOut}
+	switch {
+	case res.Reachable:
+		return sweepScheme{url: res.URL, outcome: sweepOpen}
+	case res.TimedOut:
+		return sweepScheme{outcome: sweepFiltered}
+	}
+	return sweepScheme{outcome: sweepClosed}
 }
 
 // sweepLookup is the lookup resolveSweepScheme makes, swapped by tests.
@@ -110,7 +119,7 @@ func applyResolvedSchemes(targets []string, resolved map[string]sweepScheme) (ou
 			out = append(out, t)
 			continue
 		}
-		if !r.reachable {
+		if r.outcome != sweepOpen {
 			dropped++
 			continue
 		}

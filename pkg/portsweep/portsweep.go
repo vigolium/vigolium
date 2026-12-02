@@ -281,12 +281,9 @@ func dialTCP(ctx context.Context, dial func(context.Context, string, string) (ne
 	return dialClosed
 }
 
-// isDialTimeout reports a connect that ran out of time: the deadline, or a
-// network error that says it timed out (a DNS lookup lost under load included).
+// isDialTimeout reports a connect that ran out of time. A net.Error and
+// context.DeadlineExceeded both report Timeout().
 func isDialTimeout(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
 }

@@ -194,8 +194,7 @@ func TestResolveSchemeRefusedIsClosed(t *testing.T) {
 }
 
 // With addresses handed in, the connect goes to them and never resolves the
-// name: a lookup inside the connect's bound is what made slow DNS read as dead
-// hosts. The name here cannot resolve, so reaching the listener proves it.
+// name. The name here cannot resolve, so reaching the listener proves it.
 func TestResolveSchemeDialsTheGivenAddresses(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()

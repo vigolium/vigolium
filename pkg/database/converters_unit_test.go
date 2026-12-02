@@ -842,7 +842,7 @@ func TestAddressOnlyResolveKeepsObservedCNAME(t *testing.T) {
 	})
 	t.Cleanup(func() { dnsCache.Remove(host) })
 
-	if _, err := resolveAndCache(context.Background(), host, false); err != nil {
+	if _, err := resolveAndCache(context.Background(), host, false, nil); err != nil {
 		t.Fatalf("resolveAndCache: %v", err)
 	}
 
