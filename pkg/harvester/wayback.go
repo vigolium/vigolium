@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	waybackBaseURL    = "http://web.archive.org"
+	waybackBaseURL    = "https://web.archive.org"
 	waybackTimeout    = 60 * time.Second
 	waybackMaxRetries = 3
 	waybackRetryDelay = 1 * time.Second

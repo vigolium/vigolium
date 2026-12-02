@@ -333,6 +333,18 @@ func TestWaybackClient_Fetch_EmptyDomain(t *testing.T) {
 	}
 }
 
+// The default client queries the archive over TLS: the CDX index URL and the
+// replay addresses are both built from baseURL.
+func TestWaybackClient_DefaultsToHTTPS(t *testing.T) {
+	c := newWaybackClient()
+	if !strings.HasPrefix(c.baseURL, "https://") {
+		t.Errorf("baseURL = %q, want an https:// URL", c.baseURL)
+	}
+	if got := c.replayURL("20200101000000", "http://example.com/app.js"); !strings.HasPrefix(got, "https://web.archive.org/") {
+		t.Errorf("replayURL = %q, want an https://web.archive.org/ URL", got)
+	}
+}
+
 func TestWaybackClient_BackoffCapped(t *testing.T) {
 	var attempts int32
 	var timestamps []time.Time
