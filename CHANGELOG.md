@@ -83,6 +83,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- `run probe` no longer reports live hosts as dead on a list of mostly filtered names: the scheme check resolves each name once (16 lookups in flight, retried) and connects to the address over at most 24 workers; its summary separates `no open port`, `filtered` and `did not resolve`.
 - PostgreSQL `--search`/`--header`/`--body` filters and both dedup passes work.
 - A scan ended with `scan stop` can be resumed; throttled or budget-refused calls re-run on resume.
 - `finding verify` reports a throttled or refused re-run as `inconclusive`.

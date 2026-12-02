@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -154,5 +155,71 @@ func TestResolveSchemeAcceptsSelfSignedCert(t *testing.T) {
 	got := ResolveScheme(context.Background(), host, port, "", SchemeOptions{})
 	if !got.Reachable || got.URL != "https://"+net.JoinHostPort(host, port) {
 		t.Errorf("%+v; a self-signed cert must not make a host look dead", got)
+	}
+}
+
+// withSchemeDial swaps the resolver's connect for one test.
+func withSchemeDial(t *testing.T, dial func(context.Context, string, string) (net.Conn, error)) {
+	t.Helper()
+	prev := schemeDialContext
+	schemeDialContext = dial
+	t.Cleanup(func() { schemeDialContext = prev })
+}
+
+// filteredDial is a port that drops the SYN: the connect runs out of time.
+func filteredDial(context.Context, string, string) (net.Conn, error) {
+	return nil, context.DeadlineExceeded
+}
+
+// A connect that times out is a filtered port, counted apart from a closed one.
+func TestResolveSchemeTimeoutIsFiltered(t *testing.T) {
+	withSchemeDial(t, filteredDial)
+	got := ResolveScheme(context.Background(), "filtered.test", "", "", SchemeOptions{})
+	if got.Reachable || !got.TimedOut {
+		t.Fatalf("%+v; a silent connect must read as timed out", got)
+	}
+	got = ResolveScheme(context.Background(), "filtered.test", "8443", "", SchemeOptions{})
+	if got.Reachable || !got.TimedOut {
+		t.Fatalf("explicit port: %+v; want timed out", got)
+	}
+}
+
+// A refused connect proves the port closed.
+func TestResolveSchemeRefusedIsClosed(t *testing.T) {
+	host, port := closedSchemePort(t)
+	got := ResolveScheme(context.Background(), host, port, "", SchemeOptions{})
+	if got.Reachable || got.TimedOut {
+		t.Errorf("%+v; a refused connect is closed, not timed out", got)
+	}
+}
+
+// With addresses handed in, the connect goes to them and never resolves the
+// name: a lookup inside the connect's bound is what made slow DNS read as dead
+// hosts. The name here cannot resolve, so reaching the listener proves it.
+func TestResolveSchemeDialsTheGivenAddresses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	_, port := schemeHostPort(t, srv.URL)
+	got := ResolveScheme(context.Background(), "never-resolves.invalid", port, "", SchemeOptions{Addrs: []string{"127.0.0.1"}})
+	if !got.Reachable || got.URL != "http://never-resolves.invalid:"+port {
+		t.Fatalf("%+v; the connect must go to the given address, the URL keep the name", got)
+	}
+}
+
+// The second address is tried when the first is filtered.
+func TestResolveSchemeTriesTheNextAddress(t *testing.T) {
+	var dialed []string
+	withSchemeDial(t, func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		if strings.HasPrefix(addr, "192.0.2.1:") {
+			return nil, context.DeadlineExceeded
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	})
+	got := ResolveScheme(context.Background(), "two.test", "", "", SchemeOptions{Addrs: []string{"192.0.2.1", "2001:db8::1"}})
+	if !got.Reachable || len(dialed) != 2 {
+		t.Fatalf("%+v after %v; want the second address to answer", got, dialed)
 	}
 }

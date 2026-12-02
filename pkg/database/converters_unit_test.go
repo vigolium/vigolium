@@ -686,7 +686,7 @@ func TestLookupHostnameSplitsFamilies(t *testing.T) {
 	})
 
 	t.Run("unresolvable name is negative, not empty-positive", func(t *testing.T) {
-		e := lookupHostname(context.Background(), "definitely-not-a-real-host.invalid-tld-xyz", true)
+		e, _ := lookupHostname(context.Background(), "definitely-not-a-real-host.invalid-tld-xyz", true)
 		if e.ip != "" || len(e.a) != 0 || len(e.aaaa) != 0 {
 			t.Errorf("got ip=%q a=%v aaaa=%v, want an empty (negative) entry", e.ip, e.a, e.aaaa)
 		}

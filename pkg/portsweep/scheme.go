@@ -33,6 +33,14 @@ type SchemeOptions struct {
 	// a signal); a captured raw request whose Host header carries no port was
 	// almost always sent over TLS, so scan-request asks for https first.
 	PreferTLS bool
+	// Addrs are the host's addresses, already resolved: the connects go to
+	// them, in order, rather than to the name, so no lookup runs inside a
+	// connect's timeout. Empty dials the name (a caller with no resolver).
+	//
+	// A lookup inside the connect is what turned slow DNS into dead hosts: a
+	// burst of lookups loses answers, and a lookup that misses the 3s connect
+	// bound reads as a port that never answered.
+	Addrs []string
 }
 
 // SchemeResolution is the transport ResolveScheme settled on for one target.
@@ -49,6 +57,10 @@ type SchemeResolution struct {
 	// connect plus a TLS handshake). False when the port alone decided it
 	// (an explicit :80 or :443), which costs nothing.
 	Probed bool
+	// TimedOut reports that nothing accepted a connect AND at least one connect
+	// ran out its timeout rather than being refused: a filtered port, which a
+	// summary counts apart from a closed one.
+	TimedOut bool
 }
 
 // ResolveScheme decides which scheme a target whose scheme is unknown should be
@@ -98,12 +110,16 @@ func ResolveScheme(ctx context.Context, host, port, rest string, opts SchemeOpti
 		if opts.PreferTLS {
 			order[0], order[1] = order[1], order[0]
 		}
+		timedOut := false
 		for _, c := range order {
-			if schemeDialOpen(ctx, host, c.port) {
+			switch schemeDial(ctx, host, opts.Addrs, c.port) {
+			case dialOpen:
 				return build(c.scheme, authority, true)
+			case dialTimedOut:
+				timedOut = true
 			}
 		}
-		return SchemeResolution{}
+		return SchemeResolution{TimedOut: timedOut}
 	}
 
 	p, err := strconv.Atoi(port)
@@ -118,8 +134,8 @@ func ResolveScheme(ctx context.Context, host, port, rest string, opts SchemeOpti
 	}
 
 	explicit := net.JoinHostPort(host, port)
-	if !schemeDialOpen(ctx, host, p) {
-		return SchemeResolution{}
+	if outcome := schemeDial(ctx, host, opts.Addrs, p); outcome != dialOpen {
+		return SchemeResolution{TimedOut: outcome == dialTimedOut}
 	}
 	if info := tlsprobe.Probe(ctx, host, p, SchemeTLSTimeout); info != nil && info.ProbeStatus {
 		return build("https", explicit, true)
@@ -127,22 +143,40 @@ func ResolveScheme(ctx context.Context, host, port, rest string, opts SchemeOpti
 	return build("http", explicit, true)
 }
 
-// schemeDialOpen reports whether a TCP connect to host:port completes within
-// SchemeConnectTimeout. A refused, reset, filtered or unresolvable endpoint all
-// answer false — the caller only needs "is there something to talk to".
-// TCPReachable does the connect so the port sweep and the scheme resolver
-// cannot end up with two answers to the same question.
-func schemeDialOpen(ctx context.Context, host string, port int) bool {
-	// One timeout, on the context, so cancellation propagates and the dialer
-	// does not arm a second timer for the same bound.
-	dialCtx, cancel := context.WithTimeout(ctx, SchemeConnectTimeout)
-	defer cancel()
-	return TCPReachable(dialCtx, schemeDialer, host, port)
+// schemeDial connects to port on addrs (or on host when there are none) and
+// says which answer it got (see dialTCP). The first address that accepts wins;
+// each gets SchemeConnectTimeout on its own context, so cancellation propagates
+// and the dialer does not arm a second timer for the same bound. Two addresses
+// at most: the first of each family is what the resolver lists first, and a
+// filtered host with many addresses would otherwise hold its worker for each.
+func schemeDial(ctx context.Context, host string, addrs []string, port int) dialOutcome {
+	if len(addrs) == 0 {
+		addrs = []string{host}
+	}
+	outcome := dialClosed
+	for _, addr := range addrs[:min(len(addrs), 2)] {
+		if ctx.Err() != nil {
+			return dialClosed
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, SchemeConnectTimeout)
+		got := dialTCP(dialCtx, schemeDialContext, addr, port)
+		cancel()
+		switch {
+		case got == dialOpen:
+			return dialOpen
+		// A cancelled sweep is a stopped sweep, not a silent port.
+		case got == dialTimedOut && ctx.Err() == nil:
+			outcome = dialTimedOut
+		}
+	}
+	return outcome
 }
 
-// schemeDialer is the connect-probe dialer, shared by every resolution.
-// Deliberately a plain net.Dialer rather than the scan-wide fastdialer: the
-// question is per-endpoint and asked before any requester is used, and
-// fastdialer's value here (DNS caching, deny lists) is either applied upstream
-// (scope admission ran first) or not needed for a single connect.
-var schemeDialer = &net.Dialer{Timeout: SchemeConnectTimeout}
+// schemeDialContext is the connect-probe dial, shared by every resolution and
+// swapped by tests for a filtered port. Deliberately a plain net.Dialer rather
+// than the scan-wide fastdialer: the question is per-endpoint and asked before
+// any requester is used, and fastdialer's value here (DNS caching, deny lists)
+// is either applied upstream (scope admission ran first) or not needed for a
+// single connect. No Timeout on the dialer: schemeDial bounds each connect on
+// its context.
+var schemeDialContext = (&net.Dialer{}).DialContext

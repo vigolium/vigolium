@@ -2,6 +2,9 @@ package runner
 
 import (
 	"context"
+	"sync"
+	"time"
+
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -96,5 +99,56 @@ func TestApplyResolvedSchemes(t *testing.T) {
 	}
 	if dropped != 1 {
 		t.Errorf("dropped = %d, want 1 — the summary's \"did not respond\" count depends on this", dropped)
+	}
+}
+
+// A name with no address is never connected to, and is counted apart from a
+// closed port.
+func TestResolveSweepSchemeUnresolved(t *testing.T) {
+	prev := sweepLookup
+	sweepLookup = func(context.Context, string) (a, aaaa, cname []string) { return nil, nil, nil }
+	t.Cleanup(func() { sweepLookup = prev })
+	got := resolveSweepScheme(context.Background(), "gone.test", "", "")
+	if !got.unresolved || got.reachable {
+		t.Errorf("%+v; a name with no address is unresolved and unreachable", got)
+	}
+}
+
+// The connect goes to the address the lookup answered, never to the name: the
+// name here cannot resolve, so reaching the listener proves it.
+func TestResolveSweepSchemeDialsTheLookedUpAddress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	_, port := hostPortOf(t, srv.URL)
+	prev := sweepLookup
+	sweepLookup = func(context.Context, string) (a, aaaa, cname []string) { return []string{"127.0.0.1"}, nil, nil }
+	t.Cleanup(func() { sweepLookup = prev })
+	got := resolveSweepScheme(context.Background(), "never-resolves.invalid", port, "")
+	if !got.reachable || got.url != "http://never-resolves.invalid:"+port {
+		t.Errorf("%+v; want the looked-up address dialled and the name kept in the URL", got)
+	}
+}
+
+// The scheme stage's pool never exceeds probeSchemeConnectWorkers, however wide
+// the barrier policy runs: every worker may hold a connect nothing answers.
+func TestSchemeStageWidthIsCapped(t *testing.T) {
+	if got := min(sweepFanOutWidth(25), probeSchemeConnectWorkers); got != probeSchemeConnectWorkers {
+		t.Errorf("width at the default concurrency = %d, want %d", got, probeSchemeConnectWorkers)
+	}
+	var mu sync.Mutex
+	inFlight, widest := 0, 0
+	items := make([]int, 200)
+	sweepFanOutWorkers(context.Background(), probeSchemeConnectWorkers, items, func(int) {
+		mu.Lock()
+		inFlight++
+		widest = max(widest, inFlight)
+		mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+	})
+	if widest > probeSchemeConnectWorkers {
+		t.Errorf("%d workers ran at once, want at most %d", widest, probeSchemeConnectWorkers)
 	}
 }

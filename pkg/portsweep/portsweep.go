@@ -30,6 +30,7 @@ package portsweep
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -250,12 +251,44 @@ func finalize(res Result, open []PortResult, tcpOpen int, honeypotRatio float64)
 // to decide which scheme a schemeless target speaks, and two independently
 // tuned connect probes would be two answers to "is this port open".
 func TCPReachable(ctx context.Context, dialer *net.Dialer, host string, port int) bool {
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err != nil {
-		return false
+	return dialTCP(ctx, dialer.DialContext, host, port) == dialOpen
+}
+
+// dialOutcome is what one connect said: accepted, refused (or unreachable,
+// unresolvable), or nothing at all before its deadline.
+type dialOutcome int
+
+const (
+	dialOpen dialOutcome = iota
+	dialClosed
+	dialTimedOut
+)
+
+// dialTCP connects to host:port with dial and says which of the three answers
+// it got. The one connect behind TCPReachable and the scheme resolver, so the
+// port sweep and the resolver cannot answer "is this port open" two ways. A
+// timeout is told apart from a refusal because only a refusal proves the port
+// closed - see SchemeResolution.TimedOut.
+func dialTCP(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), host string, port int) dialOutcome {
+	conn, err := dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err == nil {
+		_ = conn.Close()
+		return dialOpen
 	}
-	_ = conn.Close()
-	return true
+	if isDialTimeout(err) {
+		return dialTimedOut
+	}
+	return dialClosed
+}
+
+// isDialTimeout reports a connect that ran out of time: the deadline, or a
+// network error that says it timed out (a DNS lookup lost under load included).
+func isDialTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // confirmHTTP sends a GET to host:port over the hinted scheme, falling back to

@@ -2,9 +2,11 @@ package runner
 
 import (
 	"context"
+	"net"
 	"net/url"
 	"strings"
 
+	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/portsweep"
 )
 
@@ -16,6 +18,12 @@ type sweepScheme struct {
 	// reachable is false when no port answered a TCP connect, so the sweep can
 	// skip the HTTP request entirely instead of paying the read timeout.
 	reachable bool
+	// timedOut is set when no port accepted a connect and at least one connect
+	// timed out rather than being refused: filtered, counted apart from closed.
+	timedOut bool
+	// unresolved is set when the name has no address: never connected to, and
+	// counted apart from a closed port.
+	unresolved bool
 }
 
 // splitSweepTarget breaks a normalized target URL into the parts the resolver
@@ -54,10 +62,34 @@ func splitSweepTarget(raw string) (host, port, pathAndRest string, ok bool) {
 // with no port: every host that answers today produces a byte-identical record,
 // and the `http -> 301 -> https` hop an https-first guess would skip past is a
 // signal some consumers read in its own right.
+//
+// The name is resolved FIRST, through the process's shared DNS cache
+// (database.ResolveHostnameNow, bounded and retried there), and the connects go
+// to its addresses. A lookup inside the connect's 3s bound is what turned slow
+// DNS into dead hosts: a sweep of one zone keeps its nameservers busy, a burst
+// of lookups loses answers, and a lookup that missed the bound read as a port
+// that never answered. The answer is the one the DNS prefetch stage reads back,
+// so each name is looked up once.
 func resolveSweepScheme(ctx context.Context, host, port, rest string) sweepScheme {
-	res := portsweep.ResolveScheme(ctx, host, port, rest, portsweep.SchemeOptions{})
-	return sweepScheme{url: res.URL, reachable: res.Reachable}
+	var addrs []string
+	if net.ParseIP(host) == nil {
+		a, aaaa, _ := sweepLookup(ctx, host)
+		if len(a) > 0 {
+			addrs = append(addrs, a[0])
+		}
+		if len(aaaa) > 0 {
+			addrs = append(addrs, aaaa[0])
+		}
+		if len(addrs) == 0 {
+			return sweepScheme{unresolved: true}
+		}
+	}
+	res := portsweep.ResolveScheme(ctx, host, port, rest, portsweep.SchemeOptions{Addrs: addrs})
+	return sweepScheme{url: res.URL, reachable: res.Reachable, timedOut: res.TimedOut}
 }
+
+// sweepLookup is the lookup resolveSweepScheme makes, swapped by tests.
+var sweepLookup = database.ResolveHostnameNow
 
 // applyResolvedSchemes rewrites the target list with the schemes the prefetch
 // stage resolved, dropping the endpoints nothing answered on.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	neturl "net/url"
@@ -68,26 +69,35 @@ var dnsGroup singleflight.Group
 // dnsBackgroundSem bounds the one caller that has no bound of its own:
 // scheduleHostnameResolve, which spawns a naked goroutine per record on the
 // write path, so a broad scan could otherwise fan out into thousands of
-// simultaneous resolvers.
-//
-// It is charged there rather than inside resolveAndCache, which is what lets a
-// self-bounded caller resolve at its own width. The probe's prefetch stage runs
-// a worker pool capped at probeDNSConcurrencyMax and does nothing else while it
-// waits; charging it against this budget too meant its 128 workers funnelled
-// into 16 slots, so the stage ran at an eighth of its stated concurrency - and
-// because it is a barrier ahead of the first request, that showed up as
-// time-to-first-result on every sweep of a large list. A second, wider semaphore
-// for those callers would have been ceremony: sized to the prefetch ceiling it
-// could never deny a slot, and it coupled a constant here to one in the runner.
+// simultaneous resolvers. It is charged there, at the call site.
 var dnsBackgroundSem = make(chan struct{}, 16)
+
+// dnsSweepSem bounds the lookups a blocking caller waits on
+// (ResolveHostnameNow): the probe's scheme and DNS stages, whose worker pools
+// run up to 128 wide.
+//
+// Narrower than those pools because a wide burst of lookups loses answers
+// rather than queueing them. Measured from a cloud sandbox on 2026-12-02,
+// resolving 400 names of one zone that all resolve: 16 lookups in flight
+// answered 399 within 8s, 64 answered 376, and 100 answered 217 within 3s -
+// the misses were timeouts, and every miss became a "dead" host downstream.
+// The stage takes a little longer to clear its list; it stops dropping hosts.
+var dnsSweepSem = make(chan struct{}, 16)
 
 // dnsLookupTimeout bounds one resolution attempt.
 //
 // net.Resolver applies no deadline of its own without a context, so a lookup
 // inherited whatever the system resolver chose - on a misconfigured resolv.conf,
 // tens of seconds - while holding a semaphore slot for all of it. A slow
-// resolver should cost a slot briefly, not remove it from the pool.
-const dnsLookupTimeout = 5 * time.Second
+// resolver should cost a slot briefly, not remove it from the pool. 8s rather
+// than less because a cold name is a recursive resolution through the zone's
+// own nameservers, which a sweep of one zone keeps busy (see dnsSweepSem).
+const dnsLookupTimeout = 8 * time.Second
+
+// dnsLookupAttempts is how many times a resolution that TIMED OUT is asked: a
+// lost UDP answer is not an answer, and the second ask usually lands. A
+// definite answer (NXDOMAIN, an address) is never re-asked.
+const dnsLookupAttempts = 2
 
 // dnsKey normalizes a hostname into the cache key. Every entry point takes it,
 // so the write path and the read path cannot key the same host differently —
@@ -192,6 +202,14 @@ func ResolveHostnameNow(ctx context.Context, hostname string) (ipv4, ipv6, cname
 	// answer, and resolveAndCache already has it in hand. Returning half of it
 	// forced the caller into a second CachedDNS round trip to read back the entry
 	// this call had just written.
+	// Charged before the flight, so dnsLookupTimeout starts once a slot is held
+	// rather than running down while the caller queues.
+	select {
+	case dnsSweepSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, nil
+	}
+	defer func() { <-dnsSweepSem }()
 	entry, _ := resolveAndCache(ctx, key, true)
 	return entry.a, entry.aaaa, entry.cname
 }
@@ -227,9 +245,22 @@ func resolveAndCache(ctx context.Context, key string, wantCNAME bool) (dnsEntry,
 		group = key + "\x00cname"
 	}
 	ch := dnsGroup.DoChan(group, func() (any, error) {
-		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dnsLookupTimeout)
-		defer cancel()
-		entry := lookupHostname(lctx, key, wantCNAME)
+		var entry dnsEntry
+		timedOut := false
+		for range dnsLookupAttempts {
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dnsLookupTimeout)
+			entry, timedOut = lookupHostname(lctx, key, wantCNAME)
+			cancel()
+			if !timedOut {
+				break
+			}
+		}
+		// A lookup that timed out on every attempt is congestion, not a negative
+		// answer: left uncached, so the next caller asks again rather than reading
+		// "does not resolve" for dnsNegativeTTL.
+		if timedOut {
+			return entry, nil
+		}
 		entry.cnameChecked = wantCNAME
 		if !wantCNAME {
 			// Carry forward a chain this process already observed rather than
@@ -290,14 +321,23 @@ func CachedDNS(hostname string) (a, aaaa, cname []string) {
 // meant. IPv4 is preferred for it because that is what the dialer will almost
 // always pick on a dual-stack host, so the column keeps describing where the
 // request actually went.
-func lookupHostname(ctx context.Context, hostname string, wantCNAME bool) dnsEntry {
-	entry := dnsEntry{expiry: time.Now().Add(dnsNegativeTTL)}
+//
+// timedOut reports that the address lookup ran out of time rather than being
+// answered - the one failure worth asking again (see dnsLookupAttempts).
+func lookupHostname(ctx context.Context, hostname string, wantCNAME bool) (entry dnsEntry, timedOut bool) {
+	entry = dnsEntry{expiry: time.Now().Add(dnsNegativeTTL)}
 
 	// The Resolver's context form, not the package-level net.LookupHost: that one
 	// takes no deadline and inherits whatever the system resolver was configured
 	// with, so a misconfigured resolv.conf turned every dead host into a
 	// multi-second hold on a concurrency slot that nothing could interrupt.
-	addrs, err := net.DefaultResolver.LookupHost(ctx, hostname)
+	addrs, err := lookupHost(ctx, hostname)
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &dnsErr) && dnsErr.IsTimeout) {
+			return entry, true
+		}
+	}
 	if err == nil {
 		for _, a := range addrs {
 			switch ip := net.ParseIP(a); {
@@ -324,15 +364,22 @@ func lookupHostname(ctx context.Context, hostname string, wantCNAME bool) dnsEnt
 	// CNAME of itself would be noise on every non-aliased host. LookupCNAME
 	// returns a trailing dot.
 	if !wantCNAME {
-		return entry
+		return entry, false
 	}
-	if cname, cerr := net.DefaultResolver.LookupCNAME(ctx, hostname); cerr == nil {
+	if cname, cerr := lookupCNAME(ctx, hostname); cerr == nil {
 		if trimmed := strings.TrimSuffix(cname, "."); trimmed != "" && !strings.EqualFold(trimmed, hostname) {
 			entry.cname = []string{trimmed}
 		}
 	}
-	return entry
+	return entry, false
 }
+
+// lookupHost and lookupCNAME are the resolver calls lookupHostname makes,
+// swapped by tests for a resolver that drops answers.
+var (
+	lookupHost  = net.DefaultResolver.LookupHost
+	lookupCNAME = net.DefaultResolver.LookupCNAME
+)
 
 // literalIPEntry builds the cache entry for a hostname that is already an IP
 // literal: it resolves to itself, in its own family, with no CNAME.

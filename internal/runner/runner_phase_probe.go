@@ -557,6 +557,23 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 	r.printPhaseDetail(detail + " in " + terminal.HiPurple(fmtDuration(time.Since(start))))
 }
 
+// probeSchemeConnectWorkers caps the scheme stage's pool, below the barrier
+// stages' policy, because each worker holds a connect that may never be
+// answered, and unanswered connects are what a NAT runs out of.
+//
+// Measured from a cloud sandbox on 2026-12-02. Connects to live addresses all
+// succeeded at 1,000 starts a second on their own. Held beside a steady stream
+// of connects to filtered addresses, they kept succeeding (77 of 80) with 8, 16
+// or 32 such connects pending, and all failed (0 of 50) with 64; after the
+// filtered connects were given up the egress came back within ten seconds. A
+// sweep of a zone that drops SYNs is mostly such connects: four probes holding
+// 100 each answered 28 of 120 live names, one holding 20 answered 44 of 47.
+// The budget is the whole machine's, so this leaves headroom under 32 for one
+// probe beside other traffic; a caller running several probes at once shares
+// it (gimorra runs its probe batches one at a time). A fully filtered 200-name
+// list takes about 50s at this width.
+const probeSchemeConnectWorkers = 24
+
 // sweepFanOut runs fn over items on a bounded worker pool, stopping early if
 // ctx is cancelled. Reports whether every item was dispatched.
 //
@@ -566,11 +583,23 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 // one place. Two hand-rolled copies of the same pool is how the two stages come
 // to run at different widths for no stated reason.
 func sweepFanOut[T any](ctx context.Context, requestConcurrency int, items []T, fn func(T)) (complete bool) {
+	return sweepFanOutWorkers(ctx, sweepFanOutWidth(requestConcurrency), items, fn)
+}
+
+// sweepFanOutWidth is the barrier stages' pool width for a request
+// concurrency - the policy sweepFanOut states.
+func sweepFanOutWidth(requestConcurrency int) int {
+	return min(max(requestConcurrency, 1)*probeDNSConcurrencyFactor, probeDNSConcurrencyMax)
+}
+
+// sweepFanOutWorkers is sweepFanOut on a pool of exactly workers goroutines (at
+// most one per item), for the stage that runs narrower than the policy: the
+// scheme stage (probeSchemeConnectWorkers).
+func sweepFanOutWorkers[T any](ctx context.Context, workers int, items []T, fn func(T)) (complete bool) {
 	if len(items) == 0 {
 		return true
 	}
-	workers := min(max(requestConcurrency, 1)*probeDNSConcurrencyFactor, probeDNSConcurrencyMax)
-	workers = min(workers, len(items))
+	workers = min(max(workers, 1), len(items))
 
 	queue := make(chan T)
 	var wg sync.WaitGroup
@@ -652,7 +681,7 @@ func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int
 	var mu sync.Mutex
 	out := make(map[string]sweepScheme, len(work))
 
-	sweepFanOut(ctx, requestConcurrency, work, func(target string) {
+	sweepFanOutWorkers(ctx, min(sweepFanOutWidth(requestConcurrency), probeSchemeConnectWorkers), work, func(target string) {
 		host, port, rest, ok := splitSweepTarget(target)
 		if !ok {
 			return
@@ -663,9 +692,13 @@ func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int
 		mu.Unlock()
 	})
 
-	var https, dead int
+	var https, dead, filtered, unresolved int
 	for _, res := range out {
 		switch {
+		case res.unresolved:
+			unresolved++
+		case res.timedOut:
+			filtered++
 		case !res.reachable:
 			dead++
 		case strings.HasPrefix(res.url, "https://"):
@@ -674,7 +707,7 @@ func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int
 	}
 	// Only worth a line when it changed something. On a list of explicit URLs
 	// this stage does nothing and should say nothing.
-	if https == 0 && dead == 0 {
+	if https == 0 && dead == 0 && filtered == 0 && unresolved == 0 {
 		return out
 	}
 	detail := fmt.Sprintf("Scheme: resolved %s schemeless target(s)",
@@ -682,8 +715,19 @@ func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int
 	if https > 0 {
 		detail += fmt.Sprintf(" | %s over https", terminal.Orange(fmt.Sprintf("%d", https)))
 	}
+	// Three different reasons nothing is requested, kept apart: a refused
+	// connect, a connect nothing answered, and a name with no address.
 	if dead > 0 {
-		detail += terminal.Gray(fmt.Sprintf(" | %d no open port (skipped, not requested)", dead))
+		detail += terminal.Gray(fmt.Sprintf(" | %d no open port", dead))
+	}
+	if filtered > 0 {
+		detail += terminal.Gray(fmt.Sprintf(" | %d filtered (connect timed out)", filtered))
+	}
+	if unresolved > 0 {
+		detail += terminal.Gray(fmt.Sprintf(" | %d did not resolve", unresolved))
+	}
+	if dead+filtered+unresolved > 0 {
+		detail += terminal.Gray(" (skipped, not requested)")
 	}
 	r.printPhaseDetail(detail + " in " + terminal.HiPurple(fmtDuration(time.Since(start))))
 	return out
