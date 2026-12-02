@@ -89,6 +89,19 @@ func TestHostBoundHeadersMiddleware(t *testing.T) {
 		}
 	})
 
+	// A cookie both bound and already in the jar is sent once, with the bound
+	// value; the jar's other cookies still follow.
+	t.Run("bound cookie in the jar is not sent twice", func(t *testing.T) {
+		for _, jar := range []string{"sid=1; jar=2", "sid=stale; jar=2", "jar=2; sid=1"} {
+			req := hostBoundRequest(t, startURL)
+			req.Header.Set("Cookie", jar)
+			got := sendHostBound(t, startHost, cookie, req)
+			if c := got.Header.Get("Cookie"); c != "sid=1; jar=2" {
+				t.Errorf("jar %q: Cookie = %q, want %q", jar, c, "sid=1; jar=2")
+			}
+		}
+	})
+
 	t.Run("Host override on start host only", func(t *testing.T) {
 		got := sendHostBound(t, startHost, hostOverride, hostBoundRequest(t, startURL))
 		if got.Host != "internal.test" {

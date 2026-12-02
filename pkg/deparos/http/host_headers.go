@@ -3,6 +3,8 @@ package http
 import (
 	nethttp "net/http"
 	"strings"
+
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 )
 
 // HostBoundHeadersMiddleware attaches headers to requests whose URL hostname
@@ -14,7 +16,8 @@ import (
 // A header the request already carries is left alone, with two exceptions.
 // Cookie is merged, bound cookies first: by the time a request reaches a
 // middleware the client's cookie jar has already added its own cookies, and
-// both must be sent. Host is applied only when the request has no override of
+// both must be sent — once each, so a jar cookie with a bound cookie's name is
+// dropped and the bound value wins. Host is applied only when the request has no override of
 // its own.
 //
 // Place it OUTERMOST, so the headers are on every retry of a request. An empty
@@ -55,11 +58,9 @@ func (h *hostBoundRoundTripper) RoundTrip(req *nethttp.Request) (*nethttp.Respon
 				out.Host = value
 			}
 		case strings.EqualFold(key, "Cookie"):
-			if existing := out.Header.Get("Cookie"); existing != "" {
-				out.Header.Set("Cookie", value+"; "+existing)
-			} else {
-				out.Header.Set("Cookie", value)
-			}
+			// Bound cookies first; a jar cookie of the same name is dropped
+			// so the server never sees one cookie twice.
+			out.Header.Set("Cookie", httpmsg.MergeCookieHeaders(value, out.Header.Get("Cookie")))
 		default:
 			if out.Header.Get(key) == "" {
 				out.Header.Set(key, value)
