@@ -46,6 +46,8 @@ A **State** is a DOM snapshot identified by `SHA256(strippedDOM)[:16]`. The **St
 
 **Near-duplicate detection** is structural: each state carries a `StructID`, a 64-bit SimHash over its DOM's tag-path shingles. A newly captured state on the same URL template (id-like path segments collapsed, query dropped) whose SimHash is within 3 bits of an existing state's is treated as that state — a counter, a timestamp or one changed list item no longer makes a new state to explore. States are otherwise identified exactly by their stripped-DOM hash.
 
+Only a DOM with at least 30 elements gets a `StructID`; a smaller page (a wizard step, an error page) differs mostly in text, which the SimHash ignores, so it never folds. With frames crawled, a state's DOM is the page's document followed by each frame's document, and the 30-element floor applies per document: the capture folds only when its largest single document reaches 30 elements on its own (the SimHash still covers all of them). A page made of small documents therefore keeps one state per text change inside any of its frames, while a big page keeps folding however many small frames (ads, analytics, captchas) it embeds.
+
 ### Actions and Candidate Elements
 
 Candidate clickable elements are discovered via CSS selectors (`a`, `button`, `[onclick]`, `[role=button]`, `input[type=submit]`, framework-specific bindings like `[ng-click]`, `[v-on:click]`, etc.). Each candidate becomes an **Eventable** (graph edge) once fired, linking a source state to a target state with an event type (click, hover, enter).

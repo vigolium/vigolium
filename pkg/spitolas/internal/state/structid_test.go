@@ -59,3 +59,87 @@ func TestGraphFoldsStructuralClones(t *testing.T) {
 		t.Error("SameStructure must accept a clone rendering")
 	}
 }
+
+// framePage is a small framed document: a handful of elements whose text a
+// click rewrites, as on the iframe test site.
+func framePage(text string) string {
+	return "<html><head><title>f</title></head><body><div><p>frame</p><a>one</a><a>two</a></div><div id=\"content\">" + text + "</div></body></html>"
+}
+
+// A capture of a page with its frames gets a StructID only when one of its
+// documents reaches minStructElements on its own: the flattened sum of a few
+// tiny documents is not a template.
+func TestStructIDPerDocument(t *testing.T) {
+	c := NewComparatorDefault()
+
+	small := func(text string) string {
+		return framePage("top") + framePage("a") + framePage(text) + framePage("b") + framePage("c")
+	}
+	if _, n := structShingles(c.PrepareForComparison(small("x"))); n < minStructElements {
+		t.Fatalf("fixture: flattened capture has %d elements, want >= %d so the per-document rule is what decides", n, minStructElements)
+	}
+	if _, n := structShingles(StripDOM(framePage("x"), DefaultStripTags, DefaultStripAttrs)); n >= minStructElements {
+		t.Fatalf("fixture: one frame document has %d elements, want < %d", n, minStructElements)
+	}
+	if got := len(captureDocuments(small("x"))); got != 5 {
+		t.Fatalf("captureDocuments split the capture into %d documents, want 5", got)
+	}
+
+	s1 := c.CreateState("https://app.test/", small("first text"), 1)
+	s2 := c.CreateState("https://app.test/", small("second text"), 1)
+	if s1.StructID != 0 || s2.StructID != 0 {
+		t.Errorf("small framed captures: StructID = %x, %x, want 0", s1.StructID, s2.StructID)
+	}
+	g := NewGraph()
+	g.PutIfAbsent(s1)
+	if _, added := g.PutIfAbsent(s2); !added {
+		t.Error("a text change inside a small frame must be a new state")
+	}
+
+	// A big page keeps folding with small frames inside it.
+	big := func(text string) string { return listPage(20, "page") + framePage("a") + framePage(text) }
+	b1 := c.CreateState("https://app.test/list", big("first text"), 1)
+	b2 := c.CreateState("https://app.test/list", big("second text"), 1)
+	if b1.StructID == 0 || b1.StructID != StructSimHash(b1.StrippedDOM) {
+		t.Errorf("big framed capture: StructID = %x, want the flattened DOM's SimHash %x", b1.StructID, StructSimHash(b1.StrippedDOM))
+	}
+	if _, added := g.PutIfAbsent(b1); !added {
+		t.Fatal("first big page must be added")
+	}
+	if canon, added := g.PutIfAbsent(b2); added || canon.ID != b1.ID {
+		t.Errorf("big page with a changed small frame must fold into %s, got added=%v id=%s", b1.ID, added, canon.ID)
+	}
+
+	// One document: the floor is the whole capture's, as before.
+	if s := c.CreateState("https://app.test/one", listPage(20, "x"), 1); s.StructID == 0 {
+		t.Error("single big document lost its StructID")
+	}
+	if s := c.CreateIndexState("https://app.test/", small("x")); s.StructID != 0 {
+		t.Errorf("index from small framed capture: StructID = %x, want 0", s.StructID)
+	}
+}
+
+func TestCaptureDocuments(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want int
+	}{
+		{"single document", "<html><body><p>x</p></body></html>", 1},
+		{"no html tag", "<p>x</p>", 1},
+		{"two documents", "<html><body></body></html><html><body></body></html>", 2},
+		{"doctype starts the next document", "<!DOCTYPE html><html><body></body></html><!DOCTYPE html><html><body></body></html>", 2},
+		{"html inside a script does not split", `<html><body><script>var s = "</p><html><body>";</script></body></html>`, 1},
+		{"upper-case tag", "<html><body></body></html><HTML><BODY></BODY></HTML>", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			docs := captureDocuments(tc.raw)
+			if len(docs) != tc.want {
+				t.Errorf("got %d documents %q, want %d", len(docs), docs, tc.want)
+			}
+			if strings.Join(docs, "") != tc.raw {
+				t.Errorf("documents do not reassemble the capture: %q", docs)
+			}
+		})
+	}
+}

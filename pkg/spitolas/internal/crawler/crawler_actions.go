@@ -463,14 +463,13 @@ func (c *Crawler) checkOnURLState(ctx context.Context, w *tabWorker, page *brows
 		return
 	}
 
-	// Strip DOM for comparison via the comparator so this state's identity uses
-	// the exact same stripping + volatile-content normalization as every other
-	// state (otherwise a clock/nonce here would still mint a fresh state, and a
-	// config-customized strip set would be ignored on this path).
-	strippedDOM := c.comparator.PrepareForComparison(combinedDOM)
+	// Built by the comparator so this state's identity uses the exact same
+	// stripping, volatile-content normalization and StructID rule as every
+	// other state (otherwise a clock/nonce here would still mint a fresh state,
+	// and a config-customized strip set would be ignored on this path).
 	currentURL, _ := page.URL()
 
-	newState := state.New(currentURL, combinedDOM, strippedDOM, 1)
+	newState := c.comparator.CreateState(currentURL, combinedDOM, 1)
 	c.releaseRawHTML(newState)
 	// Marked before the insert: once in the graph the state is visible to the
 	// other tabs, and a later write would race their reads. A clone discards

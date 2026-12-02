@@ -23,14 +23,13 @@ import (
 //   - backtracking records a "reload" edge from the state it leaves to the index
 //     (the state the crawl ends in has none).
 //
-// One behaviour removes states Crawljax has: structural near-duplicate
-// detection (state.StructSimHash, docs/native-scan/phases/spidering.md). Every
-// element on this site only rewrites the text of a #content div or a button's
-// value, so every page a click reaches has the index's tag structure. While the
-// captured DOM stays under minStructElements (the frames not crawled) each
-// reached page is still its own state; once the four frame documents are
-// flattened into it (CrawlFrames) it has enough elements to get a StructID,
-// and every page after the first is a structural clone of the first.
+// Structural near-duplicate detection (state.StructSimHash,
+// docs/native-scan/phases/spidering.md) does not fold this site. Every element
+// on it only rewrites the text of a #content div or a button's value, so every
+// page a click reaches has the index's tag structure, but no single document
+// on the site reaches minStructElements. The flattened DOM of the index and its
+// four frame documents does; the element floor applies per document, so each
+// reached page is still its own state (state.Comparator.structID).
 // =============================================================================
 
 // iframeSiteClicks is the number of click edges per frame context a depth-one
@@ -46,7 +45,7 @@ var iframeSiteClicks = map[string]int{
 }
 
 // TestIFrameCrawlable tests crawling into iframes, including nested ones.
-// Expected: 2 states, 12 edges
+// Expected: 12 states, 21 edges
 //
 // The site has 11 clickable elements across five frame contexts (see
 // iframeSiteClicks).
@@ -54,14 +53,12 @@ var iframeSiteClicks = map[string]int{
 // MaxDepth is 1: with per-state click-once every state reached re-offers all
 // eleven elements, so a deeper crawl of this site does not converge within any
 // reasonable budget and its counts would only measure how far it got. At depth
-// one each element is clicked once from the index (11 click edges). The first
-// click's page is a new state; the other ten are its structural clones (see
-// above), so the crawl has 2 states, and its backtracks are one reload edge
-// from that state to the index.
+// one each element is clicked once from the index (11 states + the index, 11
+// click edges) and every state but the last backtracks (10 reload edges).
 func TestIFrameCrawlable(t *testing.T) {
 	const (
-		NUMBER_OF_STATES = 2
-		NUMBER_OF_EDGES  = 12
+		NUMBER_OF_STATES = 12
+		NUMBER_OF_EDGES  = 21
 	)
 
 	server := testutil.IFrameSiteServer()
@@ -286,15 +283,13 @@ func TestIFramesWildcardsNotCrawled(t *testing.T) {
 
 // TestCrawlingOnlySubFrames tests excluding a nested frame path while its
 // parent frame is still crawled.
-// Expected: NUMBER_OF_STATES = 2, NUMBER_OF_EDGES = 11 — TestIFrameCrawlable's
-// depth-one crawl minus the click edge of the one element inside
-// frame1.frame10. The excluded frame's document is still captured, so the
-// remaining ten clicks fold into one state exactly as there. See
-// TestIFrameCrawlable for why MaxDepth is 1.
+// Expected: NUMBER_OF_STATES = 11, NUMBER_OF_EDGES = 19 — TestIFrameCrawlable's
+// depth-one crawl minus the one element inside frame1.frame10 (one state, its
+// click edge and its reload edge). See TestIFrameCrawlable for why MaxDepth is 1.
 func TestCrawlingOnlySubFrames(t *testing.T) {
 	const (
-		NUMBER_OF_STATES = 2
-		NUMBER_OF_EDGES  = 11
+		NUMBER_OF_STATES = 11
+		NUMBER_OF_EDGES  = 19
 	)
 
 	server := testutil.IFrameSiteServer()

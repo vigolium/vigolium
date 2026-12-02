@@ -329,13 +329,17 @@ func (c *Comparator) PrepareForComparison(rawHTML string) string {
 // CreateState creates a state from raw HTML, stripping as configured.
 func (c *Comparator) CreateState(url, rawHTML string, depth int) *State {
 	strippedDOM := c.PrepareForComparison(rawHTML)
-	return New(url, rawHTML, strippedDOM, depth)
+	s := New(url, rawHTML, strippedDOM, depth)
+	s.StructID = c.structID(rawHTML, strippedDOM)
+	return s
 }
 
 // CreateIndexState creates the index state from raw HTML.
 func (c *Comparator) CreateIndexState(url, rawHTML string) *State {
 	strippedDOM := c.PrepareForComparison(rawHTML)
-	return NewIndex(url, rawHTML, strippedDOM)
+	s := NewIndex(url, rawHTML, strippedDOM)
+	s.StructID = c.structID(rawHTML, strippedDOM)
+	return s
 }
 
 // CalculateDistance calculates the normalized Levenshtein distance between two states.

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/html"
 )
 
 // Structural near-duplicate detection. State identity is the exact
@@ -20,7 +22,9 @@ import (
 // URL template are clones.
 const structMaxHamming = 3
 
-// minStructElements is the smallest element count that gets a StructID.
+// minStructElements is the smallest element count that gets a StructID. A
+// capture of a page with its frames must reach it in one document (see
+// Comparator.structID), not only in the flattened sum.
 const minStructElements = 30
 
 var tagTokenRe = regexp.MustCompile(`<(/?)([a-zA-Z][a-zA-Z0-9-]*)[^>]*?(/?)>`)
@@ -32,8 +36,22 @@ var voidTags = map[string]bool{
 }
 
 // StructSimHash is the 64-bit SimHash of html's tag-path shingles (each
-// element's root-to-element tag path is one shingle).
+// element's root-to-element tag path is one shingle), or 0 when html has
+// fewer than minStructElements elements.
 func StructSimHash(html string) uint64 {
+	sum, n := structShingles(html)
+	// Too little structure to call two pages the same template: a small DOM
+	// (a wizard step, an error page) differs mostly in text, which SimHash
+	// ignores, so such pages never fold (StructID 0).
+	if n < minStructElements {
+		return 0
+	}
+	return sum
+}
+
+// structShingles is the SimHash of html's tag-path shingles and the number of
+// elements it was built from.
+func structShingles(html string) (uint64, int) {
 	var weights [64]int
 	var stack []string
 	n := 0
@@ -64,19 +82,78 @@ func StructSimHash(html string) uint64 {
 			stack = append(stack, tag)
 		}
 	}
-	// Too little structure to call two pages the same template: a small DOM
-	// (a wizard step, an error page) differs mostly in text, which SimHash
-	// ignores, so such pages never fold (StructID 0).
-	if n < minStructElements {
-		return 0
-	}
 	var out uint64
 	for b := 0; b < 64; b++ {
 		if weights[b] > 0 {
 			out |= 1 << uint(b)
 		}
 	}
-	return out
+	return out, n
+}
+
+// structID is the StructID of a captured DOM: rawHTML as captured, stripped
+// its PrepareForComparison form.
+//
+// A page captured with its frames (browser.Page.HTMLWithFramesFiltered) is
+// the top document's HTML followed by each frame document's, and stripping
+// parses that into one tree, so the flattened DOM of a page and a few tiny
+// frames clears minStructElements although no document in it does. Each of
+// those documents differs mostly in text, which is exactly what the floor
+// keeps from folding, so the floor applies per document: a multi-document
+// capture gets a StructID only when its largest document reaches
+// minStructElements on its own. The SimHash itself still covers the whole
+// capture. A big page keeps folding however many small frames it embeds
+// (ad, analytics and captcha frames are common); a page made of small
+// documents never folds.
+func (c *Comparator) structID(rawHTML, stripped string) uint64 {
+	sum := StructSimHash(stripped)
+	if sum == 0 {
+		return 0
+	}
+	docs := captureDocuments(rawHTML)
+	if len(docs) < 2 {
+		return sum
+	}
+	for _, doc := range docs {
+		if _, n := structShingles(StripDOM(doc, c.stripTags, c.stripAttrs)); n >= minStructElements {
+			return sum
+		}
+	}
+	return 0
+}
+
+// captureDocuments splits a captured DOM into the documents it was built
+// from. A document starts at a doctype or an <html> start tag once the one
+// before it has had its own <html>. The tokenizer reads script and style
+// bodies as text, so an "<html>" string inside a script does not split.
+func captureDocuments(rawHTML string) []string {
+	var docs []string
+	z := html.NewTokenizer(strings.NewReader(rawHTML))
+	start, off, sawHTML := 0, 0, false
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		size := len(z.Raw())
+		switch tt {
+		case html.DoctypeToken:
+			if sawHTML {
+				docs = append(docs, rawHTML[start:off])
+				start, sawHTML = off, false
+			}
+		case html.StartTagToken:
+			if name, _ := z.TagName(); string(name) == "html" {
+				if sawHTML {
+					docs = append(docs, rawHTML[start:off])
+					start = off
+				}
+				sawHTML = true
+			}
+		}
+		off += size
+	}
+	return append(docs, rawHTML[start:])
 }
 
 // StructHamming is the bit distance between two StructIDs.
