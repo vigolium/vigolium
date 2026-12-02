@@ -681,6 +681,12 @@ the icon hash (`fingerprint`, `run probe --favicon`; `favicon_mmh3`, and
 baseline. `vigolium schema storage` describes the database's tables and which
 `-j` field each column surfaces as.
 
+`vigolium dns` writes its answers, then exits on transport failures: when no
+query got a response (timeout, refused, unreachable resolver) it exits `1` with
+`error.code: "no_targets_reachable"`; when only some failed it exits `5` with
+`partial`, and each answer's `errors` names the record types that failed.
+NXDOMAIN or an empty answer is a response, not a failure.
+
 The fingerprint report says which reads have no answer: `fingerprint.errors[]`
 holds `{path, kind, error}` (plus `method`, `host` for a vhost read and
 `probe`), `kind` one of `network`, `budget`, `scope`, `blocked`, `cancelled`,

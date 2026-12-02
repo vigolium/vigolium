@@ -2,17 +2,28 @@ package cli
 
 import (
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vigolium/vigolium/pkg/apicontract"
+	"github.com/vigolium/vigolium/pkg/dnsresolve"
 )
 
 // fakeDNSServer answers app.example.test with an A, an MX and a TXT record and
 // NXDOMAIN for anything else.
 func fakeDNSServer(t *testing.T) string {
+	t.Helper()
+	return fakeDNSServerDropping(t)
+}
+
+// fakeDNSServerDropping is fakeDNSServer that never answers a question of a
+// drop type, so the client's query for it times out.
+func fakeDNSServerDropping(t *testing.T, drop ...uint16) string {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -23,6 +34,9 @@ func fakeDNSServer(t *testing.T) string {
 	}
 	mux := dns.NewServeMux()
 	mux.HandleFunc(".", func(w dns.ResponseWriter, r *dns.Msg) {
+		if slices.Contains(drop, r.Question[0].Qtype) {
+			return
+		}
 		m := new(dns.Msg)
 		m.SetReply(r)
 		if r.Question[0].Name != "app.example.test." {
@@ -90,6 +104,69 @@ func TestDNSRefusesOutOfScopeNames(t *testing.T) {
 	code, stdout, stderr := runA3(t, home, "dns", "out.example", "--resolver", "127.0.0.1:1", "-j")
 	require.Equal(t, 2, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
 	assert.Contains(t, stdout+stderr, "--ignore-scope")
+}
+
+// A run where no query got a response is exit 1 (no_targets_reachable); one
+// where only some failed is exit 5 (partial); NXDOMAIN is an answer. The -j
+// document is written either way.
+func TestDNSExitsOnTransportFailures(t *testing.T) {
+	if testing.Short() {
+		t.Skip("re-execs the CLI")
+	}
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	dead := pc.LocalAddr().String()
+	require.NoError(t, pc.Close())
+	addr := fakeDNSServerDropping(t, dns.TypeTXT)
+	e := newB5Env(t)
+
+	code, stdout, stderr := e.run(t, nil, "dns", "app.example.test", "--resolver", dead, "--ignore-scope",
+		"--type", "a,txt", "--timeout", "300ms", "--no-store", "-j")
+	require.Equal(t, ExitError, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+	doc := oneDoc(t, stdout, stderr)
+	assert.Len(t, doc["items"], 1, "the answers are written before the error")
+	assert.Contains(t, stdout+stderr, string(apicontract.CodeNoTargetsReachable))
+
+	code, stdout, stderr = e.run(t, nil, "dns", "app.example.test", "--resolver", addr, "--ignore-scope",
+		"--type", "a,txt", "--timeout", "300ms", "--no-store", "-j")
+	require.Equal(t, ExitIncomplete, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+	doc = oneDoc(t, stdout, stderr)
+	ans := doc["items"].([]any)[0].(map[string]any)
+	assert.Equal(t, []any{"192.0.2.10"}, ans["a"])
+	assert.Contains(t, stdout+stderr, `"partial"`)
+
+	code, stdout, stderr = e.run(t, nil, "dns", "missing.example.test", "--resolver", addr, "--ignore-scope",
+		"--type", "a", "--timeout", "300ms", "--no-store", "-j")
+	require.Equal(t, 0, code, "NXDOMAIN is an answer\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+}
+
+func TestDNSOutcomeError(t *testing.T) {
+	ok := dnsresolve.Answer{Name: "a.test", Rcode: "NOERROR", A: []string{"192.0.2.1"}}
+	nx := dnsresolve.Answer{Name: "nx.test", Rcode: "NXDOMAIN"}
+	dead := dnsresolve.Answer{Name: "d.test", Errors: map[string]string{"a": "i/o timeout", "txt": "i/o timeout"}}
+	half := dnsresolve.Answer{Name: "h.test", Rcode: "NOERROR", A: []string{"192.0.2.2"}, Errors: map[string]string{"txt": "i/o timeout"}}
+
+	require.NoError(t, dnsOutcomeError([]dnsresolve.Answer{ok, nx}))
+
+	cases := []struct {
+		name     string
+		answers  []dnsresolve.Answer
+		wantExit int
+		wantCode apicontract.ErrorCode
+	}{
+		{"every query failed", []dnsresolve.Answer{dead, dead}, ExitError, apicontract.CodeNoTargetsReachable},
+		{"one name unanswered", []dnsresolve.Answer{ok, dead}, ExitIncomplete, apicontract.CodePartial},
+		{"one type failed", []dnsresolve.Answer{half}, ExitIncomplete, apicontract.CodePartial},
+		{"nxdomain and a failed type", []dnsresolve.Answer{nx, half}, ExitIncomplete, apicontract.CodePartial},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := dnsOutcomeError(tc.answers)
+			require.Error(t, err)
+			assert.Equal(t, tc.wantExit, classifyExitCode(err))
+			assert.Equal(t, tc.wantCode, classifyErrorCode(err, tc.wantExit))
+		})
+	}
 }
 
 func TestDigAndHostShimTranslation(t *testing.T) {

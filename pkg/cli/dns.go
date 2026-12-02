@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/vigolium/vigolium/pkg/apicontract"
+	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/dnsresolve"
 	"github.com/vigolium/vigolium/pkg/terminal"
@@ -157,16 +159,24 @@ func runDNS(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// The answers are written first; the exit status says afterwards whether
+	// any query failed in transport.
 	switch {
 	case globalJSON:
 		items, err := dnsShaping.apply(answers)
 		if err != nil {
 			return err
 		}
-		return emitRead(cmd, "", items, int64(len(answers)), 0, len(answers),
-			withExtra("stored", stored), withQuery("hosts", "--has", "dns", "--json"))
+		if err := emitRead(cmd, "", items, int64(len(answers)), 0, len(answers),
+			withExtra("stored", stored), withQuery("hosts", "--has", "dns", "--json")); err != nil {
+			return err
+		}
+		return dnsOutcomeError(answers)
 	case format == "tsv":
-		return writeDNSTSV(answers)
+		if err := writeDNSTSV(answers); err != nil {
+			return err
+		}
+		return dnsOutcomeError(answers)
 	}
 	for _, a := range answers {
 		fmt.Printf("%s  %s\n", terminal.BoldCyan(a.Name), terminal.Gray(a.Rcode))
@@ -181,7 +191,41 @@ func runDNS(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "%s stored %d answer(s); read them back with %s\n", terminal.InfoSymbol(), stored,
 			terminal.Cyan("vigolium hosts --has dns"))
 	}
-	return nil
+	return dnsOutcomeError(answers)
+}
+
+// dnsUnanswered reports whether no query for a's name got a response: every
+// one failed in transport (timeout, refused, unreachable resolver). NXDOMAIN
+// or an empty answer is a response.
+func dnsUnanswered(a dnsresolve.Answer) bool {
+	return len(a.Errors) > 0 && len(a.Records) == 0 && a.Rcode == ""
+}
+
+// dnsOutcomeError is a dns run's exit status, decided from its answers after
+// they were written, as sendOutcomeError is for requests: no query failed is
+// success; no name got any response is no_targets_reachable (exit 1); some
+// queries failed is partial (exit 5).
+func dnsOutcomeError(answers []dnsresolve.Answer) error {
+	failed, unanswered := 0, 0
+	for _, a := range answers {
+		failed += len(a.Errors)
+		if dnsUnanswered(a) {
+			unanswered++
+		}
+	}
+	switch {
+	case failed == 0:
+		return nil
+	case unanswered == len(answers):
+		return clicommon.CLIError{
+			Err:  fmt.Errorf("every DNS query failed (%d name(s)): no resolver answered", len(answers)),
+			Code: apicontract.CodeNoTargetsReachable,
+			Hint: "Check that the resolver is reachable from here (--resolver), or raise --timeout",
+		}
+	default:
+		return incompleteErrorf(apicontract.CodePartial,
+			"%d DNS query(s) failed (%d of %d name(s) got no answer); the result covers the rest", failed, unanswered, len(answers))
+	}
 }
 
 // writeDNSTSV prints one line per record (name, type, ttl, value), or per name
@@ -213,7 +257,7 @@ func storeDNSAnswers(ctx context.Context, answers []dnsresolve.Answer) (int, err
 	}
 	obs := make([]database.HostObservationInput, 0, len(answers))
 	for _, a := range answers {
-		if len(a.Errors) > 0 && len(a.Records) == 0 && a.Rcode == "" {
+		if dnsUnanswered(a) {
 			continue
 		}
 		in := database.HostObservationInput{Hostname: a.Name, Port: 0, Complete: len(a.Errors) == 0,
