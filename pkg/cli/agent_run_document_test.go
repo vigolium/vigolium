@@ -7,9 +7,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -593,6 +596,69 @@ func TestAgentAuditSwarmRefuseForeignPinnedScanUUID(t *testing.T) {
 	for _, u := range []string{auditDone, swarmDone, swarmOther} {
 		matches, _ := filepath.Glob(filepath.Join(st.home, ".vigolium", "*", u))
 		require.Empty(t, matches, "session dir created for refused run %s", u)
+	}
+}
+
+// `swarm --db-isolate` runs into a fresh scratch database, so the pinned
+// --scan-uuid is checked against the destination it merges into: a finished
+// run of another project there is refused before the swap, the session
+// directory or any provider call, and the destination's row is left as it was.
+func TestSwarmDBIsolateChecksPinnedScanUUIDInDestination(t *testing.T) {
+	st := seedC6Store(t)
+	const (
+		otherProject = "11111111-1111-4111-8111-111111111111"
+		otherDone    = "5a000000-0000-4000-8000-0000000000a1"
+		sameDone     = "5a000000-0000-4000-8000-0000000000a2"
+	)
+	var providerHits atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		providerHits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer provider.Close()
+	cfgYAML := "agent:\n  olium:\n    provider: openai-compatible\n    custom_provider:\n      base_url: " + provider.URL + "/v1\n      model_id: m\n"
+	require.NoError(t, os.WriteFile(filepath.Join(st.home, ".vigolium", "vigolium-configs.yaml"), []byte(cfgYAML), 0o600))
+
+	cfg := config.DefaultDatabaseConfig()
+	cfg.Driver = "sqlite"
+	cfg.SQLite.Path = st.db
+	db, err := database.NewDB(cfg)
+	require.NoError(t, err)
+	ctx := context.Background()
+	_, err = db.NewInsert().Model(&database.Project{UUID: otherProject, Name: "other"}).Exec(ctx)
+	require.NoError(t, err)
+	for _, sc := range []database.AgenticScan{
+		{UUID: otherDone, ProjectUUID: otherProject, Mode: "swarm", AgentName: "olium", Status: "completed"},
+		{UUID: sameDone, ProjectUUID: database.DefaultProjectUUID, Mode: "swarm", AgentName: "olium", Status: "completed"},
+	} {
+		s := sc
+		_, err := db.NewInsert().Model(&s).Exec(ctx)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	for _, tc := range []struct {
+		uuid, contains string
+	}{
+		{otherDone, "another project"},
+		{sameDone, "already finished"},
+	} {
+		code, stdout, stderr := st.run(t, "agent", "swarm", "-t", "http://127.0.0.1:9", "--db-isolate", "--scan-uuid", tc.uuid, "-j")
+		require.Equal(t, ExitUsageError, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+		require.Contains(t, stdout+stderr, tc.contains)
+		matches, _ := filepath.Glob(filepath.Join(st.home, ".vigolium", "*", tc.uuid))
+		require.Empty(t, matches, "session dir created for refused run %s", tc.uuid)
+	}
+	require.Zero(t, providerHits.Load(), "a refused run called the provider")
+
+	// The destination's rows are as they were: nothing merged over them.
+	check := newDBAtPath(t, st.db)
+	repo := database.NewRepository(check)
+	for uuid, project := range map[string]string{otherDone: otherProject, sameDone: database.DefaultProjectUUID} {
+		row, err := repo.GetAgenticScan(ctx, uuid)
+		require.NoError(t, err)
+		assert.Equal(t, "completed", row.Status)
+		assert.Equal(t, project, row.ProjectUUID)
 	}
 }
 

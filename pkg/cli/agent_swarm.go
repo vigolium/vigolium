@@ -388,6 +388,16 @@ func runAgentSwarm(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 
+	// Under --db-isolate the run's store is about to become a fresh scratch
+	// file, which holds none of the destination's earlier runs: a pinned
+	// --scan-uuid is checked against the destination first, then against the
+	// working store below like any run's.
+	if globalDBIsolate && globalScanUUID != "" {
+		if err := claimPinnedAgentRunInIsolateDest(cmdContext(cmd), settings, globalScanUUID, "swarm", swarmStartFrom != ""); err != nil {
+			return err
+		}
+	}
+
 	// --db-isolate: scan into a private temp DB and merge into the real --db
 	// (or default DB) at the end, so parallel swarm runs can share one --db
 	// without contending on a single SQLite writer. Registered before the DB

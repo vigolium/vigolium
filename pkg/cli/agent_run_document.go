@@ -425,6 +425,37 @@ func claimPinnedAgentRunResuming(ctx context.Context, repo *database.Repository,
 	return nil
 }
 
+// claimPinnedAgentRunInIsolateDest runs claimPinnedAgentRunResuming against
+// the store a --db-isolate run merges into. It must run before dbIsolateBegin
+// swaps the run onto its scratch database: the scratch file is new and empty,
+// so a check against it alone passed a UUID naming another project's run, or a
+// finished one, in the destination — and the merge then rewrote that row.
+//
+// The destination is opened for reading only, and a destination that does not
+// exist yet has no earlier runs to collide with.
+func claimPinnedAgentRunInIsolateDest(ctx context.Context, settings *config.Settings, uuid, mode string, resuming bool) error {
+	destCfg, err := resolveDBIsolateDest(settings)
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Stat(database.ExpandPath(destCfg.SQLite.Path)); errors.Is(statErr, os.ErrNotExist) {
+		return nil
+	}
+	projectUUID, err := resolveProjectUUID()
+	if err != nil {
+		return err
+	}
+	readCfg := destCfg
+	readCfg.ReadIntent = true
+	db, err := database.NewDB(&readCfg)
+	if err != nil {
+		//vigolium:not-usage the destination database could not be opened
+		return fmt.Errorf("open the --db-isolate destination %s: %w", destCfg.SQLite.Path, err)
+	}
+	defer func() { _ = db.Close() }()
+	return claimPinnedAgentRunResuming(ctx, database.NewRepository(db), uuid, projectUUID, mode, resuming)
+}
+
 // agenticScanRowFinish carries the closing columns of a run's row.
 type agenticScanRowFinish struct {
 	Status       string
