@@ -539,8 +539,9 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 		zap.L().Fatal("Failed to create queue", zap.Error(err))
 	}
 
-	// Build addresses
-	serviceAddr := fmt.Sprintf("%s:%d", serverOpts.Host, serverOpts.ServicePort)
+	// Build addresses. Bracketed for an IPv6 host, so the listener can parse
+	// it and the no-auth loopback guard recognises ::1 as loopback.
+	serviceAddr := joinHostPort(serverOpts.Host, serverOpts.ServicePort)
 	var ingestProxyAddr string
 	if serverOpts.IngestProxyPort > 0 {
 		ingestProxyAddr = joinHostPort(proxyHost, serverOpts.IngestProxyPort)

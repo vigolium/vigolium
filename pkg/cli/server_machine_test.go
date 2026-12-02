@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -87,4 +88,82 @@ func TestServerMachineModeStatusStop(t *testing.T) {
 
 func serverPidPathIn(home string, port int) string {
 	return home + "/.vigolium/server/" + itoa(int64(port)) + ".json"
+}
+
+// `server --host ::1` binds the IPv6 loopback and the no-auth DNS-rebinding
+// guard sees it as loopback: a browser request that reached it under another
+// name is refused, one under its own address is not.
+func TestServerIPv6LoopbackHostBindsAndGuards(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+
+	st := seedC6Store(t)
+	full := []string{"--db", st.db, "server", "-A", "--host", "::1", "--service-port", itoa(int64(port)), "-j"}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestFindingLifecycleChild$", "-test.v=false")
+	env := []string{c6ChildEnv + "=" + strings.Join(full, "\x1f"), "HOME=" + st.home, "NO_COLOR=1"}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "VIGOLIUM_") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = env
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+
+	lines := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+		_ = cmd.Wait()
+	}()
+	var ready map[string]any
+	select {
+	case line, ok := <-lines:
+		if !ok {
+			t.Fatal("server exited before server.ready")
+		}
+		if err := json.Unmarshal([]byte(line), &ready); err != nil {
+			t.Fatalf("first stdout line is not JSON: %q", line)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("no server.ready line")
+	}
+	addr := net.JoinHostPort("::1", itoa(int64(port)))
+	if ready["addr"] != addr {
+		t.Fatalf("server.ready addr = %v, want %s", ready["addr"], addr)
+	}
+
+	get := func(host string) int {
+		req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/api/projects", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get("rebind.example:" + itoa(int64(port))); code != http.StatusForbidden {
+		t.Fatalf("rebinding Host on a ::1 bind: status %d, want 403", code)
+	}
+	if code := get(addr); code == http.StatusForbidden {
+		t.Fatalf("own-address Host on a ::1 bind refused (403)")
+	}
 }
