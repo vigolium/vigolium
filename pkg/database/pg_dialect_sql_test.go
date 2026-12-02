@@ -35,9 +35,9 @@ func TestPostgresDSN_EscapesCredentials(t *testing.T) {
 			cfg := &config.PostgresConfig{
 				Host: "db.example", Port: 5433, User: "vig", Database: tc.database, SSLMode: "disable",
 			}
-			dsn, err := postgresDSN(cfg, tc.password)
+			dsn, err := PostgresDSN(cfg, tc.password)
 			if err != nil {
-				t.Fatalf("postgresDSN: %v", err)
+				t.Fatalf("PostgresDSN: %v", err)
 			}
 			u, err := url.Parse(dsn)
 			if err != nil {
@@ -79,15 +79,15 @@ func TestPostgresDSN_InvalidHostIsAnErrorNotAPanic(t *testing.T) {
 		Host: "bad host", Port: 5432, User: "vig", Password: password, Database: "vigolium", SSLMode: "disable",
 	}
 
-	dsn, err := postgresDSN(cfg, password)
+	dsn, err := PostgresDSN(cfg, password)
 	if err == nil {
-		t.Fatalf("postgresDSN accepted host %q", cfg.Host)
+		t.Fatalf("PostgresDSN accepted host %q", cfg.Host)
 	}
 	if dsn != "" {
-		t.Error("postgresDSN returned a DSN alongside its error")
+		t.Error("PostgresDSN returned a DSN alongside its error")
 	}
 	if strings.Contains(err.Error(), password) {
-		t.Error("the postgresDSN error contains the password")
+		t.Error("the PostgresDSN error contains the password")
 	}
 
 	sqldb, openErr := openPostgres(cfg, false)

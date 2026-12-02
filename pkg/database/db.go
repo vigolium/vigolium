@@ -613,11 +613,11 @@ func openSQLite(cfg *config.SQLiteConfig, readIntent bool) (*sql.DB, error) {
 	return sqldb, nil
 }
 
-// postgresDSN renders cfg as a connection URL with every component escaped.
+// PostgresDSN renders cfg as a connection URL with every component escaped.
 // pgdriver.WithDSN panics on a DSN url.Parse rejects, and that parse error
 // embeds the whole DSN, password included — so the DSN is checked here and the
 // error returned names no credential.
-func postgresDSN(cfg *config.PostgresConfig, password string) (string, error) {
+func PostgresDSN(cfg *config.PostgresConfig, password string) (string, error) {
 	u := url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(cfg.User, password),
@@ -640,7 +640,7 @@ func openPostgres(cfg *config.PostgresConfig, readIntent bool) (*sql.DB, error) 
 	password := expandEnvVars(cfg.Password)
 
 	// Build DSN
-	dsn, err := postgresDSN(cfg, password)
+	dsn, err := PostgresDSN(cfg, password)
 	if err != nil {
 		return nil, err
 	}

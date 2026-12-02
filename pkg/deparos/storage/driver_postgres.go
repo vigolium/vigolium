@@ -2,19 +2,26 @@ package storage
 
 import (
 	"database/sql"
-	"fmt"
+	"errors"
+	"net/url"
 	"time"
 
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/driver/pgdriver"
+	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/database"
 )
 
 // PostgresDriver implements DatabaseDriver for PostgreSQL
 type PostgresDriver struct{}
 
-// Open creates a bun database connection for PostgreSQL
+// Open creates a bun database connection for PostgreSQL. pgdriver.WithDSN
+// panics on a DSN it cannot parse, so an empty or unparsable DSN (BuildDSN
+// returns "" for settings that form no URL) is an error naming no credential.
 func (d *PostgresDriver) Open(dsn string) (*bun.DB, error) {
+	if _, err := url.Parse(dsn); dsn == "" || err != nil {
+		return nil, errors.New("invalid PostgreSQL connection settings: host, port and database must form a valid connection URL")
+	}
 	sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
 	return bun.NewDB(sqldb, database.NewPGDialect()), nil
 }
@@ -45,7 +52,9 @@ func (d *PostgresDriver) ConfigurePool(db *bun.DB, cfg *DatabaseConfig) error {
 	return nil
 }
 
-// BuildDSN constructs PostgreSQL connection string
+// BuildDSN constructs the PostgreSQL connection URL with every component
+// escaped, so a user or password holding @, /, : or % stays intact. Settings
+// that form no valid URL give "", which Open rejects.
 func (d *PostgresDriver) BuildDSN(cfg *DatabaseConfig) string {
 	port := cfg.Port
 	if port <= 0 {
@@ -57,10 +66,17 @@ func (d *PostgresDriver) BuildDSN(cfg *DatabaseConfig) string {
 		sslMode = "prefer"
 	}
 
-	return fmt.Sprintf(
-		"postgres://%s:%s@%s:%d/%s?sslmode=%s",
-		cfg.User, cfg.Password, cfg.Host, port, cfg.Database, sslMode,
-	)
+	dsn, err := database.PostgresDSN(&config.PostgresConfig{
+		Host:     cfg.Host,
+		Port:     port,
+		User:     cfg.User,
+		Database: cfg.Database,
+		SSLMode:  sslMode,
+	}, cfg.Password)
+	if err != nil {
+		return ""
+	}
+	return dsn
 }
 
 // GetDialectName returns "postgres"
