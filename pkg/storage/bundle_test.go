@@ -1,4 +1,4 @@
-package cli
+package storage
 
 import (
 	"archive/tar"
@@ -16,8 +16,8 @@ import (
 )
 
 // Characterization tests for the folder bundling behind `vigolium import
-// --upload`: they pin what bundleFolderToFile, createTarGz and createZip do
-// today. A test whose comment starts with "CHARACTERIZATION:" pins behaviour
+// --upload` and BundleAndUploadResults: they pin what BundleFolder,
+// createTarGz and createZip do today. A test whose comment starts with "CHARACTERIZATION:" pins behaviour
 // that looks wrong; a later fix should change that test on purpose.
 
 const archiveSourceDirName = "source-tree"
@@ -269,8 +269,8 @@ func TestStorageArchive_BundlePicksFormatByExtension(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.fileName, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), tc.fileName)
-			if err := bundleFolderToFile(src, out); err != nil {
-				t.Fatalf("bundleFolderToFile: %v", err)
+			if err := BundleFolder(src, out); err != nil {
+				t.Fatalf("BundleFolder: %v", err)
 			}
 			if got := archiveMagic(t, out); !bytes.Equal(got, tc.want) {
 				t.Errorf("%s starts with % x, want % x (%s)", tc.fileName, got, tc.want, tc.format)
@@ -424,5 +424,76 @@ func TestStorageArchive_SymlinkOutOfSourceDirIsNotFollowed(t *testing.T) {
 	}
 	if bytes.Contains(unpacked, outsideBody) {
 		t.Error("the tar.gz must not hold the outside file's content")
+	}
+}
+
+type fakeCloser struct {
+	err    error
+	closed *[]string
+	name   string
+}
+
+func (f fakeCloser) Close() error {
+	*f.closed = append(*f.closed, f.name)
+	return f.err
+}
+
+// closeInOrder closes every closer in order even after one fails, and keeps
+// the first close error unless the body already failed. This is what makes a
+// failed tar/gzip trailer or file close fail BundleAndUploadResults and
+// BundleAndUploadFiles instead of uploading a truncated archive.
+func TestCloseInOrder(t *testing.T) {
+	errTrailer := errors.New("trailer write failed")
+	errFile := errors.New("file close failed")
+	errBody := errors.New("walk failed")
+
+	t.Run("first close error is returned", func(t *testing.T) {
+		var closed []string
+		var err error
+		closeInOrder(&err,
+			fakeCloser{nil, &closed, "tar"},
+			fakeCloser{errTrailer, &closed, "gzip"},
+			fakeCloser{errFile, &closed, "file"})
+		if !errors.Is(err, errTrailer) {
+			t.Errorf("err = %v, want %v", err, errTrailer)
+		}
+		if !slices.Equal(closed, []string{"tar", "gzip", "file"}) {
+			t.Errorf("closed = %q, want every closer in order", closed)
+		}
+	})
+
+	t.Run("body error is kept", func(t *testing.T) {
+		var closed []string
+		err := errBody
+		closeInOrder(&err, fakeCloser{errTrailer, &closed, "tar"})
+		if !errors.Is(err, errBody) {
+			t.Errorf("err = %v, want the body error %v", err, errBody)
+		}
+	})
+}
+
+// createFilesTarGz (behind BundleAndUploadFiles) stores each named file under
+// its entry name, skips a file that is missing, and reports a failure to
+// create the archive.
+func TestCreateFilesTarGz(t *testing.T) {
+	dir := t.TempDir()
+	report := filepath.Join(dir, "report.jsonl")
+	archiveWriteFile(t, report, archiveTextBody, 0o644)
+	out := filepath.Join(t.TempDir(), "results.tar.gz")
+
+	err := createFilesTarGz(out, map[string]string{
+		"report.jsonl": report,
+		"runtime.log":  filepath.Join(dir, "missing.log"),
+	})
+	if err != nil {
+		t.Fatalf("createFilesTarGz: %v", err)
+	}
+	names, entries := readTarGzArchive(t, out)
+	wantArchiveNames(t, names, "report.jsonl")
+	wantArchiveBody(t, entries, "report.jsonl", archiveTextBody)
+
+	bad := filepath.Join(t.TempDir(), "no-such-dir", "results.tar.gz")
+	if err := createFilesTarGz(bad, map[string]string{"report.jsonl": report}); err == nil {
+		t.Error("an archive that cannot be created must be an error")
 	}
 }

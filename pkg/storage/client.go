@@ -423,70 +423,39 @@ func extractArchive(archivePath, destDir, ext string) error {
 }
 
 // BundleAndUploadResults creates a tar.gz of the given directory and uploads it.
+// Symlinks inside the directory are left out (see BundleFolder).
 func (c *Client) BundleAndUploadResults(ctx context.Context, projectUUID, key, sourceDir string) (string, error) {
-	tmpFile, err := os.CreateTemp("", "vigolium-results-*.tar.gz")
-	if err != nil {
-		return "", fmt.Errorf("failed to create temp archive: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	if err := createTarGz(tmpFile, sourceDir); err != nil {
-		_ = tmpFile.Close()
-		return "", fmt.Errorf("failed to create results archive: %w", err)
-	}
-	_ = tmpFile.Close()
-
-	if err := c.UploadFile(ctx, projectUUID, key, tmpPath); err != nil {
-		return "", err
-	}
-
-	return StorageURL(projectUUID, key), nil
+	return c.bundleAndUpload(ctx, projectUUID, key, "failed to create results archive", func(archivePath string) error {
+		return createTarGz(sourceDir, archivePath)
+	})
 }
 
 // BundleAndUploadFiles creates a tar.gz of specific files and uploads it.
-// filePaths is a map of arcName → localPath.
+// filePaths is a map of arcName → localPath. A file that cannot be opened is
+// skipped; a failed write or close of the archive is an error.
 func (c *Client) BundleAndUploadFiles(ctx context.Context, projectUUID, key string, filePaths map[string]string) (string, error) {
+	return c.bundleAndUpload(ctx, projectUUID, key, "failed to create results bundle", func(archivePath string) error {
+		return createFilesTarGz(archivePath, filePaths)
+	})
+}
+
+// bundleAndUpload builds an archive in a temp file with build and uploads it
+// under key. The temp file is removed afterwards.
+func (c *Client) bundleAndUpload(ctx context.Context, projectUUID, key, failMsg string, build func(archivePath string) error) (string, error) {
 	tmpFile, err := os.CreateTemp("", "vigolium-results-*.tar.gz")
 	if err != nil {
 		return "", fmt.Errorf("failed to create temp archive: %w", err)
 	}
 	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
 	defer func() { _ = os.Remove(tmpPath) }()
 
-	gw := gzip.NewWriter(tmpFile)
-	tw := tar.NewWriter(gw)
-	for arcName, localPath := range filePaths {
-		f, openErr := os.Open(localPath)
-		if openErr != nil {
-			zap.L().Warn("storage: skipping file for bundle", zap.String("file", localPath), zap.Error(openErr))
-			continue
-		}
-		info, statErr := f.Stat()
-		if statErr != nil {
-			_ = f.Close()
-			continue
-		}
-		hdr := &tar.Header{
-			Name: arcName,
-			Size: info.Size(),
-			Mode: int64(info.Mode()),
-		}
-		if writeErr := tw.WriteHeader(hdr); writeErr != nil {
-			_ = f.Close()
-			continue
-		}
-		_, _ = io.Copy(tw, f)
-		_ = f.Close()
+	if err := build(tmpPath); err != nil {
+		return "", fmt.Errorf("%s: %w", failMsg, err)
 	}
-	_ = tw.Close()
-	_ = gw.Close()
-	_ = tmpFile.Close()
-
 	if err := c.UploadFile(ctx, projectUUID, key, tmpPath); err != nil {
 		return "", err
 	}
-
 	return StorageURL(projectUUID, key), nil
 }
 
@@ -593,50 +562,4 @@ func extractZip(archivePath, destDir string) error {
 		_ = rc.Close()
 	}
 	return nil
-}
-
-func createTarGz(w io.Writer, sourceDir string) error {
-	gw := gzip.NewWriter(w)
-	defer func() { _ = gw.Close() }()
-	tw := tar.NewWriter(gw)
-	defer func() { _ = tw.Close() }()
-
-	return filepath.Walk(sourceDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		relPath, err := filepath.Rel(sourceDir, path)
-		if err != nil {
-			return err
-		}
-		if relPath == "." {
-			return nil
-		}
-
-		hdr, err := tar.FileInfoHeader(info, "")
-		if err != nil {
-			return err
-		}
-		// Tar names always use forward slashes: a bundle built on Windows
-		// otherwise extracts elsewhere as flat files with backslashed names.
-		hdr.Name = filepath.ToSlash(relPath)
-
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-
-		if info.IsDir() {
-			return nil
-		}
-
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-
-		_, err = io.Copy(tw, f)
-		return err
-	})
 }
