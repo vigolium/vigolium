@@ -112,9 +112,14 @@ func (writeFileTool) Schema() map[string]any {
 
 func (writeFileTool) Execute(ctx context.Context, args map[string]any, onUpdate UpdateFn) (Result, error) {
 	path, _ := args["path"].(string)
-	content, _ := args["content"].(string)
 	if path == "" {
 		return Result{Content: "error: path is required", IsError: true}, nil
+	}
+	// A missing or non-string content must not truncate the file: only an
+	// explicit "" writes an empty file.
+	content, ok := args["content"].(string)
+	if !ok {
+		return Result{Content: "error: content is required and must be a string", IsError: true}, nil
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return Result{Content: fmt.Sprintf("write error: %v", err), IsError: true}, nil

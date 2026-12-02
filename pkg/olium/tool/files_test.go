@@ -289,12 +289,12 @@ func TestFileTool_WriteFile_KeepsExistingMode(t *testing.T) {
 	}
 }
 
-// CHARACTERIZATION: the schema marks content as required, but Execute does not
-// check it. A call with no content, or with content that is not a string,
-// truncates an existing file to zero bytes and reports success.
-func TestFileTool_WriteFile_MissingContentTruncates(t *testing.T) {
+// A call with no content, or with content that is not a string, is an error
+// and leaves an existing file untouched.
+func TestFileTool_WriteFile_MissingContentIsError(t *testing.T) {
 	for name, extra := range map[string]map[string]any{
 		"content absent":     {},
+		"content nil":        {"content": nil},
 		"content not string": {"content": map[string]any{"text": "hello"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -306,16 +306,30 @@ func TestFileTool_WriteFile_MissingContentTruncates(t *testing.T) {
 				args[k] = v
 			}
 			res := run(t, NewWriteFile(), args)
-			if res.IsError {
-				t.Fatalf("today this is not an error, got IsError with %q", res.Content)
+			if want := "error: content is required and must be a string"; !res.IsError || res.Content != want {
+				t.Fatalf("want IsError %q, got IsError=%v %q", want, res.IsError, res.Content)
 			}
-			if want := fmt.Sprintf("wrote 0 bytes to %s", path); res.Content != want {
-				t.Errorf("content = %q, want %q", res.Content, want)
-			}
-			if got := readFixtureFile(t, path); got != "" {
-				t.Errorf("file on disk = %q, want it emptied (current behaviour)", got)
+			if got := readFixtureFile(t, path); got != "package main\n" {
+				t.Errorf("file on disk = %q, want it untouched", got)
 			}
 		})
+	}
+}
+
+// An explicit empty string still empties the file.
+func TestFileTool_WriteFile_EmptyContentEmptiesFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source.go")
+	writeFixtureFile(t, path, "package main\n", 0o644)
+
+	res := run(t, NewWriteFile(), map[string]any{"path": path, "content": ""})
+	if res.IsError {
+		t.Fatalf("unexpected error result: %q", res.Content)
+	}
+	if want := fmt.Sprintf("wrote 0 bytes to %s", path); res.Content != want {
+		t.Errorf("content = %q, want %q", res.Content, want)
+	}
+	if got := readFixtureFile(t, path); got != "" {
+		t.Errorf("file on disk = %q, want it emptied", got)
 	}
 }
 
