@@ -442,6 +442,10 @@ func (s *SwarmRunner) Run(ctx context.Context, cfg SwarmConfig) (*SwarmResult, e
 	switch {
 	case budgetErr != nil:
 		agenticScan.ErrorMessage = budgetErr.Reason
+	case end.Cancelled && context.Cause(ctx) != nil:
+		// Why it was cancelled (a signal, `agent cancel`), not a bare
+		// "context canceled".
+		agenticScan.ErrorMessage = context.Cause(ctx).Error()
 	case err != nil:
 		agenticScan.ErrorMessage = err.Error()
 	case result.Degraded:

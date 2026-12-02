@@ -46,8 +46,12 @@ import (
 //	completed_with_errors    completed_with_errors    partial       partial           5
 //	timeout                  timed_out                partial       timed_out         5
 //	budget_exhausted         budget_exhausted         partial       budget_exhausted  5
-//	cancelled                cancelled                partial       interrupted       1
+//	cancelled                cancelled                partial       interrupted       1 (5 on a signal)
 //	failed                   failed                   partial       -                 1
+//
+// A run a SIGINT/SIGTERM stopped (swarm, audit) exits 5 with error.code
+// interrupted after its document: withInterruptContext (command_signals.go)
+// maps the ending. `agent cancel` keeps exit 1.
 
 const (
 	agentRunTopFindings = 20  // findings embedded in items

@@ -914,11 +914,20 @@ envelope instead: `error.code` `provider_missing` or `preflight_failed` (exit 1)
 | `completed_with_errors` (some audit drivers failed) | `completed_with_errors` | partial | `partial` | 5 |
 | `timed_out` (`--max-duration`) | `timeout` | partial | `timed_out` | 5 |
 | `budget_exhausted` (`--max-commands` / `--token-budget` / `--max-cost-usd`) | `budget_exhausted` | partial | `budget_exhausted` | 5 |
-| `cancelled` (Ctrl-C / SIGTERM) | `cancelled` | partial | `interrupted` | 1 |
+| `cancelled` (Ctrl-C / SIGTERM; `swarm` and `audit`) | `cancelled` | partial | `interrupted` | 5 (`error.code: "interrupted"`) |
+| `cancelled` (`agent cancel`) | `cancelled` | partial | `interrupted` | 1 |
 | `failed` | `failed` | partial | — | 1 |
 
 Exit `5` comes after the document, like the `--fail-on` gate; `--soft-fail`
 forces `0`.
+
+A Ctrl-C (or SIGTERM) on `swarm` and `audit` stops the run the way a
+`--max-duration` deadline does: the drivers and phases see the cancellation,
+the row is finished as `cancelled`, a `--db-isolate` database is merged, and
+the document is written before the exit. A second signal exits `5` at once
+without that cleanup. `fuzz`, `replay` and `dns` follow the same contract:
+what ran before the signal is written (and stored), then exit `5`
+`interrupted`.
 
 Then pull the full results with the `query` line. The `--agentic-scan` filter
 expands to the whole run tree (audit driver legs / swarm sub-runs), so one UUID

@@ -154,7 +154,7 @@ status code or body to compare — so those runs report final URL, title, and an
 JS dialogs, and carry no diff.`,
 	// Example is set in usage.go (replayExamples) so it renders colored like the
 	// other commands via FormatExamples.
-	RunE: runReplay,
+	RunE: withInterruptContext(runReplay),
 }
 
 func init() {
@@ -253,7 +253,7 @@ func init() {
 func runReplay(cmd *cobra.Command, args []string) error {
 	defer closeDatabaseOnExit()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(cmdContext(cmd))
 	defer cancel()
 
 	// A positional argument is a broad fuzzy search term (like `traffic <term>`)

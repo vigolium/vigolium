@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -87,11 +88,31 @@ func (s *SwarmRunner) runSwarmPipeline(ctx context.Context, cfg SwarmConfig, age
 		if state.stop {
 			break
 		}
+		// A run stopped from outside (Ctrl-C, `agent cancel`) starts no
+		// further phase: most phases log a failed agent call and carry on, so
+		// without this a cancelled swarm walked every remaining phase. The
+		// finalize step still runs, on a context that outlives the stop, so
+		// the run's findings are attributed and counted like any other end.
+		if stoppedFromOutside(ctx) {
+			_ = finalizeSwarmStep{}.Run(context.WithoutCancel(ctx), state)
+			return ctx.Err()
+		}
 		if err := step.Run(ctx, state); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// stoppedFromOutside reports a run cancelled by its caller, as opposed to one
+// a run budget stopped (which ends through its phases as before) or one whose
+// --max-duration deadline passed.
+func stoppedFromOutside(ctx context.Context) bool {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	var budget *BudgetExhaustedError
+	return !errors.As(context.Cause(ctx), &budget)
 }
 
 func (s *SwarmRunner) newSwarmPipelineState(ctx context.Context, cfg SwarmConfig, agenticScan *database.AgenticScan, result *SwarmResult) (*swarmPipelineState, func(), error) {

@@ -125,6 +125,11 @@ func (r *Resolver) Resolve(ctx context.Context, name string, types []string) Ans
 		ans.Records = append(ans.Records, rec)
 	}
 	for _, t := range types {
+		// A cancelled lookup asks no further type; the one that saw the
+		// cancellation already recorded it.
+		if ctx.Err() != nil && len(ans.Errors) > 0 {
+			break
+		}
 		msg, server, err := r.exchange(ctx, fqdn, qtypes[t])
 		if err != nil {
 			if ans.Errors == nil {
@@ -187,10 +192,10 @@ func (r *Resolver) exchange(ctx context.Context, fqdn string, qtype uint16) (*dn
 	var lastErr error
 	udp := &dns.Client{Timeout: r.Timeout}
 	for _, server := range r.Servers {
-		in, _, err := udp.ExchangeContext(ctx, m, server)
+		in, err := exchangeCancellable(ctx, udp, m, server)
 		if err == nil && in != nil && in.Truncated {
 			tcp := &dns.Client{Net: "tcp", Timeout: r.Timeout}
-			in, _, err = tcp.ExchangeContext(ctx, m, server)
+			in, err = exchangeCancellable(ctx, tcp, m, server)
 		}
 		if err == nil && in != nil {
 			return in, server, nil
@@ -204,4 +209,24 @@ func (r *Resolver) exchange(ctx context.Context, fqdn string, qtype uint16) (*dn
 		lastErr = errors.New("no answer")
 	}
 	return nil, "", lastErr
+}
+
+// exchangeCancellable is Client.ExchangeContext that also honors
+// cancellation. miekg/dns takes only the context's deadline: a cancelled
+// context left the read waiting out the full per-query timeout, so an
+// interrupted `vigolium dns` sat there for up to --timeout per name in flight.
+// Closing the connection when ctx is done ends the read at once.
+func exchangeCancellable(ctx context.Context, c *dns.Client, m *dns.Msg, server string) (*dns.Msg, error) {
+	conn, err := c.DialContext(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	in, _, err := c.ExchangeWithConnContext(ctx, m, conn)
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return in, err
 }

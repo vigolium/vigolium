@@ -135,7 +135,7 @@ It skips NDJSON streaming, the AgenticScan row, and findings
 auto-import: audit writes results to <source>/vigolium-results/, which you then
 load and turn into a report in one command with
 'vigolium import <source>/vigolium-results --format html -o audit-report.html'.`,
-	RunE: runAgentAudit,
+	RunE: withInterruptContext(runAgentAudit),
 }
 
 // auditCmd mirrors agentAuditCmd at the top level so users can invoke a
@@ -147,7 +147,7 @@ var auditCmd = &cobra.Command{
 	Use:   "audit",
 	Short: "Run a unified security audit (alias for `vigolium agent audit`)",
 	Long:  agentAuditCmd.Long,
-	RunE:  runAgentAudit,
+	RunE:  withInterruptContext(runAgentAudit),
 }
 
 func init() {
@@ -457,7 +457,7 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	if err := ensureAuditDriversFeasible(auditDriver); err != nil {
+	if err := auditDriversFeasible(auditDriver); err != nil {
 		return err
 	}
 
@@ -524,7 +524,7 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 			terminal.Purple(terminal.SymbolInfo),
 			terminal.Gray("handing the terminal to the coding agent — drive the audit yourself"))
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(cmdContext(cmd))
 		defer cancel()
 		runErr := agent.RunAuditDriverInteractive(ctx, cfg)
 
@@ -560,7 +560,7 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 	printAuditDispatchBanner(auditDriver, agent.JoinModes(auditModeChain), absTarget, parentSessionDir,
 		auditAgentDispatchSummary(auditDriver, settings, authOverride), parentUUID)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(cmdContext(cmd))
 	defer cancel()
 	if auditMaxDuration > 0 {
 		var cancelDeadline context.CancelFunc
@@ -570,7 +570,7 @@ func runAgentAudit(cmd *cobra.Command, args []string) error {
 	ctx, stopCancelWatch := watchAgentCancel(ctx, repo, parentSessionDir, parentUUID)
 	defer stopCancelWatch()
 
-	plans := orchestrateAuditDrivers(ctx, auditDriver, parentSessionDir, parentUUID, projectUUID,
+	plans := runAuditDrivers(ctx, auditDriver, parentSessionDir, parentUUID, projectUUID,
 		absTarget, settings, repo, streamToConsole, authOverride)
 	if len(plans) == 0 {
 		return fmt.Errorf("no audit drivers ran for --driver=%s", auditDriver)
@@ -1174,6 +1174,15 @@ func ensureAuditDriversFeasible(driver string) error {
 	return usageErrorf("invalid --driver %q", driver)
 }
 
+// auditDriversFeasible and runAuditDrivers are the audit run's two calls into
+// the coding-agent drivers, indirected so a test can run the whole command -
+// row, cancellation, document, exit code - against a fake driver instead of a
+// real agent CLI.
+var (
+	auditDriversFeasible = ensureAuditDriversFeasible
+	runAuditDrivers      = orchestrateAuditDrivers
+)
+
 // orchestrateAuditDrivers runs the configured driver(s) and returns the
 // per-driver outcomes. It owns the deferred per-driver availability
 // messaging: the "piolium runtime unavailable; skipping piolium" warning
@@ -1195,6 +1204,12 @@ func orchestrateAuditDrivers(ctx context.Context, driver, parentSessionDir, pare
 	settings *config.Settings, repo *database.Repository, streamToConsole bool, authOverride agent.AuthOverride) []*driverPlan {
 
 	run := func(name string) *driverPlan {
+		// A run already stopped (Ctrl-C, agent cancel, --max-duration) starts
+		// no further driver: --driver both would otherwise launch piolium
+		// after the audit leg was interrupted.
+		if err := ctx.Err(); err != nil {
+			return &driverPlan{name: name, sessionDir: filepath.Join(parentSessionDir, name), runErr: fmt.Errorf("%s not started: %w", name, err)}
+		}
 		return runAuditDriver(ctx, name, parentSessionDir, parentUUID, projectUUID,
 			absTarget, settings, repo, streamToConsole, authOverride)
 	}

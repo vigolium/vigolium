@@ -139,7 +139,7 @@ Intensity presets (--intensity), explicit flags override:
   balanced  — discovery + browser + triage (+code audit if --source), 12h  (default)
   deep      — discovery + browser + auth + triage, 24h, 5 iterations`,
 	Args: cobra.MaximumNArgs(1),
-	RunE: runAgentSwarm,
+	RunE: withInterruptContext(runAgentSwarm),
 }
 
 func init() {
@@ -405,7 +405,7 @@ func runAgentSwarm(cmd *cobra.Command, args []string) (err error) {
 	}
 	defer func() { _ = db.Close() }()
 
-	ctx := context.Background()
+	ctx := cmdContext(cmd)
 	if err := db.EnsureSchemaReady(ctx); err != nil {
 		return fmt.Errorf("failed to create schema: %w", err)
 	}
@@ -1307,7 +1307,7 @@ func runSwarmFromPrompt(cmd *cobra.Command, prompt string) error {
 	if swarmDryRun {
 		return printPromptDryRun(cmd, prompt)
 	}
-	settings, err := guardOrRefuseFromPrompt(context.Background(), prompt, swarmDisableGuardrail)
+	settings, err := guardOrRefuseFromPrompt(cmdContext(cmd), prompt, swarmDisableGuardrail)
 	if err != nil {
 		return err
 	}
@@ -1338,7 +1338,7 @@ func runSwarmFromPrompt(cmd *cobra.Command, prompt string) error {
 	// Multi-app: fan-out parallel runs using the already-created engine
 	fmt.Fprintf(os.Stderr, "%s Parsed %d apps from prompt, running in parallel\n",
 		terminal.InfoSymbol(), len(intent.Apps))
-	return runMultiAppSwarm(context.Background(), cmd, engine, settings, repo, intent)
+	return runMultiAppSwarm(cmdContext(cmd), cmd, engine, settings, repo, intent)
 }
 
 // applyAuthIntentToSwarm copies auth/browser signals extracted by the LLM intent

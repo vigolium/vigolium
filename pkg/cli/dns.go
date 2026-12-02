@@ -40,7 +40,7 @@ var dnsCmd = &cobra.Command{
 	Example: "  vigolium dns example.com api.example.com -j\n" +
 		"  vigolium dns -T hosts.txt --type a,cname --format tsv\n" +
 		"  vigolium dns example.com --type mx,txt --resolver 1.1.1.1",
-	RunE: runDNS,
+	RunE: withInterruptContext(runDNS),
 }
 
 func init() {
@@ -134,16 +134,25 @@ func runDNS(cmd *cobra.Command, args []string) error {
 		return usageErrorf("%v", err)
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := cmdContext(cmd)
 	answers := make([]dnsresolve.Answer, len(names))
 	sem := make(chan struct{}, dnsConcurrency)
 	var wg sync.WaitGroup
+	launched := 0
+launch:
 	for i, n := range names {
+		// A signal stops the fan-out: no name is started after it, and the
+		// ones in flight see the cancelled context.
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break launch
+		}
 		wg.Add(1)
-		sem <- struct{}{}
+		launched++
 		go func(i int, n string) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -151,10 +160,16 @@ func runDNS(cmd *cobra.Command, args []string) error {
 		}(i, n)
 	}
 	wg.Wait()
+	// The names never started have no answer to report or store; the ones
+	// that ran are written below like any other run's, so an interrupted
+	// lookup keeps what it resolved.
+	answers = answers[:launched]
 
 	stored := 0
 	if !dnsNoStore {
-		if stored, err = storeDNSAnswers(ctx, answers); err != nil {
+		// The store write is cleanup, not more of the run: it outlives a
+		// cancellation so the answers already in hand are kept.
+		if stored, err = storeDNSAnswers(context.WithoutCancel(ctx), answers); err != nil {
 			return err
 		}
 	}

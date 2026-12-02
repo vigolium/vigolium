@@ -174,7 +174,7 @@ Neither changes the default send path — without them fuzz sends via Go's clien
 fuzz reports raw signals, not verdicts — for confirmation-backed detection of known
 classes use 'vigolium scan-request -m xss,sqli -j' instead.`,
 	Args: cobra.MaximumNArgs(1),
-	RunE: runFuzz,
+	RunE: withInterruptContext(runFuzz),
 }
 
 func init() {
@@ -563,7 +563,16 @@ func runFuzz(cmd *cobra.Command, args []string) error {
 
 	saveExchanges := armFuzzSave(&job)
 	report, runErr := fuzz.Run(ctx, job)
-	fuzzSavedUUIDs = saveExchanges(ctx, replaySourceURL(src))
+	// The exchanges sent before an interrupt are still saved: the store write
+	// is cleanup, not more of the run, so it outlives the cancellation.
+	fuzzSavedUUIDs = saveExchanges(context.WithoutCancel(ctx), replaySourceURL(src))
+	// A signal stops the engine with what it sent so far; the report of those
+	// sends (the -j summary, the stream already flushed) is still written, and
+	// the wrapper turns the ending into exit 5 interrupted.
+	interrupted := runErr != nil && interruptedBySignal(ctx) && report != nil
+	if interrupted {
+		runErr = nil
+	}
 	if stream != nil {
 		_ = stream.Flush()
 	}
@@ -583,7 +592,7 @@ func runFuzz(cmd *cobra.Command, args []string) error {
 	}
 
 	organizerPushed := 0
-	if bridge != nil && bridge.toOrganizer {
+	if bridge != nil && bridge.toOrganizer && !interrupted {
 		organizerPushed = pushFuzzMatchesToOrganizer(ctx, bridge, src, organizerMatches, organizerOverflow)
 	}
 
