@@ -155,14 +155,15 @@ declare namespace vigolium {
      * session, and a session's replay carries only that session's own credentials. The
      * record's Cookie and Authorization headers are removed and the session's headers are
      * applied; the scan's own credentials (operator credential headers such as
-     * Authorization or X-Api-Key, cookies in the scan's cookie jar, a live login session)
-     * are not sent on it. A session with no headers is an unauthenticated request.
+     * Authorization or X-Api-Key, cookies in the scan's cookie jar, a live login session,
+     * and the cookies and Authorization of a browser session the scan carries from its
+     * spidering phase or --browser-session-file) are not sent on it. A session with no
+     * headers is an unauthenticated request.
      *
      * Every other header of the record is kept; a session replaces one by setting a
      * header of the same name. An operator -H header that is not a credential is sent
-     * too, and wins over a session header of the same name. Exception: a browser session
-     * the scan carries from its spidering phase or --browser-session-file is still applied
-     * to the replays (--no-carry-browser-session turns it off).
+     * too, and wins over a session header of the same name, and a User-Agent pinned by a
+     * carried browser session is sent too.
      */
     function authTest(opts: AuthTestOptions): AuthTestResult[];
 

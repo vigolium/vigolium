@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -243,5 +244,74 @@ func TestCarriedSession_FlatHarvestUnchanged(t *testing.T) {
 	}
 	if gotCookie != "cf_clearance=abc; sess=1" {
 		t.Errorf("Cookie = %q, want the flat harvest unchanged", gotCookie)
+	}
+}
+
+// A credential-free view must be anonymous: the parent's carried browser
+// session (cookies and harvested Authorization) never reaches its requests,
+// while the parent still sends both. The view is derived BEFORE the session is
+// installed, as in a scan (spidering installs sessions at the end of its
+// phase), so the view still sees the shared store and still drops the login.
+// The pinned User-Agent is identity, not a credential, and stays.
+func TestCarriedSession_AnonymousViewSendsNoSession(t *testing.T) {
+	var gotCookie, gotAuth, gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		gotCookie = req.Header.Get("Cookie")
+		gotAuth = req.Header.Get("Authorization")
+		gotUA = req.Header.Get("User-Agent")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	r := newTestRequester(t)
+	view, err := r.CloneWithoutCredentials()
+	if err != nil {
+		t.Fatalf("CloneWithoutCredentials: %v", err)
+	}
+
+	host := httpmsg.NormalizeHost(mustHost(t, srv.URL))
+	r.SetCarriedSessions(map[string]httpmsg.CarriedSession{
+		host: {
+			CookieHeader:        "sid=placeholder-session",
+			AuthorizationHeader: "Bearer placeholder-token",
+			UserAgent:           "PinnedBrowser/1.0",
+		},
+	})
+
+	send := func(req *Requester) {
+		t.Helper()
+		gotCookie, gotAuth, gotUA = "", "", ""
+		rr, err := httpmsg.GetRawRequestFromURL(srv.URL)
+		if err != nil {
+			t.Fatalf("build request: %v", err)
+		}
+		if _, _, err := req.Execute(rr, Options{NoClustering: true}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+	}
+
+	send(view)
+	if gotCookie != "" {
+		t.Errorf("anonymous view sent Cookie %q, want none", gotCookie)
+	}
+	if gotAuth != "" {
+		t.Errorf("anonymous view sent Authorization %q, want none", gotAuth)
+	}
+	if gotUA != "PinnedBrowser/1.0" {
+		t.Errorf("anonymous view User-Agent = %q, want the pinned UA kept", gotUA)
+	}
+
+	// A view derived from the anonymous view stays anonymous.
+	send(view.WithContext(context.Background()))
+	if gotCookie != "" || gotAuth != "" {
+		t.Errorf("view of the anonymous view sent Cookie %q / Authorization %q, want none", gotCookie, gotAuth)
+	}
+
+	send(r)
+	if gotCookie != "sid=placeholder-session" {
+		t.Errorf("parent Cookie = %q, want the carried session", gotCookie)
+	}
+	if gotAuth != "Bearer placeholder-token" {
+		t.Errorf("parent Authorization = %q, want the carried token", gotAuth)
 	}
 }

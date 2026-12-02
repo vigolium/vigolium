@@ -164,6 +164,14 @@ type Requester struct {
 	// pointer to an atomic-published store so WithContext's shallow copy shares
 	// one instance. Always non-nil after NewRequester.
 	carried *carriedSessionStore
+	// carriedAnonymous makes applyCarriedSession skip the credential part of a
+	// carried session (its cookies and harvested Authorization) and apply only
+	// the pinned User-Agent. Set by CloneWithoutCredentials: the view keeps the
+	// shared store, so a later SetCarriedSessions on the parent is still seen,
+	// but an anonymous probe never rides the harvested browser login. Copied by
+	// every shallow clone, so a view derived from an anonymous view stays
+	// anonymous.
+	carriedAnonymous bool
 	// blockNotifier fires a one-time-per-host callback when a response is
 	// classified as a WAF/CDN block (captcha / bot-detection / challenge page),
 	// so the scan can warn the operator that traffic is being filtered. Pointer
@@ -1060,7 +1068,8 @@ func NewRequester(options *types.Options, services *services.Services) (*Request
 // applyCarriedSession merges the browser-harvested session for the request's
 // host into the outgoing request: a pinned User-Agent (only when one was
 // carried) and the harvested cookies merged into any existing Cookie header.
-// A no-op when no session was harvested or none matches this host.
+// A no-op when no session was harvested or none matches this host. On a
+// credential-free view (carriedAnonymous) only the User-Agent pin applies.
 func (r *Requester) applyCarriedSession(req *retryablehttp.Request) {
 	if r.carried == nil {
 		return
@@ -1079,6 +1088,12 @@ func (r *Requester) applyCarriedSession(req *retryablehttp.Request) {
 	}
 	if sess.UserAgent != "" {
 		req.Header.Set("User-Agent", sess.UserAgent)
+	}
+	// The pinned User-Agent is identity, not a credential, so an anonymous view
+	// keeps it (its probe differs from the parent's only by credentials). The
+	// cookies and token below are the harvested login and never reach it.
+	if r.carriedAnonymous {
+		return
 	}
 	// Evaluated per request, not attached wholesale: the harvested jar carries
 	// Domain/Path/Secure/Expires, so a cookie scoped to /admin, to the exact host,
@@ -1117,11 +1132,13 @@ func parseHeaders(headers []string) map[string]string {
 // CloneWithoutCredentials returns a lightweight anonymous VIEW over the same
 // scan-scoped requester: it shares the transport (connection pool), rate limiter,
 // response observer, block notifier, edge-pacing dedup, and request clusterer, and
-// isolates only the credential surface — a fresh cookie jar and credential-stripped
-// headers. Authorization-differential modules must not reuse the primary
-// requester's cookie jar/custom auth headers: deleting Authorization from one raw
-// request is otherwise undone by doRequest, which reapplies r.customHeaders
-// immediately before sending.
+// isolates only the credential surface — a fresh cookie jar, credential-stripped
+// headers, no live session, and no carried browser session credentials (the
+// harvested cookies and Authorization; the carried User-Agent pin still applies).
+// Authorization-differential modules must not reuse the primary requester's
+// cookie jar/custom auth headers/carried session: deleting Authorization from one
+// raw request is otherwise undone by doRequest, which reapplies r.customHeaders
+// and the carried session immediately before sending.
 //
 // Sharing rather than rebuilding (the previous NewRequester clone) matters on a
 // large corpus: each old clone minted its own http.Transport + four HTTP clients +
@@ -1140,6 +1157,10 @@ func (r *Requester) CloneWithoutCredentials() (*Requester, error) {
 	}
 	view.customHeaders = stripCredentialHeaderMap(r.customHeaders)
 	view.live = nil
+	// The carried store stays shared (sessions are installed on the parent after
+	// spidering, possibly after this view exists); the flag keeps its cookies and
+	// harvested Authorization off this view's requests.
+	view.carriedAnonymous = true
 	// A CONSTANT, not a per-clone id: modules call CloneWithoutCredentials inside
 	// ScanPerRequest, i.e. once per record, so a unique-per-clone scope would give
 	// every probe its own partition and silently switch clustering off for that

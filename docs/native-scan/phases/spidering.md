@@ -204,6 +204,11 @@ An operator `-H Cookie` always wins over the carried session; the carried
 cookies are merged into a request's own `Cookie` header only for names it does
 not already have.
 
+Probes that must be anonymous — the "reachable without authentication" checks
+of the authorization-differential modules and `vigolium.http.authTest` session
+replays — never carry the session's cookies or bearer token. A pinned
+User-Agent still applies to them.
+
 ## Route Seeds
 
 Before the crawl loop starts, the crawler browses a bounded list of seed
