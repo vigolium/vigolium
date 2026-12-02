@@ -121,11 +121,6 @@ func (ri RectInfo) ToRect() Rect {
 	return Rect(ri)
 }
 
-// IsValid checks if the rectangle is valid (visible).
-func (ri RectInfo) IsValid() bool {
-	return ri.Width > 0 && ri.Height > 0 && ri.X >= 0 && ri.Y >= 0
-}
-
 // GetArea returns the area of the rectangle.
 func (ri RectInfo) GetArea() float64 {
 	return ri.Width * ri.Height

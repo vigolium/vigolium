@@ -67,13 +67,6 @@ func (v *VIPS) WithIterations(n int) *VIPS {
 	return v
 }
 
-// WithMinSize sets minimum block dimensions.
-func (v *VIPS) WithMinSize(width, height float64) *VIPS {
-	v.minWidth = width
-	v.minHeight = height
-	return v
-}
-
 // Extract performs VIPS extraction on the page.
 // This is the main entry point, mirroring VipsSelenium.startSegmentation().
 func (v *VIPS) Extract(page *browser.Page) ([]*Fragment, error) {
@@ -93,31 +86,6 @@ func (v *VIPS) Extract(page *browser.Page) ([]*Fragment, error) {
 
 	// Convert to fragments
 	return v.constructor.ExportToFragments(), nil
-}
-
-// ExtractRectangles performs VIPS extraction and returns VipsRectangles.
-func (v *VIPS) ExtractRectangles(page *browser.Page) ([]*VipsRectangle, error) {
-	// Get page dimensions
-	pageSize, err := v.getPageSize(page)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get page size: %w", err)
-	}
-	v.pageWidth = pageSize.width
-	v.pageHeight = pageSize.height
-
-	// Perform multi-pass segmentation
-	err = v.performSegmentation(page)
-	if err != nil {
-		return nil, fmt.Errorf("segmentation failed: %w", err)
-	}
-
-	// Convert to rectangles
-	return v.constructor.ExportToRectangles(), nil
-}
-
-// GetVisualStructure returns the constructed visual structure.
-func (v *VIPS) GetVisualStructure() *VisualStructure {
-	return v.visualStructure
 }
 
 // performSegmentation executes the multi-pass VIPS algorithm.
@@ -227,62 +195,4 @@ func (v *VIPS) getPageSize(page *browser.Page) (*pageSize, error) {
 	}
 
 	return &pageSize{width: width, height: height}, nil
-}
-
-// GetFragmentCount returns the number of detected fragments.
-func (v *VIPS) GetFragmentCount() int {
-	if v.visualStructure == nil {
-		return 0
-	}
-	return len(v.visualStructure.Blocks)
-}
-
-// GetVisualBlocks returns the detected visual blocks.
-func (v *VIPS) GetVisualBlocks() []*VisualBlock {
-	if v.visualStructure == nil {
-		return nil
-	}
-	return v.visualStructure.Blocks
-}
-
-// GetSeparators returns the detected separators.
-func (v *VIPS) GetSeparators() []*Separator {
-	if v.visualStructure == nil {
-		return nil
-	}
-	return v.visualStructure.Separators
-}
-
-// GetRootBlock returns the root visual block.
-func (v *VIPS) GetRootBlock() *VisualBlock {
-	if v.visualStructure == nil {
-		return nil
-	}
-	return v.visualStructure.Root
-}
-
-// VIPSConfig holds VIPS configuration options.
-type VIPSConfig struct {
-	PDoC          int     // Permitted Degree of Coherence (1-11)
-	NumIterations int     // Number of iterations
-	MinWidth      float64 // Minimum block width
-	MinHeight     float64 // Minimum block height
-}
-
-// DefaultVIPSConfig returns the default VIPS configuration.
-func DefaultVIPSConfig() VIPSConfig {
-	return VIPSConfig{
-		PDoC:          11,
-		NumIterations: 10,
-		MinWidth:      10,
-		MinHeight:     10,
-	}
-}
-
-// NewVIPSWithConfig creates a VIPS extractor with the given configuration.
-func NewVIPSWithConfig(config VIPSConfig) *VIPS {
-	return NewVIPS().
-		WithPDoC(config.PDoC).
-		WithIterations(config.NumIterations).
-		WithMinSize(config.MinWidth, config.MinHeight)
 }

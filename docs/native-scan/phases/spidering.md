@@ -59,7 +59,7 @@ Pages are decomposed into **Fragments** — DOM regions identified by XPath, bou
 - **Landmark** (default): fast DOM-based extraction
 - **VIPS**: vision-based page segmentation with multi-pass decreasing thresholds
 
-Fragment comparison uses the **APTED** tree edit distance algorithm. The Fragment Manager tracks exploration status across duplicate/equivalent fragments and uses **candidate influence** scoring to prioritize which states to explore next.
+The landmark mode is the one a crawl uses; nothing in vigolium selects VIPS. Fragments feed the crawl result's fragment statistics only: state identity and near-duplicate folding come from the stripped DOM and its `StructID` (above), and action prioritization does not consult fragments.
 
 ### Form Handling
 

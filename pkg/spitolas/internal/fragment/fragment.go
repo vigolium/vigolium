@@ -168,16 +168,6 @@ func DefaultFragmentRules() *FragmentRules {
 // Global fragment rules (can be overridden via SetFragmentRules)
 var globalFragmentRules = DefaultFragmentRules()
 
-// SetFragmentRules sets the global fragment rules.
-func SetFragmentRules(rules *FragmentRules) {
-	globalFragmentRules = rules
-}
-
-// GetFragmentRules returns the current global fragment rules.
-func GetFragmentRules() *FragmentRules {
-	return globalFragmentRules
-}
-
 // IsUseful returns true if the fragment is large enough to be useful.
 // (width > threshold AND height > threshold AND nodes >= subtreeWidthAnd)
 // OR (nodes >= subtreeWidthOr)

@@ -101,32 +101,3 @@ func (vb *VisualBlock) ToFragment() *Fragment {
 
 	return frag
 }
-
-// VipsRectangle represents a VIPS visual rectangle output.
-type VipsRectangle struct {
-	ID       int
-	ParentID int
-	XPath    string
-	Rect     Rect
-	DoC      int
-
-	// NestedBlocks stores the DOM node references (as XPaths) within this block
-	NestedBlocks []string
-}
-
-// NewVipsRectangle creates a new VipsRectangle.
-func NewVipsRectangle(id, parentID int, xpath string, rect Rect) *VipsRectangle {
-	return &VipsRectangle{
-		ID:           id,
-		ParentID:     parentID,
-		XPath:        xpath,
-		Rect:         rect,
-		DoC:          11,
-		NestedBlocks: make([]string, 0),
-	}
-}
-
-// AddNestedBlock adds a nested block XPath.
-func (vr *VipsRectangle) AddNestedBlock(xpath string) {
-	vr.NestedBlocks = append(vr.NestedBlocks, xpath)
-}

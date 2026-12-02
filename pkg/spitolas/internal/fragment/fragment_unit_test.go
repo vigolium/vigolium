@@ -2,17 +2,6 @@ package fragment
 
 import "testing"
 
-func TestFragmentRulesGlobalRoundTrip(t *testing.T) {
-	orig := GetFragmentRules()
-	t.Cleanup(func() { SetFragmentRules(orig) })
-
-	custom := &FragmentRules{ThresholdWidth: 10, ThresholdHeight: 20, SubtreeWidthAnd: 2, SubtreeWidthOr: 3}
-	SetFragmentRules(custom)
-	if GetFragmentRules() != custom {
-		t.Error("SetFragmentRules/GetFragmentRules round-trip failed")
-	}
-}
-
 func TestFragmentIsUsefulWithRulesAndCache(t *testing.T) {
 	rules := &FragmentRules{ThresholdWidth: 50, ThresholdHeight: 50, SubtreeWidthAnd: 1, SubtreeWidthOr: 4}
 

@@ -44,14 +44,6 @@ func NewVerticalSeparator(x, startY, endY float64) *Separator {
 	}
 }
 
-// Length returns the length of the separator.
-func (s *Separator) Length() float64 {
-	if s.IsHorizontal {
-		return s.EndX - s.StartX
-	}
-	return s.EndY - s.StartY
-}
-
 // VipsSeparatorDetector detects visual separators between blocks.
 type VipsSeparatorDetector struct {
 	pageWidth  int
@@ -77,11 +69,6 @@ func NewVipsSeparatorDetector(pageWidth, pageHeight int) *VipsSeparatorDetector 
 		separatorPool:        make([]*Separator, 0),
 		cleanupThreshold:     0,
 	}
-}
-
-// SetCleanupThreshold sets the minimum weight for separators.
-func (d *VipsSeparatorDetector) SetCleanupThreshold(threshold float64) {
-	d.cleanupThreshold = threshold
 }
 
 // DetectSeparators detects separators from visual blocks.
@@ -290,16 +277,6 @@ func (d *VipsSeparatorDetector) separatorCrossesBlock(sep *Separator, block *Vis
 		}
 	}
 	return false
-}
-
-// GetHorizontalSeparators returns detected horizontal separators.
-func (d *VipsSeparatorDetector) GetHorizontalSeparators() []*Separator {
-	return d.horizontalSeparators
-}
-
-// GetVerticalSeparators returns detected vertical separators.
-func (d *VipsSeparatorDetector) GetVerticalSeparators() []*Separator {
-	return d.verticalSeparators
 }
 
 // GetAllSeparators returns all detected separators.

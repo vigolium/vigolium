@@ -4,7 +4,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/config"
-	"github.com/vigolium/vigolium/pkg/spitolas/internal/fragment"
 )
 
 // CompareMode defines the state comparison strategy.
@@ -38,10 +37,9 @@ type Comparator struct {
 	stripTags  []string
 	stripAttrs []string
 
-	// Fragment-based comparison settings
+	// Comparison settings
 	mode                   CompareMode
 	nearDuplicateThreshold float64 // Threshold for near-duplicate detection (default 0.9)
-	fragManager            *fragment.Manager
 
 	nd1Threshold float64 // ND1 threshold (default 0.95 = 95% similarity)
 	nd2Threshold float64 // ND2 threshold (default 0.80 = 80% similarity)
@@ -83,12 +81,6 @@ func (c *Comparator) SetNearDuplicateThreshold(threshold float64) *Comparator {
 	return c
 }
 
-// SetFragmentManager sets the fragment manager for fragment-based comparison.
-func (c *Comparator) SetFragmentManager(fm *fragment.Manager) *Comparator {
-	c.fragManager = fm
-	return c
-}
-
 // SetND1Threshold sets the ND1 (near-duplicate level 1) threshold.
 // Default is 0.95 (95% similarity).
 func (c *Comparator) SetND1Threshold(threshold float64) *Comparator {
@@ -113,7 +105,7 @@ func (c *Comparator) AreEquivalent(s1, s2 *State) bool {
 }
 
 // Compare performs comprehensive state comparison and returns the result type.
-// This method uses the configured comparison mode and fragment manager.
+// This method uses the configured comparison mode.
 func (c *Comparator) Compare(s1, s2 *State) CompareResult {
 	if s1 == nil || s2 == nil {
 		if s1 == s2 {
@@ -132,9 +124,9 @@ func (c *Comparator) Compare(s1, s2 *State) CompareResult {
 	// Use mode-specific comparison
 	var result CompareResult
 	switch c.mode {
-	case CompareModeFragment:
-		result = c.compareWithFragments(s1, s2)
-	case CompareModeDistance:
+	case CompareModeFragment, CompareModeDistance:
+		// No fragment data reaches the comparator, so fragment mode compares
+		// by distance, as it always did without a fragment manager.
 		result = c.compareWithDistance(s1, s2)
 	default:
 		// Exact mode - already checked IDs above
@@ -169,47 +161,6 @@ func getModeString(mode CompareMode) string {
 	default:
 		return "exact"
 	}
-}
-
-// compareWithFragments uses fragment-based comparison.
-func (c *Comparator) compareWithFragments(s1, s2 *State) CompareResult {
-	if c.fragManager == nil {
-		// Fallback to distance comparison if no fragment manager
-		return c.compareWithDistance(s1, s2)
-	}
-
-	frags1 := c.fragManager.GetFragments(s1.ID)
-	frags2 := c.fragManager.GetFragments(s2.ID)
-
-	if len(frags1) == 0 || len(frags2) == 0 {
-		// No fragments available, use distance comparison
-		return c.compareWithDistance(s1, s2)
-	}
-
-	// Calculate fragment-based comparison
-	summary := fragment.CalculateChangeSummary(frags1, frags2)
-
-	if summary.IsIdentical() {
-		return ResultDuplicate
-	}
-
-	if summary.IsNearDuplicate() {
-		// Only dynamic fragments differ
-		return ResultNearDuplicate1
-	}
-
-	// Check if static fragment similarity is above threshold
-	staticSimilarity := fragment.CompareFragmentsStrict(
-		filterStaticFragments(frags1),
-		filterStaticFragments(frags2),
-	)
-
-	if staticSimilarity >= c.nearDuplicateThreshold {
-		// Structural similarity is high, but some static content differs
-		return ResultNearDuplicate2
-	}
-
-	return ResultDifferent
 }
 
 // compareWithDistance uses Levenshtein distance comparison.
@@ -259,17 +210,6 @@ func (c *Comparator) compareWithDistance(s1, s2 *State) CompareResult {
 	}
 
 	return ResultDifferent
-}
-
-// filterStaticFragments returns only non-dynamic fragments.
-func filterStaticFragments(frags []*fragment.Fragment) []*fragment.Fragment {
-	result := make([]*fragment.Fragment, 0, len(frags))
-	for _, f := range frags {
-		if !f.IsDynamic {
-			result = append(result, f)
-		}
-	}
-	return result
 }
 
 // FindEquivalent finds an existing state in the graph that matches the target.

@@ -778,11 +778,6 @@ func (p *VipsParser) collectVisualBlocks(block *VisualBlock, blocks *[]*VisualBl
 	}
 }
 
-// GetVisualBlockCount returns the count of detected visual blocks.
-func (p *VipsParser) GetVisualBlockCount() int {
-	return p.visualBlockCount
-}
-
 // Helper functions
 func getBool(m map[string]interface{}, key string) bool {
 	if v, ok := m[key]; ok {

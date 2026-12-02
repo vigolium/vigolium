@@ -18,28 +18,6 @@ func TestNewExtractorDefaults(t *testing.T) {
 	}
 }
 
-func TestExtractorBuilders(t *testing.T) {
-	sel := []string{"div", "section"}
-	e := NewExtractor().
-		WithSelectors(sel).
-		WithMinSize(10, 20).
-		WithMinSubtree(2).
-		WithMaxFragments(7)
-
-	if len(e.selectors) != 2 {
-		t.Errorf("selectors len = %d, want 2", len(e.selectors))
-	}
-	if e.minWidth != 10 || e.minHeight != 20 {
-		t.Errorf("min size = (%v, %v), want (10, 20)", e.minWidth, e.minHeight)
-	}
-	if e.minSubtree != 2 {
-		t.Errorf("minSubtree = %d, want 2", e.minSubtree)
-	}
-	if e.maxFragments != 7 {
-		t.Errorf("maxFragments = %d, want 7", e.maxFragments)
-	}
-}
-
 func TestExtractorGetters(t *testing.T) {
 	m := map[string]interface{}{
 		"name":   "header",

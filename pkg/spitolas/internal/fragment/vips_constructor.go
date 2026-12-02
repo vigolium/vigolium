@@ -200,50 +200,6 @@ func (c *VisualStructureConstructor) assignIDs() {
 	assign(c.structure.Root)
 }
 
-// GetVisualBlocks returns all visual blocks.
-func (c *VisualStructureConstructor) GetVisualBlocks() []*VisualBlock {
-	if c.structure == nil {
-		return nil
-	}
-	return c.structure.Blocks
-}
-
-// GetVisualStructure returns the constructed visual structure.
-func (c *VisualStructureConstructor) GetVisualStructure() *VisualStructure {
-	return c.structure
-}
-
-// ExportToRectangles converts visual blocks to VipsRectangles for output.
-func (c *VisualStructureConstructor) ExportToRectangles() []*VipsRectangle {
-	if c.structure == nil {
-		return nil
-	}
-
-	rectangles := make([]*VipsRectangle, 0, len(c.structure.Blocks))
-
-	for _, block := range c.structure.Blocks {
-		rect := NewVipsRectangle(block.ID, block.ParentID, block.XPath, block.Rect)
-		rect.DoC = block.DoC
-
-		// Add nested block info
-		var collectXPaths func(b *VisualBlock)
-		collectXPaths = func(b *VisualBlock) {
-			if b == nil {
-				return
-			}
-			rect.AddNestedBlock(b.XPath)
-			for _, child := range b.Children {
-				collectXPaths(child)
-			}
-		}
-		collectXPaths(block)
-
-		rectangles = append(rectangles, rect)
-	}
-
-	return rectangles
-}
-
 // ExportToFragments converts visual blocks to Fragments.
 func (c *VisualStructureConstructor) ExportToFragments() []*Fragment {
 	if c.structure == nil {

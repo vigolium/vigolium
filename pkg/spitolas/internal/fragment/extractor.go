@@ -47,31 +47,6 @@ func NewExtractor() *Extractor {
 	}
 }
 
-// WithSelectors sets custom landmark selectors.
-func (e *Extractor) WithSelectors(selectors []string) *Extractor {
-	e.selectors = selectors
-	return e
-}
-
-// WithMinSize sets minimum fragment size.
-func (e *Extractor) WithMinSize(width, height float64) *Extractor {
-	e.minWidth = width
-	e.minHeight = height
-	return e
-}
-
-// WithMinSubtree sets minimum subtree size.
-func (e *Extractor) WithMinSubtree(size int) *Extractor {
-	e.minSubtree = size
-	return e
-}
-
-// WithMaxFragments sets maximum number of fragments to extract.
-func (e *Extractor) WithMaxFragments(max int) *Extractor {
-	e.maxFragments = max
-	return e
-}
-
 // Extract extracts fragments from the page.
 func (e *Extractor) Extract(page *browser.Page) ([]*Fragment, error) {
 	// Build selector string
