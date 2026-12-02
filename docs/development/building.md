@@ -36,9 +36,13 @@ those two files:
 | jstangle | `internal/resources/deparos/jstangle/jstangle-<os>-<arch>[.exe]` | same path + `.zst` / `.pin` |
 | vigolium-audit (`audit_embed` builds only) | `platform/vigolium-audit/build/dist/vigolium-audit-<os>-<x64\|arm64>` | `pkg/audit/bin/_bin/vigolium-audit.zst` / `.pin` |
 
-- On first use the extractor decompresses into the existing cache
-  (`~/.cache/jstangle/`, `<user-cache>/vigolium/vigolium-audit-<sha12>/`) and
-  checks the result against the pin. A mismatch is a hard error naming the
+- On first use the extractor decompresses into a cache directory keyed by the
+  pin (`<user-cache>/jstangle/<sha12>/`, `<user-cache>/vigolium/vigolium-audit-<sha12>/`;
+  under `$VIGOLIUM_STATE_DIR/cache/` when that is set), so builds embedding
+  different helpers never overwrite each other's copy, and checks the result
+  against the pin. A jstangle lookup also removes other builds' `<sha12>/`
+  directories (and the flat `jstangle` + `checksum.txt` older builds wrote)
+  that no build has used for 30 days. A mismatch is a hard error naming the
   expected and actual sha256, and nothing is installed. The pinned hash is the
   uncompressed hash, so cache keys are unchanged.
 - Packing is content-addressed: re-running it on an unchanged blob only

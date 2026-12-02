@@ -22,10 +22,12 @@
 //
 // # Binary Caching
 //
-// The jstangle binary is cached at ~/.cache/jstangle/ by default.
-// The cache includes the binary and a checksum file. If the embedded
-// binary's checksum differs from the cached version, the cache is
-// automatically updated.
+// The jstangle binary is cached under <user cache>/jstangle/<sha12>/ by
+// default, one directory per embedded helper (sha12 is the start of its pinned
+// sha256), so builds embedding different helpers keep separate copies. Each
+// holds the binary and a checksum file; a cached binary that does not hash to
+// the pin is extracted again. Directories no build has used for 30 days are
+// removed (pruneStaleHelpers).
 //
 // # Thread Safety
 //
@@ -811,7 +813,8 @@ func (r *ScanResult) Status() string {
 
 // Config configures the jstangle scanner behavior.
 type Config struct {
-	// CacheDir overrides the default cache directory (~/.cache/jstangle/).
+	// CacheDir overrides the default cache directory (<user cache>/jstangle/);
+	// the helper is extracted into a per-pin subdirectory of it.
 	// If empty, uses the default location.
 	CacheDir string
 	// MaxConcurrent bounds subprocesses owned by one Scanner. AST memory use is

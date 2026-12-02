@@ -118,7 +118,7 @@ func TestExtractor_PinMismatchIsHardError(t *testing.T) {
 			t.Errorf("error %q does not name sha256 %s", err, want)
 		}
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, binaryName)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(ext.binDir, binaryName)); !os.IsNotExist(statErr) {
 		t.Errorf("a binary was installed despite the mismatch (stat err=%v)", statErr)
 	}
 }
@@ -247,5 +247,141 @@ func TestExtractor_KeepsAVerifiedCachedHelper(t *testing.T) {
 	}
 	if !after.ModTime().Equal(before.ModTime()) {
 		t.Errorf("mtime moved from %v to %v: a verified helper was extracted again", before.ModTime(), after.ModTime())
+	}
+}
+
+// Two builds embedding different helpers share the cache directory. Each
+// keeps its own copy in a directory named for its pin, so alternating between
+// them never extracts over the other's helper.
+func TestExtractor_BuildsWithDifferentPinsKeepTheirOwnHelper(t *testing.T) {
+	rawA, blobA, pinA := fakeHelper(t)
+	rawB, blobB, pinB := fakeHelper(t)
+	dir := t.TempDir()
+
+	setEmbeddedForTest(t, blobA, marshalPin(t, pinA))
+	pathA := getBinaryFresh(t, dir).Path
+	if got := filepath.Base(filepath.Dir(pathA)); got != pinA.Short() {
+		t.Fatalf("helper A cached in %q, want the per-pin directory %q", got, pinA.Short())
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(pathA, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	setEmbeddedForTest(t, blobB, marshalPin(t, pinB))
+	pathB := getBinaryFresh(t, dir).Path
+	if pathB == pathA {
+		t.Fatalf("both builds cache their helper at %s", pathA)
+	}
+
+	setEmbeddedForTest(t, blobA, marshalPin(t, pinA))
+	if again := getBinaryFresh(t, dir).Path; again != pathA {
+		t.Fatalf("build A's helper moved from %s to %s", pathA, again)
+	}
+	info, err := os.Stat(pathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(past) {
+		t.Errorf("build A's helper was extracted again (mtime %v, want %v)", info.ModTime(), past)
+	}
+	for path, want := range map[string][]byte{pathA: rawA, pathB: rawB} {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s does not hold its build's helper", path)
+		}
+	}
+}
+
+// A lookup prunes other builds' helper directories nobody has used for
+// staleHelperAge, and marks its own as used, so an old copy left by an
+// upgrade does not stay on disk for good.
+func TestExtractor_PrunesOtherBuildsStaleHelpers(t *testing.T) {
+	_, blobOld, pinOld := fakeHelper(t)
+	_, blobNew, pinNew := fakeHelper(t)
+	dir := t.TempDir()
+
+	setEmbeddedForTest(t, blobOld, marshalPin(t, pinOld))
+	oldDir := filepath.Dir(getBinaryFresh(t, dir).Path)
+	stale := time.Now().Add(-staleHelperAge - time.Hour)
+	if err := os.Chtimes(oldDir, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+
+	setEmbeddedForTest(t, blobNew, marshalPin(t, pinNew))
+	newDir := filepath.Dir(getBinaryFresh(t, dir).Path)
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("the stale helper directory %s was kept (err=%v)", oldDir, err)
+	}
+
+	// The build's own directory is touched on use, not pruned, however old.
+	if err := os.Chtimes(newDir, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	getBinaryFresh(t, dir)
+	info, err := os.Stat(newDir)
+	if err != nil {
+		t.Fatalf("the in-use helper directory was removed: %v", err)
+	}
+	if time.Since(info.ModTime()) > time.Hour {
+		t.Errorf("the in-use helper directory was not marked used (mtime %v)", info.ModTime())
+	}
+}
+
+func TestPruneStaleHelpers(t *testing.T) {
+	_, blob, pin := fakeHelper(t)
+	setEmbeddedForTest(t, blob, marshalPin(t, pin))
+
+	now := time.Now()
+	stale := now.Add(-staleHelperAge - time.Hour)
+	fresh := now.Add(-time.Hour)
+	base := t.TempDir()
+	mk := func(rel string, mtime time.Time, files ...string) string {
+		t.Helper()
+		p := filepath.Join(base, rel)
+		if len(files) == 0 {
+			if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if err := os.WriteFile(filepath.Join(p, f), []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	keep := mk("aaaaaaaaaaaa", stale, binaryName, ChecksumFileName)
+	staleDir := mk("bbbbbbbbbbbb", stale, binaryName, ChecksumFileName)
+	staleChecksumOnly := mk("cccccccccccc", stale, ChecksumFileName)
+	freshDir := mk("dddddddddddd", fresh, binaryName, ChecksumFileName)
+	staleNotOurs := mk("eeeeeeeeeeee", stale, "notes.txt")
+	staleNotHex := mk("not-a-pin-key", stale, binaryName)
+	legacyBinary := mk(binaryName, stale)
+	legacyChecksum := mk(ChecksumFileName, stale)
+	otherFile := mk("README", stale)
+
+	pruneStaleHelpers(base, filepath.Base(keep), now)
+
+	for _, p := range []string{staleDir, staleChecksumOnly, legacyBinary, legacyChecksum} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s was not pruned (err=%v)", filepath.Base(p), err)
+		}
+	}
+	for _, p := range []string{keep, freshDir, staleNotOurs, staleNotHex, otherFile} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was pruned: %v", filepath.Base(p), err)
+		}
 	}
 }

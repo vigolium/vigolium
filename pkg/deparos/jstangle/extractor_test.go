@@ -36,6 +36,21 @@ func TestBinaryModeOK(t *testing.T) {
 	}
 }
 
+// pinDir creates and returns the per-pin helper directory under base that an
+// Extractor on base uses for the embedded helper.
+func pinDir(t *testing.T, base string) string {
+	t.Helper()
+	pin, err := embeddedPin()
+	if err != nil {
+		t.Fatalf("embeddedPin: %v", err)
+	}
+	dir := filepath.Join(base, pin.Short())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestNewExtractor_WithNilConfig(t *testing.T) {
 	if !isEmbeddedBinaryValid() {
 		t.Skip("skipping: no valid jstangle binary available")
@@ -226,7 +241,7 @@ func TestExtractor_Clear(t *testing.T) {
 	}
 
 	binaryPath := binary.Path
-	checksumPath := filepath.Join(tmpDir, ChecksumFileName)
+	checksumPath := filepath.Join(extractor.binDir, ChecksumFileName)
 
 	// Verify files exist
 	if _, err := os.Stat(binaryPath); os.IsNotExist(err) {
@@ -380,7 +395,7 @@ func TestExtractor_ChecksumFile(t *testing.T) {
 	}
 
 	// Read checksum file
-	checksumPath := filepath.Join(tmpDir, ChecksumFileName)
+	checksumPath := filepath.Join(extractor.binDir, ChecksumFileName)
 	data, err := os.ReadFile(checksumPath)
 	if err != nil {
 		t.Fatalf("failed to read checksum file: %v", err)
@@ -411,7 +426,7 @@ func TestExtractor_InvalidChecksumFile(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	// Create invalid checksum file
-	checksumPath := filepath.Join(tmpDir, ChecksumFileName)
+	checksumPath := filepath.Join(pinDir(t, tmpDir), ChecksumFileName)
 	if err := os.WriteFile(checksumPath, []byte("invalid"), 0644); err != nil {
 		t.Fatalf("failed to write invalid checksum: %v", err)
 	}
@@ -440,7 +455,7 @@ func TestExtractor_MismatchedChecksum(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	// Create checksum file with wrong checksum
-	checksumPath := filepath.Join(tmpDir, ChecksumFileName)
+	checksumPath := filepath.Join(pinDir(t, tmpDir), ChecksumFileName)
 	wrongChecksum := "0000000000000000000000000000000000000000000000000000000000000000"
 	checksumData := wrongChecksum + "\n" + time.Now().Format(time.RFC3339)
 	if err := os.WriteFile(checksumPath, []byte(checksumData), 0644); err != nil {
@@ -448,7 +463,7 @@ func TestExtractor_MismatchedChecksum(t *testing.T) {
 	}
 
 	// Create a dummy binary
-	binaryPath := filepath.Join(tmpDir, binaryName)
+	binaryPath := filepath.Join(pinDir(t, tmpDir), binaryName)
 	if err := os.WriteFile(binaryPath, []byte("dummy"), 0755); err != nil {
 		t.Fatalf("failed to write dummy binary: %v", err)
 	}

@@ -24,6 +24,10 @@ const (
 
 	// ChecksumFileName stores the cached checksum info.
 	ChecksumFileName = "checksum.txt"
+
+	// staleHelperAge is how long another build's helper directory may go
+	// unused before an extractor removes it (pruneStaleHelpers).
+	staleHelperAge = 30 * 24 * time.Hour
 )
 
 // getEmbeddedChecksum returns the pinned sha256 of the uncompressed embedded
@@ -39,11 +43,19 @@ func getEmbeddedChecksum() string {
 
 // Extractor handles extracting and caching the jstangle binary.
 // Thread-safe for concurrent access.
+//
+// The helper is cached per embedded pin: <cacheDir>/<pin sha256[:12]>/ holds
+// the binary and checksum.txt. Two vigolium builds embedding different helpers
+// share cacheDir but never each other's file, so neither extracts over the
+// other's copy (which also fails on Windows while that copy is running).
 type Extractor struct {
 	mu       sync.RWMutex
 	config   *Config
 	cacheDir string
+	binDir   string // cacheDir/<pin key>: this build's helper and checksum.txt
 	cached   *CachedBinary
+
+	pruneOnce sync.Once
 }
 
 // NewExtractor creates a new Extractor with the given configuration.
@@ -61,19 +73,25 @@ func NewExtractor(config *Config) (*Extractor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve cache dir: %w", err)
 	}
+	pin, err := embeddedPin()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrExtractionFailed, err)
+	}
+	binDir := filepath.Join(cacheDir, pin.Short())
 
-	if err := os.MkdirAll(cacheDir, 0755); err != nil {
-		return nil, fmt.Errorf("create cache dir %s: %w", cacheDir, err)
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		return nil, fmt.Errorf("create cache dir %s: %w", binDir, err)
 	}
 
 	return &Extractor{
 		config:   config,
 		cacheDir: cacheDir,
+		binDir:   binDir,
 	}, nil
 }
 
-// resolveCacheDir returns the cache directory path.
-// Uses the user cache dir's jstangle/ by default, and
+// resolveCacheDir returns the directory the per-pin helper directories live
+// in. Uses the user cache dir's jstangle/ by default, and
 // $VIGOLIUM_STATE_DIR/cache/jstangle/ when that is set.
 func resolveCacheDir(override string) (string, error) {
 	if override != "" {
@@ -119,6 +137,12 @@ func (e *Extractor) GetBinary() (*CachedBinary, error) {
 		return e.cached, nil
 	}
 
+	// Mark this build's helper directory in use before reading it, so another
+	// build's prune (pruneStaleHelpers) leaves it alone.
+	now := time.Now()
+	_ = os.Chtimes(e.binDir, now, now)
+	defer e.pruneOnce.Do(func() { pruneStaleHelpers(e.cacheDir, filepath.Base(e.binDir), now) })
+
 	cached, err := e.loadFromDisk()
 	if err == nil && cached != nil && e.isChecksumCurrent(cached.Checksum) {
 		// Hashed once per Extractor: after this the in-memory record is used.
@@ -158,7 +182,7 @@ func (e *Extractor) extractAndCache() (*CachedBinary, error) {
 	// Install decompresses into a temp file, checks the result against the
 	// pin (a mismatch is a hard error naming expected vs actual sha256) and
 	// only then renames it to binaryPath.
-	binaryPath, err := helperblob.Install(bytes.NewReader(embeddedBlob), pin, e.cacheDir, binaryName)
+	binaryPath, err := helperblob.Install(bytes.NewReader(embeddedBlob), pin, e.binDir, binaryName)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrExtractionFailed, err)
 	}
@@ -170,7 +194,7 @@ func (e *Extractor) extractAndCache() (*CachedBinary, error) {
 
 	currentChecksum := pin.SHA256
 
-	checksumPath := filepath.Join(e.cacheDir, ChecksumFileName)
+	checksumPath := filepath.Join(e.binDir, ChecksumFileName)
 	checksumData := fmt.Sprintf("%s\n%s", currentChecksum, time.Now().Format(time.RFC3339))
 	if err := os.WriteFile(checksumPath, []byte(checksumData), 0644); err != nil {
 		return nil, fmt.Errorf("write checksum file: %w", err)
@@ -185,8 +209,8 @@ func (e *Extractor) extractAndCache() (*CachedBinary, error) {
 
 // loadFromDisk attempts to load cached binary info from disk.
 func (e *Extractor) loadFromDisk() (*CachedBinary, error) {
-	binaryPath := filepath.Join(e.cacheDir, binaryName)
-	checksumPath := filepath.Join(e.cacheDir, ChecksumFileName)
+	binaryPath := filepath.Join(e.binDir, binaryName)
+	checksumPath := filepath.Join(e.binDir, ChecksumFileName)
 
 	if !e.isBinaryValid(binaryPath) {
 		return nil, fmt.Errorf("binary not found or invalid")
@@ -269,9 +293,68 @@ func splitLines(s string) []string {
 	return lines
 }
 
-// CacheDir returns the resolved cache directory path.
+// CacheDir returns the resolved cache directory path. The helper itself lives
+// in a per-pin subdirectory of it.
 func (e *Extractor) CacheDir() string {
 	return e.cacheDir
+}
+
+// pruneStaleHelpers removes from the shared cache directory base what other
+// builds left there and nobody has used for staleHelperAge: per-pin helper
+// directories (an extractor touches its own on every lookup that reaches the
+// disk) and the flat jstangle + checksum.txt that builds before per-pin
+// directories wrote straight into base. keep, this build's own directory, is
+// never touched. Each helper is over 100 MiB, so without this every upgrade
+// would leave one behind for good.
+//
+// A long-running process whose directory is removed here (it last looked up
+// its helper more than staleHelperAge ago) extracts the helper again on its
+// next lookup: GetBinary checks the file still exists before reusing it.
+// Pruning is best effort; errors are ignored.
+func pruneStaleHelpers(base, keep string, now time.Time) {
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if name == keep {
+			continue
+		}
+		info, err := ent.Info()
+		if err != nil || now.Sub(info.ModTime()) < staleHelperAge {
+			continue
+		}
+		path := filepath.Join(base, name)
+		switch {
+		case ent.IsDir() && isPinKey(name) && holdsHelper(path):
+			_ = os.RemoveAll(path)
+		case ent.Type().IsRegular() && (name == binaryName || name == ChecksumFileName):
+			_ = os.Remove(path)
+		}
+	}
+}
+
+// isPinKey reports whether name is a per-pin directory name: the first 12 hex
+// characters of a sha256 (helperblob.Pin.Short).
+func isPinKey(name string) bool {
+	if len(name) != 12 {
+		return false
+	}
+	_, err := hex.DecodeString(name)
+	return err == nil
+}
+
+// holdsHelper reports whether dir looks like a helper directory an extractor
+// wrote (it holds the helper or a checksum.txt), so a directory that merely has
+// a hex name is left alone.
+func holdsHelper(dir string) bool {
+	for _, name := range []string{binaryName, ChecksumFileName} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Clear removes the cached binary and checksum file.
@@ -281,8 +364,8 @@ func (e *Extractor) Clear() error {
 
 	e.cached = nil
 
-	binaryPath := filepath.Join(e.cacheDir, binaryName)
-	checksumPath := filepath.Join(e.cacheDir, ChecksumFileName)
+	binaryPath := filepath.Join(e.binDir, binaryName)
+	checksumPath := filepath.Join(e.binDir, ChecksumFileName)
 
 	_ = os.Remove(binaryPath)
 	_ = os.Remove(checksumPath)
