@@ -67,3 +67,39 @@ func TestHttpRequestURL_ConcurrentParamIteration(t *testing.T) {
 		t.Fatalf("URL().String() = %q", got)
 	}
 }
+
+// TestHttpRequestURL_KeepsEmptyValueEquals pins the query form URL() hands to
+// the transport: a parameter written "a=" keeps its "=", a bare "flag" stays
+// bare, and every other parameter is encoded as before, both as parsed and
+// after a caller rewrites a parameter.
+func TestHttpRequestURL_KeepsEmptyValueEquals(t *testing.T) {
+	cases := []struct {
+		name, query, unchanged, rewritten string
+	}{
+		{"empty then value", "a=&b=1", "a=&b=1", "a=&b=X"},
+		{"bare flag", "flag&b=1", "flag&b=1", "flag&b=X"},
+		{"mixed", "flag&a=&b=1&c=%41", "flag&a=&b=1&c=%41", "flag&a=&b=X&c=%41"},
+		{"duplicate keys", "a=&a&a=2&b=1", "a=&a&a=2&b=1", "a=&a&a=2&b=X"},
+		{"empty key", "=&b=1", "=&b=1", "=&b=X"},
+		{"value holding equals", "a=x=&e=&b=1", "a=x=&e=&b=1", "a=x=&e=&b=X"},
+		{"no empty values", "q=1&redirect=https%3A%2F%2Fx.test&b=1", "q=1&redirect=https%3A%2F%2Fx.test&b=1", "q=1&redirect=https%3A%2F%2Fx.test&b=X"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte("GET /x?" + tc.query + " HTTP/1.1\r\nHost: h\r\n\r\n")
+			req := NewHttpRequestWithService(NewServiceSecure("h", 443, true), raw)
+			u, err := req.URL()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := u.String(); got != "https://h/x?"+tc.unchanged {
+				t.Errorf("URL() = %q, want query %q", got, tc.unchanged)
+			}
+			u.Params.Set("b", "X")
+			u.Update()
+			if got := u.RawQuery; got != tc.rewritten {
+				t.Errorf("RawQuery after rewrite = %q, want %q", got, tc.rewritten)
+			}
+		})
+	}
+}

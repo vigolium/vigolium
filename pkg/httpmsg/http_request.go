@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -215,6 +216,11 @@ func snapshotURLParams(u *urlutil.URL) []urlParam {
 
 // copyURL returns an independent copy of the shared URL src whose query params
 // are rebuilt from the snapshot, so it reads src without iterating it.
+//
+// A rebuilt param is encoded by urlutil's programmatic rule, which writes an
+// empty value as a bare key, so "a=&b=1" reached the wire as "a&b=1". A key
+// with an empty value is therefore re-added in its parsed form (see
+// addParsedForms); every other key is rebuilt exactly as before.
 func copyURL(src *urlutil.URL, params []urlParam) *urlutil.URL {
 	dst := *src // shallow copy keeps urlutil's unexported parse flags
 	if src.URL != nil {
@@ -225,11 +231,46 @@ func copyURL(src *urlutil.URL, params []urlParam) *urlutil.URL {
 		op := urlutil.NewOrderedParams()
 		op.IncludeEquals = src.Params.IncludeEquals
 		for _, p := range params {
+			if dst.URL != nil && slices.Contains(p.values, "") {
+				addParsedForms(op, dst.RawQuery, p)
+				continue
+			}
 			op.Update(p.key, append([]string(nil), p.values...))
 		}
 		dst.Params = op
 	}
 	return &dst
+}
+
+// addParsedForms appends p's values to op, giving each empty value the form
+// its segment had in query (the parsed query, each segment as it was read):
+// "a=" keeps its "=" and a bare "flag" stays bare. Non-empty values are added
+// as Update adds them. Snapshot keys are unique and op holds only earlier
+// keys, so appending lands each value where Update would have put it.
+func addParsedForms(op *urlutil.OrderedParams, query string, p urlParam) {
+	rest, more := query, true
+	for _, v := range p.values {
+		// Advance to this value's segment: the next one named p.key.
+		hasEquals := false
+		for more {
+			var seg string
+			seg, rest, more = strings.Cut(rest, "&")
+			if key, _, eq := strings.Cut(seg, "="); key == p.key {
+				hasEquals = eq
+				break
+			}
+		}
+		switch {
+		case v != "":
+			op.Add(p.key, v)
+		case hasEquals:
+			op.Decode(p.key + "=") // a decoded segment is written back verbatim
+		case op.IncludeEquals && p.key != "":
+			op.Decode(p.key)
+		default:
+			op.Add(p.key, "")
+		}
+	}
 }
 
 // IsMediaPath reports whether the request targets a media or JS/static asset
