@@ -203,15 +203,15 @@ func runUpdateCmd(cmd *cobra.Command, args []string) error {
 	case doTemplates:
 		updateSay("\n%s %s\n", terminal.BoldCyan(terminal.SymbolStart), terminal.White("Updating nuclei templates..."))
 		pin := nucleitemplates.Pin{Version: settings.KnownIssueScan.TemplatesVersion, SHA256: settings.KnownIssueScan.TemplatesSHA256}
-		if msg, terr := updateNucleiTemplates(templatesDir, pin); terr != nil {
-			out.Steps = append(out.Steps, updateStepResult{Step: "templates", Status: stepFailed, Message: terr.Error()})
+		step, terr := runTemplatesUpdateStep(templatesDir, pin)
+		out.Steps = append(out.Steps, step)
+		if terr != nil {
 			if firstErr == nil {
 				firstErr = terr
 			}
 			updateSay("%s templates update failed: %v\n", terminal.ErrorSymbol(), terr)
 		} else {
-			out.Steps = append(out.Steps, updateStepResult{Step: "templates", Status: stepOK, Message: msg})
-			updateSay("%s %s\n", terminal.SuccessSymbol(), terminal.White(msg))
+			updateSay("%s %s\n", terminal.SuccessSymbol(), terminal.White(step.Message))
 		}
 	default:
 		out.Steps = append(out.Steps, updateStepResult{Step: "templates", Status: stepSkipped})
@@ -363,9 +363,26 @@ func installDirPathWarning(step updateStepResult) string {
 		exe, filepath.Dir(step.Path))
 }
 
-// updateNucleiTemplates refreshes the templates at dir. With a pin
-// (known_issue_scan.templates_version / templates_sha256) it installs that
-// release through the shared installer, replacing a git checkout if one is
+// runTemplatesUpdateStep runs the templates half of `vigolium update` and
+// records it: ok when it changed the directory, current when the pinned
+// release was already installed and nothing was downloaded.
+func runTemplatesUpdateStep(dir string, pin nucleitemplates.Pin) (updateStepResult, error) {
+	step := updateStepResult{Step: "templates"}
+	msg, changed, err := updateNucleiTemplates(dir, pin)
+	switch {
+	case err != nil:
+		step.Status, step.Message = stepFailed, err.Error()
+	case changed:
+		step.Status, step.Message = stepOK, msg
+	default:
+		step.Status, step.Message = stepCurrent, msg
+	}
+	return step, err
+}
+
+// updateNucleiTemplates refreshes the templates at dir and reports whether it
+// changed anything. With a pin (known_issue_scan.templates_version /
+// templates_sha256) it installs that release through the shared installer, replacing a git checkout if one is
 // there — a pin names a release archive, a git checkout tracks a branch — and
 // downloads nothing when the installer's marker already records the pinned
 // release. Without a pin, a directory the installer wrote gets the latest
@@ -376,7 +393,7 @@ func installDirPathWarning(step updateStepResult) string {
 // The codebase clones with --depth 1, so a plain `git pull` is unsafe; a
 // shallow fetch followed by `reset --hard FETCH_HEAD` is the robust shallow
 // update and does not depend on knowing the default branch name.
-func updateNucleiTemplates(dir string, pin nucleitemplates.Pin) (string, error) {
+func updateNucleiTemplates(dir string, pin nucleitemplates.Pin) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), updateStepTimeout)
 	defer cancel()
 
@@ -386,9 +403,9 @@ func updateNucleiTemplates(dir string, pin nucleitemplates.Pin) (string, error) 
 	info, err := os.Stat(dir)
 	switch {
 	case err == nil && !info.IsDir():
-		return "", fmt.Errorf("%s exists but is not a directory", config.ContractPath(dir))
+		return "", false, fmt.Errorf("%s exists but is not a directory", config.ContractPath(dir))
 	case err != nil && !os.IsNotExist(err):
-		return "", fmt.Errorf("cannot stat %s: %w", config.ContractPath(dir), err)
+		return "", false, fmt.Errorf("cannot stat %s: %w", config.ContractPath(dir), err)
 	}
 
 	// What an existing directory is: a git checkout, one the shared installer
@@ -403,7 +420,7 @@ func updateNucleiTemplates(dir string, pin nucleitemplates.Pin) (string, error) 
 			marker = m
 		}
 		if !isGit && marker == nil {
-			return "", fmt.Errorf("%s exists but is neither a git checkout nor a vigolium-installed templates directory; remove it (or point known_issue_scan.templates_dir elsewhere) and re-run", config.ContractPath(dir))
+			return "", false, fmt.Errorf("%s exists but is neither a git checkout nor a vigolium-installed templates directory; remove it (or point known_issue_scan.templates_dir elsewhere) and re-run", config.ContractPath(dir))
 		}
 	}
 
@@ -411,24 +428,26 @@ func updateNucleiTemplates(dir string, pin nucleitemplates.Pin) (string, error) 
 	case pinned:
 		if marker != nil && wantVersion != "" && wantVersion == marker.Version &&
 			(wantSHA == "" || strings.EqualFold(wantSHA, marker.SHA256)) {
-			return fmt.Sprintf("nuclei templates already at pinned %s at %s", marker.Version, config.ContractPath(dir)), nil
+			return fmt.Sprintf("nuclei templates already at pinned %s at %s", marker.Version, config.ContractPath(dir)), false, nil
 		}
-		return installTemplatesRelease(ctx, dir, pin)
+		msg, err := installTemplatesRelease(ctx, dir, pin)
+		return msg, err == nil, err
 	case marker != nil && !isGit:
-		return installTemplatesRelease(ctx, dir, nucleitemplates.Pin{})
+		msg, err := installTemplatesRelease(ctx, dir, nucleitemplates.Pin{})
+		return msg, err == nil, err
 	case isGit:
 		if e := gitRun(ctx, dir, "fetch", "--quiet", "--depth", "1", "origin"); e != nil {
-			return "", fmt.Errorf("git fetch failed: %w", e)
+			return "", false, fmt.Errorf("git fetch failed: %w", e)
 		}
 		if e := gitRun(ctx, dir, "reset", "--quiet", "--hard", "FETCH_HEAD"); e != nil {
-			return "", fmt.Errorf("git reset failed: %w", e)
+			return "", false, fmt.Errorf("git reset failed: %w", e)
 		}
-		return fmt.Sprintf("nuclei templates updated at %s", config.ContractPath(dir)), nil
+		return fmt.Sprintf("nuclei templates updated at %s", config.ContractPath(dir)), true, nil
 	default: // absent
 		if e := gitRun(ctx, "", "clone", "--quiet", "--depth", "1", nucleiTemplatesRepo, dir); e != nil {
-			return "", fmt.Errorf("git clone failed: %w", e)
+			return "", false, fmt.Errorf("git clone failed: %w", e)
 		}
-		return fmt.Sprintf("nuclei templates cloned to %s", config.ContractPath(dir)), nil
+		return fmt.Sprintf("nuclei templates cloned to %s", config.ContractPath(dir)), true, nil
 	}
 }
 

@@ -64,17 +64,18 @@ func TestUpdateNucleiTemplates(t *testing.T) {
 		wantInstalls []nucleitemplates.Pin
 		wantGit      []string // the git subcommand of each call, in order
 		wantMsg      string   // on success, a substring of the message
+		wantChanged  bool     // on success, whether the step reports a change
 		wantErr      string   // on failure, a substring of the error
 	}{
 		{
 			name: "pinned, absent: installs the pin", state: absent, pin: pinV2,
-			wantInstalls: []nucleitemplates.Pin{pinV2}, wantMsg: "v9.9.9 installed",
+			wantInstalls: []nucleitemplates.Pin{pinV2}, wantMsg: "v9.9.9 installed", wantChanged: true,
 		},
 		{
 			// Regression: this used to fetch and hard-reset to the upstream
 			// default branch, ignoring the pin.
 			name: "pinned, git checkout: installs the pin over it", state: gitCheckout, pin: pinV2,
-			wantInstalls: []nucleitemplates.Pin{pinV2}, wantMsg: "v9.9.9 installed",
+			wantInstalls: []nucleitemplates.Pin{pinV2}, wantMsg: "v9.9.9 installed", wantChanged: true,
 		},
 		{
 			name: "pinned, already at the pinned version: no download", state: installed, pin: pinV1,
@@ -88,24 +89,24 @@ func TestUpdateNucleiTemplates(t *testing.T) {
 		{
 			name: "pinned, same version but another digest: installs the pin", state: installed,
 			pin:          nucleitemplates.Pin{Version: "v1.0.0", SHA256: "def456"},
-			wantInstalls: []nucleitemplates.Pin{{Version: "v1.0.0", SHA256: "def456"}}, wantMsg: "v9.9.9 installed",
+			wantInstalls: []nucleitemplates.Pin{{Version: "v1.0.0", SHA256: "def456"}}, wantMsg: "v9.9.9 installed", wantChanged: true,
 		},
 		{
 			name: "pinned, installed another version: installs the pin", state: installed, pin: pinV2,
-			wantInstalls: []nucleitemplates.Pin{pinV2}, wantMsg: "v9.9.9 installed",
+			wantInstalls: []nucleitemplates.Pin{pinV2}, wantMsg: "v9.9.9 installed", wantChanged: true,
 		},
 		{
 			// Regression: this used to fail with "is not a git repository".
 			name: "unpinned, installer-written: installs the latest release", state: installed,
-			wantInstalls: []nucleitemplates.Pin{{}}, wantMsg: "v9.9.9 installed",
+			wantInstalls: []nucleitemplates.Pin{{}}, wantMsg: "v9.9.9 installed", wantChanged: true,
 		},
 		{
 			name: "unpinned, git checkout: fetch then reset", state: gitCheckout,
-			wantGit: []string{"fetch", "reset"}, wantMsg: "updated",
+			wantGit: []string{"fetch", "reset"}, wantMsg: "updated", wantChanged: true,
 		},
 		{
 			name: "unpinned, absent: clone", state: absent,
-			wantGit: []string{"clone"}, wantMsg: "cloned",
+			wantGit: []string{"clone"}, wantMsg: "cloned", wantChanged: true,
 		},
 		{
 			name: "unknown directory, unpinned: refused", state: unknownDir,
@@ -156,7 +157,7 @@ func TestUpdateNucleiTemplates(t *testing.T) {
 				}
 			}
 
-			msg, err := updateNucleiTemplates(dir, tc.pin)
+			msg, changed, err := updateNucleiTemplates(dir, tc.pin)
 
 			if tc.wantErr != "" {
 				if err == nil {
@@ -175,6 +176,9 @@ func TestUpdateNucleiTemplates(t *testing.T) {
 				if !strings.Contains(msg, tc.wantMsg) {
 					t.Errorf("message = %q, want it to contain %q", msg, tc.wantMsg)
 				}
+				if changed != tc.wantChanged {
+					t.Errorf("changed = %v, want %v", changed, tc.wantChanged)
+				}
 			}
 
 			if !reflect.DeepEqual(calls.installs, tc.wantInstalls) {
@@ -191,5 +195,39 @@ func TestUpdateNucleiTemplates(t *testing.T) {
 				t.Errorf("git calls = %v (%v), want %v", gotGit, calls.git, tc.wantGit)
 			}
 		})
+	}
+}
+
+// A pinned release that is already installed is recorded as current, not ok,
+// so `vigolium update -j` reports changed: false when nothing was downloaded.
+func TestTemplatesUpdateStepAlreadyPinnedIsUnchanged(t *testing.T) {
+	calls := stubTemplatesSeams(t, nil)
+	dir := filepath.Join(t.TempDir(), "nuclei-templates")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := nucleitemplates.WriteMarker(dir, nucleitemplates.Marker{Version: "v1.0.0", SHA256: "abc123"}); err != nil {
+		t.Fatal(err)
+	}
+
+	step, err := runTemplatesUpdateStep(dir, nucleitemplates.Pin{Version: "v1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step.Status != stepCurrent || !strings.Contains(step.Message, "already at pinned v1.0.0") {
+		t.Fatalf("step = %+v, want status %q", step, stepCurrent)
+	}
+	if len(calls.installs) != 0 {
+		t.Fatalf("installer called: %+v", calls.installs)
+	}
+	out := updateOutput{Steps: []updateStepResult{{Step: "binary", Status: stepSkipped}, step}}
+	if out.changed() {
+		t.Fatal("changed() = true for an already-installed pinned release")
+	}
+
+	// A pin that differs installs, and that is a change.
+	step, err = runTemplatesUpdateStep(dir, nucleitemplates.Pin{Version: "v2.0.0"})
+	if err != nil || step.Status != stepOK {
+		t.Fatalf("step = %+v, err = %v; want status %q", step, err, stepOK)
 	}
 }
