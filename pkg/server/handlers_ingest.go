@@ -51,18 +51,76 @@ func (h *Handlers) ingestAdmitter(projectUUID string) func(*httpmsg.HttpRequestR
 	return scope.admit
 }
 
-// fetchResponseIfNeeded fetches the HTTP response for a request if one isn't
-// already attached and fetching is not disabled. On failure it returns the
-// original request-only record so ingestion can proceed.
-func (h *Handlers) fetchResponseIfNeeded(rr *httpmsg.HttpRequestResponse) *httpmsg.HttpRequestResponse {
-	if rr.HasResponse() {
-		return rr
-	}
-	if h.config.DisableFetchResponse || h.httpRequester == nil {
-		return rr
-	}
+// ingestSender decides whether an ingest sends a request-only record to its
+// target, and performs the send. It is the REST counterpart of `vigolium
+// ingest --fetch-responses`: nothing is sent unless the request sets
+// fetch_responses, the server's --disable-fetch-response refuses every send
+// (the refusal wins, as it does on the CLI), and a record whose host or path
+// is outside the project's scope is never sent.
+//
+// Write methods follow the CLI: --fetch-responses sends every request-only
+// input, POST/PUT/PATCH/DELETE included, because the caller asked for the
+// answers. Without the opt-in nothing is sent, and a later scan treats a
+// stored write operation as a template it sends only with allow_writes.
+type ingestSender struct {
+	h       *Handlers
+	enabled bool
+	// matcher is the project's scope matcher (global → project overlay); nil
+	// when the server has no settings. Every send is checked against it first.
+	matcher *config.ScopeMatcher
+	// fetched counts the records that were sent and came back with a response.
+	fetched int
+}
 
-	respChain, elapsed, err := h.httpRequester.Execute(rr, http.Options{})
+// newIngestSender resolves the send policy of one ingest request in
+// projectUUID. A project whose scope cannot be resolved sends nothing.
+func (h *Handlers) newIngestSender(req *IngestHTTPRequest, projectUUID string) *ingestSender {
+	s := &ingestSender{h: h}
+	if req == nil || !req.FetchResponses || h.config.DisableFetchResponse || h.httpRequester == nil {
+		return s
+	}
+	scope, err := h.ingestScopeFor(projectUUID)
+	if err != nil {
+		zap.L().Warn("Ingest: project scope unavailable; nothing will be fetched",
+			zap.String("project_uuid", projectUUID), zap.Error(err))
+		return s
+	}
+	s.enabled = true
+	s.matcher = scope.matcher
+	return s
+}
+
+// mayContact reports whether rr may be sent: it names a host, and that host
+// and its path are inside the project's scope and the path is not a static
+// asset — the host/path/static checks the executor makes before a CLI ingest
+// sends a record. It applies whether or not scope.applied_on_ingest is set:
+// applied_on_ingest decides what is stored, but a host outside the project's
+// scope is never contacted on its behalf.
+func (s *ingestSender) mayContact(rr *httpmsg.HttpRequestResponse) bool {
+	if rr == nil || rr.Service() == nil || rr.Request() == nil || rr.Service().Host() == "" {
+		return false
+	}
+	if s.matcher == nil {
+		return true
+	}
+	return s.matcher.RequestRejectClass(rr.Service().Host(), rr.Request().Path(), false) == ""
+}
+
+// fetch returns rr with a live response attached when the request opted in,
+// rr carries no response yet, and rr is inside the project's scope. Otherwise,
+// or when the send fails, it returns rr unchanged so ingestion stores the
+// request-only record.
+func (s *ingestSender) fetch(rr *httpmsg.HttpRequestResponse) *httpmsg.HttpRequestResponse {
+	if s == nil || !s.enabled || rr == nil || rr.HasResponse() || !s.mayContact(rr) {
+		return rr
+	}
+	return s.send(rr)
+}
+
+// send performs the live request and attaches the answer, returning rr
+// unchanged when the send fails.
+func (s *ingestSender) send(rr *httpmsg.HttpRequestResponse) *httpmsg.HttpRequestResponse {
+	respChain, elapsed, err := s.h.httpRequester.Execute(rr, http.Options{})
 	if err != nil {
 		zap.L().Debug("Failed to fetch response during ingestion",
 			zap.String("url", rr.Target()), zap.Error(err))
@@ -73,10 +131,19 @@ func (h *Handlers) fetchResponseIfNeeded(rr *httpmsg.HttpRequestResponse) *httpm
 	raw := make([]byte, len(fullResp))
 	copy(raw, fullResp)
 	respChain.Close()
+	s.fetched++
 
 	// This record is persisted, and this send is the only chance to record its
 	// timing — the converter cannot recover it from the bytes.
 	return rr.WithResponse(httpmsg.NewHttpResponseWithDuration(raw, elapsed))
+}
+
+// count is how many records this ingest sent and got a response for.
+func (s *ingestSender) count() int {
+	if s == nil {
+		return 0
+	}
+	return s.fetched
 }
 
 // IngestSourceHeader lets a client declare which tool the traffic it is pushing
@@ -439,13 +506,15 @@ func (h *Handlers) ingestBurpBase64(c fiber.Ctx, ctx context.Context, req *Inges
 		}
 	}
 
-	rr = h.fetchResponseIfNeeded(rr)
+	sender := h.newIngestSender(req, getProjectUUID(c))
+	rr = sender.fetch(rr)
 
 	if !h.isIngestInScope(rr, getProjectUUID(c)) {
 		return h.respondIngest(c, IngestHTTPResponse{
 			ProjectUUID: getProjectUUID(c),
 			Imported:    0,
 			Skipped:     1,
+			Fetched:     sender.count(),
 			Message:     "filtered by scope",
 		})
 	}
@@ -458,6 +527,7 @@ func (h *Handlers) ingestBurpBase64(c fiber.Ctx, ctx context.Context, req *Inges
 	return h.respondIngest(c, IngestHTTPResponse{
 		ProjectUUID: getProjectUUID(c),
 		Imported:    1,
+		Fetched:     sender.count(),
 		Message:     "imported 1 request",
 	})
 }
@@ -481,13 +551,15 @@ func (h *Handlers) ingestCurl(c fiber.Ctx, ctx context.Context, req *IngestHTTPR
 		}
 	}
 
-	rr = h.fetchResponseIfNeeded(rr)
+	sender := h.newIngestSender(req, getProjectUUID(c))
+	rr = sender.fetch(rr)
 
 	if !h.isIngestInScope(rr, getProjectUUID(c)) {
 		return h.respondIngest(c, IngestHTTPResponse{
 			ProjectUUID: getProjectUUID(c),
 			Imported:    0,
 			Skipped:     1,
+			Fetched:     sender.count(),
 			Message:     "filtered by scope",
 		})
 	}
@@ -499,6 +571,7 @@ func (h *Handlers) ingestCurl(c fiber.Ctx, ctx context.Context, req *IngestHTTPR
 	return h.respondIngest(c, IngestHTTPResponse{
 		ProjectUUID: getProjectUUID(c),
 		Imported:    1,
+		Fetched:     sender.count(),
 		Message:     "imported 1 request from curl",
 	})
 }
@@ -515,6 +588,7 @@ func (h *Handlers) ingestOpenAPI(c fiber.Ctx, ctx context.Context, req *IngestHT
 		acc.deriveScope()
 	}
 	admit := h.ingestAdmitter(getProjectUUID(c))
+	sender := h.newIngestSender(req, getProjectUUID(c))
 
 	var urlOverrideSvc *httpmsg.Service
 	if req.URL != "" {
@@ -537,7 +611,7 @@ func (h *Handlers) ingestOpenAPI(c fiber.Ctx, ctx context.Context, req *IngestHT
 			rr = rr.WithService(urlOverrideSvc)
 		}
 		if acc.inDerivedScope(rr) {
-			rr = h.fetchResponseIfNeeded(rr)
+			rr = sender.fetch(rr)
 		}
 		if !admit(rr) {
 			skipped++
@@ -566,6 +640,7 @@ func (h *Handlers) ingestOpenAPI(c fiber.Ctx, ctx context.Context, req *IngestHT
 		Skipped:        skipped,
 		Format:         "openapi",
 		DetectedFormat: detected,
+		Fetched:        sender.count(),
 		DerivedScope:   acc.derivedPrimary(),
 		ContextOnly:    acc.contextOnly,
 		SkippedReasons: ingestSkipped(map[string]int{
@@ -626,12 +701,13 @@ func (h *Handlers) ingestFileFormat(c fiber.Ctx, ctx context.Context, req *Inges
 		acc.deriveScope()
 	}
 	admit := h.ingestAdmitter(getProjectUUID(c))
+	sender := h.newIngestSender(req, getProjectUUID(c))
 	parseErr := parser.Parse(path, func(rr *httpmsg.HttpRequestResponse) bool {
 		if urlOverrideSvc != nil {
 			rr = rr.WithService(urlOverrideSvc)
 		}
 		if acc.inDerivedScope(rr) {
-			rr = h.fetchResponseIfNeeded(rr)
+			rr = sender.fetch(rr)
 		}
 		if !admit(rr) {
 			skipped++
@@ -681,6 +757,7 @@ func (h *Handlers) ingestFileFormat(c fiber.Ctx, ctx context.Context, req *Inges
 		Skipped:        skipped,
 		Format:         format,
 		DetectedFormat: detected,
+		Fetched:        sender.count(),
 		DerivedScope:   acc.derivedPrimary(),
 		ContextOnly:    acc.contextOnly,
 		SkippedReasons: ingestSkipped(reasons),
@@ -733,13 +810,15 @@ func (h *Handlers) ingestURL(c fiber.Ctx, ctx context.Context, req *IngestHTTPRe
 		}
 	}
 
-	rr = h.fetchResponseIfNeeded(rr)
+	sender := h.newIngestSender(req, getProjectUUID(c))
+	rr = sender.fetch(rr)
 
 	if !h.isIngestInScope(rr, getProjectUUID(c)) {
 		return h.respondIngest(c, IngestHTTPResponse{
 			ProjectUUID: getProjectUUID(c),
 			Imported:    0,
 			Skipped:     1,
+			Fetched:     sender.count(),
 			Message:     "filtered by scope",
 		})
 	}
@@ -751,6 +830,7 @@ func (h *Handlers) ingestURL(c fiber.Ctx, ctx context.Context, req *IngestHTTPRe
 	return h.respondIngest(c, IngestHTTPResponse{
 		ProjectUUID: getProjectUUID(c),
 		Imported:    1,
+		Fetched:     sender.count(),
 		Message:     "imported 1 request from URL",
 	})
 }
@@ -775,6 +855,7 @@ func (h *Handlers) ingestURLFile(c fiber.Ctx, ctx context.Context, req *IngestHT
 	var parseErrors []string // per-line parse errors keep their line context
 	acc := h.newIngestAccumulator(ctx, ingestSource(c), getProjectUUID(c))
 	admit := h.ingestAdmitter(getProjectUUID(c))
+	sender := h.newIngestSender(req, getProjectUUID(c))
 
 	var urlOverrideSvc *httpmsg.Service
 	if req.URL != "" {
@@ -800,7 +881,7 @@ func (h *Handlers) ingestURLFile(c fiber.Ctx, ctx context.Context, req *IngestHT
 			rr = rr.WithService(urlOverrideSvc)
 		}
 
-		rr = h.fetchResponseIfNeeded(rr)
+		rr = sender.fetch(rr)
 
 		if !admit(rr) {
 			skipped++
@@ -823,6 +904,7 @@ func (h *Handlers) ingestURLFile(c fiber.Ctx, ctx context.Context, req *IngestHT
 		Skipped:        skipped,
 		Format:         "urls",
 		DetectedFormat: detected,
+		Fetched:        sender.count(),
 		SkippedReasons: ingestSkipped(map[string]int{
 			"out_of_scope":  skipped,
 			"unparsed_line": len(parseErrors),

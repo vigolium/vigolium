@@ -383,6 +383,14 @@ type IngestHTTPRequest struct {
 	// parameters / security credentials in OpenAPI and WSDL specs (the REST
 	// equivalent of --spec-var), e.g. {"baseUrl": "https://api.example.com"}.
 	Variables map[string]string `json:"variables,omitempty"`
+	// FetchResponses sends each record that arrives without a response to its
+	// target and stores the answer (the REST form of `vigolium ingest
+	// --fetch-responses`). Off by default: a request-only record (a spec
+	// operation, a URL list line, a bare request) is stored as a template and
+	// nothing is sent. When set, only a record whose host and path are inside
+	// the project's scope is sent, write methods included as on the CLI; the
+	// server's --disable-fetch-response refuses every send.
+	FetchResponses bool `json:"fetch_responses,omitempty"`
 }
 
 // IngestHTTPResponse is the response for POST /api/ingest-http.
@@ -403,10 +411,13 @@ type IngestHTTPResponse struct {
 	// DerivedScope is the primary host a multi-host capture was scoped to;
 	// records for other hosts were stored as context (ContextOnly
 	// of them, source ingest-context) and are not scanned by scan-on-receive.
-	DerivedScope string   `json:"derived_scope,omitempty"`
-	ContextOnly  int      `json:"context_only,omitempty"`
-	Errors       []string `json:"errors,omitempty"`
-	Message      string   `json:"message"`
+	DerivedScope string `json:"derived_scope,omitempty"`
+	ContextOnly  int    `json:"context_only,omitempty"`
+	// Fetched is how many records were sent to their target and stored with
+	// the live answer (fetch_responses); 0 when nothing was sent.
+	Fetched int      `json:"fetched,omitempty"`
+	Errors  []string `json:"errors,omitempty"`
+	Message string   `json:"message"`
 	// ScanOnReceive names the scan that will pick these records up, when the
 	// server runs scan-on-receive: its UUID (poll it with GET /api/scans/:uuid
 	// or `vigolium scan status`) and its cursor, the last record it has
@@ -901,6 +912,11 @@ type AgentSwarmRequest struct {
 	HTTPRequestBase64  string   `json:"http_request_base64,omitempty"`  // base64-encoded raw HTTP request (ingested into DB, UUID used as input)
 	HTTPResponseBase64 string   `json:"http_response_base64,omitempty"` // base64-encoded raw HTTP response (attached to the request above)
 	URL                string   `json:"url,omitempty"`                  // optional URL hint for parsing the base64 request
+	// FetchResponses sends a request-only http_request_base64 to its target
+	// and stores the answer, as /api/ingest-http's fetch_responses does: off by
+	// default, and only a request whose host and path are inside the project's
+	// scope is sent; --disable-fetch-response refuses every send.
+	FetchResponses bool `json:"fetch_responses,omitempty"`
 
 	// Source analysis
 	SourcePath         string   `json:"source,omitempty"`               // path to source code for route discovery (triggers source analysis phase)

@@ -493,6 +493,7 @@ func runRemoteIngest(_ *cobra.Command, _ []string) (ingestOutcome, error) {
 		cancel()
 	}()
 
+	ingestOpts.FetchResponses = ingestFetches()
 	stats, err := ingestor.Run(ctx, ingestOpts)
 	// Stats first: Run reports what it submitted even when an input source
 	// failed, and the caller adds this outcome to its total before it looks

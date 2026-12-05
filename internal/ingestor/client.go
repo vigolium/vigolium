@@ -3,6 +3,7 @@ package ingestor
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +21,31 @@ type IngestRequest struct {
 	EnableModules []string          `json:"enable_modules,omitempty"`
 	WebhookURL    string            `json:"webhook_url,omitempty"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
+	// FetchResponses asks the server to send the request to its target and
+	// store the answer (ingest --fetch-responses); off, it is stored as a
+	// template and nothing is sent.
+	FetchResponses bool `json:"fetch_responses,omitempty"`
+}
+
+// ingestWire is the body POST /api/ingest-http reads. The server requires an
+// input_mode and takes a raw request base64-encoded; IngestRequest's url /
+// request.raw shape was never accepted, so every submission used to be a 400.
+type ingestWire struct {
+	InputMode         string `json:"input_mode"`
+	URL               string `json:"url,omitempty"`
+	HTTPRequestBase64 string `json:"http_request_base64,omitempty"`
+	FetchResponses    bool   `json:"fetch_responses,omitempty"`
+}
+
+// wire maps the request onto the server's body: a raw request is a
+// burp_base64 item (its URL supplies scheme and host), a bare URL a url item.
+func (r *IngestRequest) wire() ingestWire {
+	w := ingestWire{InputMode: "url", URL: r.URL, FetchResponses: r.FetchResponses}
+	if r.Request != nil && r.Request.Raw != "" {
+		w.InputMode = "burp_base64"
+		w.HTTPRequestBase64 = base64.StdEncoding.EncodeToString([]byte(r.Request.Raw))
+	}
+	return w
 }
 
 // IngestRawRequest holds a raw HTTP request for remote ingestion.
@@ -79,7 +105,7 @@ func (c *Client) Submit(ctx context.Context, req *IngestRequest) (*IngestRespons
 	}
 
 	// Marshal request body
-	body, err := json.Marshal(req)
+	body, err := json.Marshal(req.wire())
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}

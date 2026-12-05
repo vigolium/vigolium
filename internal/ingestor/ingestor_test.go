@@ -3,6 +3,7 @@ package ingestor
 import (
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vigolium/vigolium/pkg/server"
 )
 
 func TestDefaultOptions(t *testing.T) {
@@ -113,11 +116,11 @@ func TestSubmitSuccess(t *testing.T) {
 			t.Errorf("authorization = %q", auth)
 		}
 
-		var got IngestRequest
+		var got server.IngestHTTPRequest
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 			t.Errorf("decode body: %v", err)
 		}
-		if got.URL != "http://target/x" {
+		if got.URL != "http://target/x" || got.InputMode != "url" {
 			t.Errorf("decoded URL = %q", got.URL)
 		}
 
@@ -342,9 +345,9 @@ func TestRunNucleiFormat(t *testing.T) {
 
 	var sawRaw bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var got IngestRequest
+		var got server.IngestHTTPRequest
 		_ = json.NewDecoder(r.Body).Decode(&got)
-		if got.Request != nil && got.Request.Raw != "" {
+		if got.InputMode == "burp_base64" && got.HTTPRequestBase64 != "" {
 			sawRaw = true
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -796,4 +799,42 @@ func writeInput(t *testing.T, content string) string {
 		t.Fatalf("write input: %v", err)
 	}
 	return p
+}
+
+// The body is the one POST /api/ingest-http reads: an input_mode, the URL, and
+// a raw request base64-encoded. The old url / request.raw shape carried no
+// input_mode, so the server answered 400 to every submission.
+func TestSubmitSendsServerIngestShape(t *testing.T) {
+	var bodies []server.IngestHTTPRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got server.IngestHTTPRequest
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		bodies = append(bodies, got)
+		_ = json.NewEncoder(w).Encode(map[string]any{"imported": 1})
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "tok", 1000)
+	raw := "GET /a HTTP/1.1\r\nHost: target\r\n\r\n"
+	for _, req := range []*IngestRequest{
+		{URL: "http://target/x"},
+		{URL: "http://target/a", Request: &IngestRawRequest{Raw: raw}, FetchResponses: true},
+	} {
+		if _, err := c.Submit(context.Background(), req); err != nil {
+			t.Fatalf("Submit: %v", err)
+		}
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("got %d bodies", len(bodies))
+	}
+	if b := bodies[0]; b.InputMode != "url" || b.URL != "http://target/x" || b.FetchResponses {
+		t.Errorf("url body = %+v", b)
+	}
+	b := bodies[1]
+	dec, _ := base64.StdEncoding.DecodeString(b.HTTPRequestBase64)
+	if b.InputMode != "burp_base64" || string(dec) != raw || b.URL != "http://target/a" || !b.FetchResponses {
+		t.Errorf("raw body = %+v (decoded %q)", b, dec)
+	}
 }

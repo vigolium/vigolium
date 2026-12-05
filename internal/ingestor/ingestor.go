@@ -48,6 +48,9 @@ type Options struct {
 	// Modules
 	EnableModules []string
 	WebhookURL    string
+
+	// FetchResponses is forwarded on every submission (ingest --fetch-responses).
+	FetchResponses bool
 }
 
 // DefaultOptions returns default ingestor options.
@@ -244,9 +247,10 @@ func parseURLsInput(ctx context.Context, reader io.Reader, reqChan chan<- *Inges
 		}
 
 		scanReq := &IngestRequest{
-			URL:           line,
-			EnableModules: opts.EnableModules,
-			WebhookURL:    opts.WebhookURL,
+			URL:            line,
+			EnableModules:  opts.EnableModules,
+			WebhookURL:     opts.WebhookURL,
+			FetchResponses: opts.FetchResponses,
 		}
 
 		select {
@@ -298,9 +302,10 @@ func parseNucleiInput(ctx context.Context, reader io.Reader, reqChan chan<- *Ing
 		}
 
 		scanReq := &IngestRequest{
-			URL:           result.URL,
-			EnableModules: opts.EnableModules,
-			WebhookURL:    opts.WebhookURL,
+			URL:            result.URL,
+			EnableModules:  opts.EnableModules,
+			WebhookURL:     opts.WebhookURL,
+			FetchResponses: opts.FetchResponses,
 		}
 
 		if result.Request != nil && result.Request.Raw != "" {
@@ -356,10 +361,11 @@ func parseSpecInput(ctx context.Context, reqChan chan<- *IngestRequest, opts *Op
 	// Callback to send requests — convert ServerScanRequest to IngestRequest
 	callback := func(req *openapi.ServerScanRequest) {
 		scanReq := &IngestRequest{
-			URL:           req.URL,
-			Request:       &IngestRawRequest{Raw: req.RawRequest},
-			EnableModules: req.EnableModules,
-			WebhookURL:    req.WebhookURL,
+			URL:            req.URL,
+			Request:        &IngestRawRequest{Raw: req.RawRequest},
+			EnableModules:  req.EnableModules,
+			WebhookURL:     req.WebhookURL,
+			FetchResponses: opts.FetchResponses,
 		}
 		select {
 		case reqChan <- scanReq:
