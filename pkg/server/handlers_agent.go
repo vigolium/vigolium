@@ -21,7 +21,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/internal/redact"
 	"github.com/vigolium/vigolium/pkg/agent"
+	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/pkg/database"
 	"go.uber.org/zap"
 )
@@ -130,6 +132,96 @@ func (h *Handlers) decrementProjectHeavy(projectUUID string, perProjectCap int) 
 }
 
 // ---------------------------------------------------------------------------
+// Pinned scan_uuid and source credential helpers
+// ---------------------------------------------------------------------------
+
+// refusePinnedAgentRun applies the CLI's --scan-uuid rule to a REST run's
+// scan_uuid before anything is registered: a UUID that names another
+// project's run, a run of another mode, or a finished run is refused with 409
+// (code "conflict"). resuming lets swarm's start_from re-enter a finished
+// swarm of the same project, as `agent swarm --start-from` does. A failed
+// lookup fails closed with 500. When refused is true the response has been
+// written and the caller must return err without starting the run.
+func (h *Handlers) refusePinnedAgentRun(c fiber.Ctx, scanUUID, projectUUID, mode string, resuming bool) (refused bool, err error) {
+	if h.repo == nil || scanUUID == "" {
+		return false, nil
+	}
+	checkErr := database.CheckPinnedAgenticScan(context.Background(), h.repo, scanUUID, projectUUID, mode, resuming)
+	if checkErr == nil {
+		return false, nil
+	}
+	var pe *database.PinnedRunError
+	if errors.As(checkErr, &pe) {
+		return true, respondErrorCode(c, fiber.StatusConflict, apicontract.CodeConflict, pe.Message("scan_uuid"))
+	}
+	return true, respondError(c, fiber.StatusInternalServerError, checkErr)
+}
+
+// redactAgentSource returns an agent `source` value safe to persist in
+// agentic_scans.source_path, log, or return: a URL source loses its userinfo
+// (https://oauth2:TOKEN@github.com/... -> https://github.com/...) and any
+// credential-named query value (redact.URL). Local paths and scp-style
+// git@host:path sources carry no secret and pass through unchanged. The raw
+// value is only ever held in memory, for the clone.
+//
+// The userinfo is cut textually first, so a URL url.Parse rejects (a token
+// with a stray '%') still keeps its host and path; anything redact.URL then
+// cannot parse collapses to its placeholder rather than passing through.
+func redactAgentSource(raw string) string {
+	if !strings.Contains(raw, "://") {
+		return raw
+	}
+	if ui := sourceUserinfo(raw); ui != "" {
+		raw = strings.Replace(raw, ui+"@", "", 1)
+	}
+	return redact.URL(raw)
+}
+
+// sourceUserinfo returns the raw userinfo segment of a URL-shaped source
+// ("oauth2:TOKEN" in https://oauth2:TOKEN@host/...), found textually so a
+// source url.Parse rejects is still covered. Empty when there is none.
+func sourceUserinfo(raw string) string {
+	i := strings.Index(raw, "://")
+	if i < 0 {
+		return ""
+	}
+	authority := raw[i+3:]
+	if j := strings.IndexAny(authority, "/?#"); j >= 0 {
+		authority = authority[:j]
+	}
+	if k := strings.LastIndex(authority, "@"); k > 0 {
+		return authority[:k]
+	}
+	return ""
+}
+
+// scrubAgentSourceError rewrites err so its text carries neither the raw
+// source nor its credentials: an unparseable git URL is quoted verbatim by
+// url.Parse, and that text reaches error_message, the SSE error event and the
+// server log. err is returned as is when raw holds nothing to hide.
+func scrubAgentSourceError(err error, raw string) error {
+	if err == nil {
+		return nil
+	}
+	safe := redactAgentSource(raw)
+	ui := sourceUserinfo(raw)
+	if safe == raw && ui == "" {
+		return err
+	}
+	msg := strings.ReplaceAll(err.Error(), raw, safe)
+	if ui != "" {
+		msg = strings.ReplaceAll(msg, ui, redact.Placeholder)
+		if quoted := strconv.Quote(ui); len(quoted) > 2 {
+			msg = strings.ReplaceAll(msg, quoted[1:len(quoted)-1], redact.Placeholder)
+		}
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return errors.New(msg)
+}
+
+// ---------------------------------------------------------------------------
 // POST /api/agent/run/query — single-shot prompt execution
 // ---------------------------------------------------------------------------
 
@@ -145,6 +237,16 @@ func (h *Handlers) HandleAgentQuery(c fiber.Ctx) error {
 		return respondError(c, fiber.StatusBadRequest, ErrMissingPrompt)
 	}
 
+	projectUUID := req.ProjectUUID
+	if projectUUID == "" {
+		projectUUID = getProjectUUID(c)
+	}
+
+	// Same rule as `agent query --scan-uuid`: a query never resumes.
+	if refused, err := h.refusePinnedAgentRun(c, req.ScanUUID, projectUUID, "query", false); refused {
+		return err
+	}
+
 	eng, cleanup, err := h.engineForRequest(req.AgentBYOK)
 	if err != nil {
 		return respondError(c, fiber.StatusBadRequest, fmt.Errorf("byok: %w", err))
@@ -152,11 +254,6 @@ func (h *Handlers) HandleAgentQuery(c fiber.Ctx) error {
 
 	opts := h.buildQueryOpts(req)
 	timeout := 10 * time.Minute
-
-	projectUUID := req.ProjectUUID
-	if projectUUID == "" {
-		projectUUID = getProjectUUID(c)
-	}
 
 	return h.startAgenticScan(c, "query", req.Stream, opts, timeout, projectUUID, req.UploadResults, eng, cleanup)
 }
@@ -1166,7 +1263,7 @@ func agenticScanToSessionSummary(run *database.AgenticScan) *AgentSessionSummary
 		AgentName:             run.AgentName,
 		TemplateID:            run.TemplateID,
 		TargetURL:             run.TargetURL,
-		SourcePath:            run.SourcePath,
+		SourcePath:            redactAgentSource(run.SourcePath), // rows written before redaction, or by an older node
 		SessionDir:            run.SessionDir,
 		VulnType:              run.VulnType,
 		InputType:             run.InputType,

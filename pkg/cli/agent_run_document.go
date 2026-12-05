@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -397,32 +396,16 @@ func claimPinnedAgentRun(ctx context.Context, repo *database.Repository, uuid, p
 // claimPinnedAgentRunResuming is claimPinnedAgentRun for a mode that can
 // resume a run: when resuming is set, a finished run of the same project and
 // mode may be re-entered. Another project's run, or a run of another mode, is
-// refused all the same.
+// refused all the same. The rule is database.CheckPinnedAgenticScan, shared
+// with the REST agent endpoints; a refusal is a usage error here.
 func claimPinnedAgentRunResuming(ctx context.Context, repo *database.Repository, uuid, projectUUID, mode string, resuming bool) error {
-	if repo == nil || uuid == "" {
-		return nil
+	err := database.CheckPinnedAgenticScan(ctx, repo, uuid, projectUUID, mode, resuming)
+	var pe *database.PinnedRunError
+	if errors.As(err, &pe) {
+		return usageErrorf("%s", pe.Message("--scan-uuid"))
 	}
-	existing, err := repo.GetAgenticScan(ctx, uuid)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		//vigolium:not-usage a database lookup failed
-		return fmt.Errorf("look up agentic scan %s: %w", uuid, err)
-	}
-	want := projectUUID
-	if want == "" {
-		want = database.DefaultProjectUUID
-	}
-	switch {
-	case existing.ProjectUUID != want:
-		return usageErrorf("--scan-uuid %s names an agentic scan of another project; omit --scan-uuid or pick a new UUID", uuid)
-	case existing.Mode != mode:
-		return usageErrorf("--scan-uuid %s names an existing %q run, not a new %s run; omit --scan-uuid or pick a new UUID", uuid, existing.Mode, mode)
-	case !resuming && database.IsTerminalAgenticScanStatus(existing.Status):
-		return usageErrorf("--scan-uuid %s names a run that already finished (%s); omit --scan-uuid or pick a new UUID", uuid, existing.Status)
-	}
-	return nil
+	//vigolium:not-usage a database lookup failed
+	return err
 }
 
 // claimPinnedAgentRunInIsolateDest runs claimPinnedAgentRunResuming against

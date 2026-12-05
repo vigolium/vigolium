@@ -88,6 +88,14 @@ func scrubJSON(v any) (any, bool) {
 			}
 		}
 		return out, changed
+	case string:
+		// A URL that carries userinfo (an agent `source` such as
+		// https://oauth2:TOKEN@github.com/org/repo) holds its credential in
+		// the value, not under a sensitive key.
+		if sourceUserinfo(t) != "" {
+			return redactAgentSource(t), true
+		}
+		return v, false
 	default:
 		return v, false
 	}

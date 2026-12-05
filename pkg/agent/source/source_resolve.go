@@ -265,7 +265,8 @@ func sanitizeGitURL(rawURL string) string {
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return rawURL
+		// Unparseable: its userinfo can't be located reliably, so never log it.
+		return "<unparseable git URL>"
 	}
 	if u.User != nil {
 		// Reconstruct manually to avoid URL-encoding of the placeholder

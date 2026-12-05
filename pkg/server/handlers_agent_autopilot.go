@@ -184,6 +184,16 @@ func (h *Handlers) startAutopilotRun(c fiber.Ctx, req AgentAutopilotRequest, tim
 		projectUUID = getProjectUUID(c)
 	}
 
+	// A pinned scan_uuid naming another project's run, a run of another mode,
+	// or a finished run is refused (409) before a slot or row is taken. REST
+	// autopilot has no resume, so a finished autopilot run is never re-entered.
+	if refused, err := h.refusePinnedAgentRun(c, req.ScanUUID, projectUUID, "autopilot", false); refused {
+		if byokCleanup != nil {
+			byokCleanup()
+		}
+		return err
+	}
+
 	if !h.acquireHeavyAgentSlotForProject(c, projectUUID) {
 		if byokCleanup != nil {
 			byokCleanup()
@@ -205,7 +215,7 @@ func (h *Handlers) startAutopilotRun(c fiber.Ctx, req AgentAutopilotRequest, tim
 	h.enrichAgenticScanRecord(agenticScanUUID, func(run *database.AgenticScan) {
 		run.ProjectUUID = projectUUID
 		run.TargetURL = req.Target
-		run.SourcePath = req.SourcePath
+		run.SourcePath = redactAgentSource(req.SourcePath)
 		run.SourceType = database.InferSourceType(req.SourcePath)
 		run.InputRaw = req.Instruction
 	})
@@ -271,7 +281,11 @@ func (h *Handlers) buildAutopilotPipelineConfig(req AgentAutopilotRequest, proje
 		sessionDir := filepath.Join(h.settings.Agent.EffectiveSessionsDir(), "api-"+uuid.New().String()[:8])
 		resolved, resolvedFiles, dc, err := agent.ResolveSourceAndDiff(sourcePath, req.Diff, req.LastCommits, files, sessionDir)
 		if err != nil {
-			zap.L().Warn("Source/diff resolution failed, proceeding with original values", zap.Error(err))
+			// Carry on with the source as given, minus its credentials: the
+			// pipeline persists and prompts with cfg.SourcePath and never
+			// clones it, so a token in a git URL would only leak from here on.
+			zap.L().Warn("Source/diff resolution failed, proceeding with original values", zap.Error(scrubAgentSourceError(scrubAgentSourceError(err, sourcePath), req.Diff)))
+			sourcePath = redactAgentSource(sourcePath)
 		} else {
 			sourcePath = resolved
 			files = resolvedFiles
@@ -360,7 +374,7 @@ func (h *Handlers) handleAutopilotSSE(c fiber.Ctx, agenticScanUUID string, req A
 		} else {
 			cfg.SessionDir = sessionDir
 			h.enrichAgenticScanRecord(agenticScanUUID, func(run *database.AgenticScan) {
-				run.SourcePath = cfg.SourcePath
+				run.SourcePath = redactAgentSource(cfg.SourcePath)
 				run.SourceType = database.InferSourceType(cfg.SourcePath)
 				run.TargetURL = cfg.TargetURL
 				run.SessionDir = sessionDir
@@ -535,7 +549,7 @@ func (h *Handlers) runBackgroundAutopilot(agenticScanUUID string, req AgentAutop
 	// can see source_path / target_url / session_dir while the run is still
 	// in progress (before the completion update fires).
 	h.enrichAgenticScanRecord(agenticScanUUID, func(run *database.AgenticScan) {
-		run.SourcePath = cfg.SourcePath
+		run.SourcePath = redactAgentSource(cfg.SourcePath)
 		run.SourceType = database.InferSourceType(cfg.SourcePath)
 		run.TargetURL = cfg.TargetURL
 		run.SessionDir = sessionDir

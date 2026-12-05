@@ -82,6 +82,16 @@ func (h *Handlers) startAuditRun(c fiber.Ctx, plan auditRunPlan) error {
 		plan.projectUUID = getProjectUUID(c)
 	}
 
+	// A pinned scan_uuid naming another project's run, a run of another mode,
+	// or a finished run is refused (409) before a slot or row is taken, as
+	// `agent audit --scan-uuid` does. audit never resumes.
+	if refused, err := h.refusePinnedAgentRun(c, plan.scanUUID, plan.projectUUID, plan.harness.DBMode, false); refused {
+		if plan.authCleanup != nil {
+			plan.authCleanup()
+		}
+		return err
+	}
+
 	if !h.acquireHeavyAgentSlotForProject(c, plan.projectUUID) {
 		if plan.authCleanup != nil {
 			plan.authCleanup()
@@ -100,11 +110,13 @@ func (h *Handlers) startAuditRun(c fiber.Ctx, plan auditRunPlan) error {
 	plan.agenticScanUUID = agenticScanUUID
 
 	// Pre-populate request-time fields so /agent/sessions/:id shows useful info
-	// while the run is in progress.
+	// while the run is in progress. The source is stored redacted: plan.source
+	// keeps any git token in memory for the clone only, and a clone that
+	// fails leaves this value on the row.
 	h.enrichAgenticScanRecord(agenticScanUUID, func(run *database.AgenticScan) {
 		run.ProjectUUID = plan.projectUUID
 		run.TargetURL = plan.target
-		run.SourcePath = plan.source
+		run.SourcePath = redactAgentSource(plan.source)
 		run.SourceType = database.InferSourceType(plan.source)
 	})
 
@@ -156,7 +168,9 @@ func (h *Handlers) prepareAuditRun(plan auditRunPlan) auditRunSetup {
 			agent.WithCloneDepth(plan.commitDepth),
 		)
 		if err != nil {
-			setup.failure = fmt.Errorf("resolve source: %w", err)
+			// The failure reaches error_message, the SSE error event and the
+			// log, so it must not quote the source's credentials.
+			setup.failure = scrubAgentSourceError(scrubAgentSourceError(fmt.Errorf("resolve source: %w", err), plan.source), plan.diff)
 			return setup
 		}
 		sourcePath = resolved

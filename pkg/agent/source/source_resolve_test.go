@@ -100,6 +100,11 @@ func TestSanitizeGitURL(t *testing.T) {
 			"http://token@gitlab.com/org/repo.git",
 			"http://***@gitlab.com/org/repo.git",
 		},
+		{
+			// url.Parse rejects it, so the token can't be cut out: log nothing of it.
+			"https://oauth2:SEC%zzRET@github.com/org/repo.git",
+			"<unparseable git URL>",
+		},
 	}
 
 	for _, tt := range tests {

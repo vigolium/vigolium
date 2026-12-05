@@ -240,12 +240,15 @@ func (h *Handlers) ingestSwarmBase64(c fiber.Ctx, req *AgentSwarmRequest) (recor
 		}
 	}
 
-	rr = h.fetchResponseIfNeeded(rr)
-
 	projectUUID := req.ProjectUUID
 	if projectUUID == "" {
 		projectUUID = getProjectUUID(c)
 	}
+
+	// The seed request is sent to its target only on an explicit
+	// fetch_responses, and only inside the project's scope — the same rule as
+	// /api/ingest-http (ingestSender). Otherwise it is stored request-only.
+	rr = h.newIngestSender(&IngestHTTPRequest{FetchResponses: req.FetchResponses}, projectUUID).fetch(rr)
 
 	recordUUID, err = h.saveRecord(c.Context(), rr, "agent-swarm", projectUUID)
 	if err != nil {
@@ -262,6 +265,16 @@ func (h *Handlers) startSwarmRun(c fiber.Ctx, req AgentSwarmRequest, timeout tim
 	projectUUID := req.ProjectUUID
 	if projectUUID == "" {
 		projectUUID = getProjectUUID(c)
+	}
+
+	// A pinned scan_uuid naming another project's run, a run of another mode,
+	// or a finished run is refused (409) before a slot or row is taken, as
+	// `agent swarm --scan-uuid` does; start_from may re-enter a finished swarm.
+	if refused, err := h.refusePinnedAgentRun(c, req.ScanUUID, projectUUID, "swarm", req.StartFrom != ""); refused {
+		if byokCleanup != nil {
+			byokCleanup()
+		}
+		return err
 	}
 
 	if !h.acquireHeavyAgentSlotForProject(c, projectUUID) {
@@ -345,7 +358,11 @@ func (h *Handlers) buildSwarmConfig(req AgentSwarmRequest, projectUUID string) a
 		sessionDir := filepath.Join(settings.Agent.EffectiveSessionsDir(), "api-"+uuid.New().String()[:8])
 		resolved, resolvedFiles, dc, err := agent.ResolveSourceAndDiff(sourcePath, req.Diff, req.LastCommits, files, sessionDir)
 		if err != nil {
-			zap.L().Warn("Source/diff resolution failed, proceeding with original values", zap.Error(err))
+			// Carry on with the source as given, minus its credentials: the
+			// runner persists and prompts with cfg.SourcePath and never clones
+			// it, so a token in a git URL would only leak from here on.
+			zap.L().Warn("Source/diff resolution failed, proceeding with original values", zap.Error(scrubAgentSourceError(scrubAgentSourceError(err, sourcePath), req.Diff)))
+			sourcePath = redactAgentSource(sourcePath)
 		} else {
 			sourcePath = resolved
 			files = resolvedFiles
@@ -653,7 +670,7 @@ func (h *Handlers) handleSwarmSSE(c fiber.Ctx, agenticScanUUID string, req Agent
 		} else {
 			cfg.SessionDir = sessionDir
 			h.enrichAgenticScanRecord(agenticScanUUID, func(run *database.AgenticScan) {
-				run.SourcePath = cfg.SourcePath
+				run.SourcePath = redactAgentSource(cfg.SourcePath)
 				run.SourceType = database.InferSourceType(cfg.SourcePath)
 				run.SessionDir = sessionDir
 				if len(cfg.Inputs) > 0 {
@@ -829,7 +846,7 @@ func (h *Handlers) runBackgroundAgentSwarm(agenticScanUUID string, req AgentSwar
 	// in-progress queries.
 	h.enrichAgenticScanRecord(agenticScanUUID, func(run *database.AgenticScan) {
 		run.ProjectUUID = projectUUID
-		run.SourcePath = cfg.SourcePath
+		run.SourcePath = redactAgentSource(cfg.SourcePath)
 		run.SourceType = database.InferSourceType(cfg.SourcePath)
 		run.SessionDir = sessionDir
 		if len(cfg.Inputs) > 0 {

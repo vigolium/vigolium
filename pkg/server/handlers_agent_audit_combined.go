@@ -49,6 +49,16 @@ func (h *Handlers) startCombinedAuditRun(c fiber.Ctx, driver string, req AgentAu
 		projectUUID = getProjectUUID(c)
 	}
 
+	// A pinned scan_uuid naming another project's run, a run of another mode,
+	// or a finished run is refused (409) before a slot or row is taken, as
+	// `agent audit --scan-uuid` does. audit never resumes.
+	if refused, err := h.refusePinnedAgentRun(c, req.ScanUUID, projectUUID, "audit", false); refused {
+		if authCleanup != nil {
+			authCleanup()
+		}
+		return err
+	}
+
 	if !h.acquireHeavyAgentSlotForProject(c, projectUUID) {
 		if authCleanup != nil {
 			authCleanup()
@@ -68,7 +78,9 @@ func (h *Handlers) startCombinedAuditRun(c fiber.Ctx, driver string, req AgentAu
 	h.enrichAgenticScanRecord(parentUUID, func(run *database.AgenticScan) {
 		run.ProjectUUID = projectUUID
 		run.TargetURL = req.Target
-		run.SourcePath = req.Source
+		// Redacted: req.Source keeps any git token in memory for the clone
+		// only, and a clone that fails leaves this value on the row.
+		run.SourcePath = redactAgentSource(req.Source)
 		run.SourceType = database.InferSourceType(req.Source)
 	})
 
@@ -243,10 +255,12 @@ func (h *Handlers) prepareCombinedAuditRun(plan combinedAuditPlan) (combinedAudi
 		agent.WithCloneDepth(plan.preset.CommitDepth),
 	)
 	if err != nil {
-		return setup, fmt.Errorf("resolve source: %w", err)
+		// Reaches error_message, the SSE error event and the log: never
+		// quote the source's credentials.
+		return setup, scrubAgentSourceError(scrubAgentSourceError(fmt.Errorf("resolve source: %w", err), plan.req.Source), plan.req.Diff)
 	}
 	if resolved == "" {
-		return setup, fmt.Errorf("source path could not be resolved: %s", plan.req.Source)
+		return setup, fmt.Errorf("source path could not be resolved: %s", redactAgentSource(plan.req.Source))
 	}
 	setup.resolvedSource = resolved
 
