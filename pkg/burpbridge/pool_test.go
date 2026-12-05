@@ -55,7 +55,12 @@ func TestBridgeSenderPoolsConcurrentSends(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	if got := conns.Load(); got > workers {
-		t.Errorf("bridge saw %d connections for %d rounds of %d concurrent sends, want at most %d", got, rounds, workers, workers)
+	// A connection goes back to the idle pool from the transport's read loop,
+	// after the caller already has its response, so the next round can dial
+	// a few before the last round's are idle again. Allow that slack: the
+	// regression this guards (2 idle connections kept) re-dials ~8 per round,
+	// over 40 in all.
+	if got, limit := conns.Load(), int64(2*workers); got > limit {
+		t.Errorf("bridge saw %d connections for %d rounds of %d concurrent sends, want at most %d", got, rounds, workers, limit)
 	}
 }
