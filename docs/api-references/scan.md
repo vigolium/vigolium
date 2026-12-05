@@ -159,7 +159,8 @@ Use `GET /api/scan/status` to check the progress of the scan.
 
 Triggers a background scan against target URLs. Equivalent to `vigolium scan -t <url>`. At least one target URL is required — use `POST /api/scan-all-records` to scan existing DB records.
 
-Returns `202 Accepted` on success, `200 OK` for dry runs, or `409 Conflict` if a scan is already running.
+Returns `202 Accepted` on success, `200 OK` for dry runs, or `409 Conflict`
+if the project already has a scan running.
 
 **Request body:**
 
@@ -167,9 +168,9 @@ Returns `202 Accepted` on success, `200 OK` for dry runs, or `409 Conflict` if a
 |------------------------|-------------------|----------|-----------------------------------------------------------------------------|
 | `targets`              | string[]          | Yes*     | Target URLs (like `-t`). At least one target or url is required.            |
 | `urls`                 | string[]          | Yes*     | Alias for `targets`. Both fields are merged if provided.                    |
-| `dry_run`              | bool              | No       | Validate params and create scan record without launching the runner         |
+| `dry_run`              | bool              | No       | Resolve and validate the request (profile, strategy, phases, pace, output formats) and return `200` without creating a scan record or launching the runner. A dry run is answered even while the project has a scan running |
 | `strategy`             | string            | No       | Strategy preset: `lite`, `balanced`, `deep`                                 |
-| `only`                 | string            | No       | Single phase isolation (like `--only`). Accepts aliases.                    |
+| `only`                 | string            | No       | Run only these phases (like `--only`): one phase or a comma-separated list. Accepts aliases. |
 | `skip`                 | string[]          | No       | Skip specific phases (like `--skip`). Accepts aliases.                      |
 | `modules`              | string[]          | No       | Module IDs with fuzzy match (like `-m`)                                     |
 | `module_tags`          | string[]          | No       | Filter modules by tag (like `--module-tag`)                                 |
@@ -177,7 +178,7 @@ Returns `202 Accepted` on success, `200 OK` for dry runs, or `409 Conflict` if a
 | `timeout`              | string            | No       | Request timeout as Go duration (e.g. `"30s"`)                               |
 | `max_per_host`         | int               | No       | Maximum concurrent requests per host                                        |
 | `rate_limit`           | int               | No       | Maximum request submissions per second                                      |
-| `scanning_max_duration`| string            | No       | Global max scan duration as Go duration (like `--scanning-max-duration`). Per-phase durations are derived automatically using `duration_factor` from the scanning pace config (e.g. spidering gets `0.15 × max_duration`). |
+| `scanning_max_duration`| string            | No       | Total scan wall clock as a Go duration (like `--max-time` / `--scanning-max-duration`). It also seeds `scanning_pace.max_duration`, so each phase's budget is this value × its `duration_factor` (e.g. spidering gets `0.1 ×`). Unset, the scan is capped by `scanning_pace.scan_max_duration` (default `1h`) and the phases scale `scanning_pace.max_duration` (default `45m`). |
 | `scope_origin`         | string            | No       | Scope origin mode: `all`, `relaxed`, `balanced`, `strict`                   |
 | `heuristics_check`     | string            | No       | Heuristics check level: `none`, `basic`, `advanced`                         |
 | `headers`              | map[string]string | No       | Custom HTTP headers included in all requests                                |
@@ -186,28 +187,54 @@ Returns `202 Accepted` on success, `200 OK` for dry runs, or `409 Conflict` if a
 
 **Phase duration factors:**
 
-The `scanning_max_duration` field sets the global max duration. Each phase derives its own limit by multiplying the global value by its `duration_factor` from the scanning pace config. Default factors:
+`scanning_max_duration` sets the whole scan's wall clock and seeds the common
+`scanning_pace.max_duration`. Each phase's budget is that value multiplied by
+its `duration_factor` (`scanning_pace.<phase>.duration_factor`). Default
+factors:
 
-| Phase              | Default Factor | Example (2h global) |
-|--------------------|---------------|---------------------|
-| Spidering          | 0.15          | 18m                 |
-| External Harvester | 0.20          | 24m                 |
-| Audit              | 1.00          | 2h                  |
-| KnownIssueScan     | 3.00          | 6h                  |
+| Phase                | Default factor | Example (2h `scanning_max_duration`) |
+|----------------------|----------------|--------------------------------------|
+| `discovery`          | 0.5            | 1h                                   |
+| `known-issue-scan`   | 0.5            | 1h                                   |
+| `spidering`          | 0.1            | 12m                                  |
+| `external-harvest`   | 0.1            | 12m                                  |
+| `dynamic-assessment` | 1.0            | 2h                                   |
+| `probe`              | unset (0)      | 2h (the common value, unscaled)      |
 
-Per-phase `max_duration` overrides in the YAML config take precedence over the factor calculation.
+Every phase deadline is also cut short by the scan's total clock, and
+`scanning_pace.reserve` (default `dynamic_assessment: 0.5`,
+`known_issue_scan: 0.1`) keeps that share of the total for the later phases the
+run plans, so an early phase cannot spend it. A factor-derived spidering budget
+is raised to at least 60s, capped at half of `scanning_max_duration`. What each
+budget bounds (per target, per leg, or the whole phase) differs by phase; see
+[native scan phases](../guides/native-scan-phases.md#what-max_duration-bounds-in-each-phase).
+A per-phase `scanning_pace.<phase>.max_duration` in the YAML config takes
+precedence over the factor calculation.
 
 **Phase names and aliases:**
 
-| Canonical name       | Aliases                  |
-|----------------------|--------------------------|
-| `discovery`          | `deparos`, `discover`    |
-| `spidering`          | `spitolas`               |
-| `extension`          | `ext`                    |
-| `ingestion`          | —                        |
-| `external-harvest`   | —                        |
-| `known-issue-scan`   | —                        |
-| `dynamic-assessment` | `dast`, `audit`, `assessment` |
+The same vocabulary as the CLI's `--only` / `--skip`
+(`internal/runner/native_plan.go`).
+
+| Canonical name       | Aliases                                                    | `only` | `skip` |
+|----------------------|------------------------------------------------------------|--------|--------|
+| `ingestion`          | `ingest`, `ingesting`                                      | yes    | yes    |
+| `probe`              | `probing`, `httpx`, `alive`, `sweep`                       | yes    | yes    |
+| `fingerprint`        | `fp`, `tech`, `recon`                                      | yes    | yes    |
+| `discovery`          | `discover`, `discovering`, `deparos`                       | yes    | yes    |
+| `external-harvest`   | `harvest`, `harvesting`, `external-harvester`, `external_harvester` | yes | yes |
+| `spidering`          | `spider`, `spitolas`, `crawl`, `crawling`, `crawler`       | yes    | yes    |
+| `known-issue-scan`   | `cve`, `kis`, `known-issue`, `known-issues`                | yes    | yes    |
+| `dynamic-assessment` | `dast`, `audit`, `assessment`, `assess`                    | yes    | yes    |
+| `extension`          | `ext`, `extensions`                                        | yes    | yes    |
+| `heuristics-check`   | `heuristics`, `heuristic`                                  | yes    | yes    |
+| `port-sweep`         | `ports`, `portsweep`, `port-scan`                          | yes    | yes    |
+| `targeted-respider`  | `respider`, `re-spider`                                    | yes (with `spidering`/`discovery`) | yes |
+| `harvest-probe`      | `harvest-check`                                            | no     | yes    |
+| `param-mining`       | `params`, `arjun`, `param-miner`                           | no     | yes    |
+| `preflight`          | —                                                          | no     | yes    |
+
+`vigolium strategy` (or `vigolium strategy -j`, field `phases`) prints the table generated by the current binary.
 
 > **Note:** `only` and `skip` are mutually exclusive — providing both returns `400`.
 
@@ -265,22 +292,7 @@ curl -s -X POST http://localhost:9002/api/scans/run \
 }
 ```
 
-`resolved` is the pace the scan will run with. The request goes through the same resolution as `vigolium scan`: profile, then strategy (a `lite` ceiling of concurrency 10, rate limit 20 and max-per-host 10 narrows every value the request left unset), then `scanning_pace`. A positive `concurrency`, `rate_limit` or `max_per_host` in the request is explicit and is never narrowed. Queued and dry-run responses carry it too. An unknown profile, strategy or phase, or an invalid `scanning_pace`, is a `400`.
-
-**Response — queued (202):**
-
-When the scan queue is enabled and another scan is already running, new scans are queued instead of returning `409`:
-
-```json
-{
-  "project_uuid": "my-project-uuid",
-  "scan_uuid": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "queued",
-  "message": "scan queued (position 2)",
-  "targets_count": 1,
-  "scan_mode": "target"
-}
-```
+`resolved` is the pace the scan will run with. The request goes through the same resolution as `vigolium scan`: profile, then strategy (a `lite` ceiling of concurrency 10, rate limit 20 and max-per-host 10 narrows every value the request left unset), then `scanning_pace`. A positive `concurrency`, `rate_limit` or `max_per_host` in the request is explicit and is never narrowed. Dry-run responses carry it too. An unknown profile, strategy or phase, or an invalid `scanning_pace`, is a `400`.
 
 **Response — dry run (200):**
 
@@ -289,11 +301,15 @@ When the scan queue is enabled and another scan is already running, new scans ar
   "project_uuid": "my-project-uuid",
   "scan_uuid": "550e8400-e29b-41d4-a716-446655440000",
   "status": "dry_run",
-  "message": "scan record created (dry run)",
+  "message": "scan validated (dry run)",
   "targets_count": 1,
-  "scan_mode": "target"
+  "scan_mode": "target",
+  "resolved": {"strategy": "deep", "concurrency": 25, "rate_limit": 100, "max_per_host": 40}
 }
 ```
+
+A dry run persists nothing: the `scan_uuid` it returns names no scan record
+(`GET /api/scans/:uuid` answers `404`), and no runner is built.
 
 **Scan Configuration output:**
 
@@ -303,8 +319,8 @@ When a scan starts (via API or CLI), the runner logs a configuration summary to 
 ✦ Scan Configuration
   ℹ Project: my-project-uuid
   ℹ Strategy: balanced
-  ℹ Phases: ✓ ExternalHarvest (24m0s, x0.2) | ✓ Spidering (18m0s, x0.2) | ✓ Discovery
-            ✓ KnownIssueScan (6h0m0s, x3.0) | ✓ Audit (2h0m0s, x1.0)
+  ℹ Phases: ✓ ExternalHarvest (12m0s, x0.1) | ✓ Spidering (12m0s, x0.1) | ✓ Discovery (1h0m0s, x0.5)
+            ✓ KnownIssueScan (1h0m0s, x0.5) | ✓ Audit (2h0m0s, x1.0)
   ℹ Speed: concurrency=50 | rate-limit=100 | max-per-host=10
   ℹ Modules: 42 active, 12 passive
 ```
@@ -314,7 +330,7 @@ When a scan starts (via API or CLI), the runner logs a configuration summary to 
 | Code | Condition                                                                 |
 |------|---------------------------------------------------------------------------|
 | 400  | Missing targets, invalid parameters, or missing DB                         |
-| 409  | A scan is already running                                                 |
+| 409  | The project already has a scan running                                    |
 | 500  | Failed to create scan runner                                              |
 
 ---
@@ -982,7 +998,8 @@ Use `GET /api/scan/status` or `GET /api/scans/:uuid` to check scan progress.
 
 Scans existing HTTP records from the database with optional filtering. Equivalent to the DB-record scan mode, but as a dedicated route with rich filtering options.
 
-Returns `202 Accepted` on success, `200 OK` for dry runs, or `409 Conflict` if a scan is already running.
+Returns `202 Accepted` on success, `200 OK` for dry runs, or `409 Conflict`
+if the project already has a scan running.
 
 **Request body:**
 

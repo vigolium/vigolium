@@ -99,7 +99,7 @@ Native, in-process replacement for the old SDK pool.
   | `openai-api-key`, `openai-responses` | `llm_api_key` or `$OPENAI_API_KEY` |
   | `anthropic-api-key`, `anthropic-oauth` | Anthropic API key or setup token |
   | `anthropic-cli` | Local `claude` binary |
-  | `anthropic-claude-sdk-bridge` | Embedded/PATH audit bridge and Claude subscription |
+  | `anthropic-claude-sdk-bridge` | `vigolium-audit` bridge (cached helper or PATH) and Claude subscription |
   | `anthropic-vertex`, `google-vertex` | GCP service-account or ADC credentials |
   | `openai-compatible`, `anthropic-compatible` | `custom_provider` endpoint and optional key |
 

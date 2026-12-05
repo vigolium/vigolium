@@ -1,8 +1,16 @@
 # Vigolium API Reference — Scope
 
+The scope endpoints read and write the **global** scope: the `scope` section of
+the server's config file. They do not read or change a project's overlay
+(`~/.vigolium/projects/<uuid>/config.yaml`). A REST scan or ingest in a project
+starts from the global scope with that project's overlay applied on top, so
+when a project overlays a rule, `GET /api/scope` does not show what its scans
+use. Edit a project's overlay with `vigolium scope set --project <uuid> <rule>
+<value>`.
+
 ## GET /api/scope — View Scope Config
 
-Returns the current scope configuration that controls which HTTP records are in scope for scanning.
+Returns the global scope configuration. Any authenticated role may read it.
 
 ```bash
 curl -s http://localhost:9002/api/scope | jq .
@@ -12,13 +20,15 @@ curl -s http://localhost:9002/api/scope | jq .
 {
   "applied_on_ingest": false,
   "cli_origin_mode": "balanced",
-  "host": { "include": ["*"], "exclude": [] },
-  "path": { "include": ["*"], "exclude": [] },
-  "status_code": { "include": ["*"], "exclude": [] },
-  "request_content_type": { "include": ["*"], "exclude": [] },
-  "response_content_type": { "include": ["*"], "exclude": [] },
-  "request_string": { "include": [], "exclude": [] },
-  "response_string": { "include": [], "exclude": [] },
+  "host": { "Include": ["*"], "Exclude": [] },
+  "path": { "Include": ["*"], "Exclude": [] },
+  "status_code": { "Include": ["*"], "Exclude": [] },
+  "request_content_type": { "Include": ["*"], "Exclude": [] },
+  "response_content_type": { "Include": ["*"], "Exclude": [] },
+  "request_string": { "Include": [], "Exclude": [] },
+  "response_string": { "Include": [], "Exclude": [] },
+  "cidr": { "Include": [], "Exclude": [] },
+  "port": { "Include": [], "Exclude": [] },
   "max_request_body_size": 1048576,
   "max_response_body_size": 524288000,
   "body_size_exceeded_action": "truncate",
@@ -30,17 +40,26 @@ curl -s http://localhost:9002/api/scope | jq .
 }
 ```
 
-The `ignore_static_content_type` object contains the complete configured
-extension catalog; the response above abbreviates two categories.
+Rule lists serialize with capitalised keys (`Include` / `Exclude`). Request
+bodies accept either `include`/`exclude` or `Include`/`Exclude`. `methods`
+appears only when an HTTP method allow-list is set. The
+`ignore_static_content_type` object contains the complete configured extension
+catalog; the response above abbreviates two categories.
 
 ---
 
 ## POST /api/scope — Update Scope Config
 
-Partially updates the seven include/exclude rules and, when explicitly present,
-`applied_on_ingest`. Omitted rule slices keep their current values. Changes are
-persisted to the config file on disk. Use `POST /api/config` for
-`cli_origin_mode`, body-size limits, and static-file settings.
+Partially updates the seven include/exclude rules (`host`, `path`,
+`status_code`, `request_content_type`, `response_content_type`,
+`request_string`, `response_string`) of the global scope and, when explicitly
+present, `applied_on_ingest`. Requires the admin role. A rule whose `include`
+or `exclude` list is set in the body is replaced; everything else keeps its
+value. The config file is edited in place, keeping its comments and `${VAR}`
+placeholders, and the server's cached scope matcher is reset so the next scan
+or ingest sees the change. The body is not validated beyond JSON parsing. Use
+`POST /api/config` for `cli_origin_mode`, body-size limits and static-file
+settings.
 
 **Scope rules:**
 
@@ -75,19 +94,11 @@ curl -s -X POST http://localhost:9002/api/scope \
     }
   }' | jq .
 
-# Exclude static assets by path
-curl -s -X POST http://localhost:9002/api/scope \
-  -H "Content-Type: application/json" \
-  -d '{
-    "path": {
-      "exclude": ["*.css", "*.js", "*.png", "*.jpg", "*.svg", "*.woff*"]
-    }
-  }' | jq .
-
 # Reject out-of-scope traffic during ingestion instead of only skipping it at scan time
 curl -s -X POST http://localhost:9002/api/scope \
   -H "Content-Type: application/json" \
   -d '{"applied_on_ingest": true}' | jq .
+
 ```
 
 **Response:**
@@ -98,13 +109,15 @@ curl -s -X POST http://localhost:9002/api/scope \
   "scope": {
     "applied_on_ingest": false,
     "cli_origin_mode": "balanced",
-    "host": { "include": ["*"], "exclude": ["*.internal.com", "localhost"] },
-    "path": { "include": ["*"], "exclude": [] },
-    "status_code": { "include": ["*"], "exclude": [] },
-    "request_content_type": { "include": ["*"], "exclude": [] },
-    "response_content_type": { "include": ["*"], "exclude": [] },
-    "request_string": { "include": [], "exclude": [] },
-    "response_string": { "include": [], "exclude": [] },
+    "host": { "Include": ["*"], "Exclude": ["*.internal.com", "localhost"] },
+    "path": { "Include": ["*"], "Exclude": [] },
+    "status_code": { "Include": ["*"], "Exclude": [] },
+    "request_content_type": { "Include": ["*"], "Exclude": [] },
+    "response_content_type": { "Include": ["*"], "Exclude": [] },
+    "request_string": { "Include": [], "Exclude": [] },
+    "response_string": { "Include": [], "Exclude": [] },
+    "cidr": { "Include": [], "Exclude": [] },
+    "port": { "Include": [], "Exclude": [] },
     "max_request_body_size": 1048576,
     "max_response_body_size": 524288000,
     "body_size_exceeded_action": "truncate",
@@ -114,5 +127,10 @@ curl -s -X POST http://localhost:9002/api/scope \
 }
 ```
 
-The response returns the full static-extension catalog even though the example
-uses an empty object for brevity.
+`scope` is the global scope after the write. The response returns the full
+static-extension catalog even though the example uses an empty object for
+brevity. Errors: `400` for a body that is not valid JSON, `500` when the
+settings are unavailable or the config file could not be written.
+
+The CLI equivalent is `vigolium scope set <rule> <value>` (global config); add
+`--project <uuid>` to edit a project's overlay, which this endpoint cannot do.

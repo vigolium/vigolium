@@ -287,7 +287,7 @@ type PassiveModule interface {
 1. Create a package under `pkg/modules/active/` or `pkg/modules/passive/`.
 2. Embed `modkit.BaseActiveModule` or `modkit.BasePassiveModule` for defaults.
 3. Implement scan methods for your declared scopes.
-4. Register in `pkg/modules/default_registry.go`.
+4. Register in `pkg/modules/default_registry_active.go` or `pkg/modules/default_registry_passive.go`.
 
 ```go
 package my_check

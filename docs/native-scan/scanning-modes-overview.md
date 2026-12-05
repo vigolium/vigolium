@@ -43,14 +43,25 @@ Do you want AI in the loop?
 Phases execute in this order. Each strategy enables a subset of these phases:
 
 ```
-1. Heuristics Check     Pre-flight probe (detect WAF, redirects, tech stack)
-2. External Harvesting  Query Wayback, CommonCrawl, AlienVault OTX, URLScan, VirusTotal
-3. Spidering            Browser-based crawling (Chromium), SPA support, form filling
-4. Discovery            Content discovery (brute-force dirs/files, JS analysis)
-5. DynamicAssessment    Active + passive scanner modules against all discovered endpoints
-6. KnownIssueScan       Known Issue Scan (Nuclei templates + native secret detector)
-7. Extension            Custom JS/YAML extension modules (when --only extension or --ext is used)
+1.  Heuristics Check    Probes each target's root page: classifies it (blank/HTML/JSON/XML/text;
+                        SPA markers and link count at the advanced level), flags non-crawlable
+                        roots to skip spidering, and seeds the per-host content class for DAST
+2.  Port Sweep          Alternate HTTP(S) ports on the target hosts (deep or --follow-subdomains)
+3.  External Harvest    Query Wayback, CommonCrawl, AlienVault OTX, URLScan, VirusTotal (never contacts the target)
+4.  Harvest Probe       Liveness check of harvested URLs before later phases scan them (internal)
+5.  Spidering           Browser-based crawling (Chromium), SPA support, form filling
+6.  Probe               One request per target host, passive modules only (opt-in)
+7.  Fingerprint         Per-origin well-known paths, favicon, CORS, OPTIONS, vhosts (opt-in)
+8.  Discovery           Content discovery (brute-force dirs/files, JS analysis) + input ingestion
+9.  Targeted Re-Spider  Re-crawls rich/SPA routes that discovery surfaced
+10. Seed                Seeds the CLI targets when ingestion is skipped (internal)
+11. Param Mining        Hidden-parameter mining for the assessment (deep or --param-mining; internal)
+12. DynamicAssessment   Active + passive scanner modules (and enabled extensions) against stored records
+13. KnownIssueScan      Known Issue Scan (Nuclei templates + native secret detector)
 ```
+
+Extensions run inside DynamicAssessment when `--ext` or `--only extension` is
+used; `extension` is a selectable phase name, not a separate step.
 
 ## Strategy Comparison
 
@@ -66,17 +77,29 @@ Phases execute in this order. Each strategy enables a subset of these phases:
 
 ## Phase Aliases
 
-Several phases have short aliases that work with `--only` and `--skip`:
+Every phase accepts these spellings with `--only`, `--skip` and `vigolium run`
+(from `internal/runner/native_plan.go`; `vigolium strategy -j` lists them too):
 
-| Alias | Canonical Phase |
-|-------|-----------------|
-| `deparos` | `discovery` |
-| `discover` | `discovery` |
-| `spitolas` | `spidering` |
-| `ext` | `extension` |
-| `audit` | `dynamic-assessment` |
-| `dast` | `dynamic-assessment` |
-| `assessment` | `dynamic-assessment` |
+| Canonical Phase | Aliases |
+|-----------------|---------|
+| `ingestion` | `ingest`, `ingesting` |
+| `probe` | `probing`, `httpx`, `alive`, `sweep` |
+| `fingerprint` | `fp`, `tech`, `recon` |
+| `discovery` | `discover`, `discovering`, `deparos` |
+| `external-harvest` | `harvest`, `harvesting`, `external-harvester`, `external_harvester` |
+| `spidering` | `spider`, `spitolas`, `crawl`, `crawling`, `crawler` |
+| `known-issue-scan` | `cve`, `kis`, `known-issue`, `known-issues` |
+| `dynamic-assessment` | `dast`, `audit`, `assessment`, `assess` |
+| `extension` | `ext`, `extensions` |
+| `heuristics-check` | `heuristics`, `heuristic` |
+| `port-sweep` | `ports`, `portsweep`, `port-scan` |
+| `harvest-probe` | `harvest-check` (`--skip` only) |
+| `targeted-respider` | `respider`, `re-spider` |
+| `param-mining` | `params`, `arjun`, `param-miner` (`--skip` only) |
+| `preflight` | — (`--skip` only) |
+
+`seed` is internal and accepted by neither flag. `harvest-probe`,
+`param-mining` and `preflight` cannot run alone, so `--only` rejects them.
 
 ## Phase Control: `--only` and `--skip`
 
@@ -84,7 +107,7 @@ These two flags are **mutually exclusive**. Using both produces an error.
 
 ### `--only <phase>` — Run a Single Phase
 
-Disables all other phases and turns off heuristics.
+Disables all other phases and turns off heuristics (unless `heuristics-check` is listed). Separate several phases with commas.
 
 ```bash
 # Run only content discovery
@@ -98,7 +121,7 @@ vigolium scan -t https://example.com --only extension
 vigolium scan -t https://example.com --only ext
 ```
 
-Valid values: `ingestion`, `discovery` (`deparos`, `discover`), `spidering` (`spitolas`), `external-harvest`, `dynamic-assessment` (`dast`, `audit`, `assessment`), `known-issue-scan`, `extension` (`ext`)
+Valid values: `ingestion`, `probe`, `fingerprint`, `discovery`, `external-harvest`, `spidering`, `known-issue-scan`, `dynamic-assessment`, `extension`, `heuristics-check`, `port-sweep`, `targeted-respider`, or any alias above
 
 ### `--skip <phase>` — Skip Specific Phases
 
@@ -112,7 +135,7 @@ vigolium scan -t https://example.com --skip spidering
 vigolium scan -t https://example.com --skip discovery --skip known-issue-scan
 ```
 
-Valid values: `discovery` (`deparos`, `discover`), `external-harvest`, `spidering` (`spitolas`), `dynamic-assessment` (`dast`, `audit`, `assessment`), `known-issue-scan`, `extension` (`ext`)
+Valid values: every phase in the alias table above, or any of its aliases (`seed` cannot be skipped)
 
 ### `vigolium run <phase>` Shortcut
 

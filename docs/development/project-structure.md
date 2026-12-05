@@ -63,7 +63,7 @@ Makefile             Build & test workflows (always build via make — see build
 |------|----------------|
 | `pkg/agent/` | Agentic scan engine: prompts, context enrichment, autopilot/swarm runners, output parsing, DB ingestion. AI dispatch is funneled through `olium_adapter.go` |
 | `pkg/olium/` | In-process Go agent runtime: provider drivers, turn-based engine, tool registry, skills, autopilot loop, TUI |
-| `pkg/audit/` | Embedded vigolium-audit harness driver (separate from olium) |
+| `pkg/audit/` | vigolium-audit harness driver and helper installer (npm download, or embedded in `audit_embed` builds; separate from olium) |
 | `pkg/piolium/` | Pi-native foreground audit driver |
 | `pkg/authentication/`, `pkg/replay/` | Auth session prep and request replay used by agent modes |
 

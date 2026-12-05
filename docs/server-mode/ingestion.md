@@ -12,6 +12,27 @@ Before Vigolium can scan for vulnerabilities, it needs HTTP traffic data. Ingest
 
 The `/api/ingest-http` endpoint accepts multiple input modes. All requests use `POST` with a JSON body. It is project-scoped: use `X-Project-UUID` to override the default/active project selected by the server middleware. Unless the server was started with `--no-auth`, send a bearer token as shown below.
 
+The endpoint sends nothing to the targets by default: records that arrive with
+a response are stored as captured, and request-only records (URLs, curl
+commands, spec operations) are stored as templates. Add
+`"fetch_responses": true` to send each request-only record and store the live
+answer, the REST form of `vigolium ingest --fetch-responses`. Only records
+whose host and path are inside the project's scope are sent, write methods
+(`POST`/`PUT`/`PATCH`/`DELETE`) included, and a server started with
+`--disable-fetch-response` never sends. See
+[Ingestion API](../api-references/ingestion.md#fetching-responses).
+
+```bash
+curl -X POST http://localhost:9002/api/ingest-http \
+  -H "Authorization: Bearer my-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "input_mode": "url_file",
+    "content": "https://example.com/\nhttps://example.com/login",
+    "fetch_responses": true
+  }'
+```
+
 ### Ingest a Single URL
 
 ```bash
@@ -202,17 +223,20 @@ vigolium ingest -s http://localhost:9002 \
 
 ### Local Ingestion (direct to database)
 
-When `-s`/`--server` is omitted, requests are fetched and stored directly in the local database:
+When `-s`/`--server` is omitted, records are stored directly in the local database. Nothing is sent to the targets unless `--fetch-responses` is set:
 
 ```bash
-# Ingest URLs (fetches each and stores request + response)
+# Store URLs as request-only templates (nothing is sent)
 cat urls.txt | vigolium ingest
 
-# From an OpenAPI spec
+# Send each URL and store request + response
+cat urls.txt | vigolium ingest --fetch-responses
+
+# From an OpenAPI spec (operations stored as templates, none performed)
 vigolium ingest --input api.yaml -I openapi -t https://api.example.com
 
-# With a custom scan ID for tagging
-vigolium ingest --input urls.txt --scan-uuid recon-2026-02
+# Label the ingest's scan row for later selection
+vigolium ingest --input urls.txt --caller-tag engagement=recon-2026-02
 
 # Use a specific database file
 vigolium ingest --input urls.txt --db ./project.db
@@ -221,7 +245,7 @@ vigolium ingest --input urls.txt --db ./project.db
 vigolium ingest --input urls.txt --project-uuid a1b2c3d4-...
 ```
 
-Inputs containing a response (a Burp request/response pair separated by `***`, HAR, and similar formats) preserve that response instead of fetching it again — whichever parser produced them, and whether or not the origin still resolves. Request-only inputs are stored as templates and nothing is sent, unless `--fetch-responses` is set.
+Inputs containing a response (a Burp request/response pair separated by `***`, HAR, and similar formats) preserve that response instead of fetching it again — whichever parser produced them, and whether or not the origin still resolves. Request-only inputs are stored as templates and nothing is sent, unless `--fetch-responses` is set; a later scan sends their GET/HEAD/OPTIONS templates, and their write templates only with `--allow-writes`. With `--fetch-responses` every request-only input is sent, write methods included.
 
 The completion line reports what the database **holds**: `N records ingested`
 equals `select count(*) from http_records` for the run. A record that was read
@@ -247,7 +271,7 @@ vigolium ingest -T targets.txt --scan-on-receive \
   --module-tag injection --scope-origin balanced
 ```
 
-`-S`/`--scan-on-receive` is a local-mode feature. It is ignored with a warning when `--server` is used because the remote server controls its own scan-on-receive behavior.
+`--scan-on-receive` is a local-mode feature. It is ignored with a warning when `--server` is used because the remote server controls its own scan-on-receive behavior. The old `-S` shorthand is retired and refused (on `scan` and other read commands `-S` means `--stateless`).
 
 ## REST Input Modes Reference
 

@@ -152,7 +152,7 @@ curl -X POST http://localhost:9002/api/ingest-http \
   -d '{"input_mode": "url", "content": "https://example.com"}'
 ```
 
-All queries (findings, HTTP records, stats, scans) return data scoped to the project specified in the header. See [Projects](../projects.md) for the full multi-tenancy reference.
+All queries (findings, HTTP records, stats, scans) return data scoped to the project specified in the header, and the scope endpoints read and write that project's scope. See [Projects](../projects.md) for the full multi-tenancy reference.
 
 ## API Endpoint Overview
 
@@ -169,8 +169,8 @@ All queries (findings, HTTP records, stats, scans) return data scoped to the pro
 | GET | `/api/findings` | Query scan findings |
 | POST | `/api/ingest-http` | Ingest HTTP traffic into the database |
 | GET | `/api/stats` | Aggregated scan statistics |
-| GET | `/api/scope` | View scope configuration |
-| POST | `/api/scope` | Update scope configuration |
+| GET | `/api/scope` | View the global scope configuration |
+| POST | `/api/scope` | Update the global scope configuration (admin) |
 | GET | `/api/config` | View server configuration |
 | POST | `/api/config` | Update server configuration |
 | POST | `/api/scans/run` | Trigger a target-based background scan |

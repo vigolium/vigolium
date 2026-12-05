@@ -136,7 +136,7 @@ Every CLI command declares what it does with the store (the `DB` column of `comm
 
 A flag that makes a read write (`--save-to-vigolium-db`, `--in-replace`) flips the invocation to `write`. A read command therefore never queues behind a scan that is writing the same file, and no read path calls `CreateSchema` (a lint test in `pkg/database` rejects new call sites outside the package).
 
-When a read meets a store written by an older vigolium, `database.auto_migrate_on_read` (default `true` for this release) migrates it first through a separate, short-lived writer. With it set to `false` the read fails with `error.code: "schema_outdated"`; run `vigolium db migrate [-j]` to upgrade explicitly. The server keeps the same split: list handlers query a read pool (`DB.OpenReader`) while ingestion and scans use the writer.
+When a command (read or write) meets a store written by an older vigolium, it fails with `error.code: "schema_outdated"` by default; run `vigolium db migrate --db <path> [-j]` to upgrade explicitly. Setting `database.auto_migrate_on_read: true` (default `false`), or `VIGOLIUM_AUTO_MIGRATE=1`, lets the open migrate it first through a separate, short-lived writer. The server keeps the same split: list handlers query a read pool (`DB.OpenReader`) while ingestion and scans use the writer.
 
 Transient lock contention is retried by `database.RetryBusy(ctx, fn, policy)` (exponential backoff, used by `log`, the DB input source, merges and the REST list handlers). When the budget runs out the error carries the code `database_locked` (REST: `503` with `Retry-After`).
 

@@ -1375,6 +1375,9 @@
             "default": false,
             "type": "boolean"
           },
+          "fetch_responses": {
+            "type": "boolean"
+          },
           "files": {
             "description": "Specific source files to include (relative to source)",
             "items": {
@@ -2827,6 +2830,9 @@
             "description": "Base64-encoded content",
             "type": "string"
           },
+          "fetch_responses": {
+            "type": "boolean"
+          },
           "http_request_base64": {
             "description": "Base64-encoded raw HTTP request",
             "type": "string"
@@ -2875,6 +2881,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "fetched": {
+            "type": "integer"
           },
           "format": {
             "description": "Canonical input format the content was parsed as",
@@ -5189,8 +5198,28 @@
     },
     "/api/db/tables": {
       "get": {
-        "description": "Returns a list of all database tables.",
+        "description": "Lists the database tables with row counts for the request's project (`project_scoped: true`). Tables without a `project_uuid` column are listed for admins only; `all_projects=true` (admin only) counts every project's rows.",
         "operationId": "listTables",
+        "parameters": [
+          {
+            "description": "Project UUID",
+            "in": "header",
+            "name": "X-Project-UUID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Count rows across every project (admin only; 403 otherwise).",
+            "in": "query",
+            "name": "all_projects",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5214,6 +5243,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "all_projects requested without admin role"
           }
         },
         "summary": "List database tables",
@@ -6370,6 +6409,16 @@
             "name": "min_risk",
             "schema": {
               "type": "number"
+            }
+          },
+          {
+            "description": "Minimum attack-surface score (0-100).",
+            "in": "query",
+            "name": "min_surface",
+            "schema": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           {
@@ -8110,7 +8159,7 @@
     },
     "/api/scope": {
       "get": {
-        "description": "Returns the current scan scope configuration with include/exclude rules for hosts, paths, status codes, and content types.",
+        "description": "Returns the global scan scope configuration (the config file's `scope` section) with include/exclude rules for hosts, paths, status codes, and content types. A REST scan in a project applies that project's scope overlay on top of it.",
         "operationId": "getScope",
         "parameters": [
           {
@@ -8151,7 +8200,7 @@
         ]
       },
       "post": {
-        "description": "Replaces the scan scope configuration. Requires admin role.",
+        "description": "Updates the global scan scope (the config file's `scope` section) and saves it. Only the rules the body sets (a non-null `include` or `exclude`) are replaced; the rest are kept. A project's scope overlay is not changed. Requires admin role.",
         "operationId": "updateScope",
         "parameters": [
           {

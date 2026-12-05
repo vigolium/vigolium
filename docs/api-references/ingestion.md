@@ -22,6 +22,7 @@ Import HTTP request/response data into the database for scanning. Supports multi
 | `http_request_base64`  | string | No       | Base64-encoded raw HTTP request (for `burp_base64`) |
 | `http_response_base64` | string | No       | Base64-encoded raw HTTP response (for `burp_base64`) |
 | `variables`            | object | No       | Values for Postman `{{name}}` placeholders and OpenAPI/WSDL parameters and credentials (the REST form of `--spec-var`), e.g. `{"baseUrl": "https://api.example.com", "bearer": "<token>"}` |
+| `fetch_responses`      | bool   | No       | Send each record that arrives without a response to its target and store the answer (the REST form of `vigolium ingest --fetch-responses`). Default `false`: nothing is sent. See [Fetching responses](#fetching-responses) |
 
 **Input modes:**
 
@@ -43,6 +44,34 @@ Import HTTP request/response data into the database for scanning. Supports multi
 | `burpscope`           | Burp scope / project config (include rules → URLs) | `content` |
 | `nuclei`              | Nuclei JSONL output                  | `content`      |
 | `deparos`             | Deparos discovery JSONL              | `content`      |
+
+### Fetching responses
+
+By default the endpoint sends **nothing** to any target. A record that arrives
+with a response (HAR, Burp XML, `burp_base64` with `http_response_base64`, a
+raw request followed by `***` and its response) is stored as captured; a record
+without one (a URL, a URL list line, a curl command, a spec operation) is stored
+as a request-only template. A later scan sends its GET/HEAD/OPTIONS templates,
+and its write templates only with `allow_writes`.
+
+Set `"fetch_responses": true` to send each request-only record and store the
+live answer, as `vigolium ingest --fetch-responses` does on the CLI:
+
+- Every record is checked against the **project's scope** (the global scope
+  with the project's overlay applied, see [Scope](scope.md)) **before** it is
+  sent: a host or path outside it, or a static asset, is never contacted.
+  The record is still stored request-only unless `scope.applied_on_ingest`
+  refuses it.
+- Write methods are sent too, as on the CLI: with `fetch_responses` a `POST`,
+  `PUT`, `PATCH` or `DELETE` record is performed against the target. Leave the
+  field off for specs and captures whose write operations must not run.
+- In a multi-host capture ingested without `url`, only records for the primary
+  host (`derived_scope`) are sent; the others are stored as context.
+- A server started with `--disable-fetch-response` sends nothing whatever the
+  request says.
+
+The response's `fetched` counts the records that were sent and stored with the
+live answer.
 
 ### Ingest a URL
 
@@ -145,7 +174,11 @@ curl -s -X POST http://localhost:9002/api/ingest-http \
 }
 ```
 
-`skipped` is the number of records filtered by scope. `skipped_reasons` counts everything that did not become a record, by reason: `out_of_scope`, `unparsed_line` (URL lists), `skipped_operation` (OpenAPI), `skipped_request` (Postman requests that could not be built, typically an unresolved `{{variable}}` in the URL; each such variable is named in `errors`). `format` is the parser used and `detected_format` is set for `auto`.
+`skipped` is the number of records filtered by scope. `fetched` (present only
+when `fetch_responses` sent something) is the number of records stored with a
+live answer. `derived_scope` names the primary host a multi-host capture was
+scoped to and `context_only` counts the records of other hosts stored as
+context (source `ingest-context`, never fetched or scanned on receive). `skipped_reasons` counts everything that did not become a record, by reason: `out_of_scope`, `unparsed_line` (URL lists), `skipped_operation` (OpenAPI), `skipped_request` (Postman requests that could not be built, typically an unresolved `{{variable}}` in the URL; each such variable is named in `errors`). `format` is the parser used and `detected_format` is set for `auto`.
 
 OpenAPI security schemes take their credential from `variables`: `bearer` (or the scheme name, or `Authorization`) for `http bearer`, `oauth2` and `openIdConnect`; `basic` as `user:pass` for `http basic`; the parameter name for `apiKey`. A value already starting with `Bearer `/`Basic ` is used as-is.
 

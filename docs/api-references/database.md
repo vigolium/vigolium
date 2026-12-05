@@ -4,36 +4,86 @@ Unified CRUD API for interacting with any database table. Returns raw JSON and s
 
 Read endpoints (GET) require **viewer** role or above. Write endpoints (POST, PUT, DELETE) require **admin** role.
 
-List queries for project-scoped tables (`scans`, `http_records`, `findings`,
-`authentication_hostnames`, `oast_interactions`, `scan_logs`, `agentic_scans`,
-and `scopes`) automatically filter by the `X-Project-UUID` header. Pass
-`?all_projects=true` for an intentional cross-project listing. Create requests
-for those tables inject the selected project when `project_uuid` is omitted.
-The generic single-record endpoint is a direct primary-key lookup and does not
-add a project predicate; use it only in the trusted administrative surface.
+### Project scoping
+
+A table is project-scoped when it has a `project_uuid` column. The server
+decides this by introspecting the table's columns on every request, so new
+tables are scoped automatically; there is no hand-kept list.
+
+- **List** (`GET .../records`) on a project-scoped table adds
+  `project_uuid = <X-Project-UUID>` (the default project when the header is
+  absent). `?all_projects=true` lifts the filter and requires the **admin**
+  role; a viewer gets `403`.
+- **Get one** (`GET .../records/:id`) on a project-scoped table returns `404`
+  for a record that belongs to another project, never `403`, so cross-project
+  existence does not leak.
+- A table **without** `project_uuid` (`users`, `projects`, `finding_records`,
+  ...) is admin-only for both list and get; other roles get `403`.
+- **Create** injects the request's project into `project_uuid` when the body
+  omits it.
+- **Update** and **delete** (admin-only) on a project-scoped table only touch
+  a record of the request's project: a record of another project is `404`,
+  as on get, and nothing is changed. An update cannot change `project_uuid`
+  to move a record into another project (`400`).
+- **List tables** (`GET /api/db/tables`) counts the request project's rows in
+  each project-scoped table (`project_scoped: true`). `?all_projects=true`
+  (admin only; a viewer gets `403`) counts every project's rows. Tables without
+  `project_uuid` are listed, with their whole-store count, for admins only.
+
+### Secret columns
+
+Rows read through this API (list and get) have the OAST session key material
+in `oast_sessions` (`secret_key`, `private_key`, `public_key`, `token`)
+replaced with `"<redacted>"` when set. The same columns are cleared when a
+session closes and in exported SQLite copies.
+
+A redacted column cannot be queried either: a `filter.<column>` (any operator)
+or `sort` naming one is refused with `400`, and `search` never matches against
+one. Matching or ordering on a secret would otherwise reveal it one character
+at a time.
+
+### Response shape
+
+The bodies below are the version 1 shapes. With API version 2 (see
+[Response Versions](overview.md#response-versions)) the list endpoints return
+the shared list envelope instead.
 
 ---
 
 ## GET /api/db/tables — List All Tables
 
-Returns all database tables with their row counts.
+Returns the database tables with their row counts, scoped to the request's
+project (see [Project scoping](#project-scoping)).
 
 ```bash
-curl -s http://localhost:9002/api/db/tables | jq .
+curl -s http://localhost:9002/api/db/tables \
+  -H "X-Project-UUID: $PROJECT" | jq .
+
+# Every project's rows (admin only)
+curl -s 'http://localhost:9002/api/db/tables?all_projects=true' | jq .
 ```
 
 ```json
 {
   "tables": [
-    { "name": "agentic_scans", "row_count": 42 },
-    { "name": "findings", "row_count": 1567 },
-    { "name": "http_records", "row_count": 24301 },
-    { "name": "scans", "row_count": 15 },
-    { "name": "source_repos", "row_count": 3 }
+    { "name": "agentic_scans", "row_count": 42, "project_scoped": true },
+    { "name": "findings", "row_count": 1567, "project_scoped": true },
+    { "name": "http_records", "row_count": 24301, "project_scoped": true },
+    { "name": "scans", "row_count": 15, "project_scoped": true },
+    { "name": "users", "row_count": 2 }
   ],
   "total": 12
 }
 ```
+
+`project_scoped` is `true` when `row_count` counts the request project's rows
+only; it is absent for a table without `project_uuid` (admins only) and for
+every table under `all_projects=true`. A `row_count` of `-1` means the count
+failed.
+
+| Code | Condition |
+|------|-----------|
+| 403  | `all_projects=true` without the admin role |
 
 ---
 
@@ -152,14 +202,18 @@ curl -s 'http://localhost:9002/api/db/tables/scan_logs/records?filter.scan_uuid=
 
 | Code | Condition                              |
 |------|----------------------------------------|
-| 400  | Invalid query parameter or filter      |
+| 400  | Non-integer `limit`, `offset` or `truncate`; unknown filter column or unsupported filter operator; a filter or `sort` on a redacted column |
+| 403  | `all_projects=true` without the admin role, or a table without `project_uuid` and a non-admin caller |
 | 404  | Table not found                        |
+
+Unknown `sort` and `columns` names are ignored rather than rejected (a `sort`
+on a redacted column is refused, see [Secret columns](#secret-columns)).
 
 ---
 
 ## GET /api/db/tables/:table/records/:id — Get Single Record
 
-Returns a single record by its primary key value. Only works for tables with a single-column primary key.
+Returns a single record by its primary key value. Only works for tables with a single-column primary key. A record from another project is reported as not found.
 
 ```bash
 # Get a specific HTTP record by UUID
@@ -178,7 +232,7 @@ curl -s http://localhost:9002/api/db/tables/findings/records/42 | jq .
     "module_id": "xss-light-url-params",
     "module_name": "Reflected XSS",
     "severity": "high",
-    "confidence": "confirmed",
+    "confidence": "certain",
     "matched_at": "https://example.com/search?q=test",
     "created_at": "2026-03-20T14:30:00Z"
   }
@@ -189,8 +243,9 @@ curl -s http://localhost:9002/api/db/tables/findings/records/42 | jq .
 
 | Code | Condition                                              |
 |------|--------------------------------------------------------|
-| 400  | Table not found or composite PK (not supported)       |
-| 404  | Record not found                                       |
+| 400  | Composite PK (not supported)                           |
+| 403  | Table has no `project_uuid` and the caller is not admin |
+| 404  | Table not found, record not found, or record in another project |
 
 ---
 
@@ -212,6 +267,8 @@ curl -s -X POST http://localhost:9002/api/db/tables/scopes/records \
   }' | jq .
 ```
 
+Returns `201 Created`:
+
 ```json
 {
   "table": "scopes",
@@ -224,6 +281,7 @@ curl -s -X POST http://localhost:9002/api/db/tables/scopes/records \
 | Code | Condition                                    |
 |------|----------------------------------------------|
 | 400  | Invalid JSON, invalid column name, or empty fields |
+| 404  | Table not found                              |
 | 500  | Database constraint violation                |
 
 ---
@@ -232,7 +290,7 @@ curl -s -X POST http://localhost:9002/api/db/tables/scopes/records \
 
 Updates one or more fields on an existing record. Requires **admin** role.
 
-Only the fields included in the request body are updated (partial update). Primary key columns cannot be updated. Column names are validated against the table schema.
+Only the fields included in the request body are updated (partial update). Primary key columns cannot be updated. Column names are validated against the table schema. On a project-scoped table the record must belong to the request's project, and `project_uuid` cannot be changed to another project.
 
 ```bash
 # Update a finding's severity
@@ -258,14 +316,15 @@ curl -s -X PUT http://localhost:9002/api/db/tables/http_records/records/rec-0001
 
 | Code | Condition                                           |
 |------|-----------------------------------------------------|
-| 400  | Invalid JSON, invalid column, or attempt to update PK |
-| 404  | Record not found                                    |
+| 400  | Invalid JSON, invalid column, empty body, attempt to update the PK, composite PK (not supported), or a `project_uuid` other than the request's project |
+| 404  | Table not found, record not found, or record in another project |
+| 500  | Database error                                      |
 
 ---
 
 ## DELETE /api/db/tables/:table/records/:id — Delete Record
 
-Deletes a single record by primary key. Requires **admin** role.
+Deletes a single record by primary key. Requires **admin** role. On a project-scoped table the record must belong to the request's project.
 
 ```bash
 # Delete a finding
@@ -287,5 +346,6 @@ curl -s -X DELETE http://localhost:9002/api/db/tables/scan_logs/records/100 | jq
 
 | Code | Condition          |
 |------|--------------------|
-| 404  | Record not found   |
+| 400  | Composite PK (not supported) |
+| 404  | Table not found, record not found, or record in another project |
 | 500  | Database error     |

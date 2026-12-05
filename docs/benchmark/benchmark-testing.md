@@ -467,6 +467,7 @@ test_cases:
     modules: ["sqli-time-blind"]
     vuln_types: ["sqli-time-based"]
     assertion: soft
+    soft_reason: "expected count not yet recorded against the live app"
     min_findings: 1
     scan_mode: active
     description: "Blind SQL injection in id parameter"
@@ -480,7 +481,8 @@ test_cases:
     method: GET
     modules: ["mixed-content-detect"]
     assertion: soft
-    min_findings: 0
+    soft_reason: "the main page may serve no mixed content in this image"
+    min_findings: 1
     scan_mode: passive
     description: "Mixed content detection on main page"
 ```
@@ -488,9 +490,9 @@ test_cases:
 ### Guidelines
 
 - **Use `strict` assertion** only when you're confident the module will detect the vulnerability (e.g., DVWA SQLi with error-based detection).
-- **Use `soft` assertion** for new/experimental test cases or apps with protections that may block detection.
+- **Use `soft` assertion** for new/experimental test cases or apps with protections that may block detection. Every soft case needs a `soft_reason`, and adding one means raising `softCaseBudget` in `test/benchmark/harness/definitions_lint_test.go` (the soft-case count must equal it exactly).
 - **Use `negative` assertion** for endpoints that should NOT trigger findings (false positive testing).
-- **Module IDs** must match exactly what's registered in `pkg/modules/default_registry.go`. Run `go test -v -run TestResolveActiveModules ./test/benchmark/harness/...` to verify module resolution.
+- **Module IDs** must match exactly what's registered in `pkg/modules/default_registry_active.go` (active) or `pkg/modules/default_registry_passive.go` (passive). Run `go test -v -run TestResolveActiveModules ./test/benchmark/harness/...` to verify module resolution.
 
 ### Finding Available Module IDs
 
@@ -499,7 +501,7 @@ test_cases:
 go test -v -run TestGenerateCoverageReport ./test/benchmark/harness/...
 
 # Or check the registry directly
-grep 'Register' pkg/modules/default_registry.go
+grep 'Register' pkg/modules/default_registry_active.go pkg/modules/default_registry_passive.go
 ```
 
 ---
@@ -525,6 +527,7 @@ test_cases:
     method: GET
     modules: ["sqli-error-based"]
     assertion: soft
+    soft_reason: "expected count not yet recorded against the live app"
     min_findings: 1
     scan_mode: active
 ```
@@ -615,6 +618,7 @@ test_cases:
     method: GET
     modules: ["xss-light-url-params"]
     assertion: soft    # Always soft for blackbox
+    soft_reason: "external site; content and protections can change"
     min_findings: 1
     scan_mode: active
 ```
@@ -796,22 +800,27 @@ tr.Passed = ApplyAssertion(t, tc, mod.ID(), findings, scanErr)
 
 ## CI Integration
 
-CI is `.github/workflows/ci.yml`. What runs depends on the event:
+CI is `.github/workflows/ci.yml`. It runs only when started by hand
+(`workflow_dispatch`, from the Actions tab or `gh workflow run ci.yml`); there is
+no push, pull-request or scheduled trigger, and `test/cicontract` fails if one
+comes back. A manual run executes:
 
-| Event | Jobs | Benchmark coverage |
-|-------|------|--------------------|
-| Pull request, push to `main` | `lint`, `unit` | Static only: `test/benchmark/harness/definitions_lint_test.go` (no build tag, so it runs in the unit suite) |
-| Nightly (`schedule`, 03:17 UTC) and `workflow_dispatch` | everything else: `race`, `postgres`, `canary`, `benchmark-whitebox`, `benchmark-blackbox`, cross-compile, coverage, govulncheck, SBOM | Full whitebox run (Docker) gates `ci-ok`; blackbox is `continue-on-error` |
-| Manual only | `macos` (`gh workflow run ci.yml -f macos=true`) | none |
+| Jobs | Benchmark coverage |
+|------|--------------------|
+| `lint`, `unit` | Static only: `test/benchmark/harness/definitions_lint_test.go` (no build tag, so it runs in the unit suite) |
+| `race`, `postgres`, `canary`, `benchmark-whitebox`, `benchmark-blackbox`, cross-compile, coverage, govulncheck, SBOM | Full whitebox run (Docker) gates `ci-ok`; blackbox is `continue-on-error` |
+| `macos`, only with `gh workflow run ci.yml -f macos=true` | none |
 
 crAPI (`make crapi-up`) and XBOW (`XBOW_SOURCE_DIR`) need external setup and are not in CI; run them locally.
 
-### The static gate (every PR)
+### The static gate (unit suite)
 
 `TestDefinitionsLint` loads every definition under `test/benchmark/definitions/` (top level and one directory down) and fails when:
 
-- a module ID does not resolve in the registry (a stale ID used to run zero modules and pass);
-- `assertion` is not `strict`, `negative` or `soft`;
+- two cases share an `id`, or a case lists no `modules`;
+- a module ID does not resolve in the registry for the case's `scan_mode` (a stale ID used to run zero modules and pass);
+- `scan_mode` is not `active` or `passive` (an omitted one defaults to `active`);
+- `assertion` is not `strict`, `negative` or `soft` (an omitted one defaults to `strict`);
 - a `soft` case has no `soft_reason`, or a non-soft case has one;
 - `expected_findings` is set on a soft or negative case;
 - the number of soft cases differs from `softCaseBudget`. The budget is a ratchet: converting a soft case to strict or negative must lower the constant in the same change, and adding a soft case needs a reason to raise it.
@@ -846,7 +855,7 @@ When `BENCH_OUT` names a file, every case appends one JSON object per module (`h
 {"commit":"48081540...","case_id":"vampi-sqli-users","module":"sqli-error-based","scan_mode":"active","assertion":"soft","findings":1,"requests":38,"duration_ms":2140,"passed":true}
 ```
 
-`commit` comes from `BENCH_COMMIT`, then `GITHUB_SHA`, then `git rev-parse HEAD`. The nightly benchmark jobs set `BENCH_OUT` and upload the file as the `benchmark-results-whitebox-<sha>` / `benchmark-results-blackbox-<sha>` artifacts (kept 90 days).
+`commit` comes from `BENCH_COMMIT`, then `GITHUB_SHA`, then `git rev-parse HEAD`. The CI benchmark jobs set `BENCH_OUT` and upload the file as the `benchmark-results-whitebox-<sha>` / `benchmark-results-blackbox-<sha>` artifacts (kept 90 days).
 
 Compare two result files:
 
@@ -1022,7 +1031,7 @@ Failed to start container vulnerables/web-dvwa:latest: ...
 active modules not found: [nonexistent-module]
 ```
 
-- Verify the module ID in `pkg/modules/default_registry.go`
+- Verify the module ID in `pkg/modules/default_registry_active.go` or `pkg/modules/default_registry_passive.go`
 - Module IDs are case-sensitive and use kebab-case (e.g., `sqli-error-based`)
 
 ### crAPI tests skip

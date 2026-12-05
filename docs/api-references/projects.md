@@ -21,7 +21,7 @@ Project responses may contain:
 | `config_path` | string | Optional configuration path |
 | `tags` | string[] | Optional tags |
 | `default_target` | string | Optional default target |
-| `last_scan_at` | timestamp | Most recent scan time, when known |
+| `last_scan_at` | timestamp | Most recent scan time. Not populated by scans in v0.6.0: it reads `0001-01-01T00:00:00Z` (the zero time) unless set some other way |
 | `created_at` | timestamp | Creation time |
 | `updated_at` | timestamp | Last update time |
 
@@ -148,6 +148,9 @@ curl -s -X DELETE \
   -H 'Authorization: Bearer my-secret-key' | jq .
 ```
 
-Common errors are `400` for an invalid request or an attempt to delete the
-default project, `404` for a missing project, and `503` when the server has no
-database connection.
+The call does not check that the project exists: a UUID that names no project
+answers `200` with the same `{"message": "project deleted", "uuid": ...}` body
+(there is nothing to reassign or delete), so `DELETE` never returns `404`.
+Use `GET /api/projects/:uuid` first when the caller needs to know. Errors are
+`400` for an attempt to delete the default project, `500` when reassigning or
+deleting fails, and `503` when the server has no database connection.

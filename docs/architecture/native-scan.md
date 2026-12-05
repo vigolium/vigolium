@@ -27,8 +27,8 @@ CLI invocation
 ┌─────────────────────┐
 │  Runner Orchestration│  internal/runner/runner.go
 │  Native scan plan:   │  Heuristics/port sweep → Harvest → Spider →
-│  build infra, run    │  Discovery → targeted re-spider →
-│  phases in order     │  DynamicAssessment → KnownIssueScan
+│  build infra, run    │  Probe/Fingerprint → Discovery → targeted re-spider →
+│  phases in order     │  Param mining → DynamicAssessment → KnownIssueScan
 └────────┬────────────┘
          │
          ▼
@@ -78,7 +78,7 @@ CLI invocation
 4. **Resolve scanning profile**: precedence is `--scanning-profile` flag > `settings.ScanningStrategy.ScanningProfile`. Profiles are loaded from `~/.vigolium/profiles/` or embedded presets, and applied via `config.ApplyProfile()`.
 5. **Resolve scanning strategy**: precedence is `--strategy` flag > `settings.ScanningStrategy.DefaultStrategy`. Strategy determines which phases are enabled (discovery, spidering, KnownIssueScan, etc.).
 6. **Resolve heuristics check level**: `--skip-heuristics` > `--heuristics-check` > config > default `"basic"`.
-7. **Phase isolation**: `--only` and `--skip` are mutually exclusive. `--only <phase>` enables a single phase and disables all others. `--skip <phase>` disables specific phases. Phase aliases are normalized: `deparos`/`discover` → `discovery`, `spitolas` → `spidering`, `ext` → `extension`.
+7. **Phase isolation**: `--only` and `--skip` are mutually exclusive. `--only <phase>` enables a single phase and disables all others. `--skip <phase>` disables specific phases. Phase aliases are normalized from the single vocabulary table in `internal/runner/native_plan.go` (for example `deparos`/`discover` → `discovery`, `spitolas`/`crawl` → `spidering`, `dast` → `dynamic-assessment`, `cve` → `known-issue-scan`, `ext` → `extension`).
 8. **Validate output**: report formats require an output path (except per-host naming). When `--only` isolates work, HTML is limited to discovery or spidering; full scans may also render HTML from persisted results.
 9. **Apply scanning pace**: concurrency and max-per-host from config are applied unless explicitly set on CLI.
 10. **Initialize database**: `database.NewDB()` → `CreateSchema()` → `database.NewRepository()`.
@@ -280,8 +280,9 @@ RunNativeScan()
 ├── buildInfrastructure()
 │
 ├─── Heuristics Check              [guard: heuristicsCheck != "none"]
-│    Probes target root pages, detects blank/JSON/SPA responses.
-│    Flags targets to skip spidering.
+│    Probes target root pages, classifies blank/HTML/JSON/XML/text
+│    (SPA markers + link count at "advanced"). Flags targets to skip
+│    spidering and seeds the per-host content class used by DA.
 │
 ├─── Port Sweep                    [guard: deep intensity or --follow-subdomains]
 │    Checks configured alternate HTTP(S) ports on original target hosts.
@@ -299,6 +300,13 @@ RunNativeScan()
 │    Browser-based crawling (Chromium). Applies heuristics filter.
 │    Stores discovered pages in DB via repository.
 │
+├─── Probe                         [guard: ProbeEnabled (opt-in)]
+│    One request per target host, passive modules only.
+│
+├─── Fingerprint                   [guard: FingerprintEnabled (opt-in)]
+│    Per-origin well-known paths, favicon, CORS, OPTIONS, vhost variants
+│    and a not-found baseline, stored as host facts.
+│
 ├─── Discovery / Input Ingestion   [guard: !SkipIngestion]
 │    Content discovery (brute-force dirs/files via deparos engine)
 │    + CLI input source. Both wrapped in MultiSource.
@@ -308,12 +316,18 @@ RunNativeScan()
 ├─── Targeted Re-Spider            [guard: spider + discovery + assessment]
 │    Revisits rich or SPA routes surfaced by discovery.
 │
+├─── Seed                          [guard: ingestion skipped + KIS or DA enabled]
+│    seedCLITargets() stores the CLI targets for the assessment phases.
+│
+├─── Param Mining                  [guard: deep intensity or --param-mining, DA enabled]
+│    Mines hidden parameters on stored endpoints for DA to test.
+│
 ├─── DynamicAssessment             [guard: !SkipDynamicAssessment]
-     THE CORE SCANNING PHASE. Reads records from DB, dispatches
-     active, passive, and selected extension modules. Per-module finding cap suppresses
-     noisy modules. A configurable feedback loop re-scans
-     newly discovered URLs.
-     Post-phase: DeduplicateFindings() merges redundant findings.
+│    THE CORE SCANNING PHASE. Reads records from DB, dispatches
+│    active, passive, and selected extension modules. Per-module finding cap suppresses
+│    noisy modules. A configurable feedback loop re-scans
+│    newly discovered URLs.
+│    Post-phase: DeduplicateFindings() merges redundant findings.
 │
 └─── KnownIssueScan                [guard: KnownIssueScanEnabled]
      Runs Nuclei templates and the in-process secret detector over
@@ -339,7 +353,7 @@ known-issue scan consume those records and can add findings or new traffic.
 4. Runs a **feedback loop**. `dynamic-assessment.max_feedback_rounds` defaults to 1; raise it (for example, to 3) to rescan URLs fed back by modules:
    - Creates a `OneShotDBInputSource` that reads records after the scan cursor.
    - Builds an Executor with all active + passive modules, `SkipBaseline: true` (responses already in DB).
-   - The Executor enforces a per-module finding cap (`MaxFindingsPerModule`, default 10) — once a module emits this many findings, further results from that module are suppressed.
+   - The Executor enforces a per-module finding cap (`MaxFindingsPerModule`, default 50; `--max-findings-per-module`, 0 = unlimited) — once a module emits this many findings, further results from that module are suppressed.
    - After each round, checks for newly created records. Breaks early if none.
 5. **Post-phase dedup**: calls `DeduplicateFindings()` to merge findings where the same module fired on the same URL with different payloads.
 6. Marks the scan as completed.

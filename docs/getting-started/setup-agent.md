@@ -269,7 +269,7 @@ The `vigolium-audit` binary that hosts the bridge needs no separate install: it 
 
 ## 5. Vigolium Audit — source-code driver
 
-`vigolium agent audit` runs a whitebox source-code audit. The harness (agents, commands, skills) ships **embedded in the vigolium binary** — no extra install. It drives the `claude` CLI under the hood, so you need a working Claude setup from [section 4](#4-claude-anthropic).
+`vigolium agent audit` runs a whitebox source-code audit. The harness (agents, commands, skills) lives in the `vigolium-audit` helper, which `vigolium agent audit` downloads from npm on its first run, verifies against its pinned sha256 and caches — no extra install. Prefetch it with `vigolium doctor --fix --only vigolium-audit`, point at a mirror with `VIGOLIUM_AUDIT_NPM_REGISTRY=https://<mirror>`, use a local copy with `VIGOLIUM_AUDIT_BINARY=/path/to/vigolium-audit`, or build an offline binary that embeds it with `make build-full` (`-tags audit_embed`). It drives the `claude` CLI under the hood, so you need a working Claude setup from [section 4](#4-claude-anthropic).
 
 ```bash
 # 1. Make sure `claude` is installed and authenticated.
@@ -293,7 +293,7 @@ Findings land under `~/.vigolium/agent-sessions/<scan-uuid>/vigolium-results/`. 
 
 ## 6. Piolium audit — Pi-native driver
 
-`vigolium agent audit --driver=piolium` runs a separate, more thorough audit (17 phases at `deep`) via the **Pi coding-agent runtime**. Unlike audit, piolium is **not** embedded — you install it once and vigolium drives the `pi` binary.
+`vigolium agent audit --driver=piolium` runs a separate, more thorough audit (17 phases at `deep`) via the **Pi coding-agent runtime**. Unlike audit, whose helper vigolium fetches for you, piolium is **not** installed by vigolium — you install it once and vigolium drives the `pi` binary.
 
 ```bash
 # 1. Install Pi runtime.
@@ -326,7 +326,7 @@ By default vigolium uses pi's per-user install at `~/.pi/agent`. To use a system
 
 | | Audit | Piolium |
 |---|---|---|
-| Install | Embedded — zero setup | Requires `pi` + `pi install …` |
+| Install | Helper downloaded from npm on first run — zero setup | Requires `pi` + `pi install …` |
 | Driver | `claude` CLI | `pi --mode json -p /piolium-<mode>` |
 | Modes | lite (3), balanced (6), deep (11) | lite (4), balanced (9), deep (17), revisit, confirm, merge, diff, longshot |
 | Provider | Whatever `claude` is configured with | Whatever `pi` is configured with (separate from olium) |

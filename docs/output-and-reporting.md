@@ -127,7 +127,7 @@ How findings map onto the schema:
 | Vigolium | SARIF |
 |---|---|
 | module id / name | `tool.driver.rules[].id` / `.name` |
-| severity | `level` (critical+high → `error`, medium → `warning`, low+info → `note`) |
+| severity | `level` (critical+high → `error`, medium → `warning`, low+suspect+info → `note`) |
 | severity / CVSS | `properties["security-severity"]` — what GitHub buckets alerts by |
 | CWE | rule tag `external/cwe/cwe-079` |
 | source file `path:line` | `locations[].physicalLocation` with a `region` |
@@ -293,9 +293,12 @@ bodies, and `--fields` projects selected top-level keys.
 
 ## Finding Metadata
 
-Findings include severity (`critical`, `high`, `medium`, `low`, `info`) and
-confidence (`certain`, `firm`, `tentative`), plus module identity, affected
-location, evidence, request/response links, remediation, and source metadata.
+Findings include severity (`critical`, `high`, `medium`, `low`, `suspect`,
+`info`) and confidence (`certain`, `firm`, `tentative`), plus module identity,
+affected location, evidence, request/response links, remediation, and source
+metadata. `suspect` ranks between `info` and `low`: it marks an unproven
+candidate (typically with `tentative` confidence) that needs manual
+verification, so `--fail-on suspect` gates on it and `--fail-on low` does not.
 
 For CI gating, let the scanner set the process status after output is written:
 

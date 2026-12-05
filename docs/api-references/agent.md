@@ -12,13 +12,51 @@ The agent API provides four run modes, plus session history and status endpoints
 | `POST /api/agent/run/audit`      | `vigolium agent audit`      | Unified audit / piolium dispatcher        |
 | `GET /api/agent/status/list`     | —                           | List runs with in-memory status          |
 | `GET /api/agent/status/:id`      | —                           | Get run status by ID                     |
+| `POST /api/agent/scans/:uuid/cancel` | —                       | Cancel an in-flight agent run            |
 | `GET /api/agent/sessions`        | `vigolium agent session`    | Paginated session history from DB        |
 | `GET /api/agent/sessions/:id`    | —                           | Full session detail with debug fields    |
 | `GET /api/agent/sessions/:id/logs`| —                          | Raw console `runtime.log` (plain text or SSE tail)|
+| `GET /api/agent/sessions/:id/artifacts` | —                    | List session artifact files              |
+| `GET /api/agent/sessions/:id/artifacts/*` | —                  | Read one artifact (10 MiB default cap)   |
+| `POST /api/agent/chat/completions` | —                         | OpenAI-compatible chat completions       |
 
-Agent work is admission-controlled through separate light and heavy concurrency
-pools. A request waits up to `server.agent_queue_timeout` when its pool is full,
-then returns `429 Too Many Requests`; heavy runs also have a per-project cap.
+Agent work is admission-controlled through two concurrency pools:
+`server.agent_heavy_max` (default `5`) for `autopilot`, `swarm` and `audit`, and
+`server.agent_light_max` (default `10`) for `query` and chat completions. A
+request waits up to `server.agent_queue_timeout` (default `30s`) when its pool
+is full, then returns `429 Too Many Requests`. Heavy runs also have a
+per-project cap of two in flight; a heavy run over it returns `429` at once.
+The run endpoints are not registered when the server starts with `--no-agent`.
+
+**BYOK per request.** The provider comes from `agent.olium.*` in
+`vigolium-configs.yaml`, but every run endpoint also accepts one of `api_key`,
+`oauth_token`, `oauth_cred_file` or `oauth_cred_json` at the top level of the
+body to override it for that request. REST values are literals: the server does
+not expand `$ENV` or `@path`. The audit dispatcher also accepts per-driver
+`audit_auth` and `piolium_auth` objects.
+
+**Pinning a run UUID with `scan_uuid`.** On every run endpoint, `scan_uuid`
+becomes the new run's `agentic_scan_uuid` (to attach a run record another node
+created). The REST endpoints apply the same rule as `vigolium agent
+audit|swarm|query --scan-uuid`, before any row, slot or session directory is
+touched. A `scan_uuid` that names an existing run is refused with
+`409 Conflict` and error code `conflict` when that run:
+
+- belongs to another project;
+- is of another mode (for example a `swarm` UUID sent to the audit endpoint); or
+- has already finished. The exception is swarm with `start_from`, which may
+  re-enter a finished swarm of the same project, as `agent swarm --start-from`
+  does.
+
+A UUID nobody has used, or a still-running row of the same project and mode
+(the cross-node case), is accepted. Autopilot has no resume over REST, so a
+finished autopilot run is refused too.
+
+**Source credentials.** A git `source` may carry a token
+(`https://oauth2:TOKEN@github.com/...`). The token is kept in memory for the
+clone only and handed to `git` through its environment. The run record's
+`source_path`, its `error_message`, the session endpoints and the server log
+only ever see the URL with its userinfo removed (`https://github.com/...`).
 
 ---
 
@@ -34,13 +72,15 @@ Starts an AI agent run with a prompt template, file, or inline prompt. Returns `
 | `prompt_template`  | string   | No*      | Name of a prompt template (from `~/.vigolium/prompts/`)        |
 | `prompt_file`      | string   | No*      | Path to a prompt file on disk                                  |
 | `prompt`           | string   | No*      | Inline prompt text                                             |
-| `source`           | string   | No       | Path to source code for context (JSON field: `source`)         |
+| `source`           | string   | No       | Path to source code for context                                |
 | `files`            | string[] | No       | Specific files to include as context                           |
 | `append`           | string   | No       | Additional text appended to the prompt                         |
 | `instruction`      | string   | No       | Custom instruction appended to the prompt                      |
-| `source_label`     | string   | No       | Source label for findings (JSON field: `source_label`)          |
-| `scan_uuid`        | string   | No       | Link results to a specific scan UUID                           |
+| `source_label`     | string   | No       | Source label for findings ingested from agent output           |
+| `scan_uuid`        | string   | No       | Run UUID to use instead of a fresh one (see the overview)      |
+| `project_uuid`     | string   | No       | Scope results to a project (falls back to `X-Project-UUID` header) |
 | `stream`           | bool     | No       | If `true`, returns an SSE stream instead of 202 async response |
+| `upload_results`   | bool     | No       | Upload the session bundle to cloud storage on completion (requires `storage` config) |
 
 \* At least one of `prompt_template`, `prompt_file`, or `prompt` is required.
 
@@ -49,8 +89,7 @@ Starts an AI agent run with a prompt template, file, or inline prompt. Returns `
 curl -s -X POST http://localhost:9002/api/agent/run/query \
   -H "Content-Type: application/json" \
   -d '{
-    "agent": "claude",
-    "prompt_template": "code-review",
+    "prompt_template": "security-code-review",
     "source": "/home/user/src/my-app"
   }' | jq .
 
@@ -68,7 +107,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/query \
 
 ```json
 {
-  "agentic_scan_uuid": "agt-550e8400-e29b-41d4-a716-446655440000",
+  "agentic_scan_uuid": "550e8400-e29b-41d4-a716-446655440000",
   "status": "running",
   "message": "query run started"
 }
@@ -78,7 +117,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/query \
 
 ## POST /api/agent/run/autopilot — Autonomous Scanning Session
 
-Launches an AI agent that autonomously discovers, scans, and triages vulnerabilities using vigolium CLI commands. When `source` is provided, vigolium-audit runs first, native context and planning artifacts are prepared, and then the autonomous operator session starts.
+Launches an AI agent that autonomously discovers, scans, and triages vulnerabilities using vigolium CLI commands. Native context and planning artifacts are prepared first, and then the autonomous operator session starts. A nested source audit (vigolium-audit or piolium) runs before the operator only when you ask for one.
 
 **Request body:**
 
@@ -89,32 +128,45 @@ Launches an AI agent that autonomously discovers, scans, and triages vulnerabili
 | `target`           | string   | No*      | Target URL to scan (derived from `input` if not set)           |
 | `input`            | string   | No       | Raw input (curl, raw HTTP, Burp XML, URL) — target extracted automatically |
 | `agent`            | string   | No       | Optional descriptive label persisted to the run record (provider is server-side from `agent.olium.*`) |
-| `source`           | string   | No       | Path to source code, git URL (with optional OAuth token), or archive file (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`) |
+| `source`           | string   | No       | Path to source code, git URL (with optional OAuth token), `gs://` archive, or archive file (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`) |
 | `files`            | string[] | No       | Specific files to include (relative to `source`). Auto-populated from `diff` when not set |
 | `diff`             | string   | No       | Focus on changed code: GitHub PR URL (`github.com/.../pull/123`), git ref range (`main...branch`), or `HEAD~N` |
 | `last_commits`     | int      | No       | Focus on last N commits (shorthand for `diff: "HEAD~N"`)       |
 | `focus`            | string   | No       | Focus area hint (e.g. `"API injection"`, `"auth bypass"`)      |
 | `instruction`      | string   | No       | Custom instruction appended to the prompt                      |
-| `timeout`          | string   | No       | Go duration string (default `"6h"`)                            |
-| `max_commands`     | int      | No       | Max CLI commands the agent can execute (default `500` at `intensity: balanced`; `150` quick / `1500` deep) |
+| `timeout`          | string   | No       | Go duration string (intensity default: quick=`1h`, balanced=`6h`, deep=`12h`) |
+| `max_commands`     | int      | No       | Max CLI commands the agent can execute (intensity default: quick=`150`, balanced=`750`, deep=`3000`) |
+| `browser`          | bool     | No       | Enable browser tooling for browser-based interactions          |
+| `credentials`      | string   | No       | Credentials for auth preflight (e.g. `"admin/admin123"`)       |
+| `credential_sets`  | object[] | No       | Multiple credential sets keyed by role/persona                 |
+| `auth_required`    | bool     | No       | Require auth/session preparation before the operator starts    |
+| `requires_browser` | bool     | No       | Require browser-assisted auth instead of HTTP-only preflight   |
+| `browser_start_url`| string   | No       | Explicit browser/login start URL                               |
+| `focus_routes`     | string[] | No       | Protected/browser-focused routes to prioritize                 |
 | `dry_run`          | bool     | No       | Render the prompt without executing the agent                  |
 | `stream`           | bool     | No       | If `true`, returns an SSE stream                               |
-| `scan_uuid`        | string   | No       | Link results to a specific scan UUID                           |
+| `scan_uuid`        | string   | No       | Run UUID to use instead of a fresh one (see the overview)      |
 | `project_uuid`     | string   | No       | Scope results to a project (falls back to `X-Project-UUID` header) |
 | `audit_mode`      | string   | No       | Run the nested vigolium-audit harness (a claude/codex CLI before the operator; needs `source`): `"lite"` (3-phase), `"balanced"` (9-phase), `"deep"` (12-phase) or `"mock"`. Empty = off |
 | `piolium`         | string   | No       | Run the nested piolium harness instead (needs `source`): `"lite"`, `"balanced"`, `"deep"`, `"longshot"`, … Empty = off; an installed piolium is never auto-selected |
 | `no_audit`        | bool     | No       | Keep the audit harness off (the default; kept for older clients) |
 | `audit`           | string   | No       | **DEPRECATED** — use `no_audit` + `audit_mode` instead. Legacy values: `"lite"`, `"balanced"`, `"deep"`, `"off"` |
+| `no_preflight_discovery` | bool | No     | Skip the pre-flight discovery and OpenAPI/Swagger ingestion that seeds records before the operator starts |
+| `no_post_halt_verify` | bool  | No       | Accept the agent's halt as final, without the follow-up discovery probe |
+| `post_halt_gap_threshold` | int | No     | Minimum new routes the post-halt probe must find before the agent is re-entered (0 = default `5`) |
+| `triage`           | bool     | No       | Run an AI triage pass over the findings on completion          |
+| `upload_results`   | bool     | No       | Upload the session bundle to cloud storage on completion (requires `storage` config) |
+| `api_key`, `oauth_token`, `oauth_cred_file`, `oauth_cred_json` | string | No | Per-request BYOK override (see the overview) |
 
 \* At least one of `target`, `input`, `source`, `diff`, or `prompt` is required.
 
 **Audit harness:** off by default, as with `vigolium agent autopilot` (`--audit` defaults to `off`). A `source` path or an `intensity` preset no longer starts it; set `audit_mode`, `audit` or `piolium` (or name an audit in `prompt`) to run one.
 
-**Source resolution:** The `source` field accepts local paths, git URLs (HTTPS or SSH), git URLs with embedded OAuth tokens (`https://oauth2:TOKEN@github.com/...`), and archive files. Git repos are cloned with `--depth 1` and archives are extracted into the session directory. OAuth tokens are stripped from logs.
+**Source resolution:** The `source` field accepts local paths, git URLs (HTTPS or SSH), git URLs with embedded OAuth tokens (`https://oauth2:TOKEN@github.com/...`), `gs://` archives, and archive files. Git repos are cloned with `--depth 1` and archives are extracted into the session directory. An embedded token is passed to `git` through its environment and is never stored: `source_path` holds the URL without its userinfo (see the overview). If the clone fails, the run carries on without source, and the agent sees only the redacted URL.
 
 **Diff resolution:** When `diff` is set, the changed file list auto-populates `files` and the patch content is included in the agent prompt. For PR URLs without `source`, the repo is auto-cloned. GitHub PRs use the GitHub REST API directly (no `gh` CLI required). OAuth tokens embedded in the URL (`https://oauth2:TOKEN@github.com/...`) are extracted and passed as `Authorization: Bearer` header. The `GITHUB_TOKEN` env var is used as a fallback.
 
-**Quick scan (CI/PR review)** — lite audit, diff-focused, tight limits:
+**Quick scan (CI/PR review)** — diff-focused, tight limits:
 
 ```bash
 curl -s -X POST http://localhost:9002/api/agent/run/autopilot \
@@ -127,7 +179,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/autopilot \
   }' | jq .
 ```
 
-**Balanced scan (routine assessment)** — scan-mode audit, standard limits (`"balanced"` is the default when `intensity` is omitted):
+**Balanced scan (routine assessment)** — standard limits (`"balanced"` is the default when `intensity` is omitted):
 
 ```bash
 curl -s -X POST http://localhost:9002/api/agent/run/autopilot \
@@ -140,7 +192,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/autopilot \
   }'
 ```
 
-**Deep scan (thorough pentest)** — deep audit, browser, extended timeout:
+**Deep scan (thorough pentest)** — browser, extended timeout:
 
 ```bash
 curl -s -X POST http://localhost:9002/api/agent/run/autopilot \
@@ -195,7 +247,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/autopilot \
 
 ```json
 {
-  "agentic_scan_uuid": "agt-550e8400-e29b-41d4-a716-446655440000",
+  "agentic_scan_uuid": "550e8400-e29b-41d4-a716-446655440000",
   "status": "running",
   "message": "autopilot run started"
 }
@@ -231,7 +283,7 @@ the response stream's phase events are authoritative for a run.
 | Field                  | Type     | Required | Description                                                           |
 |------------------------|----------|----------|-----------------------------------------------------------------------|
 | `prompt`               | string   | No       | Natural language scan prompt (parsed into structured fields when explicit fields are empty) |
-| `intensity`            | string   | No       | Scan intensity preset: `"quick"`, `"balanced"` (default), or `"deep"`. Bundles `discover`, `triage`, `code_audit`, `max_iterations`, `audit`, concurrency, and duration settings |
+| `intensity`            | string   | No       | Scan intensity preset: `"quick"`, `"balanced"` (default), or `"deep"`. Bundles `discover`, `triage`, `code_audit`, `max_iterations`, browser, concurrency, and duration settings (never the audit harness) |
 
 *Inputs:*
 
@@ -242,6 +294,7 @@ the response stream's phase events are authoritative for a run.
 | `http_request_base64`  | string   | No*      | Base64-encoded raw HTTP request (ingested into DB, UUID used as input)|
 | `http_response_base64` | string   | No       | Base64-encoded raw HTTP response (attached to the request above)      |
 | `url`                  | string   | No       | URL hint for parsing the base64 request                               |
+| `fetch_responses`      | bool     | No       | Send a request-only `http_request_base64` to its target and store the answer, as `/api/ingest-http` does. Off by default (the seed is stored request-only); only a request whose host and path are inside the project's scope is sent, and `--disable-fetch-response` refuses every send |
 
 \* At least one of `input`, `inputs`, `http_request_base64`, `source`, `diff`, or `prompt` is required.
 
@@ -249,7 +302,7 @@ the response stream's phase events are authoritative for a run.
 
 | Field                  | Type     | Required | Description                                                           |
 |------------------------|----------|----------|-----------------------------------------------------------------------|
-| `source`               | string   | No       | Path to source code, git URL, or archive file for route discovery     |
+| `source`               | string   | No       | Path to source code, git URL (with optional OAuth token), `gs://` archive, or archive file for route discovery. Legacy alias: `source_path` |
 | `files`                | string[] | No       | Specific source files to include (relative to `source`). Auto-populated from `diff` when not set |
 | `diff`                 | string   | No       | Focus on changed code: PR URL, git ref range, or `HEAD~N`            |
 | `last_commits`         | int      | No       | Focus on last N commits (shorthand for `diff: "HEAD~N"`)             |
@@ -265,12 +318,20 @@ the response stream's phase events are authoritative for a run.
 | `module_names`         | string[] | No       | Explicit module IDs to use                                            |
 | `only_phase`           | string   | No       | Isolate a single phase                                                |
 | `skip_phases`          | string[] | No       | Skip specific phases                                                  |
-| `start_from`           | string   | No       | Start this new run at a specific phase (e.g. `"plan"`, `"triage"`); not checkpoint resume |
-| `max_iterations`       | int      | No       | Max triage→rescan rounds (default `3`)                                |
-| `discover`             | bool     | No       | Run discovery+spidering before master agent planning                  |
-| `code_audit`           | bool     | No       | Enable AI security code audit phase (requires `source`)               |
-| `triage`               | bool     | No       | Enable AI triage and rescan phases (disabled by default)              |
+| `start_from`           | string   | No       | Start at a specific phase (e.g. `"plan"`, `"triage"`), marking earlier phases complete. With a `scan_uuid` of a finished swarm, re-enters that run |
+| `max_iterations`       | int      | No       | Max triage→rescan rounds (intensity default: quick=`1`, balanced=`3`, deep=`5`) |
+| `discover`             | bool     | No       | Run discovery+spidering before master agent planning (on in every intensity preset) |
+| `code_audit`           | bool     | No       | Enable AI security code audit phase (requires `source`; intensity default: off for quick, on for balanced and deep) |
+| `triage`               | bool     | No       | Enable AI triage and rescan phases (intensity default: off for quick, on for balanced and deep; `skip_phases: ["triage"]` turns them off) |
 | `profile`              | string   | No       | Scanning profile name (e.g. `"light"`, `"thorough"`)                  |
+| `browser`              | bool     | No       | Enable browser tooling                                                |
+| `auth`                 | bool     | No       | Run the browser auth phase                                            |
+| `auth_required`        | bool     | No       | Require auth/session preparation before the master agent starts       |
+| `requires_browser`     | bool     | No       | Require browser-assisted auth                                         |
+| `browser_start_url`    | string   | No       | Explicit browser/login start URL                                      |
+| `focus_routes`         | string[] | No       | Protected/browser-focused routes to prioritize                        |
+| `credentials`          | string   | No       | Credentials for auth preflight (e.g. `"admin/admin123"`)              |
+| `credential_sets`      | object[] | No       | Multiple credential sets keyed by role/persona                        |
 
 *Agent selection:*
 
@@ -285,7 +346,7 @@ the response stream's phase events are authoritative for a run.
 | `batch_concurrency`    | int      | No       | Max parallel master agent batches (0 = auto, scales with CPU)         |
 | `max_master_retries`   | int      | No       | Max master agent retries on parse failure (default `3`)               |
 | `sa_max_concurrency`   | int      | No       | Max parallel source analysis sub-agents (default `3`)                 |
-| `max_plan_records`     | int      | No       | Max records sent to plan agent (0 = default `10`)                     |
+| `max_plan_records`     | int      | No       | Max records sent to plan agent (0 = intensity default: quick=`10`, balanced=`25`, deep=`50`) |
 | `master_batch_size`    | int      | No       | Max records per master agent batch (0 = default `5`)                  |
 | `probe_concurrency`    | int      | No       | Max parallel probe requests (0 = default `10`)                        |
 | `probe_timeout`        | string   | No       | Per-request probe timeout as Go duration (0 = default `10s`)          |
@@ -298,17 +359,20 @@ the response stream's phase events are authoritative for a run.
 | `dry_run`              | bool     | No       | Render prompts without executing agents                               |
 | `show_prompt`          | bool     | No       | Include rendered prompts in output                                    |
 | `stream`               | bool     | No       | If `true`, returns an SSE stream with phase events                    |
-| `timeout`              | string   | No       | Go duration string (default `"15m"`)                                  |
+| `timeout`              | string   | No       | Go duration string (intensity default: quick=`2h`, balanced=`12h`, deep=`24h`) |
 
 *Project/scan scoping:*
 
 | Field                  | Type     | Required | Description                                                           |
 |------------------------|----------|----------|-----------------------------------------------------------------------|
 | `project_uuid`         | string   | No       | Scope results to a project (falls back to `X-Project-UUID` header)    |
-| `scan_uuid`            | string   | No       | Link results to a specific scan UUID                                  |
-| `audit`               | string   | No       | Run background vigolium-audit: `"lite"` (3-phase), `"balanced"` (9-phase), `"deep"` (12-phase), `"off"` to disable. Requires `source` |
+| `scan_uuid`            | string   | No       | Run UUID to use instead of a fresh one (see the overview)             |
+| `audit`               | string   | No       | Run the nested vigolium-audit harness: `"lite"` (3-phase), `"balanced"` (9-phase), `"deep"` (12-phase). Empty or `"off"` = off (the default; the intensity preset never turns it on). Requires `source` |
+| `piolium`              | string   | No       | Run the nested piolium harness instead. Empty = off; wins over `audit` when both are set. Requires `source` |
+| `upload_results`       | bool     | No       | Upload the session bundle to cloud storage on completion              |
+| `api_key`, `oauth_token`, `oauth_cred_file`, `oauth_cred_json` | string | No | Per-request BYOK override (see the overview) |
 
-**Source resolution:** The `source` field accepts local paths, git URLs (with optional OAuth token), and archive files (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`). The legacy `source_path` JSON key is still accepted for backward compatibility.
+**Source resolution:** The `source` field accepts local paths, git URLs (with optional OAuth token), `gs://` archives, and archive files (`.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`). The legacy `source_path` JSON key is still accepted for backward compatibility. As on autopilot, an embedded token is never stored or shown: `source_path` holds the URL without its userinfo, and a failed clone leaves the run with the redacted URL only.
 
 **Diff resolution:** When `diff` is set, the changed file list auto-populates `files` and focuses the source analysis phase on the changed code. GitHub PRs use the GitHub REST API directly. OAuth tokens embedded in the URL or the `GITHUB_TOKEN` env var are used for authentication.
 
@@ -341,8 +405,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/swarm \
 curl -s -X POST http://localhost:9002/api/agent/run/swarm \
   -H "Content-Type: application/json" \
   -d '{
-    "input": "https://example.com/api/search?q=test",
-    "agent": "claude"
+    "input": "https://example.com/api/search?q=test"
   }' | jq .
 
 # Swarm a curl command (auto-detected)
@@ -431,8 +494,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/swarm \
   -H "Content-Type: application/json" \
   -d '{
     "input": "https://example.com",
-    "source": "/home/user/src/my-app",
-    "agent": "claude"
+    "source": "/home/user/src/my-app"
   }' | jq .
 
 # Source-aware with specific files (faster, focused analysis)
@@ -506,7 +568,7 @@ curl -s -X POST http://localhost:9002/api/agent/run/swarm \
     "skip_phases": ["triage", "native-rescan"]
   }' | jq .
 
-# Start a new run at a specific phase (e.g. run triage directly)
+# Start at a specific phase (e.g. run triage directly)
 curl -s -X POST http://localhost:9002/api/agent/run/swarm \
   -H "Content-Type: application/json" \
   -d '{
@@ -580,9 +642,9 @@ curl -N -X POST http://localhost:9002/api/agent/run/swarm \
 
 ```json
 {
-  "agentic_scan_uuid": "agt-550e8400-e29b-41d4-a716-446655440000",
+  "agentic_scan_uuid": "550e8400-e29b-41d4-a716-446655440000",
   "status": "running",
-  "message": "swarm run started"
+  "message": "agent swarm started"
 }
 ```
 
@@ -592,9 +654,9 @@ curl -N -X POST http://localhost:9002/api/agent/run/swarm \
 
 Runs the Vigolium Audit harness, Piolium, or both against one source tree. The
 default `driver` is `auto`: run Audit when its resolved Claude/Codex CLI is
-available, otherwise fall back to Piolium. `both` runs the two drivers
-sequentially under one parent `AgenticScan` and performs a project-wide finding
-dedup pass afterward.
+available, otherwise fall back to Piolium. A failed Audit leg is reported, not
+retried on Piolium. `both` runs the two drivers sequentially under one parent
+`AgenticScan` and performs a project-wide finding dedup pass afterward.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -615,7 +677,7 @@ dedup pass afterward.
 | `no_dedup` | bool | No | Skip post-pass dedup for `auto`/`both` |
 | `upload_results` | bool | No | Upload the session bundle when storage is enabled |
 | `project_uuid` | string | No | Project scope; falls back to `X-Project-UUID` |
-| `scan_uuid` | string | No | Associate the audit with an existing scan |
+| `scan_uuid` | string | No | Run UUID to use instead of a fresh one (see the overview); a finished run is never re-entered |
 | `pi_provider`, `pi_model` | string | No | Pi runtime overrides for the Piolium leg |
 | `plm_*` | mixed | No | Piolium scan/retry/longshot passthrough settings |
 | `api_key`, `oauth_token`, `oauth_cred_file`, `oauth_cred_json` | string | No | Top-level BYOK override |
@@ -737,19 +799,25 @@ All run endpoints support `"stream": true`, which returns a `text/event-stream` 
 
 | Type    | Description                                                        | Modes              |
 |---------|--------------------------------------------------------------------|---------------------|
-| `chunk` | Incremental text output from the agent                             | All                 |
-| `phase` | Phase transition (includes `phase` field)                          | Swarm only          |
-| `done`  | Final event with the complete result object                        | All                 |
+| `chunk` | Incremental text output from the agent (audit adds a `driver` field) | All               |
+| `phase` | Phase transition (includes `phase` field)                          | Swarm               |
+| `progress` | Structured progress update (includes a `progress` object)       | Swarm               |
+| `driver_start`, `driver_end` | Bracket one driver's output                   | Audit (`auto`/`both`) |
+| `done`  | Final event: `result` (query), `autopilot_result` (autopilot), or `swarm_result` (swarm) | All |
 | `error` | Agent run failed; includes `error` message                         | All                 |
 
-**Example SSE stream (query/autopilot):**
+Closing a streamed request cancels the run so it stops spending budget; the
+run is recorded as `cancelled`. Use the asynchronous form (no `stream`) for runs
+that must outlive the client.
+
+**Example SSE stream (query):**
 
 ```
 data: {"type":"chunk","text":"Analyzing authentication flow..."}
 
 data: {"type":"chunk","text":" found potential issue in session handling."}
 
-data: {"type":"done","result":{"agent_name":"claude","findings":[...],"saved_count":3}}
+data: {"type":"done","result":{"agent_name":"olium","findings":[...],"saved_count":3}}
 
 ```
 
@@ -778,7 +846,9 @@ data: {"type":"done","swarm_result":{"total_findings":5,"confirmed":3,"false_pos
 
 ## GET /api/agent/status/list — List Agent Runs
 
-Returns all agent runs with their current status.
+Returns the project's most recent agent runs (up to 100 from the database),
+merged with the live status of runs executing in this server. Results are
+scoped to the `X-Project-UUID` project; pass `?mode=` to filter by mode.
 
 ```bash
 curl -s http://localhost:9002/api/agent/status/list | jq .
@@ -787,17 +857,17 @@ curl -s http://localhost:9002/api/agent/status/list | jq .
 ```json
 [
   {
-    "agentic_scan_uuid": "agt-550e8400-e29b-41d4-a716-446655440000",
+    "agentic_scan_uuid": "550e8400-e29b-41d4-a716-446655440000",
     "mode": "query",
     "status": "completed",
-    "agent_name": "claude",
-    "template_id": "code-review",
+    "agent_name": "olium",
+    "template_id": "security-code-review",
     "finding_count": 3,
     "saved_count": 3,
     "completed_at": "2026-02-16T15:10:00Z"
   },
   {
-    "agentic_scan_uuid": "agt-661f9511-f3ac-52e5-b827-557766551111",
+    "agentic_scan_uuid": "661f9511-f3ac-52e5-b827-557766551111",
     "mode": "swarm",
     "status": "running",
     "current_phase": "native-scan",
@@ -813,7 +883,7 @@ curl -s http://localhost:9002/api/agent/status/list | jq .
 Returns the status of a specific agent run. The response includes a `mode` field and mode-specific fields.
 
 ```bash
-curl -s http://localhost:9002/api/agent/status/agt-550e8400-e29b-41d4-a716-446655440000 | jq .
+curl -s http://localhost:9002/api/agent/status/550e8400-e29b-41d4-a716-446655440000 | jq .
 ```
 
 **Response fields:**
@@ -821,8 +891,9 @@ curl -s http://localhost:9002/api/agent/status/agt-550e8400-e29b-41d4-a716-44665
 | Field              | Type     | Description                                                |
 |--------------------|----------|------------------------------------------------------------|
 | `agentic_scan_uuid`           | string   | Unique run identifier                                      |
-| `mode`             | string   | Run mode: `"query"`, `"autopilot"`, or `"swarm"`           |
-| `status`           | string   | `"running"`, `"completed"`, or `"failed"`                  |
+| `project_uuid`     | string   | Owning project                                             |
+| `mode`             | string   | Run mode: `"query"`, `"autopilot"`, `"swarm"`, `"audit"`, or `"piolium"` |
+| `status`           | string   | `"running"`, `"cancelling"`, or a terminal status: `"completed"`, `"completed_with_warnings"`, `"completed_with_errors"`, `"failed"`, `"cancelled"`, `"timeout"`, `"error"` |
 | `agent_name`       | string   | Agent backend used                                         |
 | `template_id`      | string   | Prompt template ID (query mode)                            |
 | `finding_count`    | int      | Number of findings produced                                |
@@ -831,6 +902,7 @@ curl -s http://localhost:9002/api/agent/status/agt-550e8400-e29b-41d4-a716-44665
 | `error`            | string   | Error message (failed runs only)                           |
 | `completed_at`     | string   | ISO 8601 completion timestamp                              |
 | `result`           | object   | Full agent result (query/autopilot, completed runs only)   |
+| `storage_url`      | string   | Cloud storage location of the uploaded session bundle      |
 | `current_phase`    | string   | Currently executing phase (swarm, running only)            |
 | `phases_run`       | string[] | Completed phases (swarm only)                              |
 | `swarm_result`     | object   | Full swarm result (swarm, completed runs only)             |
@@ -839,18 +911,18 @@ curl -s http://localhost:9002/api/agent/status/agt-550e8400-e29b-41d4-a716-44665
 
 ```json
 {
-  "agentic_scan_uuid": "agt-550e8400-e29b-41d4-a716-446655440000",
+  "agentic_scan_uuid": "550e8400-e29b-41d4-a716-446655440000",
   "mode": "query",
   "status": "completed",
-  "agent_name": "claude",
-  "template_id": "code-review",
+  "agent_name": "olium",
+  "template_id": "security-code-review",
   "finding_count": 3,
   "record_count": 0,
   "saved_count": 3,
   "completed_at": "2026-02-16T15:10:00Z",
   "result": {
-    "agent_name": "claude",
-    "template_id": "code-review",
+    "agent_name": "olium",
+    "template_id": "security-code-review",
     "findings": [],
     "http_records": [],
     "saved_count": 3,
@@ -863,7 +935,7 @@ curl -s http://localhost:9002/api/agent/status/agt-550e8400-e29b-41d4-a716-44665
 
 ```json
 {
-  "agentic_scan_uuid": "agt-772a0622-g4bd-63f6-c938-668877662222",
+  "agentic_scan_uuid": "772a0622-a4bd-43f6-8938-668877662222",
   "mode": "swarm",
   "status": "completed",
   "finding_count": 5,
@@ -896,13 +968,39 @@ curl -s http://localhost:9002/api/agent/status/agt-550e8400-e29b-41d4-a716-44665
 
 ```json
 {
-  "agentic_scan_uuid": "agt-661f9511-f3ac-52e5-b827-557766551111",
+  "agentic_scan_uuid": "661f9511-f3ac-52e5-b827-557766551111",
   "mode": "autopilot",
   "status": "failed",
   "error": "agent process exited with code 1",
   "completed_at": "2026-02-16T15:08:00Z"
 }
 ```
+
+---
+
+## POST /api/agent/scans/:uuid/cancel — Cancel an Agent Run
+
+Aborts an in-flight agent run (query, autopilot, swarm, or audit) by cancelling
+its context; the run unwinds and records the terminal `cancelled` status. Only a
+run in the request's project can be cancelled.
+
+```bash
+curl -s -X POST http://localhost:9002/api/agent/scans/661f9511-f3ac-52e5-b827-557766551111/cancel | jq .
+```
+
+```json
+{
+  "agentic_scan_uuid": "661f9511-f3ac-52e5-b827-557766551111",
+  "status": "cancelling",
+  "message": "cancellation requested"
+}
+```
+
+A run executing in another process on the same database (such as a CLI
+`vigolium agent` run) is cancelled through its database row: the endpoint
+records a cancel request that run polls, and returns `202 Accepted` with
+`"status": "cancel_requested"`. A UUID with no running run in the request's
+project returns `404` (`run not found or already finished`).
 
 ---
 
@@ -914,7 +1012,7 @@ Returns a paginated list of agent sessions from the database. Unlike `/api/agent
 
 | Parameter | Type   | Default | Description                                      |
 |-----------|--------|---------|--------------------------------------------------|
-| `mode`    | string | —       | Filter by mode: `query`, `autopilot`, `swarm`    |
+| `mode`    | string | —       | Filter by mode: `query`, `autopilot`, `swarm`, `audit`, `piolium` |
 | `limit`   | int    | `50`    | Page size (max `500`)                            |
 | `offset`  | int    | `0`     | Offset for pagination                            |
 
@@ -939,10 +1037,10 @@ curl -s "http://localhost:9002/api/agent/sessions?mode=swarm&limit=10&offset=0" 
   "project_uuid": "00000000-0000-0000-defa-c01001000001",
   "data": [
     {
-      "uuid": "agt-550e8400-e29b-41d4-a716-446655440000",
+      "uuid": "550e8400-e29b-41d4-a716-446655440000",
       "mode": "swarm",
       "status": "completed",
-      "agent_name": "claude",
+      "agent_name": "olium",
       "template_id": "",
       "target_url": "https://example.com",
       "input_type": "url",
@@ -957,11 +1055,11 @@ curl -s "http://localhost:9002/api/agent/sessions?mode=swarm&limit=10&offset=0" 
       "created_at": "2026-02-16T15:00:00Z"
     },
     {
-      "uuid": "agt-661f9511-f3ac-52e5-b827-557766551111",
+      "uuid": "661f9511-f3ac-52e5-b827-557766551111",
       "mode": "query",
       "status": "completed",
-      "agent_name": "claude",
-      "template_id": "code-review",
+      "agent_name": "olium",
+      "template_id": "security-code-review",
       "finding_count": 3,
       "saved_count": 3,
       "duration_ms": 18500,
@@ -984,7 +1082,7 @@ curl -s "http://localhost:9002/api/agent/sessions?mode=swarm&limit=10&offset=0" 
 Returns the full detail of a single agent session, including the large debug fields omitted from the list endpoint: `prompt_sent`, `agent_raw_output`, `attack_plan`, `triage_result`, and `result_json`.
 
 ```bash
-curl -s http://localhost:9002/api/agent/sessions/agt-550e8400-e29b-41d4-a716-446655440000 | jq .
+curl -s http://localhost:9002/api/agent/sessions/550e8400-e29b-41d4-a716-446655440000 | jq .
 ```
 
 **Response fields (in addition to all list fields):**
@@ -993,23 +1091,23 @@ curl -s http://localhost:9002/api/agent/sessions/agt-550e8400-e29b-41d4-a716-446
 |--------------------|----------|--------------------------------------------------------|
 | `input_raw`        | string   | Raw input provided to the agent run                    |
 | `module_names`     | string[] | Scanner modules used or selected                       |
-| `source_path`      | string   | Source code path used for the run                      |
-| `source_type`      | string   | How source was provided: `local`, `git-url`, or `gcs`  |
+| `source_path`      | string   | Source used for the run (a git URL never includes its credentials) |
 | `session_id`       | string   | Session ID (for autopilot resume)                      |
 | `prompt_sent`      | string   | Full prompt text sent to the agent                     |
 | `agent_raw_output` | string   | Complete raw output from the agent                     |
 | `attack_plan`      | string   | JSON attack plan (swarm mode)                          |
 | `triage_result`    | string   | JSON triage result (swarm mode)                        |
 | `result_json`      | string   | Full result object as JSON                             |
+| `child_runs`       | object[] | Per-driver child runs of a multi-driver audit, in this same shape |
 
 **Response (200):**
 
 ```json
 {
-  "uuid": "agt-550e8400-e29b-41d4-a716-446655440000",
+  "uuid": "550e8400-e29b-41d4-a716-446655440000",
   "mode": "swarm",
   "status": "completed",
-  "agent_name": "claude",
+  "agent_name": "olium",
   "target_url": "https://example.com",
   "input_type": "url",
   "current_phase": "triage",
@@ -1022,7 +1120,6 @@ curl -s http://localhost:9002/api/agent/sessions/agt-550e8400-e29b-41d4-a716-446
   "completed_at": "2026-02-16T15:02:15Z",
   "created_at": "2026-02-16T15:00:00Z",
   "source_path": "/home/user/src/my-app",
-  "source_type": "local",
   "input_raw": "https://example.com/api/search?q=test",
   "module_names": ["xss-light-url-params", "sqli-error-based"],
   "session_id": "",
@@ -1063,18 +1160,18 @@ The endpoint operates in two modes, selected via the `Accept` header:
 
 ```bash
 # Plain text dump (ANSI preserved — pipe into less -R or an xterm widget)
-curl -s http://localhost:9002/api/agent/sessions/agt-550e8400-.../logs
+curl -s http://localhost:9002/api/agent/sessions/550e8400-.../logs
 
 # Plain text, ANSI stripped for a clean terminal / log tool
-curl -s 'http://localhost:9002/api/agent/sessions/agt-550e8400-.../logs?strip=1'
+curl -s 'http://localhost:9002/api/agent/sessions/550e8400-.../logs?strip=1'
 
 # Live tail via SSE
 curl -N -H 'Accept: text/event-stream' \
-  http://localhost:9002/api/agent/sessions/agt-550e8400-.../logs
+  http://localhost:9002/api/agent/sessions/550e8400-.../logs
 
 # Live tail with stripped chunks
 curl -N -H 'Accept: text/event-stream' \
-  'http://localhost:9002/api/agent/sessions/agt-550e8400-.../logs?strip=1'
+  'http://localhost:9002/api/agent/sessions/550e8400-.../logs?strip=1'
 ```
 
 **SSE event shape** (reuses the streaming-run `sseEvent` type):
@@ -1108,11 +1205,35 @@ A new connection starts with the last 512 KB of the log (prefixed by `...[earlie
 
 ---
 
+## GET /api/agent/sessions/:id/artifacts — List Session Artifacts
+
+Returns a recursive list of the files in the session directory, capped at 500
+entries (`truncated: true` when the cap is hit). Each entry carries `name`
+(relative to `session_dir`), `size`, `modified_at` and `kind` (`log`, `json`,
+`jsonl`, `markdown`, `yaml`, or `text`).
+
+```bash
+curl -s http://localhost:9002/api/agent/sessions/550e8400-.../artifacts | jq .
+```
+
+## GET /api/agent/sessions/:id/artifacts/* — Read an Artifact
+
+Returns one artifact file; the wildcard path may be nested
+(`vigolium-audit/state.json`). A path that escapes the session directory
+returns `400`. Reads are capped at 10 MiB by default; `?max_bytes=N` raises the
+cap up to 100 MiB. A truncated read carries `X-Artifact-Truncated: 1` and
+`X-Artifact-Total-Size`.
+
+---
+
 ## POST /api/agent/chat/completions — OpenAI-Compatible Chat Completions
 
 Accepts an OpenAI-compatible Chat Completions request and returns an OpenAI-compatible response. This allows any OpenAI-compatible client or tool to use the in-process olium engine by changing the base URL.
 
 The `model` field is currently ignored — every request is dispatched through the olium engine using the provider configured under `agent.olium.*` in `vigolium-configs.yaml`. The field is required by the OpenAI schema but the value is informational only.
+The response echoes it back and carries no `usage` block.
+
+The request also accepts the BYOK fields (`api_key`, `oauth_token`, `oauth_cred_file`, `oauth_cred_json`). On a `--no-auth` server, an `Authorization: Bearer <key>` header is used as `api_key`, so OpenAI SDK clients can pass a provider key.
 
 This endpoint is **synchronous** — it blocks until the agent completes. It uses
 the light-agent concurrency pool and returns `429 Too Many Requests` if no slot
@@ -1144,7 +1265,7 @@ curl -s -X POST http://localhost:9002/api/agent/chat/completions \
   "id": "chatcmpl-550e8400-e29b-41d4-a716-446655440000",
   "object": "chat.completion",
   "created": 1708531200,
-  "model": "claude",
+  "model": "vigolium-olium",
   "choices": [
     {
       "index": 0,
@@ -1154,12 +1275,7 @@ curl -s -X POST http://localhost:9002/api/agent/chat/completions \
       },
       "finish_reason": "stop"
     }
-  ],
-  "usage": {
-    "prompt_tokens": 150,
-    "completion_tokens": 200,
-    "total_tokens": 350
-  }
+  ]
 }
 ```
 
@@ -1173,7 +1289,7 @@ client = OpenAI(
     api_key="<api-key>",
 )
 response = client.chat.completions.create(
-    model="claude",
+    model="vigolium-olium",
     messages=[{"role": "user", "content": "Explain CSRF attacks"}],
 )
 print(response.choices[0].message.content)

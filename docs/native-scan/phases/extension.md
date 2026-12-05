@@ -69,7 +69,7 @@ dynamic-assessment:
     variables:                                  # Custom variables accessible in scripts
       api_key: "your-key"
     allow_exec: false                           # Allow shell command execution
-    sandbox_dir: "~/.vigolium/sandbox/"         # Sandbox for exec operations
+    sandbox_dir: ""                             # Base path for file operations (empty = working directory)
 ```
 
 ## Extension Types

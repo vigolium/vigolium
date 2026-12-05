@@ -786,7 +786,7 @@ The folder must contain `audit-state.json` and either `findings/` or `findings-d
 | Aspect | `vigolium agent audit` | `vigolium agent audit --driver=piolium` (piolium) |
 |---|---|---|
 | **Runtime** | Claude Code or Codex | Pi (`pi` CLI + piolium extension) |
-| **Install model** | Embedded harness, auto-extracted at runtime | User installs piolium via `pi install` |
+| **Install model** | Helper downloaded from npm on first run, sha256-verified and cached | User installs piolium via `pi install` |
 | **Slash command** | `/vigolium-audit:audit:<mode>` | `/piolium-<mode>` |
 | **Output folder** | `<source>/vigolium-results/` → `<sessionDir>/vigolium-results/` | `<source>/piolium/` → `<sessionDir>/piolium-audit/` |
 | **Env prefix** | `ARCHON_*` | `PIOLIUM_*` |

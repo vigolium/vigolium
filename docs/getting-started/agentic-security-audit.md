@@ -10,7 +10,7 @@ The top-level `vigolium audit` command is an alias.
 
 | Driver | Runtime | Select it with |
 |---|---|---|
-| `audit` | Embedded vigolium-audit harness driven by the `claude` or `codex` coding CLI | `--driver audit` |
+| `audit` | vigolium-audit harness (downloaded from npm on first use) driven by the `claude` or `codex` coding CLI | `--driver audit` |
 | `piolium` | User-installed Pi runtime and piolium extension | `--driver piolium` |
 
 `--driver auto` is the default. It runs the audit driver when the resolved

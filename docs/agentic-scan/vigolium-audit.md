@@ -1,7 +1,6 @@
 # Vigolium Audit
 
-Vigolium Audit is Vigolium's embedded, multi-phase whitebox security-audit
-harness. It drives either Claude Code or Codex against an application source
+Vigolium Audit is Vigolium's multi-phase whitebox security-audit harness. It drives either Claude Code or Codex against an application source
 tree, validates candidate findings, constructs proofs of concept, and imports
 the resulting findings into the same project-scoped database used by native and
 agentic scans.
@@ -36,7 +35,7 @@ or `gs://` source archive. A Git URL is shallow-cloned by default; use
 | `--driver` | Behavior |
 |---|---|
 | `auto` (default) | Run the Vigolium Audit harness when the resolved Claude/Codex CLI is available; otherwise fall back to Piolium. A mid-run harness failure is reported rather than silently retried with Piolium. |
-| `audit` | Run only the embedded Vigolium Audit harness. |
+| `audit` | Run only the Vigolium Audit harness. |
 | `piolium` | Run only Piolium. |
 | `both` | Run Audit and then Piolium sequentially under one parent `AgenticScan`. |
 
@@ -53,7 +52,7 @@ model used by the external coding-agent CLI; configure that CLI separately.
 ## Modes and mode chains
 
 Use `vigolium audit --list-modes` for the authoritative mode graph supported by
-the embedded runtime.
+the installed helper.
 
 | Mode | Purpose |
 |---|---|
@@ -310,8 +309,22 @@ agent:
     default_agent: ""  # inherit provider; or claude / codex
 ```
 
-Per-run CLI or REST fields override these defaults. The audit content bundle is
-embedded in the Vigolium binary; there is no `plugin_dir` setting to maintain.
+Per-run CLI or REST fields override these defaults. The audit content bundle
+ships inside the `vigolium-audit` helper; there is no `plugin_dir` setting to
+maintain.
+
+The helper is not part of the Vigolium binary. `vigolium agent audit` (and the
+audit API) downloads the pinned `@vigolium/vigolium-audit` build from npm on
+first use, verifies its sha256 and caches it under the user cache directory
+(`VIGOLIUM_AUDIT_CACHE_DIR` overrides the location). Native scans, DAST,
+`init`, a bare `doctor --fix` and the claude-sdk bridge never download it.
+
+| Need | Use |
+|---|---|
+| Prefetch while online | `vigolium doctor --fix --only vigolium-audit` |
+| npm mirror or proxy (https only) | `VIGOLIUM_AUDIT_NPM_REGISTRY=https://<mirror>` |
+| Air-gapped or custom helper | `VIGOLIUM_AUDIT_BINARY=/path/to/vigolium-audit` |
+| Offline binary with the helper embedded | `make build-full` (`-tags audit_embed`) |
 
 ## Audit versus native scanning
 

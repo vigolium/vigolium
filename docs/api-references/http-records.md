@@ -24,8 +24,9 @@ is required.
 | `status_code`  | string |         | Filter by status code (comma-separated)      |
 | `content_type` | string |         | Filter by response content type              |
 | `search`       | string |         | Search metadata plus raw request/response headers and bodies |
-| `source`       | string |         | Filter by source (e.g. `burp`, `caido`, `ingest-server`, `cli`) |
+| `source`       | string |         | Filter by source (e.g. `burp`, `caido`, `ingest-server`, `ingest-cli`, `scanner`) |
 | `min_risk`     | int    |         | Filter by minimum risk score                 |
+| `min_surface`  | int    |         | Filter by minimum attack-surface score (0-100, written by the `surface_scoring` passive module). Live Burp/Caido bridge rows carry no surface score, so they are left out while this filter is set. (`POST /api/scan-all-records` names the same filter `min_surface_score` in its body; this endpoint reads only `min_surface`.) |
 | `remark`       | string |         | Filter by remark                             |
 | `sort`         | string | `created_at` | Sort field: `created_at`, `sent_at`, `method`, `path`, `status_code`, `response_time` |
 | `order`        | string | `desc`  | Sort order: `asc` or `desc`                  |
@@ -114,7 +115,12 @@ selection behavior apply.
 
 ## GET /api/http-records/:uuid — Get HTTP Record Detail
 
-Returns a single HTTP record by UUID, including full blob fields (`raw_request`, `raw_response`, `request_body`, `response_body`).
+Returns a single HTTP record by UUID, including the full blob fields
+(`raw_request`, `raw_response`, `request_body`, `response_body`) and the parsed
+`request_headers` / `response_headers` maps. The four blob fields are byte
+strings and are **base64-encoded** in the JSON (standard encoding with
+padding); decode them to get the raw HTTP bytes, e.g.
+`jq -r .raw_request | base64 -d`.
 
 ```bash
 curl -s http://localhost:9002/api/http-records/abc-123 | jq .
@@ -130,10 +136,12 @@ curl -s http://localhost:9002/api/http-records/abc-123 | jq .
   "path": "/api/login",
   "url": "https://example.com/api/login",
   "status_code": 200,
-  "raw_request": "POST /api/login HTTP/1.1\r\nHost: example.com\r\n...",
-  "raw_response": "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n...",
-  "request_body": "{\"user\":\"admin\",\"pass\":\"test\"}",
-  "response_body": "{\"token\":\"eyJ...\"}",
+  "raw_request": "UE9TVCAvYXBpL2xvZ2luIEhUVFAvMS4xDQpIb3N0OiBleGFtcGxlLmNvbQ0KLi4u",
+  "raw_response": "SFRUUC8xLjEgMjAwIE9LDQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL2pzb24NCi4uLg==",
+  "request_headers": { "Host": ["example.com"], "Content-Type": ["application/json"] },
+  "request_body": "eyJ1c2VyIjoiYWRtaW4iLCJwYXNzIjoidGVzdCJ9",
+  "response_headers": { "Content-Type": ["application/json"] },
+  "response_body": "eyJ0b2tlbiI6ImV5Si4uLiJ9",
   "created_at": "2026-02-16T15:00:00Z"
 }
 ```
