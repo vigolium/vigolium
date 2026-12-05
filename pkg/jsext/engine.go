@@ -43,7 +43,7 @@ func NewEngine(cfg *config.ExtensionsConfig, httpClient *http.Requester, engineO
 		HTTPClient:      httpClient,
 		ConfigVars:      cfg.Variables,
 		AllowExec:       cfg.AllowExec,
-		SandboxDir:      cfg.SandboxDir,
+		SandboxDir:      expandSandboxDir(cfg.SandboxDir),
 		ExecTimeout:     cfg.ExecTimeout(),
 		AllowOutOfScope: cfg.AllowOutOfScope,
 	}
@@ -383,4 +383,15 @@ func (e *Engine) PreHooks() []PreHookExecutor {
 // PostHooks returns post-hooks (JS and YAML).
 func (e *Engine) PostHooks() []PostHookExecutor {
 	return e.postHooks
+}
+
+// expandSandboxDir expands ~ and environment variables in sandbox_dir the way
+// every other configured path is expanded. Without it `~/x` was read as a
+// directory literally named "~" under the working directory. Empty stays empty
+// (the working directory).
+func expandSandboxDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return config.ExpandPath(dir)
 }

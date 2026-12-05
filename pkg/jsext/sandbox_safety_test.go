@@ -59,3 +59,18 @@ func TestServiceForRequest(t *testing.T) {
 		t.Errorf("Host :8080 should be http:8080, got %+v", svc)
 	}
 }
+
+// sandbox_dir expands ~ like every other configured path; it used to be read
+// as a directory literally named "~" under the working directory.
+func TestExpandSandboxDirHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	if got := expandSandboxDir("~/vig-sandbox"); got != filepath.Join(home, "vig-sandbox") {
+		t.Fatalf("expandSandboxDir(~/vig-sandbox) = %q", got)
+	}
+	if got := expandSandboxDir(""); got != "" {
+		t.Fatalf("expandSandboxDir(\"\") = %q, want empty (working directory)", got)
+	}
+}
