@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/olium/stream"
+	"github.com/vigolium/vigolium/pkg/procutil"
 )
 
 // ClaudeCode drives the user's Claude Code CLI (`claude -p --output-format
@@ -54,6 +55,8 @@ func (c *ClaudeCode) Stream(ctx context.Context, req Request) (<-chan stream.Eve
 		args = append(args, "--model", c.model)
 	}
 	cmd := exec.CommandContext(ctx, c.binary, args...)
+	// Claude Code's own Bash gets the run's env (pkg/agentbrowser).
+	cmd.Env = procutil.CommandEnv(ctx, nil)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

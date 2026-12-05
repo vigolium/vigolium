@@ -18,8 +18,10 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/olium/tool"
+	"github.com/vigolium/vigolium/pkg/procutil"
 )
 
 // The agent-browser releases whose command surface this adapter emits. The
@@ -63,7 +65,7 @@ func NewBrowserAuthTool(repo *database.Repository, projectUUID string, cfg Brows
 	if repo == nil || projectUUID == "" || !cfg.Enabled {
 		return nil
 	}
-	bin, err := resolveAdapterBinary(cfg.BinaryPath)
+	bin, err := agentbrowser.ResolveBinary(cfg.BinaryPath)
 	if err != nil {
 		return nil
 	}
@@ -74,16 +76,6 @@ func NewBrowserAuthTool(repo *database.Repository, projectUUID string, cfg Brows
 		headed:      cfg.Headed,
 		run:         runAgentBrowser,
 	}
-}
-
-// resolveAdapterBinary honors a configured path (absolute, relative or a
-// bare name) and falls back to agent-browser on PATH.
-func resolveAdapterBinary(configured string) (string, error) {
-	name := strings.TrimSpace(configured)
-	if name == "" {
-		name = "agent-browser"
-	}
-	return exec.LookPath(name)
 }
 
 // authSessionStore is the slice of the repository browser_auth uses.
@@ -637,6 +629,8 @@ func runAgentBrowser(ctx context.Context, bin string, timeout time.Duration, arg
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, args...)
+	// The run's private socket dir (pkg/agentbrowser) rides on ctx.
+	cmd.Env = procutil.CommandEnv(ctx, nil)
 	cmd.Stderr = os.Stderr
 	return cmd.Output()
 }

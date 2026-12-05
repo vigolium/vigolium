@@ -244,6 +244,7 @@ Adjacent config blocks worth knowing:
 
 - `agent.sessions_dir` — where per-run session directories go. Default `~/.vigolium/agent-sessions/`.
 - `agent.browser` — toggles the `agent-browser` integration: the prompt's browser section and the typed `browser_auth` tool (`enable: false` removes the tool; `binary_path` picks the binary, else `agent-browser` on `PATH`). `browser_auth` checks `agent-browser --version` once and refuses a release outside the supported range (currently `>=0.26.0 <1.0.0`) instead of emitting argv it was not verified against. `web_fetch mode: browser` does not use it — it renders in-process.
+  - **Browser lifetime.** Each agent run (autopilot and its verify pass, swarm, every olium agent run, and `agent olium` one-shot and TUI sessions) gives the agent-browser daemons it starts — from `browser_auth`, the model's `bash`, or the Claude CLI provider's own Bash — a private `AGENT_BROWSER_SOCKET_DIR`, and runs `agent-browser close --all` against that directory when the run returns, so no daemon or Chrome outlives the run and concurrent runs never share a browser. Nested runs (the autopilot pipeline's auth preflight, swarm phases) share the outermost run's browsers. When the operator has not set `AGENT_BROWSER_IDLE_TIMEOUT_MS`, vigolium sets it to 30 minutes as the backstop for a killed process. Setting `AGENT_BROWSER_SOCKET_DIR` yourself turns this off: vigolium then neither redirects nor closes anything.
 - `agent.audit` — controls the optional vigolium-audit prep step that autopilot/swarm can stack ahead of the olium loop.
 
 ---

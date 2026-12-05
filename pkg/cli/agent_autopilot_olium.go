@@ -18,6 +18,7 @@ import (
 	"github.com/vigolium/vigolium/internal/runner"
 	"github.com/vigolium/vigolium/pkg/agent"
 	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/audit/claudecost"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/database"
@@ -75,6 +76,10 @@ func runAutopilotOlium(parentCtx context.Context, settings *config.Settings, rep
 		zap.L().Info("Signal received, shutting down olium autopilot")
 		cancel()
 	}()
+	// One agent-browser scope for the run and its verify pass, whose
+	// claude-code provider has its own Bash (pkg/agentbrowser).
+	ctx, endBrowsers := agentbrowser.Begin(ctx, settings.Agent.Browser.BinaryPath)
+	defer endBrowsers()
 
 	sessionsDir := settings.Agent.EffectiveSessionsDir()
 	agenticScanUUID := pinnedOrNewUUID(globalScanUUID)

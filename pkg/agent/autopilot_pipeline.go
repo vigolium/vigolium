@@ -17,6 +17,7 @@ import (
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/internal/runner"
 	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/audit"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
@@ -178,6 +179,11 @@ type auditContextStruct struct {
 // 3. Launch the autonomous operator agent with full tool access
 func (r *AutopilotPipelineRunner) RunAutonomous(ctx context.Context, cfg AutopilotPipelineConfig) (*AutopilotPipelineResult, error) {
 	start := time.Now()
+
+	// One agent-browser scope for the whole pipeline, so the auth preflight's
+	// browser outlives it (pkg/agentbrowser).
+	ctx, endBrowsers := agentbrowser.Begin(ctx, r.engine.browserBinary())
+	defer endBrowsers()
 
 	var preflightErr error
 	if !cfg.SkipPreflight {

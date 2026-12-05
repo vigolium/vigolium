@@ -96,7 +96,7 @@ func (c *ClaudeSDKBridge) Stream(ctx context.Context, req Request) (<-chan strea
 	}
 
 	cmd := exec.CommandContext(ctx, c.binary, args...)
-	cmd.Env = c.childEnv(os.Environ())
+	cmd.Env = procutil.CommandEnv(ctx, c.childEnv(os.Environ()))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

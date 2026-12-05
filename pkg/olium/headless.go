@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/olium/engine"
 	"github.com/vigolium/vigolium/pkg/olium/toollog"
 )
@@ -28,6 +29,9 @@ func RunHeadless(ctx context.Context, opts HeadlessOptions) error {
 	if opts.Out == nil {
 		opts.Out = os.Stdout
 	}
+	// Scope agent-browser daemons the model's bash starts (pkg/agentbrowser).
+	ctx, endBrowsers := agentbrowser.Begin(ctx, "")
+	defer endBrowsers()
 
 	eng, provName, model, err := buildHeadlessEngine(opts.Options)
 	if err != nil {

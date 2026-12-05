@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/audit/claudecost"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/olium"
@@ -593,6 +594,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if opts.MaxTurns == 0 {
 		opts.MaxTurns = DefaultAutopilotMaxTurns
 	}
+	// Scope agent-browser daemons to this run (pkg/agentbrowser).
+	ctx, endBrowsers := agentbrowser.Begin(ctx, opts.BrowserBinaryPath)
+	defer endBrowsers()
 	if opts.Out == nil {
 		opts.Out = os.Stdout
 	}

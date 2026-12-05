@@ -15,6 +15,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/agent/authsession"
 	"github.com/vigolium/vigolium/pkg/agent/parsing"
 	agentprompt "github.com/vigolium/vigolium/pkg/agent/prompt"
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/olium/skill"
 	"go.uber.org/zap"
@@ -84,6 +85,14 @@ func (e *Engine) RunWithSkills(ctx context.Context, opts Options, reg *skill.Reg
 	return e.runOnSession(ctx, opts, nil, reg)
 }
 
+// browserBinary is agent.browser.binary_path; "" means agent-browser on PATH.
+func (e *Engine) browserBinary() string {
+	if e == nil || e.settings == nil {
+		return ""
+	}
+	return e.settings.Agent.Browser.BinaryPath
+}
+
 // RunWithExtraSkills merges extra template data (like RunWithExtra) and also
 // surfaces the given skill registry to the agent. Used by the swarm plan phase
 // to give the planner the full skill menu.
@@ -121,6 +130,10 @@ func (e *Engine) runOnSession(ctx context.Context, opts Options, sess AgentSessi
 	if opts.AgentName == "" {
 		opts.AgentName = "olium"
 	}
+
+	// Scope agent-browser daemons to this run (pkg/agentbrowser).
+	ctx, endBrowsers := agentbrowser.Begin(ctx, e.browserBinary())
+	defer endBrowsers()
 
 	// Build the prompt
 	prompt, outputSchema, templateID, err := e.buildPrompt(ctx, opts)

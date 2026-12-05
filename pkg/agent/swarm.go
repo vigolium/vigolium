@@ -14,6 +14,7 @@ import (
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/agent/agenttypes"
 	agentprompt "github.com/vigolium/vigolium/pkg/agent/prompt"
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/audit/claudecost"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/olium"
@@ -268,6 +269,11 @@ func (cfg *SwarmConfig) probeConfig() ProbeConfig {
 // Run executes the full agent swarm pipeline.
 func (s *SwarmRunner) Run(ctx context.Context, cfg SwarmConfig) (*SwarmResult, error) {
 	start := time.Now()
+
+	// One agent-browser scope for every phase, so the auth phase's browser
+	// outlives it (pkg/agentbrowser).
+	ctx, endBrowsers := agentbrowser.Begin(ctx, s.engine.browserBinary())
+	defer endBrowsers()
 
 	// Set up context cache for DB enrichment across phases. ttl=0 means
 	// entries live for the full run; we explicitly InvalidateContextCache

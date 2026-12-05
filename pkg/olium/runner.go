@@ -3,12 +3,14 @@
 package olium
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	oliumresources "github.com/vigolium/vigolium/internal/resources/olium"
+	"github.com/vigolium/vigolium/pkg/agentbrowser"
 	"github.com/vigolium/vigolium/pkg/olium/engine"
 	"github.com/vigolium/vigolium/pkg/olium/provider"
 	"github.com/vigolium/vigolium/pkg/olium/sessionlog"
@@ -221,7 +223,12 @@ func RunTUI(opts Options) error {
 	// when no recorder was attached.
 	defer func() { _ = eng.CloseRecorder() }()
 
+	// One agent-browser scope for the session, closed on quit (pkg/agentbrowser).
+	sessionCtx, endBrowsers := agentbrowser.Begin(context.Background(), "")
+	defer endBrowsers()
+
 	return tui.Run(tui.Config{
+		BaseContext:   sessionCtx,
 		Engine:        eng,
 		ProviderName:  providerName,
 		Model:         resolvedModel,

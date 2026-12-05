@@ -203,9 +203,8 @@ func (*bashTool) Execute(ctx context.Context, args map[string]any, onUpdate Upda
 	// grace window to drain the pipe before Wait gives up on them.
 	procutil.SetupProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
-	if env := bashEnv(); env != nil {
-		cmd.Env = env
-	}
+	// bashEnv is process-wide; the run's own entries travel on ctx.
+	cmd.Env = procutil.CommandEnv(ctx, bashEnv())
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

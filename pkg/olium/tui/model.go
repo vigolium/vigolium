@@ -50,11 +50,22 @@ type Config struct {
 	// equivalent hint is printed — this is the only place a user in an
 	// interactive session sees it. Empty hides the pointer.
 	SetupDocsURL string
+	// BaseContext parents every turn's context, so what a session-wide
+	// context carries (its agent-browser scope) reaches each turn's tools.
+	// nil means context.Background().
+	BaseContext context.Context
 	// quit is wired by Run() to the external context cancel passed via
 	// tea.WithContext. When called, Bubble Tea's shutdown flips to "killed"
 	// mode, which skips its 500 ms waitForReadLoop timeout on the TTY input
 	// reader — otherwise ctrl+C takes up to that long to return.
 	quit func()
+}
+
+func (c Config) baseContext() context.Context {
+	if c.BaseContext != nil {
+		return c.BaseContext
+	}
+	return context.Background()
 }
 
 type eventMsg engine.Event
@@ -431,7 +442,7 @@ func (m *Model) startTurn(prompt string) (tea.Model, tea.Cmd) {
 	// response and the two blocks visually smear together.
 	userBlock := renderUserBlock(prompt, m.width) + "\n"
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(m.cfg.baseContext())
 	m.cancel = cancel
 	ch := m.cfg.Engine.Run(ctx, prompt)
 	m.eventCh = ch

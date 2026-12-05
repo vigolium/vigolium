@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/vigolium/vigolium/pkg/procutil"
 )
 
 // TestBashUsesEnvBuilder: with a builder installed, a command sees exactly
@@ -46,5 +48,28 @@ func TestBashUsesEnvBuilder(t *testing.T) {
 func TestBashIsNotALoginShell(t *testing.T) {
 	if bashFlag != "-c" {
 		t.Fatalf("bash flag = %q, want -c", bashFlag)
+	}
+}
+
+// TestBashAppliesRunEnv: a run's own entries (its private agent-browser socket
+// dir) reach the command on top of the process-wide builder's env.
+func TestBashAppliesRunEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell syntax")
+	}
+	SetBashEnvBuilder(func() []string {
+		return []string{"PATH=" + os.Getenv("PATH"), "VIGOLIUM_DB=/tmp/pinned.sqlite"}
+	})
+	t.Cleanup(func() { SetBashEnvBuilder(nil) })
+
+	ctx := procutil.WithEnv(context.Background(), "AGENT_BROWSER_SOCKET_DIR=/tmp/vab-run")
+	res, err := NewBash(nil).Execute(ctx, map[string]any{
+		"command": `printf '%s|%s' "$VIGOLIUM_DB" "$AGENT_BROWSER_SOCKET_DIR"`,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(res.Content); got != "/tmp/pinned.sqlite|/tmp/vab-run" {
+		t.Fatalf("output %q: want the builder's env plus the run's entries", got)
 	}
 }
