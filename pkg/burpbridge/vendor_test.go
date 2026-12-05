@@ -248,3 +248,14 @@ func TestBridgeSourcesAreScanOnReceiveEligible(t *testing.T) {
 		}
 	}
 }
+
+// Live bridge rows carry no surface score, so a surface filter keeps them out
+// like a risk filter does instead of letting them bypass it.
+func TestEligibleRefusesSurfaceFilter(t *testing.T) {
+	if Eligible(database.QueryFilters{MinSurfaceScore: 40}) {
+		t.Fatal("Eligible admitted bridge rows under a min-surface filter")
+	}
+	if !Eligible(database.QueryFilters{}) {
+		t.Fatal("Eligible refused an unfiltered query")
+	}
+}

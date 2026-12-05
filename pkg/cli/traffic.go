@@ -410,7 +410,7 @@ func runTraffic(cmd *cobra.Command, args []string) error {
 		}
 		if trafficSaveToVigoliumDB {
 			if !burpbridge.Eligible(filters) {
-				return fmt.Errorf("the active source/risk/remark filters exclude live Burp traffic")
+				return fmt.Errorf("the active source/risk/surface/remark filters exclude live Burp traffic")
 			}
 			// The -n/--limit default of 100 bounds the BRIDGE query too, so a pull
 			// without -a used to silently import the first 100 records of a host's
