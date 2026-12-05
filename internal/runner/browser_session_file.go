@@ -20,8 +20,9 @@ import (
 const browserSessionFileVersion = 1
 
 // browserSessionFile is the on-disk shape of --browser-session-file: the
-// spider's harvested sessions keyed by lowercased hostname. It holds live
-// credentials (cookies, a bearer token), so it is written 0600.
+// spider's harvested clearance keyed by lowercased hostname. Its cookies are
+// live credentials, so it is written 0600. AuthorizationHeader is kept only so
+// an older file still parses; it is never written and never carried.
 type browserSessionFile struct {
 	Version  int                           `json:"version"`
 	SavedAt  time.Time                     `json:"saved_at"`

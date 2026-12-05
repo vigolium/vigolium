@@ -484,7 +484,7 @@ dynamic-assessment:
   max_feedback_rounds: 1
 
   # Maximum findings emitted per module before suppression is set with the CLI
-  # flag --max-findings-per-module (default 10, 0 = unlimited). There is no
+  # flag --max-findings-per-module (default 50, 0 = unlimited). There is no
   # config key for it: one lived here as `max_findings_per_module: 15`, which
   # matched no struct field, so it was silently inert AND documented a default
   # the CLI does not use.

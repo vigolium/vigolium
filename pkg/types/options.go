@@ -353,9 +353,10 @@ type Options struct {
 	// SpideringRequireAuth sets spidering.require_auth (--require-auth).
 	SpideringRequireAuth bool
 	// BrowserSessionFile (--browser-session-file) names a file the spider's
-	// harvested sessions (cookies, the browser's User-Agent, a harvested
-	// token) are written to after spidering and read from at scan start, so
-	// a clearance one invocation earned carries into the next. Written 0600.
+	// harvested clearance (cookies and the browser's User-Agent, never an
+	// Authorization token) is written to after spidering and read from at scan
+	// start, so a clearance one invocation earned carries into the next.
+	// Written 0600; left unwritten when the run speaks as a session.
 	BrowserSessionFile string
 
 	// CarryBrowserSession carries the spidering browser's WAF/bot-cleared session

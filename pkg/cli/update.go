@@ -70,7 +70,7 @@ Vigolium also checks npm for a newer release on startup (at most once per day)
 and prints a notice when one is available. Set ` + envDisableUpdateCheck + `=1
 to silence that check, or ` + envAutoUpdate + `=1 to have it update and re-exec
 automatically. Auto-update only acts for a person at a terminal: it stays off
-under -j, --events, --ci-output-format, when stdout or stderr is not a TTY,
+under -j, --events, when stdout or stderr is not a TTY,
 for ` + "`server`" + `, and when CI or a coding-agent environment variable (CI,
 VIGOLIUM_AGENT, CLAUDECODE, …) is set.`,
 	RunE: runUpdateCmd,

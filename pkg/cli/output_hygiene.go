@@ -40,7 +40,7 @@ const jsonPrettyEnv = "VIGOLIUM_JSON_PRETTY"
 // keeps meaning "typed on the command line".
 func registerOutputHygieneFlags(pf *pflag.FlagSet) {
 	pf.StringVar(&globalColor, "color", string(terminal.ColorAuto),
-		"Color ANSI output: auto (only when stdout and stderr are both terminals), always, or never. --no-color is never; NO_COLOR, FORCE_COLOR and CLICOLOR_FORCE are honored under auto. -j, --events and --ci-output-format force never")
+		"Color ANSI output: auto (only when stdout and stderr are both terminals), always, or never. --no-color is never; NO_COLOR, FORCE_COLOR and CLICOLOR_FORCE are honored under auto. -j and --events force never")
 	pf.BoolVar(&globalPretty, "pretty", envBool(jsonPrettyEnv),
 		"Indent -j/--json output for reading (default: compact, one line). Also $VIGOLIUM_JSON_PRETTY=1. --watch stays one compact document per line")
 }

@@ -94,9 +94,9 @@ var versionFeatures = []versionFeature{
 	// `kit param-mine --location cookie` mines cookie names, each merged into
 	// the request's Cookie header beside the cookies it already sends.
 	{Name: "param-mine-cookie", Command: "kit param-mine", Flag: "location", FlagValue: "cookie"},
-	// --browser-session-file writes the spider's harvested cookies, the
-	// browser's User-Agent and a harvested token after spidering (0600) and
-	// carries them into every phase of the next invocation.
+	// --browser-session-file writes the spider's harvested cookies and the
+	// browser's User-Agent after spidering (0600), never an Authorization
+	// token, and carries them into every phase of the next invocation.
 	{Name: "browser-session-file", Command: "scan", Flag: "browser-session-file"},
 	// grpc-surface-audit asks a present server-reflection service (v1, then
 	// v1alpha) for ListServices and each service's file descriptor, and puts
