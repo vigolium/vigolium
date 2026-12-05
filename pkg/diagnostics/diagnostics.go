@@ -22,6 +22,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/cftbrowser"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/deparos/jstangle"
+	"github.com/vigolium/vigolium/pkg/olium"
 	"github.com/vigolium/vigolium/pkg/olium/auth"
 	"github.com/vigolium/vigolium/pkg/piolium"
 	"github.com/vigolium/vigolium/pkg/queue"
@@ -666,7 +667,9 @@ func checkAgent(settings *config.Settings) *AgentCheck {
 	}
 
 	cfg := settings.Agent.Olium
-	provider := cfg.Provider
+	// Resolve aliases the way the runtime does, so a config naming one is
+	// checked as the provider it selects rather than refused as unknown.
+	provider := olium.CanonicalProviderName(cfg.Provider)
 	if provider == "" {
 		provider = "openai-codex-oauth" // matches DefaultOliumConfig
 	}
@@ -773,6 +776,24 @@ func checkAgent(settings *config.Settings) *AgentCheck {
 		}
 		details = append(details, fmt.Sprintf("claude binary: %s", path))
 		binary = path
+	case "anthropic-claude-sdk-bridge":
+		// The bridge runs inside the vigolium-audit helper. Resolve it the way
+		// the runtime does (override, cached helper, PATH); like the runtime,
+		// doctor never downloads it. Credentials are optional: without them the
+		// bridge uses the logged-in Claude Code subscription.
+		path, err := olium.ResolveBridgeBinary(cfg.BridgeBinary)
+		if err != nil {
+			return &AgentCheck{
+				Status:   StatusError,
+				Name:     "olium",
+				Protocol: provider,
+				Message:  "vigolium-audit bridge binary not found",
+				Details:  append(details, err.Error()),
+				Tip:      "The bridge runs inside the vigolium-audit helper, which only `vigolium agent audit` downloads. Prefetch it with `vigolium doctor --fix --only vigolium-audit`, or set agent.olium.bridge_binary to a vigolium-audit path.",
+			}
+		}
+		details = append(details, fmt.Sprintf("bridge binary: %s", path))
+		binary = path
 	case "anthropic-vertex", "google-vertex":
 		// Vertex providers rely on GCP service-account credentials; we don't
 		// validate the SA file here today (the LoadVertex path does it lazily
@@ -820,7 +841,7 @@ func checkAgent(settings *config.Settings) *AgentCheck {
 			Protocol: provider,
 			Message:  fmt.Sprintf("unknown olium provider %q", provider),
 			Details:  details,
-			Tip:      "Set agent.olium.provider to one of: openai-codex-oauth, openai-api-key, openai-responses, anthropic-api-key, anthropic-oauth, anthropic-cli, anthropic-vertex, google-vertex, openai-compatible, anthropic-compatible.",
+			Tip:      "Set agent.olium.provider to one of: " + olium.ProviderNamesString(", ") + ".",
 		}
 	}
 
@@ -921,15 +942,6 @@ func checkSessionsDir(settings *config.Settings) *CheckResult {
 		Message: fmt.Sprintf("path=%s", config.ContractPath(dir)),
 		Details: details,
 	}
-	if m, err := ReadTemplatesMarker(dir); err == nil {
-		res.Message += fmt.Sprintf(", version=%s", m.Version)
-		if want := settings.KnownIssueScan.TemplatesVersion; want != "" && want != m.Version {
-			res.Tip = fmt.Sprintf("installed %s but known_issue_scan.templates_version pins %s — run `vigolium doctor --fix --only nuclei`", m.Version, want)
-		}
-	}
-	if age, ok := TemplatesAge(dir); ok && age > templatesStaleAge && res.Tip == "" {
-		res.Tip = fmt.Sprintf("templates are %d days old — refresh with `vigolium doctor --fix --only nuclei`", int(age.Hours()/24))
-	}
 	return res
 }
 
@@ -946,10 +958,12 @@ func probeWritable(dir string) error {
 	return nil
 }
 
-// checkAudit reports whether audit mode is configured and has a working
-// embedded vigolium-audit binary. Returns nil when the integration is disabled
-// so the caller can omit the mode-level section from the report entirely; the
-// raw embedded-binary check still appears under EmbeddedBinaries.
+// checkAudit reports whether audit mode is configured and its vigolium-audit
+// helper is usable: cached and answering `list`, overridden, embedded in an
+// audit_embed build, or not yet downloaded (fetched from npm on the first audit
+// run). Returns nil when the integration is disabled so the caller can omit the
+// mode-level section from the report entirely; the raw helper check still
+// appears under EmbeddedBinaries.
 func checkAudit(settings *config.Settings, auditBinary *CheckResult) *CheckResult {
 	if !settings.Agent.Audit.IsEnabled() {
 		return nil
@@ -970,7 +984,7 @@ func checkAudit(settings *config.Settings, auditBinary *CheckResult) *CheckResul
 	}
 	return &CheckResult{
 		Status:  StatusOK,
-		Message: fmt.Sprintf("mode=%s, embedded binary ok", mode),
+		Message: fmt.Sprintf("mode=%s, %s", mode, auditBinary.Message),
 		Details: details,
 	}
 }
@@ -1156,7 +1170,7 @@ func checkAuditBinary() *CheckResult {
 			Status:  StatusError,
 			Message: "probe timed out",
 			Details: append(details, "timeout: 5s"),
-			Tip:     "The embedded vigolium-audit binary extracted but did not respond to `list`. Reinstall Vigolium; if it persists, report this doctor output.",
+			Tip:     "The vigolium-audit helper was installed but did not respond to `list`. Reinstall Vigolium; if it persists, report this doctor output.",
 		}
 	}
 	if err != nil {
@@ -1171,7 +1185,7 @@ func checkAuditBinary() *CheckResult {
 			Status:  StatusError,
 			Message: fmt.Sprintf("probe failed: %v", err),
 			Details: details,
-			Tip:     "The embedded vigolium-audit extracted but could not run `list`. Reinstall the correct platform build; if it persists, report this doctor output.",
+			Tip:     "The vigolium-audit helper was installed but could not run `list`. Reinstall the correct platform build; if it persists, report this doctor output.",
 		}
 	}
 
@@ -1361,11 +1375,23 @@ func checkNucleiTemplates(settings *config.Settings) *CheckResult {
 		return &CheckResult{Status: StatusWarning, Message: fmt.Sprintf("not a directory: %s", dir), Details: details}
 	}
 
-	return &CheckResult{
+	res := &CheckResult{
 		Status:  StatusOK,
 		Message: fmt.Sprintf("path=%s", config.ContractPath(dir)),
 		Details: details,
 	}
+	// The version marker and the age are the templates directory's own; they
+	// were once read off the agent sessions directory, which never has either.
+	if m, err := ReadTemplatesMarker(dir); err == nil {
+		res.Message += fmt.Sprintf(", version=%s", m.Version)
+		if want := settings.KnownIssueScan.TemplatesVersion; want != "" && want != m.Version {
+			res.Tip = fmt.Sprintf("installed %s but known_issue_scan.templates_version pins %s — run `vigolium doctor --fix --only nuclei`", m.Version, want)
+		}
+	}
+	if age, ok := TemplatesAge(dir); ok && age > templatesStaleAge && res.Tip == "" {
+		res.Tip = fmt.Sprintf("templates are %d days old — refresh with `vigolium doctor --fix --only nuclei`", int(age.Hours()/24))
+	}
+	return res
 }
 
 // computeOverallStatus distills the report into one of three verdicts.

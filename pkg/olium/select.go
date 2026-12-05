@@ -165,6 +165,10 @@ func newClaudeSDKBridgeProvider(opts Options, model string) (provider.Provider, 
 	return provider.NewClaudeSDKBridge(bin, model, "claude", auth), "anthropic-claude-sdk-bridge", model, nil
 }
 
+// ResolveBridgeBinary is resolveBridgeBinary for diagnostics: it reports the
+// vigolium-audit executable the bridge provider would run, without starting it.
+func ResolveBridgeBinary(override string) (string, error) { return resolveBridgeBinary(override) }
+
 // resolveBridgeBinary locates the vigolium-audit executable that hosts the
 // `bridge` subcommand. Resolution order: explicit override (a PATH name or an
 // absolute path) → the vigolium-audit helper already in the user cache (or

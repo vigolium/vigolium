@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/vigolium/vigolium/internal/config"
@@ -51,5 +53,38 @@ func TestCheckIDForToken(t *testing.T) {
 		if got := CheckIDForToken(tok, checks); got != want {
 			t.Errorf("CheckIDForToken(%q) = %q, want %q", tok, got, want)
 		}
+	}
+}
+
+// The Claude SDK bridge is a provider the runtime accepts, so doctor must not
+// call it unknown: it reports the vigolium-audit helper it would run, or that
+// the helper is missing.
+func TestBridgeProviderIsKnown(t *testing.T) {
+	s := config.DefaultSettings()
+	s.Agent.Olium.Provider = "anthropic-claude-sdk-bridge"
+
+	s.Agent.Olium.BridgeBinary = "/nonexistent/vigolium-audit"
+	a := checkAgent(s)
+	if a.Status != StatusError || a.Message != "vigolium-audit bridge binary not found" {
+		t.Fatalf("missing bridge binary = %+v", a)
+	}
+
+	bin := filepath.Join(t.TempDir(), "vigolium-audit")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.Agent.Olium.BridgeBinary = bin
+	a = checkAgent(s)
+	if a.Status != StatusOK || a.Binary != bin {
+		t.Fatalf("bridge with binary = %+v, want OK with binary %s", a, bin)
+	}
+}
+
+// A provider alias is checked as the provider it selects.
+func TestProviderAliasResolves(t *testing.T) {
+	s := config.DefaultSettings()
+	s.Agent.Olium.Provider = "anthropic-claude-cli"
+	if a := checkAgent(s); a.Protocol != "anthropic-cli" {
+		t.Fatalf("alias protocol = %q, want anthropic-cli", a.Protocol)
 	}
 }
