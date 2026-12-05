@@ -370,9 +370,9 @@ func TestHandleDBRecordWrites(t *testing.T) {
 		}
 	})
 
-	t.Run("delete unknown table → 400", func(t *testing.T) {
-		if status, _ := doReq(t, app, http.MethodDelete, "/api/db/tables/no_such_table/records/1", "", nil); status != http.StatusBadRequest {
-			t.Errorf("status = %d, want 400", status)
+	t.Run("delete unknown table → 404 (as get)", func(t *testing.T) {
+		if status, _ := doReq(t, app, http.MethodDelete, "/api/db/tables/no_such_table/records/1", "", nil); status != http.StatusNotFound {
+			t.Errorf("status = %d, want 404", status)
 		}
 	})
 

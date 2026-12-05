@@ -13,17 +13,32 @@ import (
 
 // --- Schema introspection ---
 
-// HandleListDBTables returns all database tables with row counts.
+// HandleListDBTables returns the database tables with row counts.
 // GET /api/db/tables
+//
+// Counts follow the read rules of the records endpoint: a table with a
+// project_uuid column counts the request project's rows (project_scoped), and
+// all_projects=true (admin only) counts every project's. A table without one
+// (users, projects, …) is admin-only to read, so it is listed — with its
+// whole-store count — for admins only.
 func (h *Handlers) HandleListDBTables(c fiber.Ctx) error {
-	tables, err := database.ListTablesWithCounts(c.Context(), h.db)
+	admin := isAdminRequest(c)
+	allProjects := c.Query("all_projects", "false") == "true"
+	if allProjects && !admin {
+		return respondErrorMsg(c, fiber.StatusForbidden, "all_projects requires the admin role")
+	}
+	projectUUID := getProjectUUID(c)
+	if allProjects {
+		projectUUID = ""
+	}
+	tables, err := database.ListTablesWithProjectCounts(c.Context(), h.db, projectUUID, !admin)
 	if err != nil {
 		return respondError(c, fiber.StatusInternalServerError, fmt.Errorf("failed to list tables: %w", err))
 	}
-	return respondBespokeList(c, fiber.Map{
+	return respondBespokeListScoped(c, fiber.Map{
 		"tables": tables,
 		"total":  len(tables),
-	}, PaginatedResponse{Data: tables, Total: int64(len(tables))}, nil)
+	}, PaginatedResponse{Data: tables, Total: int64(len(tables))}, nil, !allProjects)
 }
 
 // HandleListDBTableColumns returns column metadata for a specific table.
@@ -94,8 +109,12 @@ func (h *Handlers) HandleListDBRecords(c fiber.Ctx) error {
 	records, columns, total, err := database.QueryGenericTableFiltered(c.Context(), h.db, tableName, opts)
 	if err != nil {
 		status := fiber.StatusInternalServerError
-		if errors.Is(err, database.ErrTableNotFound) {
+		switch {
+		case errors.Is(err, database.ErrTableNotFound):
 			status = fiber.StatusNotFound
+		case errors.Is(err, database.ErrInvalidColumn), errors.Is(err, database.ErrInvalidFilterOperator),
+			errors.Is(err, database.ErrRedactedColumn):
+			status = fiber.StatusBadRequest
 		}
 		return respondError(c, status, err)
 	}
@@ -190,6 +209,10 @@ func (h *Handlers) HandleCreateDBRecord(c fiber.Ctx) error {
 
 // HandleUpdateDBRecord updates fields on an existing record.
 // PUT /api/db/tables/:table/records/:id
+//
+// A record of a project-scoped table must belong to the request's project: a
+// record of another project is 404, as on GET, and project_uuid cannot be
+// changed to move it into another project.
 func (h *Handlers) HandleUpdateDBRecord(c fiber.Ctx) error {
 	tableName := c.Params("table")
 	pkValue := c.Params("id")
@@ -199,15 +222,21 @@ func (h *Handlers) HandleUpdateDBRecord(c fiber.Ctx) error {
 		return respondError(c, fiber.StatusBadRequest, fmt.Errorf("invalid JSON body: %w", err))
 	}
 
-	if err := database.UpdateGenericRecord(c.Context(), h.db, tableName, pkValue, fields); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return respondErrorMsg(c, fiber.StatusNotFound, "record not found")
+	scoped, err := h.tableProjectScoped(c, tableName)
+	if err != nil {
+		return respondError(c, fiber.StatusNotFound, err)
+	}
+	projectUUID := ""
+	if scoped {
+		projectUUID = getProjectUUID(c)
+		if v, ok := fields["project_uuid"]; ok && fmt.Sprint(v) != projectUUID {
+			return respondErrorMsg(c, fiber.StatusBadRequest,
+				"project_uuid cannot be changed: a record stays in the request's project")
 		}
-		status := fiber.StatusInternalServerError
-		if errors.Is(err, database.ErrInvalidColumn) || errors.Is(err, database.ErrImmutablePrimaryKey) || errors.Is(err, database.ErrNoValidFields) {
-			status = fiber.StatusBadRequest
-		}
-		return respondError(c, status, err)
+	}
+
+	if err := database.UpdateGenericRecordInProject(c.Context(), h.db, tableName, pkValue, projectUUID, fields); err != nil {
+		return respondGenericWriteError(c, err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -219,19 +248,24 @@ func (h *Handlers) HandleUpdateDBRecord(c fiber.Ctx) error {
 
 // HandleDeleteDBRecord deletes a record by primary key.
 // DELETE /api/db/tables/:table/records/:id
+//
+// A record of a project-scoped table must belong to the request's project: a
+// record of another project is 404, as on GET.
 func (h *Handlers) HandleDeleteDBRecord(c fiber.Ctx) error {
 	tableName := c.Params("table")
 	pkValue := c.Params("id")
 
-	if err := database.DeleteGenericRecord(c.Context(), h.db, tableName, pkValue); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return respondErrorMsg(c, fiber.StatusNotFound, "record not found")
-		}
-		status := fiber.StatusInternalServerError
-		if errors.Is(err, database.ErrTableNotFound) || errors.Is(err, database.ErrCompositePKUnsupported) {
-			status = fiber.StatusBadRequest
-		}
-		return respondError(c, status, err)
+	scoped, err := h.tableProjectScoped(c, tableName)
+	if err != nil {
+		return respondError(c, fiber.StatusNotFound, err)
+	}
+	projectUUID := ""
+	if scoped {
+		projectUUID = getProjectUUID(c)
+	}
+
+	if err := database.DeleteGenericRecordInProject(c.Context(), h.db, tableName, pkValue, projectUUID); err != nil {
+		return respondGenericWriteError(c, err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -239,6 +273,23 @@ func (h *Handlers) HandleDeleteDBRecord(c fiber.Ctx) error {
 		"id":      pkValue,
 		"message": "record deleted",
 	})
+}
+
+// respondGenericWriteError maps a generic-table update/delete error to its
+// status: a missing record (or one in another project) is 404, a request the
+// table cannot serve (unknown table or column, composite primary key, a
+// primary-key or empty update) is 400, anything else 500.
+func respondGenericWriteError(c fiber.Ctx, err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return respondErrorMsg(c, fiber.StatusNotFound, "record not found")
+	}
+	status := fiber.StatusInternalServerError
+	if errors.Is(err, database.ErrTableNotFound) || errors.Is(err, database.ErrCompositePKUnsupported) ||
+		errors.Is(err, database.ErrInvalidColumn) || errors.Is(err, database.ErrImmutablePrimaryKey) ||
+		errors.Is(err, database.ErrNoValidFields) {
+		status = fiber.StatusBadRequest
+	}
+	return respondError(c, status, err)
 }
 
 // --- Helpers ---

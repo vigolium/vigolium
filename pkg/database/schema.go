@@ -25,6 +25,13 @@ var (
 	ErrCompositePKUnsupported = errors.New("single-value operation not supported for composite primary key table")
 	// ErrImmutablePrimaryKey indicates an attempt to update a primary-key column.
 	ErrImmutablePrimaryKey = errors.New("cannot update primary key column")
+	// ErrInvalidFilterOperator indicates a filter names an operator the generic
+	// API does not support.
+	ErrInvalidFilterOperator = errors.New("unsupported filter operator")
+	// ErrRedactedColumn indicates a filter or sort on a column the generic API
+	// redacts (redactedGenericColumns). Matching or ordering on a secret would
+	// let a reader recover it one character at a time, so it is refused.
+	ErrRedactedColumn = errors.New("column is redacted and cannot be filtered or sorted on")
 )
 
 // GenericQueryOptions holds options for filtered, sorted, paginated generic queries.
@@ -50,6 +57,9 @@ type GenericFilter struct {
 type TableInfo struct {
 	Name     string `json:"name"`
 	RowCount int64  `json:"row_count"`
+	// ProjectScoped is set by ListTablesWithProjectCounts for a table with a
+	// project_uuid column whose RowCount counts one project's rows only.
+	ProjectScoped bool `json:"project_scoped,omitempty"`
 }
 
 // PrimaryKeyInfo describes the primary key column(s) of a table.
@@ -245,6 +255,44 @@ func ListTablesWithCounts(ctx context.Context, db *DB) ([]TableInfo, error) {
 	return result, nil
 }
 
+// ListTablesWithProjectCounts lists the user tables with row counts scoped to
+// projectUUID: a table with a project_uuid column counts that project's rows
+// (ProjectScoped is set), any other table counts every row. With scopedOnly, a
+// table without a project_uuid column is left out — for a caller that may not
+// read such tables, whose counts span every project and user. An empty
+// projectUUID counts every row of every table.
+func ListTablesWithProjectCounts(ctx context.Context, db *DB, projectUUID string, scopedOnly bool) ([]TableInfo, error) {
+	tables, err := ListTables(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	columns, err := listAllColumns(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]TableInfo, 0, len(tables))
+	for _, t := range tables {
+		scoped := columns[t]["project_uuid"]
+		if scopedOnly && !scoped {
+			continue
+		}
+		info := TableInfo{Name: t}
+		var row *sql.Row
+		if scoped && projectUUID != "" {
+			info.ProjectScoped = true
+			row = db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE project_uuid = ?", quoteIdent(db.Driver(), t)), projectUUID)
+		} else {
+			row = db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s", quoteIdent(db.Driver(), t)))
+		}
+		if err := row.Scan(&info.RowCount); err != nil {
+			info.RowCount = -1 // signal error but don't fail entirely
+		}
+		result = append(result, info)
+	}
+	return result, nil
+}
+
 // DetectPrimaryKey returns the primary key column(s) for the given table.
 func DetectPrimaryKey(ctx context.Context, db *DB, tableName string) (PrimaryKeyInfo, error) {
 	switch db.Driver() {
@@ -350,9 +398,13 @@ func QueryGenericTableFiltered(ctx context.Context, db *DB, tableName string, op
 	tbl := quoteIdent(driver, tableName)
 
 	// Build WHERE clause
-	where, args, err := buildWhereClause(driver, allColumns, opts)
+	redacted := redactedGenericColumns(tableName)
+	where, args, err := buildWhereClause(driver, allColumns, redacted, opts)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if opts.SortBy != "" && redacted[opts.SortBy] {
+		return nil, nil, 0, fmt.Errorf("%w: sort %q", ErrRedactedColumn, opts.SortBy)
 	}
 
 	// Count total matching rows
@@ -506,6 +558,14 @@ func InsertGenericRecord(ctx context.Context, db *DB, tableName string, fields m
 // UpdateGenericRecord updates a record by primary key.
 // fields is a map of column_name -> new_value. PK columns cannot be updated.
 func UpdateGenericRecord(ctx context.Context, db *DB, tableName, pkValue string, fields map[string]interface{}) error {
+	return UpdateGenericRecordInProject(ctx, db, tableName, pkValue, "", fields)
+}
+
+// UpdateGenericRecordInProject is UpdateGenericRecord restricted to a row
+// whose project_uuid is projectUUID (empty = any row): a row of another
+// project is sql.ErrNoRows, exactly like a row that does not exist, so the
+// caller cannot learn that it exists.
+func UpdateGenericRecordInProject(ctx context.Context, db *DB, tableName, pkValue, projectUUID string, fields map[string]interface{}) error {
 	if err := ValidateTableName(ctx, db, tableName); err != nil {
 		return err
 	}
@@ -551,6 +611,10 @@ func UpdateGenericRecord(ctx context.Context, db *DB, tableName, pkValue string,
 		strings.Join(setClauses, ", "),
 		quoteIdent(driver, pkColName),
 		makePlaceholder(driver, i))
+	if projectUUID != "" {
+		query += " AND project_uuid = " + makePlaceholder(driver, i+1)
+		args = append(args, projectUUID)
+	}
 
 	result, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -569,6 +633,13 @@ func UpdateGenericRecord(ctx context.Context, db *DB, tableName, pkValue string,
 
 // DeleteGenericRecord deletes a record by primary key.
 func DeleteGenericRecord(ctx context.Context, db *DB, tableName, pkValue string) error {
+	return DeleteGenericRecordInProject(ctx, db, tableName, pkValue, "")
+}
+
+// DeleteGenericRecordInProject is DeleteGenericRecord restricted to a row
+// whose project_uuid is projectUUID (empty = any row); a row of another
+// project is sql.ErrNoRows.
+func DeleteGenericRecordInProject(ctx context.Context, db *DB, tableName, pkValue, projectUUID string) error {
 	if err := ValidateTableName(ctx, db, tableName); err != nil {
 		return err
 	}
@@ -586,8 +657,13 @@ func DeleteGenericRecord(ctx context.Context, db *DB, tableName, pkValue string)
 		quoteIdent(driver, tableName),
 		quoteIdent(driver, pk.Columns[0]),
 		makePlaceholder(driver, 1))
+	args := []interface{}{pkValue}
+	if projectUUID != "" {
+		query += " AND project_uuid = " + makePlaceholder(driver, 2)
+		args = append(args, projectUUID)
+	}
 
-	result, err := db.ExecContext(ctx, query, pkValue)
+	result, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -602,8 +678,25 @@ func DeleteGenericRecord(ctx context.Context, db *DB, tableName, pkValue string)
 	return nil
 }
 
+// redactedGenericColumns is the set of columns of tableName whose values the
+// generic table API never reveals (redactGenericRows): today the oast_sessions
+// key material. Nil for a table without any.
+func redactedGenericColumns(tableName string) map[string]bool {
+	if tableName != "oast_sessions" {
+		return nil
+	}
+	out := make(map[string]bool, len(RedactedOASTSessionColumns))
+	for _, c := range RedactedOASTSessionColumns {
+		out[c] = true
+	}
+	return out
+}
+
 // buildWhereClause constructs a WHERE clause from filters and search term.
-func buildWhereClause(driver string, allColumns []ColumnInfo, opts GenericQueryOptions) (string, []interface{}, error) {
+// A filter on a redacted column is refused (ErrRedactedColumn), and the
+// search term never matches against one: either would turn the query into an
+// oracle for the value the output redacts.
+func buildWhereClause(driver string, allColumns []ColumnInfo, redacted map[string]bool, opts GenericQueryOptions) (string, []interface{}, error) {
 	var conditions []string
 	var args []interface{}
 	argIdx := 1
@@ -611,7 +704,10 @@ func buildWhereClause(driver string, allColumns []ColumnInfo, opts GenericQueryO
 	// Apply column filters
 	for _, f := range opts.Filters {
 		if !isValidColumn(f.Column, allColumns) {
-			return "", nil, fmt.Errorf("invalid filter column %q", f.Column)
+			return "", nil, fmt.Errorf("%w: filter column %q", ErrInvalidColumn, f.Column)
+		}
+		if redacted[f.Column] {
+			return "", nil, fmt.Errorf("%w: filter %q", ErrRedactedColumn, f.Column)
 		}
 		col := quoteIdent(driver, f.Column)
 		ph := makePlaceholder(driver, argIdx)
@@ -648,7 +744,7 @@ func buildWhereClause(driver string, allColumns []ColumnInfo, opts GenericQueryO
 			conditions = append(conditions, fmt.Sprintf("%s IN (%s)", col, strings.Join(phs, ", ")))
 			argIdx += len(vals) - 1 // -1 because we increment below
 		default:
-			return "", nil, fmt.Errorf("unsupported filter operator %q", f.Operator)
+			return "", nil, fmt.Errorf("%w %q", ErrInvalidFilterOperator, f.Operator)
 		}
 		argIdx++
 	}
@@ -657,6 +753,9 @@ func buildWhereClause(driver string, allColumns []ColumnInfo, opts GenericQueryO
 	if opts.SearchTerm != "" {
 		var searchConds []string
 		for _, c := range allColumns {
+			if redacted[c.Name] {
+				continue
+			}
 			colType := strings.ToUpper(c.Type)
 			if strings.Contains(colType, "TEXT") || strings.Contains(colType, "VARCHAR") ||
 				strings.Contains(colType, "CHAR") || colType == "CHARACTER VARYING" ||
