@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.6.1] - 2026-12-05
+
+### Added
+
+- `POST /api/ingest-http` and `POST /api/agent/run/swarm` accept `fetch_responses` (REST form of `ingest --fetch-responses`).
+
+### Changed
+
+- REST agent endpoints refuse a `scan_uuid` from another project, another mode or a finished run (409), as the CLI does.
+- `GET /api/db/tables` counts only the request project's rows; `all_projects=true` is admin-only.
+
+### Security
+
+- `POST /api/ingest-http` and swarm seeds send nothing unless `fetch_responses` is set, and never outside the project's scope.
+- REST agent runs no longer store or log a git `source` token.
+- The generic DB API refuses filtering or sorting on redacted `oast_sessions` key columns and is scoped to the request's project.
+- The `--debug` request log strips credentials from URL values.
+
+### Fixed
+
+- agent-browser daemons and their headless Chrome are closed when an agent run ends instead of piling up (#29).
+- Remote `vigolium ingest -s` no longer fails with 400 on every submission.
+- Live Burp/Caido rows honor `--min-surface` / `min_surface`.
+- Generic DB API returns 400/404 instead of 500 for unknown tables, columns and operators.
+- `doctor` recognizes the `anthropic-claude-sdk-bridge` provider and provider aliases.
+- `doctor` reads the nuclei templates version from the right place, and the audit check no longer claims an embedded binary.
+- Extension `sandbox_dir` expands `~` and environment variables.
+- `--browser-session-file`, `--color` and `update` help text corrected.
+
 ## [v0.6.0] - 2026-12-02
 
 ### Added
@@ -137,7 +166,7 @@ All notable changes to this project will be documented in this file.
 
 - `import <vigolium.sqlite> --host <pattern>` merges only that host's records, findings and their dependent rows.
 - `import --skip-findings` merges a SQLite source without findings, their history or OAST interactions.
-- `--host` and `--skip-findings` on a non-SQLite source are refused (`source_incompatible`, exit 2).
+- `--host` and `--skip-findings` on a non-SQLite source are refused (`usage_error`, exit 2).
 - `waf.block` carries `block_kind` (`vendor`, `challenge`, `refused`) and `transport` (`requester`, `discovery`, `spider`). A block only the generic phrase rule matched is `refused` with no vendor, never vendor `unknown`.
 - A vendor challenge page on 200 or 202 (Cloudflare, AWS WAF, Akamai, Imperva, Sucuri, DataDome, PerimeterX, Vercel) is classified as a block, by exact header or template markers.
 - Discovery's transport and the browser crawl report blocks through the scan's one notifier: one `waf.block` per host whichever sender met it first, and the phase reads `edge_blocked`.
