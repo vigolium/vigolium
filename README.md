@@ -85,9 +85,13 @@ Requires **Go 1.27+** and **bun 1.3.11+**. See [HACKING.md](HACKING.md#build-and
 ## Sponsor
 
 <p align="center">
-  <a href="https://www.daytona.io"><img alt="Daytona" src="https://github.com/vigolium/docs/blob/main/images/sponsors/daytona.png?raw=true" height="28" /></a>
+  <a href="https://www.daytona.io"><img alt="Daytona" src="https://github.com/vigolium/docs/blob/main/images/sponsors/daytona.png?raw=true" height="60" /></a>
   <br />
   <sub>Thank you to <a href="https://www.daytona.io">Daytona</a> for sponsoring the sandbox infrastructure</sub>
+</p>
+
+<p align="center">
+  <a href="https://www.infistar.cc/register?aff=VIGOLIUM&ref_source=link"><img alt="https://www.infistar.cc/register?aff=VIGOLIUM&ref_source=link" src="static/sponsor-infistar.png" height="120" /></a>
 </p>
 
 ## Key Features
