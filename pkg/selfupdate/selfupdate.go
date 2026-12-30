@@ -51,9 +51,8 @@ const (
 	// the archives there.
 	DefaultBaseURL = "https://cdn.vigolium.com/vigolium-release"
 
-	// EnvBaseURL overrides the release prefix (for example the nightly prefix,
-	// https://cdn.vigolium.com/vigolium-nightly-release). Signatures are still
-	// required, so pointing it elsewhere cannot install an unsigned build.
+	// EnvBaseURL overrides the release prefix (for example a mirror).
+	// Signatures are still required, so pointing it elsewhere cannot install an unsigned build.
 	EnvBaseURL = "VIGOLIUM_UPDATE_BASE_URL"
 
 	// DefaultMaxArchiveBytes caps the archive download; DefaultMaxBinaryBytes

@@ -93,7 +93,7 @@ never download it; the bridge uses an already-downloaded helper or a
   `pins_gen.go`. `make audit-npm-publish` (needs `NPM_TOKEN`, supports
   `DRY_RUN=1`) also publishes the missing versions and reads each one back.
   Commit `pins_gen.go` afterwards.
-- `make release` and `make public-release` run `make audit-npm-verify`, which
+- `make public-release` runs `make audit-npm-verify`, which
   fails if any version `pins_gen.go` names cannot be downloaded.
 - `VIGOLIUM_AUDIT_NPM_REGISTRY=https://<mirror>` points the download at an npm
   mirror or proxy that serves the standard tarball layout.

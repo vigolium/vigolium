@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate a release dist directory BEFORE anything is uploaded to the CDN.
 #
-# `make release` and `make public-release` call this between building and the
+# `make public-release` calls this between building and the
 # first `mc cp`. It is entirely local (no network) and fails on any miss, so a
 # half-built or stale dist dir never reaches R2. The installers resolve the
 # version from metadata.json first, then download that version's archive and

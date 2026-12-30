@@ -1,4 +1,4 @@
-.PHONY: build build-full build-prof build-embedded build-all snapshot release public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-agent test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs generate-metadata prepare-release-scripts release-verify release-sign release-prune cdn-sync bump-version npm-build npm-pack npm-publish
+.PHONY: build build-full build-prof build-embedded build-all snapshot public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-agent test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs release-verify release-sign bump-version npm-build npm-pack npm-publish
 # Phony targets defined in their own sections below (declared here so a stray
 # same-named file can never shadow them).
 .PHONY: all build-linux build-darwin build-windows deps-chrome-cft sync-platform sync-skills \
@@ -71,11 +71,6 @@ CLI_PKG=github.com/vigolium/vigolium/pkg/cli
 LDFLAGS_STAMP=-X $(CLI_PKG).Version=$(VERSION)$(VERSION_SUFFIX) -X $(CLI_PKG).Commit=$(COMMIT_HASH) -X $(CLI_PKG).BuildTime=$(BUILD_TIME)
 LDFLAGS_INNER=-s -w $(LDFLAGS_STAMP)
 LDFLAGS=-ldflags "$(LDFLAGS_INNER)"
-
-# R2 CDN prefix for `make release` — nightly release uploads. Served at
-# cdn.vigolium.com/vigolium-nightly-release/ via build/scripts/nightly-install.sh.
-R2_PREFIX=vigolium-nightly-release
-INSTALL_BASE_URL=https://cdn.vigolium.com/$(R2_PREFIX)
 
 # R2 CDN prefix for `make public-release` — public/stable release uploads. Served
 # at cdn.vigolium.com/vigolium-release/ via build/scripts/install.sh.
@@ -1151,8 +1146,8 @@ ensure-audit-dist:
 #   make audit-npm-publish   stage, publish the missing versions, read them back
 #   make audit-npm-verify    fail unless every version pins_gen.go names is on the registry
 #
-# After audit-npm-publish, commit pkg/audit/bin/pins_gen.go. release and
-# public-release run audit-npm-verify so no binary ships pinned to a helper that
+# After audit-npm-publish, commit pkg/audit/bin/pins_gen.go.
+# public-release runs audit-npm-verify so no binary ships pinned to a helper that
 # cannot be downloaded. Auth is the same ~/.npmrc NPM_TOKEN as npm-publish.
 AUDIT_NPM_DIR=build/dist-npm-audit
 AUDIT_NPM_NAME=@vigolium/vigolium-audit
@@ -1383,12 +1378,6 @@ snapshot: ensure-jstangle-dist
 bump-version:
 	@PART="$(PART)" LABEL="$(LABEL)" SET="$(SET)" DRY_RUN="$(DRY_RUN)" bash build/scripts/bump-version.sh
 
-# Stamp the nightly install script with the same prefix/version used for upload.
-prepare-release-scripts:
-	@echo "$(PREFIX) Updating release scripts..."
-	@perl -0pi -e 's|^BASE_URL="[^"]*"|BASE_URL="$(INSTALL_BASE_URL)"|m' build/scripts/nightly-install.sh
-	@echo "$(PREFIX) Release scripts updated for $(INSTALL_BASE_URL)"
-
 # Stamp a public CDN installer copy with the public/stable R2 prefix so the
 # uploaded copy at cdn.vigolium.com/vigolium-release/install.sh resolves
 # binaries from the matching prefix without mutating the source npm installer.
@@ -1399,18 +1388,11 @@ prepare-public-scripts:
 	@chmod +x build/public-install.sh
 	@echo "$(PREFIX) Public release scripts updated for $(PUBLIC_INSTALL_BASE_URL)"
 
-# Generate build/dist/metadata.json from the Go version file
-generate-metadata:
-	@mkdir -p build/dist
-	@echo "$(PREFIX) Generating metadata.json (version=$(VERSION), commit=$(COMMIT_HASH))..."
-	@printf '{\n  "version": "%s",\n  "commit": "%s",\n  "build_time": "%s"\n}\n' \
-		"$(VERSION)" "$(COMMIT_HASH)" "$(BUILD_TIME)" > build/dist/metadata.json
-
 # Gate a dist dir before any upload: one correctly-versioned archive per
 # PUBLIC_TARGETS entry (goreleaser builds the same set; see .goreleaser.yaml),
 # checksums.txt complete and verifying, metadata.json pointing at $(VERSION).
-# Local only, no network. Usage: make release-verify DIST=build/dist
-RELEASE_DIST?=build/dist
+# Local only, no network. Usage: make release-verify [DIST=build/dist-public]
+RELEASE_DIST?=$(PUBLIC_DIST_DIR)
 release-verify:
 	@VERSION="$(VERSION)" TARGETS="$(PUBLIC_TARGETS)" REQUIRE="$(RELEASE_REQUIRE)" \
 		bash build/scripts/release-verify.sh "$(or $(DIST),$(RELEASE_DIST))"
@@ -1426,7 +1408,7 @@ release-verify:
 # line of the .key file, kept out of the repo in a shell env file) when set,
 # else from the MINISIGN_KEY file. The fresh signature is verified with
 # VIGOLIUM_MINISIGN_PUBLIC_KEY when set, else with MINISIGN_PUB if it exists.
-# Usage: make release-sign DIST=build/dist [MINISIGN_KEY=…] [MINISIGN_PUB=…]
+# Usage: make release-sign [DIST=build/dist-public] [MINISIGN_KEY=…] [MINISIGN_PUB=…]
 MINISIGN_KEY?=$(HOME)/.minisign/vigolium.key
 MINISIGN_PUB?=$(HOME)/.minisign/vigolium.pub
 release-sign:
@@ -1451,48 +1433,14 @@ release-sign:
 			echo "$(PREFIX) Signature verified with $(MINISIGN_PUB)"; \
 		fi
 
-# Delete old vigolium_* archives from an R2 prefix, keeping everything in the
-# new checksums.txt plus the last RELEASE_KEEP versions (rollback window).
-# Never touches install.sh/bootstrap.sh/metadata.json/checksums.txt. Runs only
-# AFTER a successful upload. DRY_RUN=1 previews.
-# Usage: make release-prune R2_DIR=r2/vigolium-dist/$(R2_PREFIX) DIST=build/dist
-RELEASE_KEEP?=3
-release-prune:
-	@KEEP="$(RELEASE_KEEP)" DRY_RUN="$(DRY_RUN)" \
-		bash build/scripts/release-prune.sh "$(or $(R2_DIR),r2/vigolium-dist/$(R2_PREFIX))" "$(or $(DIST),$(RELEASE_DIST))"
-
-# GoReleaser release and upload to R2. Order matters: verify locally, upload
-# archives + checksums + scripts, flip the version pointer (metadata.json)
-# LAST, then prune old archives. Installers resolve the version from
-# metadata.json first, so until the pointer flips they keep resolving the
-# previous version, whose archives are still in place. Old archives are only
-# pruned after the new release is fully live. The unit suite (incl. the static
-# benchmark-definition lint) runs first: a red tree never ships.
-release: test-unit prepare-release-scripts audit-npm-verify ensure-jstangle-dist
-	@echo "$(PREFIX) Building release..."
-	VIGOLIUM_VERSION=$(GORELEASER_VERSION) goreleaser --verbose release --snapshot --clean
-	@$(MAKE) generate-metadata
-	@$(MAKE) release-verify DIST=build/dist RELEASE_REQUIRE="build/scripts/nightly-install.sh build/scripts/bootstrap.sh"
-	@$(MAKE) release-sign DIST=build/dist
-	@echo "$(PREFIX) Uploading to R2 (archives first, version pointer last)..."
-	@set -e; \
-		mc cp build/dist/*.tar.gz build/dist/*.zip r2/vigolium-dist/$(R2_PREFIX)/; \
-		mc cp build/dist/checksums.txt build/dist/checksums.txt.minisig r2/vigolium-dist/$(R2_PREFIX)/; \
-		mc cp build/scripts/bootstrap.sh r2/vigolium-dist/$(R2_PREFIX)/; \
-		mc cp build/scripts/nightly-install.sh r2/vigolium-dist/$(R2_PREFIX)/install.sh; \
-		mc cp build/dist/metadata.json r2/vigolium-dist/$(R2_PREFIX)/
-	@echo "$(PREFIX) Release uploaded successfully!"
-	@$(MAKE) release-prune R2_DIR=r2/vigolium-dist/$(R2_PREFIX) DIST=build/dist \
-		|| echo "\033[33m[!] Prune of old archives failed; the release itself is live. Re-run: make release-prune\033[0m"
-
 # Build cross-platform binaries, tar, checksum, and upload to the public/stable
-# R2 prefix (cdn.vigolium.com/vigolium-release/). Mirrors `release` but keeps a
-# separate output dir so the two targets do not stomp on each other.
+# R2 prefix (cdn.vigolium.com/vigolium-release/). Uses its own
+# output dir so it does not stomp on the goreleaser snapshot in build/dist.
 public:
 	@echo "\033[31m[!] Use 'make public-release' for public release uploads.\033[0m"
 	@exit 1
 
-# Like `release`, the unit suite runs first: a red tree never ships.
+# The unit suite runs first: a red tree never ships.
 public-release: test-unit prepare-public-scripts audit-npm-verify ensure-jstangle-dist
 	@echo "$(PREFIX) Building public artifacts for: $(PUBLIC_TARGETS)"
 	@rm -rf $(PUBLIC_DIST_DIR)
@@ -1528,7 +1476,8 @@ public-release: test-unit prepare-public-scripts audit-npm-verify ensure-jstangl
 	@$(MAKE) release-verify DIST=$(PUBLIC_DIST_DIR) RELEASE_REQUIRE="build/public-install.sh"
 	@$(MAKE) release-sign DIST=$(PUBLIC_DIST_DIR)
 	# Retain older versioned archives for installed package recipes and rollbacks.
-	# Same ordering as `release`: archives first, version pointer (metadata.json) last.
+	# Archives first, version pointer (metadata.json) last: installers resolve the
+	# version from it, so they keep serving the previous release until it flips.
 	@echo "$(PREFIX) Uploading public artifacts to R2 (archives first, version pointer last)..."
 	mc cp $(PUBLIC_DIST_DIR)/*.tar.gz $(PUBLIC_DIST_DIR)/*.zip r2/vigolium-dist/$(R2_PUBLIC_PREFIX)/
 	mc cp $(PUBLIC_DIST_DIR)/checksums.txt $(PUBLIC_DIST_DIR)/checksums.txt.minisig r2/vigolium-dist/$(R2_PUBLIC_PREFIX)/
@@ -1561,14 +1510,6 @@ packages-test:
 # Requires `make packages` and nFPM on PATH. Builds both Linux architectures.
 packages-linux:
 	python3 build/packaging/build_native.py
-
-# Sync scripts to R2 CDN without rebuilding
-cdn-sync: prepare-release-scripts generate-metadata
-	@echo "$(PREFIX) Syncing scripts and metadata to R2 CDN..."
-	mc cp build/scripts/nightly-install.sh r2/vigolium-dist/$(R2_PREFIX)/install.sh
-	mc cp build/scripts/bootstrap.sh r2/vigolium-dist/$(R2_PREFIX)/
-	mc cp build/dist/metadata.json r2/vigolium-dist/$(R2_PREFIX)/
-	@echo "$(PREFIX) CDN sync complete"
 
 # --- npm distribution -----------------------------------------------------
 # Publish the vigolium binary to npm as @vigolium/vigolium. The binary ships
@@ -1931,13 +1872,11 @@ help:
 	@echo ""
 	@echo "\033[33m  RELEASE\033[0m"
 	@echo "    make snapshot         Build local snapshot release (no publish)"
-	@echo "    make release          Build and upload nightly artifacts to R2 (cdn.vigolium.com/vigolium-nightly-release/)"
 	@echo "    make public-release   Build cross-platform tarballs and upload to the public/stable R2 prefix (cdn.vigolium.com/vigolium-release/)"
 	@echo "    make github-release   Publish a new version to R2 and GitHub (existing GitHub releases are never replaced)"
 	@echo "    make packages         Verify public archives and generate AUR, DEB/RPM, Scoop, WinGet, Nix, and Snap recipes"
 	@echo "    make packages-linux   Build DEB/RPM packages from generated recipes (requires nFPM)"
 	@echo "    make packages-test    Run package generation and release protection tests"
-	@echo "    make cdn-sync         Sync nightly scripts (install.sh, bootstrap.sh) to R2 CDN"
 	@echo "    make bump-version     Bump pkg/cli/version.go (PART=patch|minor|major|pre|release, DRY_RUN=1)"
 	@echo "    make npm-build        Stage @vigolium/vigolium npm packages into build/dist-npm/"
 	@echo "    make npm-pack         npm-build + produce inspectable .tgz tarballs"

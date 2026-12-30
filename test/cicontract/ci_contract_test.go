@@ -95,14 +95,13 @@ func TestCIWorkflow_HeavyJobsAreDispatchOnly(t *testing.T) {
 	}
 }
 
-// Both release targets must run the unit suite first: `release` ships the
-// nightly artifacts and `public-release` the stable ones.
+// The release target must run the unit suite first: a red tree never ships.
 func TestMakefile_ReleaseTargetsRunUnitTests(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repoRoot(t), "Makefile"))
 	if err != nil {
 		t.Fatalf("read Makefile: %v", err)
 	}
-	for _, target := range []string{"release", "public-release"} {
+	for _, target := range []string{"public-release"} {
 		t.Run(target, func(t *testing.T) {
 			re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(target) + `:(.*)$`)
 			m := re.FindSubmatch(data)

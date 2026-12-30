@@ -6,7 +6,7 @@ set -euo pipefail
 # registry and downloads the matching per-platform tarball (no npm/node
 # required). When INSTALL_MODE is stamped to "cdn" by `make public-release`
 # or VIGOLIUM_INSTALL_MODE=cdn is set, it installs from the public CDN release
-# artifacts in the same format as the nightly installer.
+# artifacts.
 
 # Configuration
 VIGOLIUM_HOME="${VIGOLIUM_HOME:-$HOME/.vigolium}"

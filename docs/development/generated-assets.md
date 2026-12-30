@@ -55,7 +55,7 @@ external toolchains (Bun, GoReleaser, the UI build) and are **not** verified by
 | vigolium-audit harness binary (`audit_embed` builds; embedded as `vigolium-audit.zst` + `.pin`) | `pkg/audit/bin/_bin/` | `make update-audit` / `make ensure-audit` |
 | vigolium-audit npm pins (committed) and npm packages | `pkg/audit/bin/pins_gen.go`, `build/dist-npm-audit/` | `make audit-npm-stage` / `make audit-npm-publish` |
 | Workbench UI bundle & report template | `public/ui/`, `public/static-reports/template.html` | `make update-ui` |
-| Release metadata | `build/dist/metadata.json` | `make generate-metadata` |
+| Release metadata | `build/dist-public/metadata.json` | `make public-release` |
 
 `make deps` builds the jstangle binaries needed to compile the tree (they are
 embedded via `//go:embed`), which is why CI runs it before any `go build`.
