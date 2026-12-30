@@ -123,7 +123,7 @@ func TestScanPerInsertionPoint_RateLimitedNotSSRF(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	// Clean captured baseline from before the rate limiting kicked in; it lacks
 	// the `<html` marker the 429 error page carries.
 	rr := modtest.Response(

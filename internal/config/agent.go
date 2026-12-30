@@ -535,7 +535,7 @@ func (c *BrowserConfig) EffectiveBinaryPath() string {
 // security auditing.
 type AuditAgentConfig struct {
 	Enable       *bool  `yaml:"enable,omitempty"`        // default: false
-	Mode         string `yaml:"mode,omitempty"`          // "deep" (full audit), "balanced" (6-phase), or "lite" (3-phase); default: "balanced"
+	Mode         string `yaml:"mode,omitempty"`          // "deep" (full audit), "balanced" (9-phase), or "lite" (3-phase); default: "balanced"
 	SyncInterval int    `yaml:"sync_interval,omitempty"` // seconds between state syncs; default: 30
 
 	// DefaultAgent pins the coding agent vigolium-audit drives — "claude"

@@ -82,7 +82,7 @@ func TestScanPerInsertionPoint_ChallengePageNotLDAP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	rr := modtest.Request(t, srv.URL+"/?username=alice")
 	ip := modtest.InsertionPoint(t, rr, "username")
 

@@ -37,6 +37,7 @@ func withMachineDocumentState(t *testing.T) {
 	jsonOutputPath, globalJSON, globalWatchRaw = "", false, ""
 	jsonResultEmitted, jsonStreamMode, jsonStreamFramed = false, false, false
 	globalSoftFail, globalGlobDB, globalDB = false, "", ""
+	viewsRedacted.Store(false)
 }
 
 // decodeStdoutDocuments splits captured stdout into top-level JSON documents,

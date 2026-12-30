@@ -146,16 +146,16 @@ func runShaped(t *testing.T, path []string, flags ...string) (string, error) {
 	require.NoError(t, err)
 	t.Setenv("HOME", t.TempDir())
 	prevJSON := globalJSON
-	globalJSON = true
 	reset := func() {
 		jsonFields, jsonCompact, maxOutputBytes, shapeLimit, shapeOffset = nil, false, 0, 0, 0
 		activeShaping = nil
 		c.Flags().VisitAll(resetFlagToDefault)
 	}
 	reset()
+	globalJSON = true // after reset: a --json an earlier test parsed resets it
 	t.Cleanup(func() {
-		globalJSON = prevJSON
 		reset()
+		globalJSON = prevJSON
 		// A run closes the shared connection on exit but leaves it cached.
 		clicommon.ResetDBCache()
 	})

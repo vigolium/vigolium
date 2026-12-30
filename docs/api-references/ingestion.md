@@ -215,3 +215,70 @@ curl -s -X POST http://localhost:9002/api/ingest-http \
   "message": "imported 1 request from URL"
 }
 ```
+
+---
+
+## POST /api/import — Import Scan Data
+
+Imports scan data into the request's project. The `Content-Type` selects the input:
+
+| Content-Type | Body |
+|---|---|
+| `multipart/form-data` | `file`: a `.jsonl`/`.ndjson` export, or a `.tar.gz`/`.tgz`/`.zip` archive of audit output or JSONL files |
+| `application/json` | `url`: a `gs://` (or `gcs://`) address of such a file; needs [cloud storage](../storage.md) enabled |
+
+Both accept an optional `agentic_scan_uuid` (form or body field) that attaches the
+findings to an existing agentic scan instead of creating one.
+
+```bash
+curl -s -X POST http://localhost:9002/api/import \
+  -H "X-Project-UUID: my-project-uuid" \
+  -F "file=@scan-export.jsonl" | jq .
+
+curl -s -X POST http://localhost:9002/api/import \
+  -H "Content-Type: application/json" \
+  -d '{"url": "gs://my-project-uuid/imports/results.tar.gz"}' | jq .
+```
+
+```json
+{
+  "created_new": false,
+  "records_imported": 120,
+  "findings_total": 8,
+  "findings_saved": 7,
+  "findings_skipped": 1
+}
+```
+
+`agentic_scan_uuid`, `parse_errors`, `severity`, `session_dir` and `storage_url`
+appear when they apply.
+
+| Code | Condition |
+|---|---|
+| 400 | Missing `file` or `url`, a non-`gs://` URL, or a file that cannot be imported |
+| 415 | Any other `Content-Type` |
+| 503 | Database unavailable, or cloud storage not enabled for a `url` import |
+
+---
+
+## POST /api/burp/sitemap/snapshot — Ingest a Burp Site Map
+
+Upserts one chunk (at most 200 records) of a Burp Site map, stored with
+`source=burp-sitemap`. The Burp extension calls it.
+
+| Field | Type | Description |
+|---|---|---|
+| `snapshot_id` | string | Identifier shared by the chunks of one snapshot |
+| `chunk_index` | int | Position of this chunk |
+| `final_chunk` | bool | True on the last chunk |
+| `captured_at` | string | Optional capture time |
+| `records[].url` | string | Request URL |
+| `records[].request_base64` | string | Raw request, base64 |
+| `records[].response_base64` | string | Raw response, base64 (optional) |
+
+```json
+{ "received": 200, "inserted": 150, "updated": 10, "unchanged": 39, "skipped": 1, "errors": ["invalid snapshot request encoding"] }
+```
+
+A record that cannot be parsed is counted in `skipped`; the rest are stored. A
+chunk of more than 200 records gets `400`.

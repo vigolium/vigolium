@@ -38,54 +38,6 @@ func (c *Crawler) extractFragments(page *browser.Page, s *state.State) {
 	zap.L().Debug("Extracted fragments from state", zap.Int("count", len(frags)), zap.String("state", s.Name), zap.String("mode", string(c.config.FragmentationMode)))
 }
 
-// extractLinksFromPage extracts all links from the current page for metrics tracking.
-func (c *Crawler) extractLinksFromPage(page *browser.Page) []string {
-	if page == nil {
-		return nil
-	}
-
-	// Use the page's current URL as base
-	baseURL, err := page.URL()
-	if err != nil || baseURL == "" {
-		return nil
-	}
-
-	// Extract all anchor hrefs as JSON array
-	result, err := page.Eval(`(() => {
-		const links = [];
-		const anchors = document.querySelectorAll('a[href]');
-		for (const a of anchors) {
-			const href = a.getAttribute('href');
-			if (href && !href.startsWith('javascript:') && !href.startsWith('#')) {
-				try {
-					const url = new URL(href, window.location.href);
-					links.push(url.href);
-				} catch (e) {
-					// Invalid URL, skip
-				}
-			}
-		}
-		return JSON.stringify(links);
-	})()`)
-	if err != nil {
-		return nil
-	}
-
-	// Parse result as JSON string
-	jsonStr, ok := result.(string)
-	if !ok || jsonStr == "" || jsonStr == "<nil>" {
-		return nil
-	}
-
-	// Parse JSON array
-	var links []string
-	if err := parseJSONLinks(jsonStr, &links); err != nil {
-		return nil
-	}
-
-	return links
-}
-
 // parseJSONLinks parses a JSON array string into a slice of strings.
 func parseJSONLinks(jsonStr string, links *[]string) error {
 	// Simple JSON array parsing (avoid importing encoding/json for this)

@@ -640,6 +640,26 @@ curl -s -X POST http://localhost:9002/api/scans/scan-abc123/resume \
 
 ---
 
+### POST /api/scans/:uuid/update — Update a Scan Record
+
+Partially updates a native scan row and returns the updated scan. Omitted fields
+stay unchanged, and `uuid`, `project_uuid` and `created_at` are ignored.
+
+```bash
+curl -s -X POST http://localhost:9002/api/scans/scan-abc123/update \
+  -H "X-Project-UUID: my-project-uuid" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "nightly staging scan"}' | jq .
+```
+
+| Code | Condition |
+|---|---|
+| 400 | Invalid body |
+| 404 | No such scan in the request's project |
+| 503 | Database unavailable |
+
+---
+
 ### GET /api/scans/:uuid/logs — Get Scan Logs
 
 Returns log output for a scan. The endpoint serves one of two response formats depending on what the server has on disk:
@@ -1021,7 +1041,7 @@ if the project already has a scan running.
 | `timeout`              | string            | No       | Request timeout as Go duration (e.g. `"30s"`)                               |
 | `max_per_host`         | int               | No       | Maximum concurrent requests per host                                        |
 | `rate_limit`           | int               | No       | Maximum request submissions per second                                      |
-| `scanning_max_duration`| string            | No       | Global max scan duration as Go duration. Per-phase durations are derived using `duration_factor` (see [phase duration factors](#post-apiscanrun--run-target-scan) above). |
+| `scanning_max_duration`| string            | No       | Global max scan duration as Go duration. Per-phase durations are derived using `duration_factor` (see [phase duration factors](#post-apiscansrun--run-target-scan) above). |
 | `heuristics_check`     | string            | No       | Heuristics check level: `none`, `basic`, `advanced`                         |
 | `headers`              | map[string]string | No       | Custom HTTP headers included in all requests                                |
 | `scanning_profile`     | string            | No       | Scanning profile name or path                                               |

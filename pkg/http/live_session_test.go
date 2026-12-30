@@ -20,7 +20,7 @@ import (
 )
 
 // liveApp mints sid=<n> on /login and answers 401 elsewhere once the current
-// sid is retired; it records the Cookie and X-Trace of every /app request.
+// sid is retired; it records the Cookie of every /app request.
 type liveApp struct {
 	srv     *httptest.Server
 	logins  atomic.Int64
@@ -39,9 +39,13 @@ func newLiveApp(t *testing.T) *liveApp {
 			a.current.Store(n)
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: fmt.Sprint(n), Path: "/"})
 		default:
-			a.mu.Lock()
-			a.cookies = append(a.cookies, r.Header.Get("Cookie"))
-			a.mu.Unlock()
+			// Not /me: the session's own check runs in the background after a
+			// 401 and would race the cookie of the request under test.
+			if r.URL.Path == "/app" {
+				a.mu.Lock()
+				a.cookies = append(a.cookies, r.Header.Get("Cookie"))
+				a.mu.Unlock()
+			}
 			if r.Header.Get("Cookie") != fmt.Sprintf("sid=%d", a.current.Load()) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return

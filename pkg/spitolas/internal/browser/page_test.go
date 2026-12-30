@@ -30,27 +30,6 @@ func countElements(doc *html.Node, tag string) int {
 	return count
 }
 
-// findElementByID finds element with given id in HTML document.
-func findElementByID(doc *html.Node, id string) *html.Node {
-	var result *html.Node
-	var f func(*html.Node)
-	f = func(n *html.Node) {
-		if n.Type == html.ElementNode {
-			for _, attr := range n.Attr {
-				if attr.Key == "id" && attr.Val == id {
-					result = n
-					return
-				}
-			}
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			f(c)
-		}
-	}
-	f(doc)
-	return result
-}
-
 // TestPageNavigate tests navigation to URL.
 func TestPageNavigate(t *testing.T) {
 	server := setupTestServer(t)

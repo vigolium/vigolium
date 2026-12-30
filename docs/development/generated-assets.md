@@ -43,6 +43,22 @@ the fence, or a trailing `# doccheck: skip`; a line that documents a deprecated
 flag on purpose takes `# doccheck: deprecated-ok`. Inline `` `vigolium …` ``
 spans in the skill files are reported in the test log only, for now.
 
+## Checked against the code (hand-written docs)
+
+These run with the unit tests. They read the docs and fail on a statement the
+code no longer supports:
+
+| What the docs state | Test |
+|---|---|
+| Relative links, heading anchors and repository paths | `TestDocLinksResolve`, `TestDocPathsExist` (`pkg/cli/doc_drift_test.go`) |
+| Config YAML keys, and the values `docs/configuration.md` shows | `TestDocConfigKeysExist`, `TestDocConfigValuesMatchShippedConfig` (same file) |
+| `vigolium.*` extension calls; `console.*` is rejected | `TestDocExtensionAPIExists` (same file) |
+| Environment variable table and README command list | `TestConfigurationDocListsEveryEnvVar`, `TestReadmeListsEveryCommand` (same file) |
+| Module severity and confidence, `hygiene` and `risk:high` lists | `TestModulesReference*` (`pkg/modules/module_reference_docs_test.go`) |
+| Every REST route appears in `docs/api-references/` | `TestAPIReferenceDocumentsEveryRoute` (`pkg/server/api_reference_docs_test.go`) |
+
+YAML and JavaScript fences take the same `doccheck=skip` opt-out as commands.
+
 ## Build outputs (not diff-verifiable)
 
 These are non-deterministic binary/bundle outputs. They are regenerated from

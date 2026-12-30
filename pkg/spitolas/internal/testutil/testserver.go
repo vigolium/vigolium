@@ -12,21 +12,6 @@ type TestServer struct {
 	baseDir string
 }
 
-// NewTestServer creates a new test server serving files from testdata/html/.
-func NewTestServer() *TestServer {
-	ts := &TestServer{
-		baseDir: filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html"),
-	}
-
-	mux := http.NewServeMux()
-	// Serve files from testdata/html/
-	fileServer := http.FileServer(http.Dir(ts.baseDir))
-	mux.Handle("/", fileServer)
-
-	ts.server = httptest.NewServer(mux)
-	return ts
-}
-
 // NewTestServerWithDir creates a new test server serving files from a custom directory.
 func NewTestServerWithDir(dir string) *TestServer {
 	ts := &TestServer{
@@ -45,16 +30,6 @@ func NewTestServerWithDir(dir string) *TestServer {
 func NewTestServerWithHandler(handler http.Handler) *TestServer {
 	ts := &TestServer{}
 	ts.server = httptest.NewServer(handler)
-	return ts
-}
-
-// NewTestServerWithHTML creates a simple test server that serves a single HTML string.
-func NewTestServerWithHTML(htmlContent string) *TestServer {
-	ts := &TestServer{}
-	ts.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(htmlContent))
-	}))
 	return ts
 }
 
@@ -79,24 +54,9 @@ func (ts *TestServer) Close() {
 	ts.server.Close()
 }
 
-// Client returns an HTTP client configured for the test server.
-func (ts *TestServer) Client() *http.Client {
-	return ts.server.Client()
-}
-
 // SimpleSiteServer creates a test server serving the simple-site test files.
 func SimpleSiteServer() *TestServer {
 	return NewTestServerWithDir(filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html", "simple-site"))
-}
-
-// FormTestServer creates a test server serving form test files.
-func FormTestServer() *TestServer {
-	return NewTestServerWithDir(filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html", "forms"))
-}
-
-// ClickableTestServer creates a test server serving clickable test files.
-func ClickableTestServer() *TestServer {
-	return NewTestServerWithDir(filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html", "clickable"))
 }
 
 // SimpleInputSiteServer creates a test server serving the simple-input-site test files.
@@ -270,47 +230,7 @@ func LargeSiteServer() *TestServer {
 	return ts
 }
 
-// ClickableSiteServer creates a test server serving clickable test site.
-func ClickableSiteServer() *TestServer {
-	baseDir := filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html", "site")
-	ts := &TestServer{
-		baseDir: baseDir,
-	}
-
-	mux := http.NewServeMux()
-	// Serve lib directory for jQuery
-	libServer := http.FileServer(http.Dir(filepath.Join(baseDir, "lib")))
-	mux.Handle("/lib/", http.StripPrefix("/lib/", libServer))
-	// Serve clickable directory as root
-	clickableServer := http.FileServer(http.Dir(filepath.Join(baseDir, "clickable")))
-	mux.Handle("/", clickableServer)
-
-	ts.server = httptest.NewServer(mux)
-	return ts
-}
-
-// DownloadSiteServer creates a test server serving download test site.
-func DownloadSiteServer() *TestServer {
-	baseDir := filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html", "site")
-	ts := &TestServer{
-		baseDir: baseDir,
-	}
-
-	mux := http.NewServeMux()
-	// Serve lib directory for jQuery
-	libServer := http.FileServer(http.Dir(filepath.Join(baseDir, "lib")))
-	mux.Handle("/lib/", http.StripPrefix("/lib/", libServer))
-	// Serve download directory as root
-	downloadServer := http.FileServer(http.Dir(filepath.Join(baseDir, "download")))
-	mux.Handle("/", downloadServer)
-
-	ts.server = httptest.NewServer(mux)
-	return ts
-}
-
 // ClickablesSiteServer creates a test server for clickable element tests.
-// Note: This is distinct from ClickableSiteServer which serves the same files but
-// is used for element extraction tests (CandidateElementExtractorTest).
 func ClickablesSiteServer() *TestServer {
 	baseDir := filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html", "site")
 	ts := &TestServer{
@@ -361,36 +281,6 @@ func CrawlScopeSiteServer() *TestServer {
 	mux.Handle("/crawlscope/", http.StripPrefix("/crawlscope/", crawlscopeServer))
 	// Also serve at root for direct access
 	mux.Handle("/", crawlscopeServer)
-
-	ts.server = httptest.NewServer(mux)
-	return ts
-}
-
-// MAKSiteServer creates a test server serving the MAK test site.
-// This site is designed to test MAK (Multi-Armed Krawler) adaptive action selection.
-// Structure:
-// - index.html: 6 clickable elements (btn1, btn2, btn3, link1, link2, form submit)
-// - state_btn1 -> state_btn1_deep (depth 2, reward 1 then 0)
-// - state_btn2 -> state_btn2_a, state_btn2_b, state_btn2_c (high reward: 3 actions)
-// - state_btn3 (terminal, reward 0)
-// - state_link1 -> state_link1_x, state_link1_y (medium reward: 2 actions)
-// - state_link2 (terminal, reward 0)
-// - state_form1 -> state_form1_final (reward 1 then 0)
-//
-// Total: 14 states with varying reward structure (0, 1, 2, 3 new actions)
-func MAKSiteServer() *TestServer {
-	baseDir := filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html")
-	ts := &TestServer{
-		baseDir: baseDir,
-	}
-
-	mux := http.NewServeMux()
-	// Serve lib directory for jQuery
-	libServer := http.FileServer(http.Dir(filepath.Join(baseDir, "lib")))
-	mux.Handle("/lib/", http.StripPrefix("/lib/", libServer))
-	// Serve mak-site directory
-	siteServer := http.FileServer(http.Dir(filepath.Join(baseDir, "mak-site")))
-	mux.Handle("/", siteServer)
 
 	ts.server = httptest.NewServer(mux)
 	return ts
