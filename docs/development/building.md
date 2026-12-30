@@ -195,7 +195,8 @@ the `grep -Ev` filter in CI).
 
 - **Build cache.** Jobs that compile the same way share a Go build cache, named
   by `build-cache` in `.github/actions/setup-vigolium`. One job per name sets
-  `save-build-cache` and stores a new copy on each commit it runs on.
+  `save-build-cache`, which stores a new copy when CI runs on `main`. Other
+  branches only read it, so run CI on `main` after a large change.
 - **`pkg/cli`** has about 1,400 tests that run one at a time, so CI runs it as
   four processes with `build/scripts/test-shards.sh ./pkg/cli 4`. That works
   locally too, for example with `-race` added.

@@ -4,52 +4,27 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 // The canary suite is split into jobs by test name.
 // Every canary test must land in exactly one of them: a test in none is never
 // run, and nothing else would say so.
 func TestCIWorkflow_CanarySplitCoversEveryTest(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
-	if err != nil {
-		t.Fatalf("read ci.yml: %v", err)
-	}
-	var wf struct {
-		Jobs map[string]struct {
-			Strategy struct {
-				Matrix struct {
-					Include []struct {
-						App    string `yaml:"app"`
-						Select string `yaml:"select"`
-					} `yaml:"include"`
-				} `yaml:"matrix"`
-			} `yaml:"strategy"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(data, &wf); err != nil {
-		t.Fatalf("parse ci.yml: %v", err)
-	}
-
 	type job struct {
-		app  string
-		skip bool
-		re   *regexp.Regexp
+		app       string
+		run, skip *regexp.Regexp // skip is nil when the job skips nothing
 	}
 	var jobs []job
-	for _, inc := range wf.Jobs["canary"].Strategy.Matrix.Include {
-		flag, pattern, ok := strings.Cut(inc.Select, " ")
-		if !ok || (flag != "-run" && flag != "-skip") {
-			t.Fatalf("canary job %q: select must be \"-run <regexp>\" or \"-skip <regexp>\", has %q", inc.App, inc.Select)
+	for _, inc := range loadWorkflow(t).Jobs["canary"].Strategy.Matrix.Include {
+		if inc.Run == "" && inc.Skip == "" {
+			t.Fatalf("canary job %q has neither run nor skip, so it would repeat the whole suite", inc.App)
 		}
-		re, err := regexp.Compile(pattern)
-		if err != nil {
-			t.Fatalf("canary job %q: %v", inc.App, err)
+		j := job{app: inc.App, run: regexp.MustCompile(inc.Run)}
+		if inc.Skip != "" {
+			j.skip = regexp.MustCompile(inc.Skip)
 		}
-		jobs = append(jobs, job{app: inc.App, skip: flag == "-skip", re: re})
+		jobs = append(jobs, j)
 	}
 	if len(jobs) == 0 {
 		t.Fatal("the canary job has no matrix.include entries")
@@ -71,7 +46,7 @@ func TestCIWorkflow_CanarySplitCoversEveryTest(t *testing.T) {
 			tests++
 			var in []string
 			for _, j := range jobs {
-				if j.re.MatchString(name) != j.skip {
+				if j.run.MatchString(name) && (j.skip == nil || !j.skip.MatchString(name)) {
 					in = append(in, j.app)
 				}
 			}

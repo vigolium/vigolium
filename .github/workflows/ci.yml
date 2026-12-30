@@ -94,8 +94,8 @@ jobs:
         env:
           SHARD_COVERPROFILE: ${{ runner.temp }}/coverage-cli.out
         run: |
-          build/scripts/test-shards.sh ./pkg/cli 4 -cover
-          tail -n +2 "$SHARD_COVERPROFILE" >> coverage.out
+          build/scripts/test-shards.sh ./pkg/cli 4
+          go run ./test/tools/covmerge -o coverage.out coverage.out "$SHARD_COVERPROFILE"
 
       # Enforce the coverage floor against the profile produced above (no second
       # test run). Reuses the same COVERAGE_MIN gate as `make test-ci`.
@@ -236,6 +236,8 @@ jobs:
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
+        with:
+          save-build-cache: "true"
 
       - name: go vet
         run: go vet $(go list ./... | grep -Ev '/platform/|/node_modules/')
@@ -417,23 +419,22 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     timeout-minutes: 75
-    # Four jobs of 10 to 25 minutes. As one job the suite took 57 to 60 minutes
-    # of its 60-minute limit, so it passed or timed out by luck. Tests are picked
-    # by name; `other` skips the names the rest pick, so a new test always runs.
-    # test/cicontract checks that every test lands in exactly one job.
+    # Split by test name, because one job ran into its time limit. `other` skips
+    # the names the rest pick, so a new test always runs. test/cicontract checks
+    # that every test lands in exactly one job.
     strategy:
       fail-fast: false
       matrix:
         include:
           - app: DVWA
-            select: -run DVWA
+            run: DVWA
           - app: JuiceShop
-            select: -run JuiceShop
+            run: JuiceShop
           # One VAmPI test that takes 22 minutes, as long as all of Juice Shop.
           - app: known-issue-scan
-            select: -run OnlyKnownIssueScan
+            run: OnlyKnownIssueScan
           - app: other
-            select: -skip DVWA|JuiceShop|OnlyKnownIssueScan
+            skip: DVWA|JuiceShop|OnlyKnownIssueScan
     steps:
       - uses: actions/checkout@v6
 
@@ -445,11 +446,11 @@ jobs:
       # -v so the log names each test and how long it took.
       - name: Canary suite
         env:
-          SELECT: ${{ matrix.select }}
+          RUN: ${{ matrix.run }}
+          SKIP: ${{ matrix.skip }}
         run: |
           tags="canary${VIGOLIUM_CI_TAGS:+,$VIGOLIUM_CI_TAGS}"
-          read -ra select <<<"$SELECT"
-          go test -tags="$tags" -count=1 -v -timeout 60m "${select[@]}" ./test/e2e/...
+          go test -tags="$tags" -count=1 -v -timeout 60m -run "$RUN" -skip "$SKIP" ./test/e2e/...
 
   benchmark-whitebox:
     name: Whitebox detection benchmark (Docker)

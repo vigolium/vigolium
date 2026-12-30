@@ -26,7 +26,7 @@ fi
 report=$(mktemp)
 trap 'rm -f "$report"' EXIT
 # -format json exits 0 with findings, so a non-zero status is a failed scan.
-govulncheck ${VULN_DB:+-db="$VULN_DB"} -mode=binary -format json "$1" >"$report"
+govulncheck -mode=binary -format json "$1" >"$report"
 
 # One line per advisory with a vulnerable function in the binary: id, module,
 # version found, fixed version or "none".
