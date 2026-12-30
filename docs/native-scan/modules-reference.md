@@ -36,7 +36,7 @@ vigolium scan -t https://example.com --module-tag hygiene      # just this famil
 vigolium config set dynamic-assessment.hygiene_modules true    # every scan
 ```
 
-Full list: `security-headers-missing`, `permissions-policy-detect`, `cross-origin-isolation-audit`, `subresource-integrity-detect`, `password-autocomplete-detect`, `tls-protocol-cipher-audit`, `hsts-preload-audit`, `csp-weakness-audit`, `cors-vary-origin-missing`, `cookie-security-detect`, `mixed-content-detect`, `reverse-tabnabbing-detect`, `content-type-mismatch`.
+Full list: `security-headers-missing`, `permissions-policy-detect`, `cross-origin-isolation-audit`, `subresource-integrity-detect`, `password-autocomplete-detect`, `tls-protocol-cipher-audit`, `hsts-preload-audit`, `csp-weakness-audit`, `cors-vary-origin-missing`, `cookie-security-detect`, `mixed-content-detect`, `reverse-tabnabbing-detect`, `content-type-mismatch`, `express-session-audit`.
 
 The Info-tier fingerprints, endpoint/param observers, and `surface-scoring` are not in this set — their output feeds tech tags, scoring, and active-module targeting, so they run at every intensity.
 
@@ -45,7 +45,7 @@ The Info-tier fingerprints, endpoint/param observers, and `surface-scoring` are 
 Some probes can do more than measure: an `OR`-guarded delay runs once per scanned row (multiplying the sleep and holding row locks), and a stacked statement (`'; WAITFOR …`) runs after whatever query it lands in, including an `UPDATE` or `DELETE`. These are **off below `--intensity deep`**:
 
 - `sqli-time-blind` keeps running at quick/balanced with its AND-guarded MySQL payload and the PostgreSQL scalar `::text` form; the `OR`-per-row (MySQL `OR SLEEP`, Oracle `OR 1=DBMS_PIPE…`) and stacked (`; SELECT pg_sleep`, `; WAITFOR DELAY`) templates are withheld. MSSQL has no non-stacked `WAITFOR`, so **MSSQL time-blind is deep-only**, and so are Oracle and numeric-context PostgreSQL.
-- A whole module tagged `risk:high` (state-changing or target-degrading checks) is dropped from a broad selection. Naming it with `-m` / `--module-id` / `--module-tag` still runs it. Current `risk:high` modules: `password-reset-poisoning` (each replay sends a real reset email; one replay per endpoint per scan) and `redos-probe` (a vulnerable pattern pins a server worker per probe).
+- A whole module tagged `risk:high` (state-changing or target-degrading checks) is dropped from a broad selection. Naming it with `-m` / `--module-id` / `--module-tag` still runs it. Current `risk:high` modules: `password-reset-poisoning` (each replay sends a real reset email; one replay per endpoint per scan), `redos-probe` (a vulnerable pattern pins a server worker per probe) and `php2shell` (each tested path takes up to ~29 MiB of upload and can kill a PHP-FPM worker).
 - `forbidden-bypass` and `bfla-detection` keep running at quick/balanced without their state-changing requests: `forbidden-bypass` withholds its `PUT`/`PATCH`/`DELETE` method-tampering probes (its path, header, `TRACE`/`PROPFIND`/`CONNECT` and method-override probes still run), and `bfla-detection` withholds its unauthenticated `POST`/`PUT`/`DELETE` method-switch test (its credential-strip and downgraded-token tests still run).
 
 To allow them without the rest of deep:
@@ -98,7 +98,7 @@ Active modules send modified requests to detect vulnerabilities via fuzzing, inj
 
 | Module ID | Name | Description | Severity | Confidence | Tags |
 |---|---|---|---|---|---|
-| `lfi-generic` | LFI Generic | Detects LFI via path traversal payloads | Critical | Certain | `lfi`, `injection`, `moderate` |
+| `lfi-generic` | LFI Generic | Detects LFI via path traversal payloads | High | Certain | `lfi`, `injection`, `moderate` |
 | `lfi-path-traversal` | LFI Path Traversal | Detects LFI via advanced path traversal, null bytes, encoding bypass, and multi-marker confirmation | High | Firm | `lfi`, `injection`, `heavy` |
 
 ### Code Execution & Injection

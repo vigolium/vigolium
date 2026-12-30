@@ -90,7 +90,7 @@ func resolverIndex() *nameIndex {
 			}
 		}
 		for _, name := range embeddedWordlists {
-			data, err := wordlists.WordlistsFS.ReadFile(name)
+			data, err := wordlists.ReadList(name)
 			if err != nil {
 				zap.L().Debug("IISShortname: embedded wordlist unavailable", zap.String("file", name), zap.Error(err))
 				continue

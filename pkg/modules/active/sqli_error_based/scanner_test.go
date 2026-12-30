@@ -100,7 +100,7 @@ func TestScanPerInsertionPoint_RateLimitChallengeNotSQLi(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	rr := modtest.Request(t, srv.URL+"/?id=1")
 	ip := modtest.InsertionPoint(t, rr, "id")
 
@@ -146,7 +146,7 @@ func TestScanPerInsertionPoint_BareRateLimitNotSQLi(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	rr := modtest.Request(t, srv.URL+"/?id=1")
 	ip := modtest.InsertionPoint(t, rr, "id")
 

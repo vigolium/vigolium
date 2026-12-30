@@ -226,9 +226,9 @@ func TestRun_InsertionPointFilter(t *testing.T) {
 func TestRun_UnreachableIsInconclusive(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t)
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close() // nothing listens there now
+	// A port the OS never hands out: the dialer remembers a refusal briefly, and
+	// a port freed here could go to the next test's server within that time.
+	const url = "http://127.0.0.1:1"
 
 	base := withResponse(modtest.Request(t, url+"/item?id=1"), "item page")
 	baseUUID := saveRecord(t, repo, base, "scanner")

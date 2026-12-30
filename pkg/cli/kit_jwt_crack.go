@@ -141,7 +141,7 @@ func kitReadJWT(arg string) (string, error) {
 func kitLoadJWTCandidates() (secrets [][]byte, label string, err error) {
 	var data []byte
 	if kitJWTWordlist == "" {
-		data, err = wordlists.WordlistsFS.ReadFile("jwt.secrets.list")
+		data, err = wordlists.ReadList("jwt.secrets.list")
 		label = "builtin:jwt.secrets.list"
 	} else if file, ok := resolveBuiltinWordlist(kitJWTWordlist); ok {
 		data, err = wordlists.ReadList(file)

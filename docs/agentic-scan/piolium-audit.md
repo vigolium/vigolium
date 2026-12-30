@@ -720,7 +720,7 @@ Auth-Required: no
 
 The frontmatter parser is case-insensitive on field names: audit's `Phase`/`Severity-Final` and piolium's `phase`/`severity` both work. Piolium's single `severity` field is mapped onto audit's `SeverityFinal` slot so the existing "prefer final over original" resolution still applies.
 
-For a full schema see [vigolium-audit's Finding Format section](vigolium-audit.md#finding-format) — both harnesses share it.
+For a full schema see [vigolium-audit's output and finding lifecycle](vigolium-audit.md#output-and-finding-lifecycle) — both harnesses share it.
 
 ---
 

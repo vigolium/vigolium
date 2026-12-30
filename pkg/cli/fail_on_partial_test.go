@@ -31,7 +31,7 @@ func TestFailOnPartial(t *testing.T) {
 		}},
 	}))
 
-	defer func(fo string, fop bool) { scanFailOn, scanFailOnPartial = fo, fop }(scanFailOn, scanFailOnPartial)
+	resetGateEvalState(t)
 
 	run := func(failOn string, partial bool, prior error) int {
 		scanFailOn, scanFailOnPartial = failOn, partial

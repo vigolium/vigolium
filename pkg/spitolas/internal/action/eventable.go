@@ -169,13 +169,6 @@ func NewEventable(identification *Identification, eventType EventType) *Eventabl
 	}
 }
 
-// NewEventableWithFrame creates a new Eventable with related frame.
-func NewEventableWithFrame(identification *Identification, eventType EventType, relatedFrame string) *Eventable {
-	e := NewEventable(identification, eventType)
-	e.RelatedFrame = relatedFrame
-	return e
-}
-
 // NewEventableFromCandidate creates an Eventable from CandidateElement.
 func NewEventableFromCandidate(candidate *CandidateElement, eventType EventType, id int64) *Eventable {
 	e := &Eventable{
@@ -380,15 +373,6 @@ func (e *Eventable) GetSelector() string {
 // GetIDString returns the ID as a string for legacy compatibility.
 func (e *Eventable) GetIDString() string {
 	return fmt.Sprintf("%d", e.ID)
-}
-
-// NewEventableFromCandidateCrawlAction creates an Eventable from a CandidateCrawlAction.
-// This is the primary method used when adding edges to the graph after an action is fired.
-func NewEventableFromCandidateCrawlAction(action *CandidateCrawlAction) *Eventable {
-	if action == nil {
-		return nil
-	}
-	return NewEventableFromCandidate(action.GetCandidateElement(), action.GetEventType(), NextEventableID())
 }
 
 // NewEventableFromCandidateCrawlActionWithID creates an Eventable with a specific ID.

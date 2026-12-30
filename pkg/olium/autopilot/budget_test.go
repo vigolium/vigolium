@@ -1,6 +1,7 @@
 package autopilot
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"testing"
@@ -12,11 +13,40 @@ import (
 
 // toolLoopProvider never halts: every turn calls the read-only ls tool and
 // reports a fixed usage, so only a budget can end the run.
-type toolLoopProvider struct{ in, out int }
+//
+// It answers instantly, unlike a real model, so on its own it would let the
+// engine run many turns ahead of the event loop that enforces the budget. Each
+// turn therefore first waits until the loop has logged the previous turn's tool
+// call, which it does after handling that turn's EventTurnDone.
+type toolLoopProvider struct {
+	in, out int
+	log     *toolCallLog
+	turns   int
+}
 
-func (toolLoopProvider) Name() string { return "tool-loop" }
+// toolCallLog is a ToolLog that signals every write naming the ls tool.
+type toolCallLog struct{ seen chan struct{} }
 
-func (p toolLoopProvider) Stream(ctx context.Context, _ provider.Request) (<-chan stream.Event, error) {
+func (l *toolCallLog) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("ls")) {
+		select {
+		case l.seen <- struct{}{}:
+		default:
+		}
+	}
+	return len(b), nil
+}
+
+func (*toolLoopProvider) Name() string { return "tool-loop" }
+
+func (p *toolLoopProvider) Stream(ctx context.Context, _ provider.Request) (<-chan stream.Event, error) {
+	if p.turns > 0 {
+		select {
+		case <-p.log.seen:
+		case <-ctx.Done():
+		}
+	}
+	p.turns++
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -33,10 +63,11 @@ func (p toolLoopProvider) Stream(ctx context.Context, _ provider.Request) (<-cha
 func runBudgeted(t *testing.T, opts Options) *Result {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir()) // never read the operator's ~/.vigolium
-	opts.Provider = toolLoopProvider{in: 1000, out: 500}
+	log := &toolCallLog{seen: make(chan struct{}, 1)}
+	opts.Provider = &toolLoopProvider{in: 1000, out: 500, log: log}
 	opts.Model = "claude-sonnet-4"
 	opts.Out = io.Discard
-	opts.ToolLog = io.Discard
+	opts.ToolLog = log
 	opts.NoSkillFilter = true
 	opts.SourcePath = t.TempDir()
 	if opts.MaxTurns == 0 {

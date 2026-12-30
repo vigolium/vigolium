@@ -77,7 +77,7 @@ func TestEnsureOnDisk_IsIdempotentAndRepairsTampering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read repaired: %v", err)
 	}
-	embedded, _ := WordlistsFS.ReadFile("file-short.txt")
+	embedded, _ := wordlistsFS.ReadFile("file-short.txt")
 	if len(repaired) != len(embedded) {
 		t.Errorf("tampered file not repaired: size %d != embedded %d", len(repaired), len(embedded))
 	}
@@ -86,10 +86,10 @@ func TestEnsureOnDisk_IsIdempotentAndRepairsTampering(t *testing.T) {
 // The large tier ships gzip-compressed; EnsureOnDisk must write the gunzipped
 // text (a plain wordlist deparos can os.Open line by line), never the gzip bytes.
 func TestEnsureOnDisk_GunzipsCompressedLists(t *testing.T) {
-	if _, err := WordlistsFS.ReadFile("dir-large.txt.gz"); err != nil {
+	if _, err := wordlistsFS.ReadFile("dir-large.txt.gz"); err != nil {
 		t.Fatalf("dir-large.txt.gz not embedded: %v", err)
 	}
-	if _, err := WordlistsFS.ReadFile("dir-large.txt"); err == nil {
+	if _, err := wordlistsFS.ReadFile("dir-large.txt"); err == nil {
 		t.Fatal("dir-large.txt is embedded uncompressed; this test expects only the .gz form")
 	}
 
@@ -159,6 +159,25 @@ func TestReadListAndListNames_HideGzipSuffix(t *testing.T) {
 		if !got[want] {
 			t.Errorf("ListNames missing %q (got %v)", want, names)
 		}
+	}
+}
+
+// jwt.secrets.list is embedded only as .gz; the plain file next to it is the
+// editable source, so the two must not drift.
+func TestJWTSecretsGzipMatchesSource(t *testing.T) {
+	src, err := os.ReadFile("jwt.secrets.list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded, err := ReadList("jwt.secrets.list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(src) != string(embedded) {
+		t.Error("jwt.secrets.list.gz is stale: run gzip -9nc jwt.secrets.list > jwt.secrets.list.gz")
+	}
+	if _, err := wordlistsFS.ReadFile("jwt.secrets.list"); err == nil {
+		t.Error("the uncompressed jwt.secrets.list is embedded too")
 	}
 }
 

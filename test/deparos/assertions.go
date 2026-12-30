@@ -102,25 +102,6 @@ func AssertURLPresent(t *testing.T, actual []JSONResult, url string) {
 	t.Errorf("expected URL not found: %s", url)
 }
 
-// AssertExactURL validates a URL exists with exact status code and type.
-// Shorthand for common assertion pattern.
-func AssertExactURL(t *testing.T, results []JSONResult, url string, statusCode int, typ string) {
-	t.Helper()
-
-	for _, r := range results {
-		if r.URL == url {
-			if r.StatusCode != statusCode {
-				t.Errorf("%s: status_code mismatch: got %d, want %d", url, r.StatusCode, statusCode)
-			}
-			if r.Type != typ {
-				t.Errorf("%s: type mismatch: got %q, want %q", url, r.Type, typ)
-			}
-			return
-		}
-	}
-	t.Errorf("expected URL not found: %s", url)
-}
-
 // ResultsToString converts results to a readable string for debugging.
 func ResultsToString(results []JSONResult) string {
 	var sb strings.Builder
@@ -142,22 +123,6 @@ func FindResult(results []JSONResult, url string) *JSONResult {
 	return nil
 }
 
-// AssertRequestCountForPath validates the number of requests made to a path.
-func AssertRequestCountForPath(t *testing.T, requests []RequestLog, path string, expectedCount int) {
-	t.Helper()
-
-	count := 0
-	for _, req := range requests {
-		if req.Path == path {
-			count++
-		}
-	}
-
-	if count != expectedCount {
-		t.Errorf("request count for %s: got %d, want %d", path, count, expectedCount)
-	}
-}
-
 // AssertMethodUsed validates that a specific HTTP method was used for a path.
 func AssertMethodUsed(t *testing.T, requests []RequestLog, path, method string) {
 	t.Helper()
@@ -168,31 +133,6 @@ func AssertMethodUsed(t *testing.T, requests []RequestLog, path, method string) 
 		}
 	}
 	t.Errorf("no %s request found for path %s", method, path)
-}
-
-// AssertFormSubmitted verifies a form was submitted with expected parameters.
-func AssertFormSubmitted(t *testing.T, requests []RequestLog, method, path string, expectedParams map[string]string) {
-	t.Helper()
-
-	for _, req := range requests {
-		if req.Path == path && req.Method == method {
-			if matchesBodyParams(req.Body, expectedParams) {
-				return
-			}
-		}
-	}
-	t.Errorf("expected form submission not found: %s %s with params %v", method, path, expectedParams)
-}
-
-// matchesBodyParams checks if URL-encoded body contains expected parameters.
-func matchesBodyParams(body string, expected map[string]string) bool {
-	for key, value := range expected {
-		param := key + "=" + value
-		if !strings.Contains(body, param) {
-			return false
-		}
-	}
-	return true
 }
 
 // RequestLogToString converts request logs to a readable string for debugging.
