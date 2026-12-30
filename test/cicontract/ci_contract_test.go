@@ -24,9 +24,18 @@ func repoRoot(t *testing.T) string {
 type workflow struct {
 	On   map[string]yaml.Node `yaml:"on"`
 	Jobs map[string]struct {
-		If    string      `yaml:"if"`
-		Needs any         `yaml:"needs"`
-		Steps []yaml.Node `yaml:"steps"`
+		If       string      `yaml:"if"`
+		Needs    any         `yaml:"needs"`
+		Steps    []yaml.Node `yaml:"steps"`
+		Strategy struct {
+			Matrix struct {
+				Include []struct {
+					App  string `yaml:"app"`
+					Run  string `yaml:"run"`
+					Skip string `yaml:"skip"`
+				} `yaml:"include"`
+			} `yaml:"matrix"`
+		} `yaml:"strategy"`
 	} `yaml:"jobs"`
 }
 

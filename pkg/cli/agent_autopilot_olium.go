@@ -255,7 +255,7 @@ func runAutopilotOlium(parentCtx context.Context, settings *config.Settings, rep
 		routeTraffic := !autopilotKnowledgeBaseNoTraffic && repo != nil
 		var kbSections []string
 		if routeTraffic {
-			if trafficSection, _ := ingestKnowledgeBaseTraffic(ctx, repo, projectUUID, kb, os.Stderr); trafficSection != "" {
+			if trafficSection, _ := ingestKnowledgeBaseTraffic(ctx, repo, projectUUID, kb, autopilotTarget, os.Stderr); trafficSection != "" {
 				kbSections = append(kbSections, trafficSection)
 			}
 		}

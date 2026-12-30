@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -60,9 +61,9 @@ type Server struct {
 
 	// serviceLn and proxyLn are the bound listeners (Bind); started records
 	// whether Start handed them to the servers, so Shutdown knows who closes
-	// them.
+	// them. Start runs on its own goroutine, so started is atomic.
 	serviceLn, proxyLn net.Listener
-	started            bool
+	started            atomic.Bool
 }
 
 // NewServer creates a new HTTP API server.
@@ -286,7 +287,7 @@ func (s *Server) Start() error {
 	if err := s.Bind(); err != nil {
 		return err
 	}
-	s.started = true
+	s.started.Store(true)
 
 	// Start config watcher for hot reload
 	if s.configWatcher != nil {
@@ -323,7 +324,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	zap.L().Info("API server shutting down")
 
 	// Bound but never started: nothing else owns the listeners.
-	if !s.started {
+	if !s.started.Load() {
 		if s.serviceLn != nil {
 			_ = s.serviceLn.Close()
 		}

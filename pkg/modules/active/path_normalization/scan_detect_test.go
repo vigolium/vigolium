@@ -301,7 +301,7 @@ func TestScanPerRequest_NoFalsePositiveRateLimitedBaseline(t *testing.T) {
 	srv := httptest.NewServer(rateLimitedBaselineHandler())
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	rr := modtest.Request(t, srv.URL+"/cny2025-terms")
 
 	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})

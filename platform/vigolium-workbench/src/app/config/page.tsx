@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useDemoRouter } from '@/lib/useDemoHref';
+import { useRouter } from 'next/navigation';
 
 export default function ConfigRoute() {
-  const router = useDemoRouter();
+  const router = useRouter();
   useEffect(() => {
     router.replace('/settings');
   }, [router]);

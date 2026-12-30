@@ -470,11 +470,9 @@ func (e *Executor) requeueDeferred(ctx context.Context, itemCh chan<- *work.Work
 		return over
 	}, force)
 	for i, it := range ready {
-		select {
-		case <-ctx.Done():
+		if !e.enqueue(ctx, it, itemCh) {
 			e.unacked.Add(int64(len(ready) - i))
 			return false
-		case itemCh <- it:
 		}
 	}
 	return true

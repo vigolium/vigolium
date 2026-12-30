@@ -169,8 +169,18 @@ func (e *Executor) sendItem(ctx context.Context, item *work.WorkItem, itemCh cha
 		return true
 	}
 
+	return e.enqueue(ctx, item, itemCh)
+}
+
+// enqueue puts item on the worker queue and counts it as queued. Every send to
+// itemCh must go through it: the worker lowers the count for each item it takes
+// off, and the drain loop reads it. Returns false if ctx is cancelled first.
+func (e *Executor) enqueue(ctx context.Context, item *work.WorkItem, itemCh chan<- *work.WorkItem) bool {
+	// Counted before the send: a worker may dequeue the item at once.
+	e.pool.queued.Add(1)
 	select {
 	case <-ctx.Done():
+		e.pool.queued.Add(-1)
 		return false
 	case itemCh <- item:
 		return true
@@ -223,10 +233,12 @@ func (e *Executor) worker(ctx context.Context, _ int, itemCh <-chan *work.WorkIt
 			// and let this worker dispatch another host's item instead. The
 			// feeder re-sends it once the host drains (requeueDeferred).
 			if e.parkIfOverloaded(item) {
+				e.pool.queued.Add(-1)
 				<-e.pool.itemSlots
 				continue
 			}
 			t := e.newItemTracker(ctx, item, true)
+			e.pool.queued.Add(-1)
 			// PauseCtrl covers the worker's own part only. Tasks already
 			// dispatched keep running after Pause returns; see PauseController.
 			if e.cfg.PauseCtrl != nil {

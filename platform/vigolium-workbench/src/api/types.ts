@@ -43,13 +43,6 @@ export interface ServerInfoResponse {
   view_only?: boolean;
 }
 
-export interface DemoStatusResponse {
-  active: boolean;
-  feature_enabled: boolean;
-  label?: string;
-  expires?: string;
-}
-
 export interface Finding {
   id: number;
   http_record_uuids: string[];
@@ -251,26 +244,6 @@ export interface OASTInteractionsQueryParams {
   order?: string;
 }
 
-// Scope types
-export interface ScopeRule {
-  include: string[];
-  exclude: string[];
-}
-
-export interface ScopeConfig {
-  host: ScopeRule;
-  path: ScopeRule;
-  status_code: ScopeRule;
-  request_content_type: ScopeRule;
-  response_content_type: ScopeRule;
-  request_string: ScopeRule;
-  response_string: ScopeRule;
-}
-
-export interface ScopeUpdateResponse {
-  message: string;
-}
-
 // Config types
 export interface ConfigEntry {
   key: string;
@@ -378,31 +351,6 @@ export interface RunScanRequest {
   repo_url?: string;
 }
 
-// POST /api/scan-all-records
-export interface ScanAllRecordsRequest {
-  hostname?: string;
-  methods?: string[];
-  path?: string;
-  status_codes?: number[];
-  source?: string;
-  search?: string;
-  min_risk_score?: number;
-  remark?: string;
-  force?: boolean;
-  dry_run?: boolean;
-  modules?: string[];
-  module_tags?: string[];
-  concurrency?: number;
-  timeout?: string;
-  max_per_host?: number;
-  rate_limit?: number;
-  scanning_max_duration?: string;
-  heuristics_check?: string;
-  headers?: Record<string, string>;
-  scanning_profile?: string;
-  intensity?: string;
-}
-
 // POST /api/repos/upload
 export interface RepoUploadResponse {
   repo_id: string;
@@ -472,119 +420,6 @@ export interface ExtensionDocsResponse {
   namespaces: string[];
 }
 
-// Agent types
-
-// POST /api/agent/run/query
-export interface AgentQueryRequest {
-  agent?: string;
-  prompt_template?: string;
-  prompt_file?: string;
-  prompt?: string;
-  source?: string;
-  files?: string[];
-  append?: string;
-  instruction?: string;
-  source_label?: string;
-  scan_uuid?: string;
-  stream?: boolean;
-}
-
-// POST /api/agent/run/autopilot
-export interface AgentAutopilotRequest {
-  intensity?: 'quick' | 'balanced' | 'deep';
-  target?: string;
-  prompt?: string;
-  input?: string;
-  agent?: string;
-  source?: string;
-  files?: string[];
-  diff?: string;
-  last_commits?: number;
-  focus?: string;
-  instruction?: string;
-  timeout?: string;
-  max_commands?: number;
-  dry_run?: boolean;
-  stream?: boolean;
-  scan_uuid?: string;
-  project_uuid?: string;
-  no_audit?: boolean;
-  audit_mode?: string;
-}
-
-// POST /api/agent/chat/completions
-export interface ChatCompletionRequest {
-  model: string;
-  messages: { role: string; content: string }[];
-}
-
-export interface ChatCompletionResponse {
-  id: string;
-  object: string;
-  created: number;
-  model: string;
-  choices: {
-    index: number;
-    message: { role: string; content: string };
-    finish_reason: string;
-  }[];
-  usage?: {
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-  };
-}
-
-// POST /api/agent/run/swarm
-export interface AgentSwarmRequest {
-  intensity?: 'quick' | 'balanced' | 'deep';
-  input?: string;
-  inputs?: string[];
-  http_request_base64?: string;
-  http_response_base64?: string;
-  url?: string;
-  prompt?: string;
-  vuln_type?: string;
-  module_names?: string[];
-  max_iterations?: number;
-  agent?: string;
-  source?: string;
-  files?: string[];
-  diff?: string;
-  last_commits?: number;
-  instruction?: string;
-  focus?: string;
-  profile?: string;
-  source_analysis_only?: boolean;
-  discover?: boolean;
-  code_audit?: boolean;
-  skip_sast?: boolean;
-  triage?: boolean;
-  only_phase?: string;
-  skip_phases?: string[];
-  start_from?: string;
-  show_prompt?: boolean;
-  audit?: string;
-  project_uuid?: string;
-  scan_uuid?: string;
-  stream?: boolean;
-  timeout?: string;
-  dry_run?: boolean;
-}
-
-/** @deprecated Use AgentQueryRequest instead */
-export interface AgentRunRequest {
-  agent_name?: string;
-  prompt_template?: string;
-  prompt?: string;
-  repo_path?: string;
-  files?: string[];
-  append?: string;
-  source?: string;
-  scan_uuid?: string;
-  stream?: boolean;
-}
-
 export interface AgentRunResponse {
   agentic_scan_uuid: string;
   status: string;
@@ -635,11 +470,6 @@ export interface AgentHTTPRecord {
   headers?: Record<string, string>;
   body?: string;
   notes?: string;
-}
-
-export interface AgentRunListResponse {
-  runs: AgentRunStatusResponse[];
-  total: number;
 }
 
 // Mirrors `database.TerminalAgenticScanStatuses` (pkg/database/
@@ -738,11 +568,6 @@ export interface CreateProjectRequest {
   description?: string;
 }
 
-export interface UpdateProjectRequest {
-  name?: string;
-  description?: string;
-}
-
 export interface ProjectHTTPRecordStats {
   total: number;
   success: number;
@@ -766,10 +591,6 @@ export interface ProjectStats {
   scans: number;
   agent_runs: number;
   oast_interactions: number;
-}
-
-export interface ProjectWithStats extends Project {
-  stats: ProjectStats;
 }
 
 export interface DeleteProjectResponse {
@@ -868,32 +689,6 @@ export interface CreditBalance {
   org_id: string;
   org_name: string;
   customer_id?: string;
-}
-
-export interface CheckoutRequest {
-  credits_amount: number;
-}
-
-export interface CheckoutResponse {
-  url: string;
-}
-
-export interface PaymentHistoryItem {
-  id: string;
-  amount: number;
-  credits: number;
-  status: string;
-  created_at: string;
-}
-
-export interface PortalResponse {
-  url: string;
-}
-
-export interface InsufficientCreditsError {
-  error: string;
-  credits: number;
-  cost: number;
 }
 
 // --- Team types ---

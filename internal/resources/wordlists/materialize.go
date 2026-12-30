@@ -84,7 +84,7 @@ func ReadList(name string) ([]byte, error) {
 	if strings.HasSuffix(name, gzSuffix) {
 		return readGzip(name)
 	}
-	data, err := WordlistsFS.ReadFile(name)
+	data, err := wordlistsFS.ReadFile(name)
 	if err == nil {
 		return data, nil
 	}
@@ -102,7 +102,7 @@ func ReadList(name string) ([]byte, error) {
 // ListNames returns the sorted logical names of every embedded wordlist, with
 // the ".gz" suffix of compressed lists stripped (so they read through ReadList).
 func ListNames() ([]string, error) {
-	entries, err := fs.ReadDir(WordlistsFS, ".")
+	entries, err := fs.ReadDir(wordlistsFS, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func ListNames() ([]string, error) {
 }
 
 func readGzip(name string) ([]byte, error) {
-	raw, err := WordlistsFS.ReadFile(name)
+	raw, err := wordlistsFS.ReadFile(name)
 	if err != nil {
 		return nil, err
 	}

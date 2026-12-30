@@ -1,6 +1,6 @@
 'use client';
 
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties } from 'react';
 
 interface SkeletonProps {
   width?: number | string;
@@ -64,94 +64,6 @@ export function TableSkeleton({
           ))}
         </div>
       ))}
-    </div>
-  );
-}
-
-interface ChartSkeletonProps {
-  variant?: 'donut' | 'bar' | 'line';
-  height?: number;
-  label?: string;
-  className?: string;
-}
-
-export function ChartSkeleton({
-  variant = 'donut',
-  height = 200,
-  label,
-  className = '',
-}: ChartSkeletonProps) {
-  if (variant === 'donut') {
-    return (
-      <div
-        className={`flex items-center justify-center ${className}`.trim()}
-        style={{ height }}
-        aria-busy="true"
-      >
-        <div
-          className="v-skeleton"
-          style={{
-            width: height * 0.7,
-            height: height * 0.7,
-            borderRadius: '9999px',
-            mask: 'radial-gradient(circle, transparent 38%, black 40%)',
-            WebkitMask: 'radial-gradient(circle, transparent 38%, black 40%)',
-          }}
-        />
-        {label && (
-          <span className="ml-3 text-xs" style={{ color: 'var(--v-text-muted)' }}>
-            {label}
-          </span>
-        )}
-      </div>
-    );
-  }
-  if (variant === 'bar') {
-    return (
-      <div
-        className={`flex items-end gap-1 ${className}`.trim()}
-        style={{ height }}
-        aria-busy="true"
-      >
-        {Array.from({ length: 12 }).map((_, i) => (
-          <Skeleton
-            key={i}
-            width="100%"
-            height={`${30 + ((i * 13) % 60)}%`}
-            style={{ flex: 1 }}
-          />
-        ))}
-      </div>
-    );
-  }
-  return (
-    <div className={`relative ${className}`.trim()} style={{ height }} aria-busy="true">
-      <Skeleton width="100%" height="100%" />
-    </div>
-  );
-}
-
-interface CardSkeletonProps {
-  lines?: number;
-  title?: boolean;
-  className?: string;
-  children?: ReactNode;
-}
-
-export function CardSkeleton({ lines = 3, title = true, className = '', children }: CardSkeletonProps) {
-  return (
-    <div
-      className={`p-3 border ${className}`.trim()}
-      style={{ borderColor: 'var(--v-border)', backgroundColor: 'var(--v-surface)' }}
-      aria-busy="true"
-    >
-      {title && <Skeleton width="40%" height={12} style={{ marginBottom: 8 }} />}
-      {Array.from({ length: lines }).map((_, i) => (
-        <div key={i} style={{ marginBottom: 6 }}>
-          <Skeleton width={i === lines - 1 ? '60%' : '90%'} height={9} />
-        </div>
-      ))}
-      {children}
     </div>
   );
 }

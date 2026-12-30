@@ -1220,6 +1220,13 @@ func validateBrowserBin(binPath string) bool {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binPath, "--version")
+	// Google's Linux launcher script creates $XDG_DATA_HOME (by default
+	// ~/.local/share/applications) before it starts Chrome, even for --version.
+	// Point it at a scratch directory so a probe writes nothing under HOME.
+	if dataHome, err := scratch.MkdirTemp("browser-probe-*"); err == nil {
+		defer func() { _ = os.RemoveAll(dataHome) }()
+		cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false
@@ -1340,22 +1347,11 @@ func (p *Pool) Size() int {
 	return len(p.browsers)
 }
 
-// WaitContext creates a context with timeout.
-func WaitContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	if timeout > 0 {
-		return context.WithTimeout(ctx, timeout)
-	}
-	return ctx, func() {}
-}
-
 // offlineMode drops the browser download rungs (--offline).
 var offlineMode atomic.Bool
 
 // SetOffline turns the browser download fallbacks off (true) or on.
 func SetOffline(v bool) { offlineMode.Store(v) }
-
-// Offline reports whether browser downloads are disabled.
-func Offline() bool { return offlineMode.Load() }
 
 // PopupURLs lists the URLs of page targets opened by p (window.open /
 // target=_blank) and still open, after giving each up to wait to load so its

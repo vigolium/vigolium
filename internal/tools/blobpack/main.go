@@ -2,13 +2,18 @@
 // embedding and writes its pin file. It is run by the Makefile staging targets
 // and build/scripts/stage-audit-blob.sh, never at runtime.
 //
-//	go run ./internal/tools/blobpack -in RAW [-out BASE] [-platform os/arch] [-marker HASH]
+//	go run ./internal/tools/blobpack -in RAW [-out BASE] [-platform os/arch] [-marker HASH] [-best]
 //
 // writes BASE.zst and BASE.pin (BASE defaults to RAW). The pin records the
 // sha256 and size of the uncompressed executable (see internal/helperblob).
 // Packing is content-addressed: when BASE.pin already pins RAW's hash and
 // BASE.zst exists, nothing is rewritten, so the target is cheap to call before
 // every build.
+//
+// -best compresses at zstd level 19 through Bun (the in-process encoder tops
+// out around level 11). It is about 9% smaller but takes about a minute per
+// helper, so only the release staging target asks for it. A blob packed that
+// way stays current for later calls without -best.
 //
 //	go run ./internal/tools/blobpack pins -go-out FILE -npm-dir DIR -version V os/arch=RAW...
 //
@@ -28,6 +33,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -56,6 +62,7 @@ func runPack(args []string) error {
 	out := fs.String("out", "", "output base path; writes BASE.zst and BASE.pin (default: -in)")
 	platform := fs.String("platform", "", "assert the executable targets this os/arch (e.g. linux/amd64)")
 	marker := fs.String("marker", "", "source fingerprint to record in the pin when the executable contains it verbatim")
+	best := fs.Bool("best", false, "compress at the release level (slow; needs bun on PATH)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -66,7 +73,7 @@ func runPack(args []string) error {
 	if base == "" {
 		base = *in
 	}
-	res, err := pack(*in, base, *platform, *marker)
+	res, err := pack(*in, base, *platform, *marker, *best)
 	if err != nil {
 		return err
 	}
@@ -75,8 +82,8 @@ func runPack(args []string) error {
 }
 
 // pack writes base.zst and base.pin for the executable at in and returns a
-// one-line summary.
-func pack(in, base, wantPlatform, marker string) (string, error) {
+// one-line summary. best selects the release compression level.
+func pack(in, base, wantPlatform, marker string, best bool) (string, error) {
 	raw, err := os.ReadFile(in)
 	if err != nil {
 		return "", err
@@ -86,14 +93,15 @@ func pack(in, base, wantPlatform, marker string) (string, error) {
 		return "", fmt.Errorf("%s: %w", in, err)
 	}
 	pinPath, zstPath := base+".pin", base+".zst"
-	newPin, err := pin.Marshal()
-	if err != nil {
-		return "", err
-	}
 
 	if old, err := os.ReadFile(pinPath); err == nil {
-		if prev, perr := helperblob.ParsePin(old); perr == nil && prev.SHA256 == pin.SHA256 && prev.Size == pin.Size {
+		if prev, perr := helperblob.ParsePin(old); perr == nil && prev.SHA256 == pin.SHA256 && prev.Size == pin.Size && (!best || prev.ZstdLevel == bestLevel) {
 			if st, serr := os.Stat(zstPath); serr == nil && st.Size() > 0 {
+				pin.ZstdLevel = prev.ZstdLevel
+				newPin, err := pin.Marshal()
+				if err != nil {
+					return "", err
+				}
 				if !bytes.Equal(old, newPin) {
 					if err := writeAtomic(pinPath, newPin); err != nil {
 						return "", err
@@ -108,8 +116,18 @@ func pack(in, base, wantPlatform, marker string) (string, error) {
 	// on a missing pin instead of embedding a new .zst under an old pin.
 	_ = os.Remove(pinPath)
 	var buf bytes.Buffer
-	if err := helperblob.Compress(&buf, bytes.NewReader(raw)); err != nil {
+	if best {
+		pin.ZstdLevel = bestLevel
+		err = compressBest(&buf, in)
+	} else {
+		err = helperblob.Compress(&buf, bytes.NewReader(raw))
+	}
+	if err != nil {
 		return "", fmt.Errorf("compress %s: %w", in, err)
+	}
+	newPin, err := pin.Marshal()
+	if err != nil {
+		return "", err
 	}
 	// Round-trip before anything is written: the runtime would refuse a
 	// mismatching blob anyway, but here the failure names the build step.
@@ -127,6 +145,30 @@ func pack(in, base, wantPlatform, marker string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("[blobpack] packed %s -> %s (sha256 %s, %s)", filepath.Base(in), zstPath, pin.Short(), ratio(pin.Size, int64(buf.Len()))), nil
+}
+
+// bestLevel is the zstd level of -best. Level 19 keeps the decoder window at
+// 8 MiB; the higher levels save about 2% more but need 128 MiB to unpack.
+const bestLevel = 19
+
+const bestScript = `const [src, level] = process.argv.slice(-2);
+await Bun.write(Bun.stdout, Bun.zstdCompressSync(await Bun.file(src).bytes(), { level: Number(level) }));`
+
+// compressBest writes the file at in to dst as one zstd frame at bestLevel.
+// Bun is already required to build the helpers and carries the reference zstd
+// encoder, so this adds no build dependency.
+func compressBest(dst io.Writer, in string) error {
+	abs, err := filepath.Abs(in)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command("bun", "-e", bestScript, abs, fmt.Sprint(bestLevel))
+	cmd.Stdout = dst
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("bun zstd (level %d): %w", bestLevel, err)
+	}
+	return nil
 }
 
 // describe builds the pin for raw, enforcing the platform assertion and
