@@ -1,12 +1,5 @@
 package testutil
 
-import (
-	"net/url"
-	"time"
-
-	"github.com/vigolium/vigolium/pkg/spitolas/internal/config"
-)
-
 // Common HTML snippets for testing
 
 // SimpleHTML is a minimal HTML document.
@@ -120,34 +113,6 @@ const AttributeHTML = `<!DOCTYPE html>
 	</div>
 </body>
 </html>`
-
-// NewTestConfig creates a minimal config for testing.
-func NewTestConfig(targetURL string) *config.Config {
-	u, _ := url.Parse(targetURL)
-	if u.Scheme == "" {
-		u.Scheme = "http"
-	}
-	return &config.Config{
-		URL:             u,
-		MaxDepth:        2,
-		MaxStates:       10,
-		MaxDuration:     0,
-		Headless:        true,
-		BrowserCount:    1,
-		WaitAfterReload: 200 * time.Millisecond,
-		WaitAfterEvent:  200 * time.Millisecond,
-		PageLoadTimeout: 30 * time.Second,
-		DOMStableTime:   500 * time.Millisecond,
-		ClickSelectors:  config.DefaultClickSelectors(),
-		DOMStripTags:    config.DefaultStripTags(),
-		DOMStripAttrs:   config.DefaultStripAttrs(),
-		FormFillEnabled: true,
-		FormFillMode:    config.FormFillNormal,
-		CrawlFrames:     true,
-		Policy:          config.DefaultInteractionPolicy(),
-		BrowserCompat:   config.DefaultBrowserCompat(),
-	}
-}
 
 // SimpleSiteExpected contains expected values for simple-site tests.
 var SimpleSiteExpected = struct {

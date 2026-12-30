@@ -679,10 +679,6 @@ func (c *Crawler) crawlThroughActions(ctx context.Context, w *tabWorker) {
 			c.stats.ActionsFailed++
 			c.mu.Unlock()
 			c.consecutiveFails.Add(1)
-			// Record failed action to metrics (only when benchmark mode)
-			if c.metricsCollector != nil {
-				c.recordMetrics(w, act, false, false, false, 0)
-			}
 			// RLCRAWLER PARITY: Update MAB with zero reward for failed actions
 			// This allows MAB to learn that certain actions are unreliable
 			if c.mabPolicy != nil {
@@ -723,12 +719,6 @@ func (c *Crawler) crawlThroughActions(ctx context.Context, w *tabWorker) {
 		// session (a logout control, an expired token): re-apply once, then
 		// report honestly.
 		c.checkLoggedOut(ctx, page)
-
-		// Record successful action to metrics (only when benchmark mode)
-		if c.metricsCollector != nil {
-			isFormSubmit := act.GetEventType() == action.EventTypeEnter
-			c.recordMetrics(w, act, true, newActionsCount > 0, isFormSubmit, newActionsCount)
-		}
 
 		// RLCRAWLER PARITY: Update MAB policy with coverage-based reward
 		// reward_env = newActionsCount, transformed via 1-exp(-reward_env)

@@ -11,7 +11,6 @@ import (
 
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
-	"github.com/vigolium/vigolium/pkg/spitolas/internal/metrics"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/state"
 )
 
@@ -590,40 +589,6 @@ func (c *Crawler) captureState(ctx context.Context, page *browser.Page, depth in
 		zap.Int("stripped_size", strippedSize))
 
 	return s, nil
-}
-
-// recordMetrics records step metrics to the metrics collector.
-// Called only when metricsCollector is set (benchmark mode).
-func (c *Crawler) recordMetrics(w *tabWorker, crawlAction *action.CandidateCrawlAction, succeeded, stateDiscovered, formSubmitted bool, newActionsCount int) {
-	// Get action ID from identification
-	actionID := ""
-	if crawlAction != nil && crawlAction.GetCandidateElement() != nil {
-		ident := crawlAction.GetCandidateElement().GetIdentification()
-		if ident != nil {
-			actionID = ident.Value
-		}
-	}
-
-	// Build step context
-	ctx := &metrics.StepContext{
-		ActionID:        actionID,
-		ActionSucceeded: succeeded,
-		StateDiscovered: stateDiscovered,
-		FormSubmitted:   formSubmitted,
-	}
-
-	// Set reward based on new actions discovered
-	ctx.RewardEnv = float64(newActionsCount)
-
-	// Extract links from current page for link coverage
-	if page := w.page; page != nil {
-		ctx.NewLinks = c.extractLinksFromPage(page)
-	}
-
-	// Record to collector
-	if err := c.metricsCollector.OnStepComplete(ctx); err != nil {
-		zap.L().Warn("Failed to record metrics", zap.Error(err))
-	}
 }
 
 // popupLoadWait bounds how long a popup may load before it is closed.
