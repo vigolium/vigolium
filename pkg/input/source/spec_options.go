@@ -3,6 +3,7 @@ package source
 import (
 	"net/http"
 
+	"github.com/vigolium/vigolium/pkg/input/formats"
 	"github.com/vigolium/vigolium/pkg/input/formats/burpraw"
 	"github.com/vigolium/vigolium/pkg/input/formats/openapi"
 	"github.com/vigolium/vigolium/pkg/input/formats/postman"
@@ -45,7 +46,12 @@ func ApplySpecOptions(src InputSource, o SpecOptions) {
 	if fs == nil {
 		return
 	}
-	switch parser := fs.Format().(type) {
+	applySpecOptions(fs.Format(), o)
+}
+
+// applySpecOptions configures format when it is a spec parser.
+func applySpecOptions(format formats.Format, o SpecOptions) {
+	switch parser := format.(type) {
 	case *openapi.Format:
 		parser.SetOpenAPIOptions(openapi.Options{
 			BaseURL:              o.BaseURL,

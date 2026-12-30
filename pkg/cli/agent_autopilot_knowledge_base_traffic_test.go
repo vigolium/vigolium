@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"path/filepath"
@@ -163,7 +164,7 @@ func TestIngestKnowledgeBaseTraffic_EndToEnd(t *testing.T) {
 	writeKBFile(t, dir, "captures/flows.har", harSample)   // 1 record
 	writeKBFile(t, dir, "captures/login.curl", curlSample) // 1 record
 
-	section, saved := ingestKnowledgeBaseTraffic(ctx, repo, project, dir, io.Discard)
+	section, saved := ingestKnowledgeBaseTraffic(ctx, repo, project, dir, "", io.Discard)
 	require.Greater(t, saved, 0, "expected records to be saved")
 
 	// Records persisted under the knowledge-base source.
@@ -187,14 +188,33 @@ func TestIngestKnowledgeBaseTraffic_EndToEnd(t *testing.T) {
 	// A KB directory with no traffic files ingests nothing and returns no section.
 	proseOnly := t.TempDir()
 	writeKBFile(t, proseOnly, "auth.md", proseSample)
-	sec2, saved2 := ingestKnowledgeBaseTraffic(ctx, repo, project, proseOnly, io.Discard)
+	sec2, saved2 := ingestKnowledgeBaseTraffic(ctx, repo, project, proseOnly, "", io.Discard)
 	require.Equal(t, 0, saved2)
 	require.Empty(t, sec2)
 
 	// A nil repo is a hard no-op (records would have nowhere to land).
-	sec3, saved3 := ingestKnowledgeBaseTraffic(ctx, nil, project, dir, io.Discard)
+	sec3, saved3 := ingestKnowledgeBaseTraffic(ctx, nil, project, dir, "", io.Discard)
 	require.Equal(t, 0, saved3)
 	require.Empty(t, sec3)
+}
+
+// TestIngestKnowledgeBaseTraffic_SpecUsesTarget checks that an OpenAPI file in
+// the KB resolves against the -t target instead of being skipped.
+func TestIngestKnowledgeBaseTraffic_SpecUsesTarget(t *testing.T) {
+	ctx := context.Background()
+	const project = "proj-kb-openapi"
+	repo := database.NewRepository(newExportTestDB(t))
+
+	dir := t.TempDir()
+	writeKBFile(t, dir, "api.json", `{"openapi":"3.0.0","info":{"title":"t","version":"1"},`+
+		`"servers":[{"url":"https://declared.test"}],`+
+		`"paths":{"/users":{"get":{"responses":{"200":{"description":"ok"}}}}}}`)
+
+	var out bytes.Buffer
+	section, saved := ingestKnowledgeBaseTraffic(ctx, repo, project, dir, "https://target.test", &out)
+	require.Equal(t, 1, saved, out.String())
+	require.NotContains(t, out.String(), "skipped")
+	require.Contains(t, section, "https://target.test/users")
 }
 
 func docPaths(docs []kbDoc) []string {
