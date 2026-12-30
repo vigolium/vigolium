@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestPackWritesPinAndIsContentAddressed(t *testing.T) {
 	if err := os.WriteFile(in, raw, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pack(in, in, "linux/amd64", "fingerprint-123"); err != nil {
+	if _, err := pack(in, in, "linux/amd64", "fingerprint-123", false); err != nil {
 		t.Fatalf("pack: %v", err)
 	}
 	pinData, err := os.ReadFile(in + ".pin")
@@ -53,7 +54,7 @@ func TestPackWritesPinAndIsContentAddressed(t *testing.T) {
 
 	// Unchanged input: the .zst is not rewritten.
 	before, _ := os.Stat(in + ".zst")
-	msg, err := pack(in, in, "linux/amd64", "fingerprint-123")
+	msg, err := pack(in, in, "linux/amd64", "fingerprint-123", false)
 	if err != nil || !strings.Contains(msg, "is current") {
 		t.Fatalf("repack = %q, %v; want a no-op", msg, err)
 	}
@@ -63,12 +64,51 @@ func TestPackWritesPinAndIsContentAddressed(t *testing.T) {
 	}
 
 	// A marker the blob does not carry is not recorded.
-	if _, err := pack(in, in, "linux/amd64", "other-fingerprint"); err != nil {
+	if _, err := pack(in, in, "linux/amd64", "other-fingerprint", false); err != nil {
 		t.Fatal(err)
 	}
 	pinData, _ = os.ReadFile(in + ".pin")
 	if strings.Contains(string(pinData), "other-fingerprint") {
 		t.Error("pin records a fingerprint the blob does not contain")
+	}
+}
+
+// -best repacks a blob the fast encoder packed, and the result then stays
+// current with and without -best.
+func TestPackBestReplacesFastBlob(t *testing.T) {
+	if _, err := exec.LookPath("bun"); err != nil {
+		t.Skip("bun not on PATH")
+	}
+	dir := t.TempDir()
+	in := filepath.Join(dir, "blob")
+	if err := os.WriteFile(in, fakeELF(""), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pack(in, in, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := pack(in, in, "", "", true); err != nil || strings.Contains(msg, "is current") {
+		t.Fatalf("best pack = %q, %v; want a repack", msg, err)
+	}
+	for _, best := range []bool{true, false} {
+		if msg, err := pack(in, in, "", "", best); err != nil || !strings.Contains(msg, "is current") {
+			t.Fatalf("pack(best=%v) = %q, %v; want a no-op", best, msg, err)
+		}
+	}
+	pinData, err := os.ReadFile(in + ".pin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := helperblob.ParsePin(pinData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pin.ZstdLevel != bestLevel {
+		t.Errorf("pin level = %d, want %d", pin.ZstdLevel, bestLevel)
+	}
+	blob, _ := os.ReadFile(in + ".zst")
+	if _, err := helperblob.Install(bytes.NewReader(blob), pin, dir, "out"); err != nil {
+		t.Fatalf("best blob does not install: %v", err)
 	}
 }
 
@@ -78,7 +118,7 @@ func TestPackRefusesWrongPlatform(t *testing.T) {
 	if err := os.WriteFile(in, fakeELF(""), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pack(in, in, "darwin/arm64", ""); err == nil || !strings.Contains(err.Error(), "linux/amd64") {
+	if _, err := pack(in, in, "darwin/arm64", "", false); err == nil || !strings.Contains(err.Error(), "linux/amd64") {
 		t.Fatalf("err = %v, want a wrong-platform refusal naming linux/amd64", err)
 	}
 	if _, err := os.Stat(in + ".zst"); !os.IsNotExist(err) {

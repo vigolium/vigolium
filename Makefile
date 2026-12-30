@@ -812,6 +812,9 @@ JSTANGLE_RES_TARGETS=darwin-amd64 darwin-arm64 linux-amd64 linux-arm64 windows-a
 # in place for the --capabilities and fingerprint gates. blobpack is
 # content-addressed, so re-running it on an unchanged blob only re-hashes it.
 BLOBPACK=$(GORUN) ./internal/tools/blobpack
+# Extra pack-jstangle flags. ensure-jstangle-dist passes -best: ~9% smaller
+# blobs for about a minute per target, so development builds leave it empty.
+BLOBPACK_FLAGS ?=
 
 # Build every release helper from source and copy binaries.
 update-jstangle:
@@ -884,7 +887,7 @@ pack-jstangle:
 			fi; \
 			continue; \
 		fi; \
-		$(BLOBPACK) -in "$$raw" -platform "$$(echo $$target | tr - /)" $${source_hash:+-marker "$$source_hash"}; \
+		$(BLOBPACK) -in "$$raw" -platform "$$(echo $$target | tr - /)" $${source_hash:+-marker "$$source_hash"} $(BLOBPACK_FLAGS); \
 	done
 
 # Pack the host helper only when its raw blob exists. Every `make build`
@@ -1003,7 +1006,7 @@ ensure-jstangle-dist: verify-jstangle
 			fi; \
 		done; \
 	fi; \
-	$(MAKE) --no-print-directory pack-jstangle; \
+	$(MAKE) --no-print-directory pack-jstangle BLOBPACK_FLAGS=-best; \
 	for name in $(JSTANGLE_RES_BINS); do \
 		pin="$(JSTANGLE_RES_DST_DIR)/$$name.pin"; \
 		if ! grep -q -F "\"source_hash\": \"$$source_hash\"" "$$pin" 2>/dev/null; then \

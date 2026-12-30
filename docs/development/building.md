@@ -51,6 +51,9 @@ those two files:
   packs explicitly, and `build/scripts/stage-audit-blob.sh <goos> <goarch>`
   stages audit for one target. Both refuse a blob whose executable header is
   for another platform.
+- Release staging (`ensure-jstangle-dist`) repacks jstangle at zstd level 19
+  (`pack-jstangle BLOBPACK_FLAGS=-best`), about 9% smaller for roughly a minute
+  per target. Development builds use the faster in-process encoder.
 - The jstangle release gates still read the raw blobs (`--capabilities`, the
   fingerprint byte search). `ensure-jstangle-dist` also requires every `.pin`
   to record the current fingerprint, which is what keeps it visible to the
