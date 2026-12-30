@@ -11,7 +11,6 @@ import (
 	fiberlogger "github.com/gofiber/fiber/v3/middleware/logger"
 	fiberrecover "github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
-	"github.com/gofiber/fiber/v3/middleware/static"
 
 	"github.com/vigolium/vigolium/pkg/apicontract"
 	"github.com/vigolium/vigolium/public"
@@ -121,10 +120,7 @@ func registerRoutes(app *fiber.App, handlers *Handlers, cfg ServerConfig) {
 	// Fiber's static middleware calls c.Next() for paths with no matching file,
 	// so /api/*, /health, /metrics, /swagger all pass through to their handlers.
 	uiFS, _ := fs.Sub(public.StaticFS, "ui")
-	app.Use("/", static.New("", static.Config{
-		FS:         uiFS,
-		IndexNames: []string{"index.html"},
-	}))
+	app.Use("/", newUIHandler(uiFS))
 
 	// Bearer auth with user store
 	if !cfg.NoAuth && (len(cfg.APIKeys) > 0 || cfg.UserStore != nil) {
