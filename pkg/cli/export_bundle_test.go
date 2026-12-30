@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -279,4 +283,47 @@ func fileMode(t *testing.T, path string) os.FileMode {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	return info.Mode().Perm()
+}
+
+// export.jsonl waits in scratch compressed, and the archive gets it back whole.
+func TestStageBundleItemsCompressesJSONL(t *testing.T) {
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "export.jsonl.zst")
+	require.NoError(t, os.WriteFile(staged, nil, 0o600))
+	items := []any{}
+	var want strings.Builder
+	for i := range 500 {
+		env := exportEnvelope{Type: "http_record", Data: map[string]any{"id": i, "body": strings.Repeat("<p>text</p>", 50)}}
+		items = append(items, env)
+		require.NoError(t, encodeJSONLine(&want, env))
+	}
+	counts, size, err := stageBundleItems(replayItems(items), staged, filepath.Join(dir, "report.html"), output.HTMLReportMeta{})
+	require.NoError(t, err)
+	require.Equal(t, 500, counts.total)
+	require.EqualValues(t, want.Len(), size)
+	info, err := os.Stat(staged)
+	require.NoError(t, err)
+	require.Less(t, info.Size(), size/10)
+
+	archive := filepath.Join(dir, "a.tgz")
+	pack := func(size int64) error {
+		_, err := publishTarGz(archive, func(tw *tar.Writer) (struct{}, error) {
+			return struct{}{}, writeTarZstdFile(tw, "export.jsonl", staged, size, time.Now())
+		})
+		return err
+	}
+	require.NoError(t, pack(size))
+	require.Equal(t, want.String(), readTarGzMembers(t, archive)["export.jsonl"])
+	require.Error(t, pack(size-1))
+	require.Error(t, pack(size+1))
+
+	// A damaged staged file fails the export instead of shortening the member.
+	require.NoError(t, os.Truncate(staged, info.Size()/2))
+	require.Error(t, pack(size))
+}
+
+func encodeJSONLine(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
 }

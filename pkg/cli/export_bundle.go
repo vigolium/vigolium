@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/vigolium/vigolium/internal/atomicfile"
 	"github.com/vigolium/vigolium/internal/scratch"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
@@ -163,9 +165,11 @@ func writeBundleStream(w io.Writer, root string, produce output.ReportItemProduc
 // export.jsonl and report.html are each the size of the store, so neither is
 // built in memory: one pass over the items stages both in scratch files, which
 // are then copied into the archive (a tar member's size is in its header, so it
-// must be known before the member is written).
+// must be known before the member is written). export.jsonl holds every body in
+// full, several times the size of the finished archive, so it is staged
+// compressed.
 func writeBundleMembers(tw *tar.Writer, root string, produce output.ReportItemProducer, meta output.HTMLReportMeta, sessionsBase, projectUUID string) (bundleStats, error) {
-	jsonlPath, err := scratchFilePath("vigolium-bundle-*.jsonl")
+	jsonlPath, err := scratchFilePath("vigolium-bundle-*.jsonl.zst")
 	if err != nil {
 		return bundleStats{}, fmt.Errorf("stage export.jsonl for the bundle: %w", err)
 	}
@@ -176,7 +180,7 @@ func writeBundleMembers(tw *tar.Writer, root string, produce output.ReportItemPr
 	}
 	defer func() { _ = os.Remove(htmlPath) }()
 
-	counts, err := stageBundleItems(produce, jsonlPath, htmlPath, meta)
+	counts, jsonlSize, err := stageBundleItems(produce, jsonlPath, htmlPath, meta)
 	if err != nil {
 		return bundleStats{}, err
 	}
@@ -185,7 +189,7 @@ func writeBundleMembers(tw *tar.Writer, root string, produce output.ReportItemPr
 	if err := writeTarDir(tw, root+"/", now); err != nil {
 		return bundleStats{}, err
 	}
-	if err := writeTarFile(tw, root+"/export.jsonl", jsonlPath, now); err != nil {
+	if err := writeTarZstdFile(tw, root+"/export.jsonl", jsonlPath, jsonlSize, now); err != nil {
 		return bundleStats{}, err
 	}
 	if err := writeTarFile(tw, root+"/report.html", htmlPath, now); err != nil {
@@ -230,18 +234,25 @@ func writeBundleMembers(tw *tar.Writer, root string, produce output.ReportItemPr
 	return bundleStats{counts: counts, sessions: includedSessions}, nil
 }
 
-// stageBundleItems writes every item to jsonlPath and renders the report from
-// the same pass, so the two members (and the returned tally) always describe
-// the same rows.
-func stageBundleItems(produce output.ReportItemProducer, jsonlPath, htmlPath string, meta output.HTMLReportMeta) (exportCounts, error) {
+// stageBundleItems writes every item to jsonlPath, zstd-compressed, and renders
+// the report from the same pass, so the two members (and the returned tally)
+// always describe the same rows. It also returns the uncompressed size of the
+// JSONL.
+func stageBundleItems(produce output.ReportItemProducer, jsonlPath, htmlPath string, meta output.HTMLReportMeta) (exportCounts, int64, error) {
 	counts := newExportCounts()
 	f, err := os.OpenFile(jsonlPath, os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return counts, fmt.Errorf("stage export.jsonl for the bundle: %w", err)
+		return counts, 0, fmt.Errorf("stage export.jsonl for the bundle: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	w := bufio.NewWriter(f)
-	enc := json.NewEncoder(w)
+	// One goroutine and the fastest level: this only has to keep scratch small.
+	zw, err := zstd.NewWriter(f, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedFastest))
+	if err != nil {
+		return counts, 0, fmt.Errorf("stage export.jsonl for the bundle: %w", err)
+	}
+	defer func() { _ = zw.Close() }()
+	size := &countingWriter{w: zw}
+	enc := json.NewEncoder(size)
 	enc.SetEscapeHTML(false)
 
 	// produceErr keeps a failure of the read or of export.jsonl apart from a
@@ -263,19 +274,31 @@ func stageBundleItems(produce output.ReportItemProducer, jsonlPath, htmlPath str
 		return err
 	}, htmlPath, meta)
 	if produceErr != nil {
-		return counts, produceErr
+		return counts, 0, produceErr
 	}
 	// report.html is a required member. It used to warn on stderr and publish
 	// the archive anyway, which meant the only signal that the human-readable
 	// half of the deliverable was missing went to a stream nothing downstream
 	// reads — and the exit code said success.
 	if err != nil {
-		return counts, fmt.Errorf("render report.html for bundle: %w", err)
+		return counts, 0, fmt.Errorf("render report.html for bundle: %w", err)
 	}
-	if err := w.Flush(); err != nil {
-		return counts, fmt.Errorf("write export.jsonl for bundle: %w", err)
+	if err := zw.Close(); err != nil {
+		return counts, 0, fmt.Errorf("write export.jsonl for bundle: %w", err)
 	}
-	return counts, nil
+	return counts, size.n, nil
+}
+
+// countingWriter counts the bytes written through it.
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // scratchFilePath creates an empty file in process scratch and returns its
@@ -492,5 +515,31 @@ func writeTarFile(tw *tar.Writer, name, path string, mtime time.Time) error {
 		return err
 	}
 	_, err = io.Copy(tw, f)
+	return err
+}
+
+// writeTarZstdFile is writeTarFile for a member staged zstd-compressed: size is
+// its uncompressed length, and what the archive holds is the uncompressed
+// content. The tar writer rejects content that does not match size.
+func writeTarZstdFile(tw *tar.Writer, name, path string, size int64, mtime time.Time) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	zr, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	if err := tw.WriteHeader(&tar.Header{
+		Name:    name,
+		Mode:    0o644,
+		Size:    size,
+		ModTime: mtime,
+	}); err != nil {
+		return err
+	}
+	_, err = io.Copy(tw, zr)
 	return err
 }
