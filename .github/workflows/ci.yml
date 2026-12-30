@@ -130,7 +130,9 @@ jobs:
 
       - name: Unit tests with -race
         env:
-          GORACE: halt_on_error=1
+          # To files, because many pkg/cli tests run the command as a child
+          # process and do not show its stderr.
+          GORACE: halt_on_error=1 log_path=${{ runner.temp }}/race
           GROUP: ${{ matrix.group }}
         run: |
           pkgs=$(go list ./... | grep -Ev '/platform/|/node_modules/')
@@ -141,6 +143,12 @@ jobs:
             *) echo "::error::unknown group $GROUP"; exit 1 ;;
           esac
           go test -short -race -count=1 -timeout 20m -p 4 $pkgs
+
+      - name: Show race reports
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for report in "$RUNNER_TEMP"/race.*; do cat "$report"; done
 
   postgres:
     name: PostgreSQL e2e
