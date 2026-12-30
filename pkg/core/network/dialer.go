@@ -157,6 +157,8 @@ func NewDialer(options *types.Options) (*fastdialer.Dialer, error) {
 	// it with an explicit hybrid Path so the sweep stays off.
 	opts.WithDialerHistory = false
 
+	new(refusedDials).install(&opts)
+
 	dialer, err := fastdialer.NewDialer(opts)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create dialer")
