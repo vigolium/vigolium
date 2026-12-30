@@ -8,7 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,16 +137,199 @@ func TestSaveFindingsBatch_RepeatsMatchSequentialSaves(t *testing.T) {
 	}
 }
 
-type findingUpdateCounter struct{ n atomic.Int64 }
-
-func (c *findingUpdateCounter) BeforeQuery(ctx context.Context, _ *bun.QueryEvent) context.Context {
-	return ctx
+// queryHook calls before ahead of every query; the context it returns is the
+// one the query runs under, so returning a cancelled one fails that query alone.
+type queryHook struct {
+	before func(ctx context.Context, query string) context.Context
 }
 
-func (c *findingUpdateCounter) AfterQuery(_ context.Context, ev *bun.QueryEvent) {
-	if strings.HasPrefix(ev.Query, `UPDATE "findings"`) {
-		c.n.Add(1)
+func (h *queryHook) BeforeQuery(ctx context.Context, ev *bun.QueryEvent) context.Context {
+	return h.before(ctx, ev.Query)
+}
+
+func (h *queryHook) AfterQuery(context.Context, *bun.QueryEvent) {}
+
+func hookedRepo(db *DB, before func(ctx context.Context, query string) context.Context) *Repository {
+	return NewRepository(&DB{DB: db.WithQueryHook(&queryHook{before}), driver: db.driver})
+}
+
+// faultCase is one batch saved over existing rows. Each use gets fresh projects.
+type faultCase struct {
+	t    *testing.T
+	db   *DB
+	runs int
+}
+
+func (c *faultCase) seeded() (projects []string, batch []*Finding) {
+	c.runs++
+	projects = []string{fmt.Sprintf("fault-%d-%d", time.Now().UnixNano(), c.runs)}
+	_, err := NewRepository(c.db).SaveFindingsDirectBatch(context.Background(), randomRepeats(rand.New(rand.NewSource(1)), projects, 6))
+	require.NoError(c.t, err)
+	return projects, c.batch(projects)
+}
+
+func (c *faultCase) batch(projects []string) []*Finding {
+	return randomRepeats(rand.New(rand.NewSource(2)), projects, 40)
+}
+
+// sequential returns what saving the batch one finding at a time reports and stores.
+func (c *faultCase) sequential() ([]FindingSaveResult, string) {
+	projects, batch := c.seeded()
+	repo := NewRepository(c.db)
+	want := make([]FindingSaveResult, len(batch))
+	for i, f := range batch {
+		if f != nil {
+			want[i].Inserted, want[i].Err = repo.SaveFindingReported(context.Background(), f)
+		}
 	}
+	return want, projectFindingState(c.t, c.db, projects)
+}
+
+// queries returns how many queries the batch takes when nothing fails.
+func (c *faultCase) queries() int {
+	_, batch := c.seeded()
+	n := 0
+	_, err := hookedRepo(c.db, func(ctx context.Context, _ string) context.Context { n++; return ctx }).
+		SaveFindingsDirectBatch(context.Background(), batch)
+	require.NoError(c.t, err)
+	return n
+}
+
+// Whichever query of a batch fails, folded appends included, the findings are
+// saved one by one instead and nothing is lost or stored twice.
+func TestSaveFindingsBatch_FailedQueryFallsBackToSingleSaves(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, db := range repeatTestStores(t) {
+		t.Run(name, func(t *testing.T) {
+			c := &faultCase{t: t, db: db}
+			want, wantState := c.sequential()
+			updates := 0
+			for fail := range c.queries() {
+				projects, batch := c.seeded()
+				n := 0
+				repo := hookedRepo(db, func(ctx context.Context, q string) context.Context {
+					n++
+					if n-1 != fail || q == "COMMIT" {
+						return ctx
+					}
+					if strings.HasPrefix(q, "UPDATE") {
+						updates++
+					}
+					return cancelled
+				})
+				got, err := repo.SaveFindingsDirectBatch(context.Background(), batch)
+				require.NoError(t, err, "query %d", fail)
+				require.Equal(t, want, got, "query %d", fail)
+				require.Equal(t, wantState, projectFindingState(t, db, projects), "query %d", fail)
+			}
+			require.Positive(t, updates, "no folded append was failed")
+		})
+	}
+}
+
+// An append that can never succeed costs only the findings that need it.
+func TestSaveFindingsBatch_BrokenAppendIsolated(t *testing.T) {
+	db := newTestDB(t)
+	_, err := db.Exec(`CREATE TRIGGER broken BEFORE UPDATE ON findings WHEN OLD.finding_hash = 'b' BEGIN SELECT RAISE(ABORT, 'broken'); END`)
+	require.NoError(t, err)
+	build := func(projects []string) []*Finding {
+		return randomRepeats(rand.New(rand.NewSource(3)), projects, 40)
+	}
+	seqProjects, batchProjects := []string{"broken-seq"}, []string{"broken-batch"}
+
+	repo := NewRepository(db)
+	seq := build(seqProjects)
+	want := make([]FindingSaveResult, len(seq))
+	failed := 0
+	for i, f := range seq {
+		if f != nil {
+			want[i].Inserted, want[i].Err = repo.SaveFindingReported(context.Background(), f)
+			if want[i].Err != nil {
+				failed++
+			}
+		}
+	}
+	require.Positive(t, failed)
+
+	got, err := repo.SaveFindingsDirectBatch(context.Background(), build(batchProjects))
+	require.ErrorContains(t, err, "broken")
+	for i := range want {
+		require.Equal(t, want[i].Inserted, got[i].Inserted, "finding %d", i)
+		require.Equal(t, want[i].Err == nil, got[i].Err == nil, "finding %d", i)
+	}
+	require.Equal(t, projectFindingState(t, db, seqProjects), projectFindingState(t, db, batchProjects))
+}
+
+// A batch cancelled at any query stores nothing, reports every finding as
+// failed, and can be saved again.
+func TestSaveFindingsBatch_CancelledStoresNothing(t *testing.T) {
+	for name, db := range repeatTestStores(t) {
+		t.Run(name, func(t *testing.T) {
+			c := &faultCase{t: t, db: db}
+			want, wantState := c.sequential()
+			for stop := range c.queries() {
+				projects, batch := c.seeded()
+				before := projectFindingState(t, db, projects)
+				ctx, cancel := context.WithCancel(context.Background())
+				n := 0
+				repo := hookedRepo(db, func(qctx context.Context, _ string) context.Context {
+					if n++; n-1 == stop {
+						cancel()
+					}
+					return qctx
+				})
+				repo.OnFindingSaved = func(*Finding) { t.Errorf("query %d: notified a rolled-back finding", stop) }
+				got, err := repo.SaveFindingsDirectBatch(ctx, batch)
+				cancel()
+				require.ErrorIs(t, err, context.Canceled, "query %d", stop)
+				for i, f := range batch {
+					require.False(t, got[i].Inserted, "query %d finding %d", stop, i)
+					require.Equal(t, f != nil, got[i].Err != nil, "query %d finding %d", stop, i)
+				}
+				require.Equal(t, before, projectFindingState(t, db, projects), "query %d", stop)
+
+				got, err = NewRepository(db).SaveFindingsDirectBatch(context.Background(), c.batch(projects))
+				require.NoError(t, err)
+				require.Equal(t, want, got, "query %d", stop)
+				require.Equal(t, wantState, projectFindingState(t, db, projects), "query %d", stop)
+			}
+		})
+	}
+}
+
+// Rows inserted by a failed batch are rolled back, and their ids may be taken
+// by the time the findings are retried.
+func TestSaveFindingsBatch_RetryTakesFreshIDs(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	mk := func(hash string) *Finding {
+		return &Finding{ModuleID: "m", ModuleName: "m", Severity: "info", Confidence: "firm", FindingHash: hash}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	failedOnce := false
+	repo := hookedRepo(db, func(qctx context.Context, q string) context.Context {
+		if !failedOnce && strings.HasPrefix(q, "UPDATE") {
+			failedOnce = true
+			return cancelled
+		}
+		return qctx
+	})
+	repo.OnFindingSaved = func(f *Finding) {
+		if f.FindingHash == "a" {
+			for i := range 5 {
+				_, err := NewRepository(db).SaveFindingReported(ctx, mk(fmt.Sprintf("other%d", i)))
+				require.NoError(t, err)
+			}
+		}
+	}
+	_, err := repo.SaveFindingsDirectBatch(ctx, []*Finding{mk("a"), mk("a"), mk("b")})
+	require.NoError(t, err)
+	require.True(t, failedOnce)
+	n, err := db.NewSelect().Model((*Finding)(nil)).Count(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 7, n)
 }
 
 // Each append rewrites the finding's whole record list, so a batch may append
@@ -155,8 +337,13 @@ func (c *findingUpdateCounter) AfterQuery(_ context.Context, ev *bun.QueryEvent)
 func TestSaveFindingsBatch_RepeatsAppendOnce(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
-	counter := &findingUpdateCounter{}
-	repo := NewRepository(&DB{DB: db.WithQueryHook(counter), driver: db.driver})
+	updates := 0
+	repo := hookedRepo(db, func(ctx context.Context, q string) context.Context {
+		if strings.HasPrefix(q, `UPDATE "findings"`) {
+			updates++
+		}
+		return ctx
+	})
 
 	const n = 1200 // spans several junction-insert chunks
 	findings := make([]*Finding, n)
@@ -169,7 +356,7 @@ func TestSaveFindingsBatch_RepeatsAppendOnce(t *testing.T) {
 	}
 	_, err := repo.SaveFindingsDirectBatch(ctx, findings)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, counter.n.Load(), "one append per repeated finding")
+	require.Equal(t, 2, updates, "one append per repeated finding")
 
 	links, err := db.NewSelect().Table("finding_records").Count(ctx)
 	require.NoError(t, err)

@@ -128,12 +128,12 @@ func (r *Repository) saveFindingIDB(ctx context.Context, idb bun.IDB, finding *F
 	if err != nil || inserted {
 		return inserted, err
 	}
-	return false, r.appendRepeatsToFinding(ctx, idb, []*Finding{finding})
+	return false, r.appendRecordsToFinding(ctx, idb, []*Finding{finding})
 }
 
 // insertFindingIDB is the insert half of saveFindingIDB. It returns
 // inserted=false when the finding's (project, hash) already has a row; the
-// caller then owes that row an appendRepeatsToFinding.
+// caller then owes that row an appendRecordsToFinding.
 func (r *Repository) insertFindingIDB(ctx context.Context, idb bun.IDB, finding *Finding) (bool, error) {
 	// Atomic dedup: INSERT with conflict resolution on finding_hash.
 	// If a duplicate hash exists, the row is silently skipped.
@@ -283,7 +283,7 @@ func (r *Repository) saveFindingsBatchCore(ctx context.Context, findings []*Find
 			}
 		}
 		for _, id := range order {
-			if err := r.appendRepeatsToFinding(ctx, tx, repeats[id]); err != nil {
+			if err := r.appendRecordsToFinding(ctx, tx, repeats[id]); err != nil {
 				return err
 			}
 		}
@@ -304,6 +304,9 @@ func (r *Repository) saveFindingsBatchCore(ctx context.Context, findings []*Find
 		if f == nil {
 			continue
 		}
+		// The rolled-back insert left its row id on f. Another writer may own
+		// that id by now, so let the database assign a fresh one.
+		f.ID = 0
 		inserted, e := r.saveFindingTx(ctx, f)
 		results[i].Inserted = inserted
 		results[i].Err = e
@@ -365,7 +368,7 @@ func (r *Repository) insertFindingRecords(ctx context.Context, idb bun.IDB, find
 	return nil
 }
 
-// appendRepeatsToFinding looks up an existing finding by (project, hash) and appends
+// appendRecordsToFinding looks up an existing finding by (project, hash) and appends
 // the record UUIDs and evidence (request/response pair) of its re-detections to it.
 // repeats is non-empty, in detection order, and shares one (project, hash); the
 // stored result is the same as appending them one at a time. The lookup is
@@ -375,14 +378,14 @@ func (r *Repository) insertFindingRecords(ctx context.Context, idb bun.IDB, find
 // A re-detection also updates what the later scan says about the issue (see
 // recordRedetectionTx): last_seen_at, the latest severity/confidence/description,
 // and a `fixed` finding reopens.
-func (r *Repository) appendRepeatsToFinding(ctx context.Context, idb bun.IDB, repeats []*Finding) error {
+func (r *Repository) appendRecordsToFinding(ctx context.Context, idb bun.IDB, repeats []*Finding) error {
 	latest := foldRedetections(repeats)
 	projectUUID, findingHash := latest.ProjectUUID, latest.FindingHash
 	// Only fetch the (potentially large) request/response bodies when there's
 	// evidence to append — they're needed solely to dedup against the survivor's
 	// own primary pair below.
 	hasEvidence := slices.ContainsFunc(repeats, func(f *Finding) bool {
-		return buildEvidence(f.Request, f.Response) != ""
+		return f.Request != "" || f.Response != ""
 	})
 	existing := &Finding{}
 	sel := idb.NewSelect().Model(existing).
@@ -405,12 +408,10 @@ func (r *Repository) appendRepeatsToFinding(ctx context.Context, idb bun.IDB, re
 	}
 	// A re-detection is an observation too: without it a finding first seen by
 	// an earlier scan would look absent from every later scan that found it again.
-	observed := make(map[string]struct{}, 1)
-	for _, f := range repeats {
-		if _, done := observed[f.ScanUUID]; done {
+	for i, f := range repeats {
+		if i > 0 && f.ScanUUID == repeats[i-1].ScanUUID {
 			continue
 		}
-		observed[f.ScanUUID] = struct{}{}
 		if err := recordFindingObservation(ctx, idb, projectUUID, existing.ID, findingHash, f.ScanUUID); err != nil {
 			return err
 		}
@@ -473,9 +474,8 @@ func foldRedetections(repeats []*Finding) *Finding {
 		return repeats[0]
 	}
 	out := &Finding{ProjectUUID: repeats[0].ProjectUUID, FindingHash: repeats[0].FindingHash}
-	var uuids []string
 	for _, f := range repeats {
-		uuids = append(uuids, f.HTTPRecordUUIDs...)
+		out.HTTPRecordUUIDs = append(out.HTTPRecordUUIDs, f.HTTPRecordUUIDs...)
 		if f.ScanUUID != "" {
 			out.ScanUUID = f.ScanUUID
 		}
@@ -496,7 +496,6 @@ func foldRedetections(repeats []*Finding) *Finding {
 			out.Proof = f.Proof
 		}
 	}
-	out.HTTPRecordUUIDs = mergeUniqueStrings(nil, uuids)
 	return out
 }
 
