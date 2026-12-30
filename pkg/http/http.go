@@ -710,36 +710,10 @@ type CallStats struct {
 	// sending. Kept apart from Refused: a budget refusal must not release
 	// run-once host claims, it only makes the call's negative inconclusive.
 	BudgetRefused atomic.Int64
-}
-
-// Add counts everything o counted into s as well.
-func (s *CallStats) Add(o *CallStats) {
-	if s == nil || o == nil {
-		return
-	}
-	s.Throttled.Add(o.Throttled.Load())
-	s.Abandoned.Add(o.Abandoned.Load())
-	s.Refused.Add(o.Refused.Load())
-	s.TransportErrors.Add(o.TransportErrors.Load())
-	s.BudgetRefused.Add(o.BudgetRefused.Load())
-}
-
-// WithProbeStats returns a shallow clone that counts request outcomes into
-// stats instead of this call's CallStats, so a module running several probes at
-// once can tell which of them was throttled. The caller merges stats back
-// (CallStats.Add); the executor reads only the call's own. uncached also takes
-// the clone off the request cache, for repeating a request whose throttled
-// response may still be cached.
-func (r *Requester) WithProbeStats(stats *CallStats, uncached bool) *Requester {
-	if r == nil {
-		return nil
-	}
-	clone := *r
-	clone.callStats = stats
-	if uncached {
-		clone.clusterer = nil
-	}
-	return &clone
+	// Distress counts attempts of this call the host answered with a 429, a 503
+	// or a WAF block, or not at all, including those a retry then recovered. A
+	// module that runs its own probes side by side stops doing so on the first.
+	Distress atomic.Int64
 }
 
 // noteCallError counts a transient send failure on this requester's stats.
@@ -1941,6 +1915,9 @@ func classifyWAFBlock(resp *httpUtils.ResponseChain) *waf.BlockResult {
 // on a throttle. It runs only on the executeDirectly path, so a clusterer cache
 // hit (no network request) correctly produces no feedback.
 func (r *Requester) reportHostFeedback(host string, o ratelimit.FeedbackOutcome) {
+	if o.Err != nil || o.WAFBlocked || o.Status == 429 || o.Status == 503 {
+		r.noteStat(func(c *CallStats) { c.Distress.Add(1) })
+	}
 	if host == "" || r.services.HostLimiter == nil {
 		return
 	}

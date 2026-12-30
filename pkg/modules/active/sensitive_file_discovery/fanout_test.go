@@ -87,7 +87,7 @@ func TestScanPerRequestFanOutMatchesSequential(t *testing.T) {
 	assert.Equal(t, seqLog.paths, fanLog.paths)
 	assert.Equal(t, 1, seqLog.peak, "--max-per-host 1 must stay sequential")
 	assert.Greater(t, fanLog.peak, 4)
-	assert.LessOrEqual(t, fanLog.peak, 14, "one lane plus a third of --max-per-host")
+	assert.LessOrEqual(t, fanLog.peak, 8)
 }
 
 // Cancelling the scan aborts the probes in flight and sends no more.
@@ -115,7 +115,7 @@ func TestScanPerRequestFanOutCancel(t *testing.T) {
 	assert.Less(t, time.Since(start), 20*time.Second)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	assert.LessOrEqual(t, len(l.paths), 50+14)
+	assert.LessOrEqual(t, len(l.paths), 50+8)
 }
 
 func describe(res []*output.ResultEvent, base string) []string {

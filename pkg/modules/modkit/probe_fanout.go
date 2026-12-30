@@ -1,7 +1,8 @@
 package modkit
 
 import (
-	"sync/atomic"
+	"sync"
+	"time"
 
 	"github.com/sourcegraph/conc"
 	"github.com/vigolium/vigolium/pkg/http"
@@ -9,78 +10,89 @@ import (
 )
 
 const (
-	// probeFanoutShare is the fraction (1/n) of a host's concurrency limit that
-	// path-probe fan-out may add on top of the one request each module call
-	// already has in flight. A third leaves most of the host's slots to the other
-	// modules, and keeps the queue behind the host limiter shorter than one extra
-	// round trip, far below its slot-wait timeout.
-	probeFanoutShare = 3
-	// maxProbeFanout caps the added probes when --max-per-host is raised.
-	maxProbeFanout = 16
+	// maxExtraProbes is how many path probes may run against one host on top of
+	// the one each module call always has in flight.
+	maxExtraProbes = 7
+	// extraProbeShare is the fraction (1/n) of the host's current concurrency
+	// limit the extra probes may use, so a paced host is probed more narrowly.
+	extraProbeShare = 3
+	// widenAfterHealthy is how many clean probes earn one more extra.
+	widenAfterHealthy = 10
+	// probeRepeatPause precedes the repeats of probes lost to a burst. It lets a
+	// per-second limit reset and outlives the request cache, which may still hold
+	// the refusals.
+	probeRepeatPause = time.Second
 )
+
+// probeLanes is the fan-out state of one host.
+type probeLanes struct {
+	mu       sync.Mutex
+	inUse    int  // extra probes in flight
+	width    int  // extra probes earned so far
+	healthy  int  // clean probes since width last grew
+	fanned   bool // an extra has run
+	stopped  bool // the host showed distress: no extras for the rest of the scan
+	noRepeat bool // a repeat met distress too: the host refuses one at a time as well
+}
 
 // FanOutProbes runs probe(0) … probe(n-1), which must be independent of each
 // other, and returns their non-nil results in index order — the same slice a
-// plain loop would build. Each probe must send through the client it is given.
-// Use it for a fixed list of path probes, where on a remote target a sequential
-// loop spends its whole time waiting for one response at a time and long lists
-// run into the per-module timeout.
+// plain loop would build. Use it for a fixed list of path probes sent through
+// client, where a sequential loop spends its time waiting for one response at a
+// time and a long list runs into the per-module timeout on a remote target.
 //
-// One probe is always in flight, as in a loop. Extra ones run only while the
-// host has room for them: all calls against host together may add at most a third
-// of the concurrency limit the host limiter currently allows it. The limit is
-// re-read before every probe, so a host that is backed off (WAF block, 429s, a
-// paced CDN edge) is probed more narrowly at once, and --max-per-host 1 or 2 is
-// the plain loop. Requests still go through the requester and so through the rate
-// limiter, the host slots, the breaker and the request budget; once the call is
-// abandoned or cancelled the remaining probes are refused there without a send.
-//
-// A burst that trips a server's rate limit can use up the requester's transparent
-// retries, which one probe at a time would not. Probes throttled in a fanned-out
-// call are therefore repeated one by one at the end, until the server throttles
-// that as well.
+// It starts as that loop and widens by one probe at a time while the host
+// answers cleanly, up to maxExtraProbes for all calls against host together. The
+// first sign of distress (429, 503, WAF block, reset or timeout) ends the
+// fan-out against host for the rest of the scan, leaving the plain loop. Probes
+// that ran into it without a result are repeated one by one at the end, until a
+// repeat meets distress as well, so that a burst costs no findings.
 //
 // A panic in probe is re-raised on the caller's goroutine.
-func FanOutProbes(sc *ScanContext, client *http.Requester, host string, n int, probe func(i int, client *http.Requester) *output.ResultEvent) []*output.ResultEvent {
+func FanOutProbes(sc *ScanContext, client *http.Requester, host string, n int, probe func(i int) *output.ResultEvent) []*output.ResultEvent {
+	lanes := sc.probeLanesFor(host)
 	found := make([]*output.ResultEvent, n)
-	stats := make([]http.CallStats, n)
-	extras := sc.probeFanoutExtras(host)
-
+	suspect := make([]bool, n) // ran while the call met distress
 	// done reports each finished probe: true for the call's own lane, false for
-	// one that ran on an extra.
-	done := make(chan bool, n) // never blocks a finished probe
-	ownBusy, fannedOut := false, false
+	// an extra. Buffered, so a finished probe never blocks.
+	done := make(chan bool, n)
+	ownBusy := false
 	var wg conc.WaitGroup
 	for i := range n {
 		own := !ownBusy
-		for !own && !takeProbeExtra(extras, client.HostConcurrency(host)) {
+		for !own && !lanes.take(client.HostConcurrency(host)) {
 			own = <-done
 		}
-		if own {
-			ownBusy = true
-		} else {
-			fannedOut = true
-		}
+		ownBusy = true
 		wg.Go(func() {
 			defer func() {
 				if !own {
-					extras.Add(-1)
+					lanes.release()
 				}
 				done <- own
 			}()
-			found[i] = probe(i, client.WithProbeStats(&stats[i], false))
+			before := distressOf(client)
+			found[i] = probe(i)
+			suspect[i] = distressOf(client) > before
+			lanes.note(suspect[i])
 		})
 	}
 	wg.Wait()
 
-	repeat := fannedOut
+	paused := false
 	for i := range n {
-		if repeat && found[i] == nil && stats[i].Throttled.Load() > 0 {
-			stats[i] = http.CallStats{}
-			found[i] = probe(i, client.WithProbeStats(&stats[i], true))
-			repeat = stats[i].Throttled.Load() == 0
+		if !suspect[i] || found[i] != nil || !lanes.mayRepeat() {
+			continue
 		}
-		client.CallStats().Add(&stats[i])
+		if !paused {
+			paused = true
+			time.Sleep(probeRepeatPause)
+		}
+		before := distressOf(client)
+		found[i] = probe(i)
+		if distressOf(client) > before {
+			lanes.stopRepeating()
+		}
 	}
 
 	results := found[:0]
@@ -92,33 +104,73 @@ func FanOutProbes(sc *ScanContext, client *http.Requester, host string, n int, p
 	return results
 }
 
-// probeFanoutExtras is host's count of extra probes in flight, shared by every
-// FanOutProbes call of the scan; nil (no extras) without a scan context.
-func (sc *ScanContext) probeFanoutExtras(host string) *atomic.Int64 {
+// probeLanesFor is host's fan-out state, nil (a plain loop) without a scan context.
+func (sc *ScanContext) probeLanesFor(host string) *probeLanes {
 	if sc == nil {
 		return nil
 	}
-	if v, ok := sc.probeExtras.Load(host); ok {
-		return v.(*atomic.Int64)
-	}
-	v, _ := sc.probeExtras.LoadOrStore(host, new(atomic.Int64))
-	return v.(*atomic.Int64)
+	v, _ := sc.probeLanes.LoadOrStore(host, &probeLanes{})
+	return v.(*probeLanes)
 }
 
-// takeProbeExtra claims one extra probe under the host's current concurrency
-// limit, reporting false when none is free.
-func takeProbeExtra(extras *atomic.Int64, hostLimit int) bool {
-	if extras == nil {
+// take claims an extra probe, reporting false when the host has none free.
+func (l *probeLanes) take(hostLimit int) bool {
+	if l == nil {
 		return false
 	}
-	allowed := int64(min(hostLimit/probeFanoutShare, maxProbeFanout))
-	for {
-		cur := extras.Load()
-		if cur >= allowed {
-			return false
-		}
-		if extras.CompareAndSwap(cur, cur+1) {
-			return true
-		}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopped || l.inUse >= min(l.width, hostLimit/extraProbeShare) {
+		return false
 	}
+	l.inUse++
+	l.fanned = true
+	return true
+}
+
+func (l *probeLanes) release() {
+	l.mu.Lock()
+	l.inUse--
+	l.mu.Unlock()
+}
+
+// note records a finished probe and whether its call met distress meanwhile.
+func (l *probeLanes) note(distressed bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if distressed {
+		l.stopped = true
+		return
+	}
+	if l.healthy++; l.healthy >= widenAfterHealthy && l.width < maxExtraProbes {
+		l.healthy = 0
+		l.width++
+	}
+}
+
+// mayRepeat reports whether a probe lost to distress is worth repeating: only
+// once extras have run, since a plain loop never repeats.
+func (l *probeLanes) mayRepeat() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.fanned && !l.noRepeat
+}
+
+func (l *probeLanes) stopRepeating() {
+	l.mu.Lock()
+	l.noRepeat = true
+	l.mu.Unlock()
+}
+
+func distressOf(client *http.Requester) int64 {
+	if cs := client.CallStats(); cs != nil {
+		return cs.Distress.Load()
+	}
+	return 0
 }

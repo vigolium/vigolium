@@ -312,10 +312,9 @@ type ScanContext struct {
 	endpointMemoCache  *lru.Cache[string, memoEntry]
 	endpointMemoFlight singleflight.Group
 
-	// Extra path probes in flight per host (host → *atomic.Int64), so the
-	// fan-out of concurrent module calls against one host is bounded together.
-	// See FanOutProbes.
-	probeExtras sync.Map
+	// Path-probe fan-out state per host (host → *probeLanes), shared by all
+	// module calls against it. See FanOutProbes.
+	probeLanes sync.Map
 }
 
 func (sc *ScanContext) cookiePolicies() *CookiePolicyRegistry {

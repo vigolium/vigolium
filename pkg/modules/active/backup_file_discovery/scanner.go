@@ -105,8 +105,8 @@ func (m *Module) ScanPerHost(
 	var results []*output.ResultEvent
 
 	for _, base := range bases {
-		results = append(results, modkit.FanOutProbes(scanCtx, httpClient, host, len(paths), func(i int, client *http.Requester) *output.ResultEvent {
-			return m.probePath(ctx, client, scanCtx, base+paths[i], fp)
+		results = append(results, modkit.FanOutProbes(scanCtx, httpClient, host, len(paths), func(i int) *output.ResultEvent {
+			return m.probePath(ctx, httpClient, scanCtx, base+paths[i], fp)
 		})...)
 	}
 

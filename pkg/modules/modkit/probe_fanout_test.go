@@ -2,6 +2,7 @@ package modkit_test
 
 import (
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,26 +54,30 @@ func TestFanOutProbesWidthAndOrder(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		maxPerHost int
-		want       int64 // 1 + a third of the limit, at most 1 + 16
-	}{{1, 1}, {2, 1}, {3, 2}, {10, 4}, {40, 14}, {200, 17}} {
+		want       int64 // 1 + a third of the limit, at most 1 + 7
+	}{{1, 1}, {2, 1}, {3, 2}, {10, 4}, {40, 8}, {200, 8}} {
 		t.Run(fmt.Sprint(tc.maxPerHost), func(t *testing.T) {
 			t.Parallel()
 			client, _ := fanoutClient(t, tc.maxPerHost)
 			var g gauge
 			full := make(chan struct{})
-			const n = 60
+			var once sync.Once
+			const n, widened = 200, 100 // the width is earned well before probe 100
 			var ran [n]atomic.Int64
-			res := modkit.FanOutProbes(&modkit.ScanContext{}, client, fanoutHost, n, func(i int, _ *http.Requester) *output.ResultEvent {
+			res := modkit.FanOutProbes(&modkit.ScanContext{}, client, fanoutHost, n, func(i int) *output.ResultEvent {
 				defer g.leave()
 				ran[i].Add(1)
-				// Hold the first probes until the expected width is in flight, so a
-				// sequential loop fails here instead of depending on timing.
-				if g.enter() == tc.want && i < int(tc.want) {
-					close(full)
-				}
-				select {
-				case <-full:
-				case <-time.After(20 * time.Second):
+				// Hold probes until the expected width is in flight, so a loop that
+				// never widens fails here instead of depending on timing.
+				if cur := g.enter(); i >= widened {
+					if cur == tc.want {
+						once.Do(func() { close(full) })
+					}
+					select {
+					case <-full:
+					case <-time.After(20 * time.Second):
+						t.Error("never reached the expected width")
+					}
 				}
 				time.Sleep(time.Duration(n-i) * 20 * time.Microsecond) // later ones finish first
 				if i%3 == 0 {
@@ -107,7 +112,7 @@ func TestFanOutProbesSharesExtrasAcrossCalls(t *testing.T) {
 	const calls = 5
 	for range calls {
 		wg.Go(func() {
-			modkit.FanOutProbes(sc, client, fanoutHost, 100, func(int, *http.Requester) *output.ResultEvent {
+			modkit.FanOutProbes(sc, client, fanoutHost, 100, func(int) *output.ResultEvent {
 				g.enter()
 				defer g.leave()
 				time.Sleep(200 * time.Microsecond)
@@ -124,7 +129,7 @@ func TestFanOutProbesNarrowsWhenHostIsPaced(t *testing.T) {
 	client, limiter := fanoutClient(t, 40)
 	limiter.PreArm(fanoutHost, "edge") // 40 → 10
 	var g gauge
-	modkit.FanOutProbes(&modkit.ScanContext{}, client, fanoutHost, 100, func(int, *http.Requester) *output.ResultEvent {
+	modkit.FanOutProbes(&modkit.ScanContext{}, client, fanoutHost, 100, func(int) *output.ResultEvent {
 		g.enter()
 		defer g.leave()
 		time.Sleep(200 * time.Microsecond)
@@ -136,16 +141,16 @@ func TestFanOutProbesNarrowsWhenHostIsPaced(t *testing.T) {
 func TestFanOutProbesSequentialWithoutScanContextOrLimiter(t *testing.T) {
 	t.Parallel()
 	client, _ := fanoutClient(t, 40)
-	for name, run := range map[string]func(func(int, *http.Requester) *output.ResultEvent){
-		"no scan context": func(p func(int, *http.Requester) *output.ResultEvent) {
+	for name, run := range map[string]func(func(int) *output.ResultEvent){
+		"no scan context": func(p func(int) *output.ResultEvent) {
 			modkit.FanOutProbes(nil, client, fanoutHost, 20, p)
 		},
-		"no client": func(p func(int, *http.Requester) *output.ResultEvent) {
+		"no client": func(p func(int) *output.ResultEvent) {
 			modkit.FanOutProbes(&modkit.ScanContext{}, nil, fanoutHost, 20, p)
 		},
 	} {
 		var g gauge
-		run(func(int, *http.Requester) *output.ResultEvent {
+		run(func(int) *output.ResultEvent {
 			g.enter()
 			defer g.leave()
 			time.Sleep(100 * time.Microsecond)
@@ -163,7 +168,7 @@ func TestFanOutProbesPanicReachesCaller(t *testing.T) {
 	client, _ := fanoutClient(t, 40)
 	sc := &modkit.ScanContext{}
 	assert.Panics(t, func() {
-		modkit.FanOutProbes(sc, client, fanoutHost, 30, func(i int, _ *http.Requester) *output.ResultEvent {
+		modkit.FanOutProbes(sc, client, fanoutHost, 30, func(i int) *output.ResultEvent {
 			if i == 7 {
 				panic("boom")
 			}
@@ -172,18 +177,41 @@ func TestFanOutProbesPanicReachesCaller(t *testing.T) {
 	})
 }
 
-// Probes a burst got throttled are repeated once the burst is over, and their
-// first, discarded attempt does not mark the call as throttled.
-func TestFanOutProbesRepeatsThrottled(t *testing.T) {
+// The fan-out earns its width: the first probes run alone.
+func TestFanOutProbesStartsSequential(t *testing.T) {
+	t.Parallel()
+	client, _ := fanoutClient(t, 40)
+	var g gauge
+	modkit.FanOutProbes(&modkit.ScanContext{}, client, fanoutHost, 10, func(int) *output.ResultEvent {
+		g.enter()
+		defer g.leave()
+		time.Sleep(time.Millisecond)
+		return nil
+	})
+	assert.EqualValues(t, 1, g.peak.Load())
+}
+
+// The first distress ends the fan-out against the host for later calls too, and
+// the probes it cost are repeated once each.
+func TestFanOutProbesStopsOnDistressAndRepeats(t *testing.T) {
 	t.Parallel()
 	client, _ := fanoutClient(t, 40)
 	client = client.WithCall(nil, nil)
-	const n = 30
+	sc := &modkit.ScanContext{}
+	const n, bad = 200, 100
+	var g, after gauge
 	var runs [n]atomic.Int64
-	res := modkit.FanOutProbes(&modkit.ScanContext{}, client, fanoutHost, n, func(i int, c *http.Requester) *output.ResultEvent {
+	res := modkit.FanOutProbes(sc, client, fanoutHost, n, func(i int) *output.ResultEvent {
+		// Extras in flight when it happens may still finish, hence the margin.
+		if i > bad+20 && runs[i].Load() == 0 {
+			after.enter()
+			defer after.leave()
+		}
+		g.enter()
+		defer g.leave()
 		time.Sleep(time.Millisecond)
-		if runs[i].Add(1) == 1 && i%10 == 5 {
-			c.CallStats().Throttled.Add(1)
+		if runs[i].Add(1) == 1 && i == bad {
+			client.CallStats().Distress.Add(1)
 			return nil
 		}
 		return &output.ResultEvent{URL: fmt.Sprint(i)}
@@ -192,25 +220,41 @@ func TestFanOutProbesRepeatsThrottled(t *testing.T) {
 	for i, r := range res {
 		assert.Equal(t, fmt.Sprint(i), r.URL)
 	}
-	assert.Zero(t, client.CallStats().Throttled.Load())
+	assert.EqualValues(t, 2, runs[bad].Load())
+	assert.Greater(t, g.peak.Load(), int64(1))
+	assert.EqualValues(t, 1, after.peak.Load())
+
+	var later gauge
+	modkit.FanOutProbes(sc, client, fanoutHost, n, func(int) *output.ResultEvent {
+		later.enter()
+		defer later.leave()
+		time.Sleep(50 * time.Microsecond)
+		return nil
+	})
+	assert.EqualValues(t, 1, later.peak.Load())
 }
 
-// A host that throttles the repeats too gets one of them, not a second pass
-// over the whole list, and the call is still reported as throttled.
-func TestFanOutProbesStopsRepeatingOnThrottlingHost(t *testing.T) {
+// A host that refuses the repeats too gets one of them for the whole scan, not a
+// second pass over the list, and one that never fanned out gets none.
+func TestFanOutProbesBoundsRepeats(t *testing.T) {
 	t.Parallel()
 	client, _ := fanoutClient(t, 40)
 	client = client.WithCall(nil, nil)
-	const n = 30
-	var runs atomic.Int64
-	modkit.FanOutProbes(&modkit.ScanContext{}, client, fanoutHost, n, func(_ int, c *http.Requester) *output.ResultEvent {
-		runs.Add(1)
-		time.Sleep(time.Millisecond)
-		c.CallStats().Throttled.Add(1)
-		c.CallStats().TransportErrors.Add(1)
-		return nil
-	})
-	assert.EqualValues(t, n+1, runs.Load())
-	assert.EqualValues(t, n, client.CallStats().Throttled.Load())
-	assert.EqualValues(t, n, client.CallStats().TransportErrors.Load())
+	const n = 100
+	run := func(sc *modkit.ScanContext, healthy int) int64 {
+		var runs atomic.Int64
+		modkit.FanOutProbes(sc, client, fanoutHost, n, func(i int) *output.ResultEvent {
+			runs.Add(1)
+			time.Sleep(100 * time.Microsecond)
+			if i >= healthy {
+				client.CallStats().Distress.Add(1)
+			}
+			return nil
+		})
+		return runs.Load()
+	}
+	sc := &modkit.ScanContext{}
+	assert.EqualValues(t, n+1, run(sc, 50))
+	assert.EqualValues(t, n, run(sc, 0))
+	assert.EqualValues(t, n, run(&modkit.ScanContext{}, 0))
 }
