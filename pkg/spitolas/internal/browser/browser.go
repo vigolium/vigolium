@@ -1220,6 +1220,13 @@ func validateBrowserBin(binPath string) bool {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, binPath, "--version")
+	// Google's Linux launcher script creates $XDG_DATA_HOME (by default
+	// ~/.local/share/applications) before it starts Chrome, even for --version.
+	// Point it at a scratch directory so a probe writes nothing under HOME.
+	if dataHome, err := scratch.MkdirTemp("browser-probe-*"); err == nil {
+		defer func() { _ = os.RemoveAll(dataHome) }()
+		cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false
