@@ -58,7 +58,7 @@ func (r *Runner) runHeuristicsCheckPhase(ctx context.Context, infra *phaseInfra)
 	results := make(map[string]*HeuristicsResult, len(r.options.Targets))
 	var resultsMu sync.Mutex
 	progress := r.currentPhase.Load().trackTargets(len(r.options.Targets))
-	forEachTarget(ctx, r.options.Targets, probeServer(r.options.ProxyURL), func(target string) {
+	forEachTarget(ctx, r.options.Targets, maxProbesPerServer, probeServer(r.options.ProxyURL), func(target string) {
 		if ctx.Err() != nil {
 			return
 		}

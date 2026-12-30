@@ -158,7 +158,7 @@ func fetchPreflight(ctx context.Context, requester *http.Requester, target strin
 // probePreflightTargets fetches every distinct target concurrently (see
 // forEachTarget) and returns the answers by preflightKey. A target skipped
 // because ctx was cancelled has no entry.
-func probePreflightTargets(ctx context.Context, requester *http.Requester, targets []string, serverOf probeServerFunc, retryTimeouts bool) map[string]*preflightProbe {
+func probePreflightTargets(ctx context.Context, requester *http.Requester, targets []string, perServer int, serverOf probeServerFunc, retryTimeouts bool) map[string]*preflightProbe {
 	out := make(map[string]*preflightProbe, len(targets))
 	var mu sync.Mutex
 	seen := make(map[string]struct{}, len(targets))
@@ -171,7 +171,7 @@ func probePreflightTargets(ctx context.Context, requester *http.Requester, targe
 		seen[key] = struct{}{}
 		distinct = append(distinct, target)
 	}
-	forEachTarget(ctx, distinct, serverOf, func(target string) {
+	forEachTarget(ctx, distinct, perServer, serverOf, func(target string) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -242,7 +242,7 @@ func (r *Runner) runPreflight(ctx context.Context, infra *phaseInfra, admitted [
 	}
 	// Priority lane: the whole scan waits on this answer, so it may use a
 	// host's reserved headroom instead of queueing behind module traffic.
-	probes := probePreflightTargets(ctx, infra.httpRequester.WithLane(egress.LanePriority), admitted, probeServer(r.options.ProxyURL), true)
+	probes := probePreflightTargets(ctx, infra.httpRequester.WithLane(egress.LanePriority), admitted, maxProbesPerServer, probeServer(r.options.ProxyURL), true)
 	reached, checked := applyPreflightTally(o, admitted, probes)
 	if !checked {
 		// Interrupted: no verdict. The phase loop records the cancellation.

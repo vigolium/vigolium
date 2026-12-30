@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/vigolium/vigolium/pkg/core"
+	"github.com/vigolium/vigolium/pkg/diagnostics"
 	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/input/source"
 	"github.com/vigolium/vigolium/pkg/output"
@@ -23,7 +24,8 @@ import (
 // Targets that did not answer the preflight are checked again after the others,
 // with the preflight's fan-out, and only those that answer now are fetched: a
 // target that has come back is seeded, and a list of dead hosts is not waited
-// out at --concurrency.
+// out at --concurrency. Without a wider fan-out than that, they are fetched like
+// the others.
 func (r *Runner) seedCLITargets(ctx context.Context, infra *phaseInfra) error {
 	r.printPhaseStart("Seed", "ingest CLI targets into database (discovery skipped)")
 
@@ -51,7 +53,7 @@ func (r *Runner) seedCLITargets(ctx context.Context, infra *phaseInfra) error {
 	}
 
 	input, recheck := r.inputSource, (*recheckSource)(nil)
-	if r.anyTargetDown() {
+	if probeWidth(diagnostics.OpenFileLimit()) > r.options.Concurrency && r.anyTargetDown() {
 		recheck = r.recheckUnreachable(infra)
 		input = recheck
 	}
@@ -109,7 +111,9 @@ func (r *Runner) recheckUnreachable(infra *phaseInfra) *recheckSource {
 		InputSource: r.inputSource,
 		down:        r.targetDown,
 		recheck: func(ctx context.Context, targets []string) map[string]*preflightProbe {
-			return probePreflightTargets(ctx, infra.httpRequester, targets, probeServer(r.options.ProxyURL), false)
+			// Per server, what the seed's workers would send it.
+			perServer := max(r.options.Concurrency, 1)
+			return probePreflightTargets(ctx, infra.httpRequester, targets, perServer, probeServer(r.options.ProxyURL), false)
 		},
 	}
 }

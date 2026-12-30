@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	// maxProbesPerServer caps how many targets are probed at once on one
-	// server, by resolved address, so names or URLs that share a machine never
-	// add up to more. It is also the cap on name lookups in flight.
+	// maxProbesPerServer caps how many targets the preflight and the heuristics
+	// check probe at once on one server, by resolved address, so names or URLs
+	// that share a machine never add up to more.
 	maxProbesPerServer = 20
 	// probeLookupWait is how long a name lookup may take before its target is
 	// probed as one without a known address.
@@ -89,20 +89,20 @@ func lookupServer(ctx context.Context, host string) (string, bool) {
 }
 
 // forEachTarget calls fn once for every target and returns when all calls have:
-// at most probeWidth at once, and at most maxProbesPerServer of them for one
-// server or for targets whose server is not known.
-func forEachTarget(ctx context.Context, targets []string, serverOf probeServerFunc, fn func(target string)) {
+// at most probeWidth at once, and at most perServer of them for one server, for
+// targets whose server is not known, or looking a name up.
+func forEachTarget(ctx context.Context, targets []string, perServer int, serverOf probeServerFunc, fn func(target string)) {
 	var mu sync.Mutex
 	servers := make(map[string]chan struct{})
 	slotsOf := func(server string) chan struct{} {
 		mu.Lock()
 		defer mu.Unlock()
 		if servers[server] == nil {
-			servers[server] = make(chan struct{}, maxProbesPerServer)
+			servers[server] = make(chan struct{}, perServer)
 		}
 		return servers[server]
 	}
-	lookups := make(chan struct{}, maxProbesPerServer)
+	lookups := make(chan struct{}, perServer)
 
 	p := pool.New().WithMaxGoroutines(probeWidth(diagnostics.OpenFileLimit()))
 	for _, target := range targets {

@@ -105,7 +105,7 @@ func TestForEachTargetBounds(t *testing.T) {
 	var perServer, all inFlight
 	var mu sync.Mutex
 	var got []string
-	forEachTarget(context.Background(), targets, serverOf, func(target string) {
+	forEachTarget(context.Background(), targets, maxProbesPerServer, serverOf, func(target string) {
 		mu.Lock()
 		got = append(got, target)
 		mu.Unlock()
@@ -127,7 +127,7 @@ func TestForEachTargetBounds(t *testing.T) {
 			t.Errorf("%s: %d in flight, cap %d", server, n, maxProbesPerServer)
 		}
 	}
-	forEachTarget(context.Background(), nil, serverOf, func(string) { t.Error("called for an empty list") })
+	forEachTarget(context.Background(), nil, maxProbesPerServer, serverOf, func(string) { t.Error("called for an empty list") })
 }
 
 // needWideProbes skips a test of the full width under a low open-file limit.
@@ -158,7 +158,7 @@ func TestForEachTargetWidth(t *testing.T) {
 	for i := range targets {
 		targets[i] = fmt.Sprintf("h%d", i)
 	}
-	forEachTarget(context.Background(), targets,
+	forEachTarget(context.Background(), targets, maxProbesPerServer,
 		func(_ context.Context, target string) (string, bool) { return target, true },
 		func(string) { meet.wait() })
 	meet.check(t)
@@ -175,7 +175,7 @@ func TestForEachTargetPanic(t *testing.T) {
 	for i := range targets {
 		targets[i] = fmt.Sprint(i)
 	}
-	forEachTarget(context.Background(), targets,
+	forEachTarget(context.Background(), targets, maxProbesPerServer,
 		func(context.Context, string) (string, bool) { return "one", true },
 		func(string) { panic("boom") })
 }
