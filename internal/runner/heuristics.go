@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
 	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/terminal"
@@ -39,24 +38,6 @@ type HeuristicsResult struct {
 	fromPreflight bool
 }
 
-// maxHeuristicsProbeConcurrency caps how many target root pages are probed in
-// parallel. Each target is usually a distinct host (so the per-host rate limiter
-// doesn't serialize them); the cap keeps a huge target list from opening too many
-// connections at once.
-const maxHeuristicsProbeConcurrency = 20
-
-// heuristicsProbeConcurrency returns the worker count for the parallel root-page
-// probe: the smaller of the target count and the cap, with a floor of 1.
-func heuristicsProbeConcurrency(targets int) int {
-	if targets < 1 {
-		return 1
-	}
-	if targets > maxHeuristicsProbeConcurrency {
-		return maxHeuristicsProbeConcurrency
-	}
-	return targets
-}
-
 // runHeuristicsCheckPhase probes the root page of each CLI target and
 // classifies the response to decide whether spidering is worthwhile.
 func (r *Runner) runHeuristicsCheckPhase(ctx context.Context, infra *phaseInfra) (map[string]*HeuristicsResult, error) {
@@ -70,31 +51,26 @@ func (r *Runner) runHeuristicsCheckPhase(ctx context.Context, infra *phaseInfra)
 
 	// Probe every target's root page concurrently — each probe is one to three
 	// blocking requests, and targets are typically distinct hosts, so a serial
-	// loop pays the full sum of per-target latency for nothing. The per-host rate
-	// limiter still bounds same-host concurrency. Results are collected under a
-	// mutex; the per-target log lines are emitted afterwards in target order so
-	// the phase output stays deterministic regardless of probe completion order.
+	// loop pays the full sum of per-target latency for nothing. forEachTarget
+	// bounds same-host concurrency. Results are collected under a mutex; the
+	// per-target log lines are emitted afterwards in target order so the phase
+	// output stays deterministic regardless of probe completion order.
 	results := make(map[string]*HeuristicsResult, len(r.options.Targets))
 	var resultsMu sync.Mutex
-	probePool := pool.New().WithMaxGoroutines(heuristicsProbeConcurrency(len(r.options.Targets)))
 	progress := r.currentPhase.Load().trackTargets(len(r.options.Targets))
-	for _, target := range r.options.Targets {
-		target := target
+	forEachTarget(r.options.Targets, probeConcurrency(r.options.ProxyURL, r.options.Targets), func(target string) {
+		if ctx.Err() != nil {
+			return
+		}
 		rootURL := normalizeToRoot(target)
-		probePool.Go(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			// A root preflight already fetched is classified from its bytes
-			// rather than requested again.
-			result := probeTarget(ctx, infra.httpRequester, rootURL, level, r.preflightFor(rootURL))
-			resultsMu.Lock()
-			results[target] = result
-			resultsMu.Unlock()
-			progress.Add(1)
-		})
-	}
-	probePool.Wait()
+		// A root preflight already fetched is classified from its bytes
+		// rather than requested again.
+		result := probeTarget(ctx, infra.httpRequester, rootURL, level, r.preflightFor(rootURL))
+		resultsMu.Lock()
+		results[target] = result
+		resultsMu.Unlock()
+		progress.Add(1)
+	})
 
 	for _, target := range r.options.Targets {
 		result := results[target]

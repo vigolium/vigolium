@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sourcegraph/conc/pool"
 	"github.com/vigolium/vigolium/pkg/core/egress"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/http"
@@ -156,36 +155,35 @@ func fetchPreflight(ctx context.Context, requester *http.Requester, target strin
 	return p
 }
 
-// probePreflightTargets fetches every distinct target concurrently (bounded
-// like the heuristics probe) and returns the answers by preflightKey. A target
-// skipped because ctx was cancelled has no entry.
-func probePreflightTargets(ctx context.Context, requester *http.Requester, targets []string) map[string]*preflightProbe {
+// probePreflightTargets fetches every distinct target concurrently (see
+// forEachTarget, at most width at once) and returns the answers by
+// preflightKey. A target skipped because ctx was cancelled has no entry.
+func probePreflightTargets(ctx context.Context, requester *http.Requester, targets []string, width int) map[string]*preflightProbe {
 	out := make(map[string]*preflightProbe, len(targets))
 	var mu sync.Mutex
 	seen := make(map[string]struct{}, len(targets))
-	p := pool.New().WithMaxGoroutines(heuristicsProbeConcurrency(len(targets)))
+	distinct := make([]string, 0, len(targets))
 	for _, target := range targets {
 		key := preflightKey(target)
 		if _, dup := seen[key]; dup {
 			continue
 		}
 		seen[key] = struct{}{}
-		target := target
-		p.Go(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			probe := fetchPreflight(ctx, requester, target)
-			// A request cut off by cancellation says nothing about the target.
-			if !probe.reached && ctx.Err() != nil {
-				return
-			}
-			mu.Lock()
-			out[key] = probe
-			mu.Unlock()
-		})
+		distinct = append(distinct, target)
 	}
-	p.Wait()
+	forEachTarget(distinct, width, func(target string) {
+		if ctx.Err() != nil {
+			return
+		}
+		probe := fetchPreflight(ctx, requester, target)
+		// A request cut off by cancellation says nothing about the target.
+		if !probe.reached && ctx.Err() != nil {
+			return
+		}
+		mu.Lock()
+		out[preflightKey(target)] = probe
+		mu.Unlock()
+	})
 	return out
 }
 
@@ -237,13 +235,14 @@ func applyPreflightTally(o *database.PhaseOutcome, admitted []string, probes map
 // Unreachable targets are kept in the plan when others answered: dropping them
 // would save the later phases' timeouts but turn a transient blip into a silent
 // drop. The row says which ones did not answer (targets_unreachable, partial).
+// The seed phase gives each of them one more attempt (see seedCLITargets).
 func (r *Runner) runPreflight(ctx context.Context, infra *phaseInfra, admitted []string, o *database.PhaseOutcome) error {
 	if infra == nil || infra.httpRequester == nil || len(admitted) == 0 {
 		return nil
 	}
 	// Priority lane: the whole scan waits on this answer, so it may use a
 	// host's reserved headroom instead of queueing behind module traffic.
-	probes := probePreflightTargets(ctx, infra.httpRequester.WithLane(egress.LanePriority), admitted)
+	probes := probePreflightTargets(ctx, infra.httpRequester.WithLane(egress.LanePriority), admitted, probeConcurrency(r.options.ProxyURL, admitted))
 	reached, checked := applyPreflightTally(o, admitted, probes)
 	if !checked {
 		// Interrupted: no verdict. The phase loop records the cancellation.

@@ -629,6 +629,10 @@ drainLoop:
 			// already gives.
 			drainDelay = min(drainDelay*2, drainPollMax)
 			drainTimer.Reset(drainDelay)
+			// Items fed but not yet picked up are not in flight, but they are not
+			// done either: closing itemCh now would let the workers exit past
+			// them. Read before inFlight, which an item joins on its way out.
+			queued := len(itemCh)
 			cur := e.pool.inFlight.Load()
 			if cur < prevInFlight {
 				lastProgress = time.Now() // a worker completed an item
@@ -652,7 +656,7 @@ drainLoop:
 				idleSince = time.Time{}
 				continue
 			}
-			if cur != 0 || len(e.pool.feedbackCh) != 0 {
+			if queued != 0 || cur != 0 || len(e.pool.feedbackCh) != 0 {
 				idleSince = time.Time{}
 				if stallTimeout > 0 && time.Since(lastProgress) >= stallTimeout {
 					zap.L().Warn("feedback drain abandoned: workers still in flight but no progress within stall timeout (a module may be ignoring cancellation)",

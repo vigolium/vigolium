@@ -152,3 +152,27 @@ func serviceFor(t *testing.T, rawURL string) *httpmsg.Service {
 	}
 	return rr.Service()
 }
+
+// A WithoutRetries view makes one attempt; the requester it came from keeps
+// its retries.
+func TestWithoutRetries(t *testing.T) {
+	var hits atomic.Int64
+	srv := flakyServer(t, 100, &hits)
+	r := newRetryRequester(t, 1, 3*time.Second)
+	get, _ := httpmsg.GetRawRequestFromURL(srv.URL + "/")
+	for _, tc := range []struct {
+		r    *Requester
+		want int64
+	}{{r.WithoutRetries(), 1}, {r, 2}} {
+		hits.Store(0)
+		if _, _, err := tc.r.Execute(get, Options{NoClustering: true}); err == nil {
+			t.Fatal("want a transport error")
+		}
+		if n := hits.Load(); n != tc.want {
+			t.Errorf("attempts = %d, want %d", n, tc.want)
+		}
+	}
+	if (*Requester)(nil).WithoutRetries() != nil {
+		t.Error("nil receiver must stay nil")
+	}
+}

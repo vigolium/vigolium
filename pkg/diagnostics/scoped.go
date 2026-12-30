@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 	"github.com/vigolium/vigolium/pkg/terminal"
 )
@@ -86,7 +87,7 @@ type ScopedDeps struct {
 // Probes are the side-effecting checks, replaceable in tests.
 var (
 	scopedFreeBytes = freeBytes
-	scopedFDLimit   = fdLimit
+	scopedFDLimit   = network.OpenFileLimit
 	scopedDial      = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
