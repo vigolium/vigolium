@@ -9,8 +9,8 @@ import (
 // fewMatchesMax is the most matches a page is read from directly.
 const fewMatchesMax = 500
 
-// fewMatches reports whether so few records pass the host, method and status
-// filters that reading all of them beats walking the project.
+// fewMatches reports whether so few records pass the host and method filters
+// that reading all of them beats walking the project.
 //
 // SQLite answers `WHERE project AND hostname = ? ORDER BY created_at LIMIT n`
 // from idx_records_project_created_uuid, betting that the page fills early. For
@@ -18,13 +18,17 @@ const fewMatchesMax = 500
 // is read to find a handful. The planner cannot tell: its statistics are
 // averages per index, so it picks the same plan for rare and common values.
 //
+// The probe reads at most fewMatchesMax+1 entries of an index that starts with
+// the filtered columns. The status filter is left out of it: no index leads with
+// status_code, so few matches would cost a scan of everything else that passes.
+//
 // The answer only picks between two queries that return the same page, so a
 // store that changes in between, or a probe that fails, cannot affect results.
 func (qb *QueryBuilder) fewMatches(ctx context.Context) bool {
 	f := &qb.filters
 	if qb.db.Driver() == driverPostgres || // keeps statistics per value
 		f.ProjectUUID == "" || f.Limit <= 0 ||
-		!(qb.hasExactHost() || len(f.Methods) > 0 || len(f.StatusCodes) > 0) ||
+		(!qb.hasExactHost() && len(f.Methods) == 0) ||
 		qb.keysetOrder().expr != "r.created_at" ||
 		len(f.RecordUUIDs) > 0 || len(f.Severity) > 0 { // an index of their own, or a join
 		return false
@@ -41,9 +45,9 @@ func (qb *QueryBuilder) hasExactHost() bool {
 	return h.Host != "" && !h.Glob()
 }
 
-// matchingRowids selects the rowid of every record that passes the host, method
-// and status filters, from an index that covers them. It can select more than
-// the full filter set does, never less.
+// matchingRowids selects the rowid of every record that passes the host and method
+// filters, from an index that covers them. It can select more than the full
+// filter set does, never less.
 func (qb *QueryBuilder) matchingRowids() *bun.SelectQuery {
 	q := qb.db.NewSelect().TableExpr("http_records AS r").ColumnExpr("r.rowid").
 		Where("r.project_uuid = ?", qb.filters.ProjectUUID)
@@ -52,9 +56,6 @@ func (qb *QueryBuilder) matchingRowids() *bun.SelectQuery {
 	}
 	if len(qb.filters.Methods) > 0 {
 		q.Where("r.method IN (?)", bun.List(qb.filters.Methods))
-	}
-	if len(qb.filters.StatusCodes) > 0 {
-		q.Where("r.status_code IN (?)", bun.List(qb.filters.StatusCodes))
 	}
 	return q
 }

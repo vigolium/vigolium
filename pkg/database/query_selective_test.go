@@ -228,7 +228,9 @@ func TestFewMatchesPageDoesNotWalkProject(t *testing.T) {
 			"rare host":   {QueryFilters{HostPattern: "rare.test"}, 5},
 			"absent host": {QueryFilters{HostPattern: "absent.test"}, 0},
 			"rare method": {QueryFilters{Methods: []string{"OPTIONS"}}, 6},
-			"rare status": {QueryFilters{StatusCodes: []int{418}}, 5},
+			"rare host, common method": {
+				QueryFilters{HostPattern: "rare.test", Methods: []string{"GET", "POST"}, StatusCodes: []int{200, 404, 418}}, 5,
+			},
 		} {
 			tc.filters.ProjectUUID, tc.filters.Limit = DefaultProjectUUID, 50
 			for route, list := range map[string]func(*QueryBuilder) ([]*HTTPRecord, error){
@@ -293,17 +295,27 @@ func queryPlan(t *testing.T, db *DB, stmt string) []string {
 func TestManyMatchesRunPlainQuery(t *testing.T) {
 	base := newTestDB(t)
 	seedSelective(t, base, 6000)
+	t.Run("no statistics", func(t *testing.T) { checkManyMatches(t, base) })
+	if _, err := base.Exec("ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("analyzed", func(t *testing.T) { checkManyMatches(t, base) })
+}
+
+func checkManyMatches(t *testing.T, base *DB) {
 	for name, tc := range map[string]struct {
 		filters QueryFilters
 		probes  int
+		search  string // the index terms the probe must use
 	}{
-		"common host":   {QueryFilters{HostPattern: "app1.test", Limit: 50}, 1},
-		"common method": {QueryFilters{Methods: []string{"GET"}, Limit: 50}, 1},
-		"common status": {QueryFilters{StatusCodes: []int{200}, Limit: 50}, 1},
-		"no filter":     {QueryFilters{Limit: 50}, 0},
-		"host glob":     {QueryFilters{HostPattern: "rar*", Limit: 50}, 0},
-		"no limit":      {QueryFilters{HostPattern: "rare.test"}, 0},
-		"other order":   {QueryFilters{HostPattern: "rare.test", SortBy: "path", Limit: 50}, 0},
+		"common host":     {QueryFilters{HostPattern: "app1.test", Limit: 50}, 1, "(project_uuid=? AND hostname=?"},
+		"common method":   {QueryFilters{Methods: []string{"GET"}, Limit: 50}, 1, "(project_uuid=? AND method=?"},
+		"host and method": {QueryFilters{HostPattern: "app1.test", Methods: []string{"GET"}, StatusCodes: []int{404}, Limit: 50}, 1, "hostname=? AND method=?"},
+		"status alone":    {QueryFilters{StatusCodes: []int{418}, Limit: 50}, 0, ""},
+		"no filter":       {QueryFilters{Limit: 50}, 0, ""},
+		"host glob":       {QueryFilters{HostPattern: "rar*", Limit: 50}, 0, ""},
+		"no limit":        {QueryFilters{HostPattern: "rare.test"}, 0, ""},
+		"other order":     {QueryFilters{HostPattern: "rare.test", SortBy: "path", Limit: 50}, 0, ""},
 	} {
 		tc.filters.ProjectUUID = DefaultProjectUUID
 		db, log := logStatements(base)
@@ -317,6 +329,12 @@ func TestManyMatchesRunPlainQuery(t *testing.T) {
 		}
 		if tc.probes == 1 && !strings.Contains(log.list[0], fmt.Sprintf("LIMIT %d)", fewMatchesMax+1)) {
 			t.Errorf("%s: unbounded probe: %s", name, log.list[0])
+		}
+		if tc.probes == 1 {
+			plan := strings.Join(queryPlan(t, base, log.list[0]), "\n")
+			if !strings.Contains(plan, "COVERING INDEX") || !strings.Contains(plan, tc.search) {
+				t.Errorf("%s: the probe does not search by %s:\n%s", name, tc.search, plan)
+			}
 		}
 		plain := NewQueryBuilder(db, tc.filters).BuildRecordsQuery().Model(&[]*HTTPRecord{}).String()
 		if got := log.list[tc.probes]; got != plain {
@@ -335,7 +353,6 @@ func BenchmarkFewMatchesPage(b *testing.B) {
 		{"rare-host", QueryFilters{HostPattern: "rare.test"}},
 		{"rare-method", QueryFilters{Methods: []string{"OPTIONS"}}},
 		{"common-host", QueryFilters{HostPattern: "app1.test"}},
-		{"rare-status", QueryFilters{StatusCodes: []int{418}}},
 	} {
 		bc.f.ProjectUUID, bc.f.Limit = DefaultProjectUUID, 50
 		b.Run(bc.name, func(b *testing.B) {
