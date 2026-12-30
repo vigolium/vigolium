@@ -194,7 +194,6 @@ known_issue_scan:
   enrich_targets: false         # host-level only (faster)
 
 dynamic-assessment:
-  max_findings_per_module: 10   # cap noisy modules
   enabled_modules:
     active_modules:
       - sqli-error-based

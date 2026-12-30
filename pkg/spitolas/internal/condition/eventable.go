@@ -204,42 +204,6 @@ func (ecc *EventableConditionChecker) Count() int {
 	return len(ecc.conditions)
 }
 
-// Predefined condition factories
-
-// WhenURLContains creates a condition that only applies when URL contains substring.
-func WhenURLContains(substring string) *EventableCondition {
-	return NewEventableCondition().WithURLContains(substring)
-}
-
-// WhenElementExists creates a condition that only applies when an element exists.
-func WhenElementExists(selector string) *EventableCondition {
-	return NewEventableCondition().WithElementExists(selector)
-}
-
-// WhenInXPath creates a condition scoped to elements matching an XPath.
-func WhenInXPath(xpath string) *EventableCondition {
-	return NewEventableCondition().InXPathScope(xpath)
-}
-
-// WithFormFill creates a condition with linked form input.
-func WithFormFill(xpath string, inputIdentification *action.Identification, inputType string, values ...string) *EventableCondition {
-	return NewEventableCondition().
-		InXPathScope(xpath).
-		AddLinkedInput(inputIdentification, inputType, values...)
-}
-
-// WithFormFillByID creates a condition with linked form input identified by ID.
-// Convenience wrapper for WithFormFill with HowID.
-func WithFormFillByID(xpath, inputID, inputType string, values ...string) *EventableCondition {
-	return WithFormFill(xpath, action.NewIdentification(action.HowID, inputID), inputType, values...)
-}
-
-// WithFormFillByName creates a condition with linked form input identified by name.
-// Convenience wrapper for WithFormFill with HowName.
-func WithFormFillByName(xpath, inputName, inputType string, values ...string) *EventableCondition {
-	return WithFormFill(xpath, action.NewIdentification(action.HowName, inputName), inputType, values...)
-}
-
 // GetCandidateElementsForInputs generates CandidateElement variants with different form input values.
 func (ecc *EventableConditionChecker) GetCandidateElementsForInputs(elementXPath string, baseCandidate *action.CandidateElement) []*action.CandidateElement {
 	// Collect all linked inputs from matching conditions

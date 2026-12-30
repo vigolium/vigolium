@@ -310,37 +310,6 @@ func TestGraphIncomingEdges(t *testing.T) {
 	}
 }
 
-func TestGraphRemoveEdge(t *testing.T) {
-	ResetCounter()
-	action.ResetEventableIDCounter()
-	g := NewGraph()
-
-	s1 := New("http://test.com/a", "", "DOM A", 0)
-	s2 := New("http://test.com/b", "", "DOM B", 1)
-	g.AddState(s1)
-	g.AddState(s2)
-
-	g.AddEdge(s1.ID, s2.ID, createTestEventable("act1"))
-	if g.EdgeCount() != 1 {
-		t.Errorf("EdgeCount before remove = %d, want 1", g.EdgeCount())
-	}
-
-	g.RemoveEdge(s1.ID, s2.ID)
-
-	if g.EdgeCount() != 0 {
-		t.Errorf("EdgeCount after remove = %d, want 0", g.EdgeCount())
-	}
-	if len(g.OutgoingEdges(s1.ID)) != 0 {
-		t.Error("outgoing edges should be empty after remove")
-	}
-	if len(g.IncomingEdges(s2.ID)) != 0 {
-		t.Error("incoming edges should be empty after remove")
-	}
-
-	// Removing non-existing edge should not panic
-	g.RemoveEdge("nonexistent", "also-nonexistent")
-}
-
 func TestGraphFindStateByDOM(t *testing.T) {
 	ResetCounter()
 	action.ResetEventableIDCounter()

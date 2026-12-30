@@ -46,6 +46,8 @@ Server startup, authentication, and general endpoints.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/ingest-http` | Ingest HTTP data (URL, curl, OpenAPI, Burp, Postman) |
+| POST | `/api/import` | Import JSONL or an audit archive |
+| POST | `/api/burp/sitemap/snapshot` | Upsert a chunk of a Burp Site map |
 
 ### [Scan](api-references/scan.md)
 
@@ -64,6 +66,7 @@ Server startup, authentication, and general endpoints.
 | POST | `/api/scans/:uuid/stop` | Stop a running scan |
 | POST | `/api/scans/:uuid/pause` | Pause a running scan |
 | POST | `/api/scans/:uuid/resume` | Resume a paused scan |
+| POST | `/api/scans/:uuid/update` | Partially update a scan record |
 
 ### [Stats](api-references/stats.md)
 
@@ -153,6 +156,8 @@ Cloud-storage endpoints for source bundles and result archives. Require `storage
 | POST | `/api/agent/chat/completions` | OpenAI-compatible chat completions |
 | GET | `/api/agent/status/list` | List agent runs |
 | GET | `/api/agent/status/:id` | Agent run status |
+| POST | `/api/agent/scans/:uuid/cancel` | Cancel an in-flight agent run |
+| POST | `/api/agent/scans/:uuid/update` | Partially update an agent run record |
 | GET | `/api/agent/sessions` | Paginated session history |
 | GET | `/api/agent/sessions/:id` | Full session detail |
 | GET | `/api/agent/sessions/:id/logs` | Tail or stream `runtime.log` (SSE-capable) |

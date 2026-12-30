@@ -181,7 +181,7 @@ func TestScanPerRequest_RateLimitedNoFalsePositive(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	rr := modtest.Response(modtest.Request(t, srv.URL+"/"), "text/html", "home")
 
 	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})
@@ -208,7 +208,7 @@ func TestScanPerRequest_SendGridRateLimitedNoFalsePositive(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	rr := modtest.Response(modtest.Request(t, srv.URL+"/"), "text/html", "home")
 
 	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})

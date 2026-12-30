@@ -64,7 +64,7 @@ It scans for reflected XSS, SQL injection, SSTI, LFI, CRLF injection, open redir
               └────────────────────────────────┘
 ```
 
-Phases accept aliases: `deparos`/`discover` → `discovery`, `spitolas` → `spidering`, `ext` → `extension`, `audit`/`dast`/`assessment` → `dynamic-assessment`. Each phase is optional and gated by the **scanning strategy** (`lite`, `balanced`, `deep`, `whitebox`). **Scanning profiles** bundle strategy + pace + scope + module config into a single YAML — built-in profiles live in `public/presets/profiles/` (`quick.yaml`, `standard.yaml`, `full.yaml`).
+Phases accept aliases: `deparos`/`discover` → `discovery`, `spitolas` → `spidering`, `ext` → `extension`, `audit`/`dast`/`assessment` → `dynamic-assessment`. Each phase is optional and gated by the **scanning strategy** (`lite`, `balanced`, `deep`). **Scanning profiles** bundle strategy + pace + scope + module config into a single YAML — built-in profiles live in `public/presets/profiles/` (`quick.yaml`, `standard.yaml`, `full.yaml`).
 
 ## Tech Stack
 
@@ -109,7 +109,7 @@ pkg/
   agent/                Agent orchestration — engine, swarm runner, autopilot pipeline, prompt templates,
                         output parsing, DB ingestion. Dispatches to olium via olium_adapter.go
   olium/                In-process Go agent runtime
-    provider/           Provider drivers: openai-codex-oauth, anthropic-api-key, anthropic-oauth, openai-api-key, anthropic-cli
+    provider/           Provider drivers: OpenAI (API key, Codex OAuth, compatible), Anthropic (API key, OAuth, CLI, SDK bridge), Vertex
     engine/             Turn-based engine (Run, Fork for prompt-cache reuse)
     tool/               Tool registry + builtins (bash, read_file, write_file, edit_file, ls, grep, glob, web_fetch)
     skill/              SKILL.md parsing and registry, system-prompt injection
@@ -170,7 +170,7 @@ All scanner modules implement `Module` (base) plus either `ActiveModule` or `Pas
 ```go
 // Base — all modules
 type Module interface {
-    ID() string                              // "active-xss-reflected"
+    ID() string                              // "xss-light-url-params"
     Name() string                            // "Reflected XSS Scanner"
     Severity() severity.Severity             // High, Medium, Low, Info
     Confidence() severity.Confidence         // Certain, Firm, Tentative
@@ -279,7 +279,7 @@ This is the most common contribution type. Modules live in `pkg/modules/active/`
 4. Register in `pkg/modules/default_registry_active.go` (active) or `pkg/modules/default_registry_passive.go` (passive)
 5. Write tests alongside your module
 
-Module IDs must be kebab-case with prefix: `active-my-check` or `passive-my-check`.
+Module IDs are unique, kebab-case and unprefixed: `my-check`, not `active-my-check`.
 
 See [docs/development/developing-modules.md](docs/development/developing-modules.md) for the complete walkthrough with examples.
 
@@ -312,7 +312,7 @@ The agent system has two cooperating layers, plus three foreground source-audit 
 - **`pkg/audit/`** — vigolium-audit harness: `parser.go`, `parser_findings.go`, `parser_report.go`, `stream/` (decodes the helper's NDJSON output), `claudecost/`, and `bin/` (provides the `vigolium-audit` helper binary: download, verify, extract). The provider preflight lives in `pkg/agent/preflight.go`. Runs the `claude` / `codex` CLIs directly — does **not** use olium.
 - **`pkg/piolium/`** — Pi-native audit harness: `piolium.go` (driver + availability detection via `pi -h` + `Diagnose()`), `picost/`, `pistream/`, `preflight.go`. Drives the user's installed piolium Pi extension via `pi --mode json -p /piolium-<mode>`. Same finding schema as audit; tagged separately in the DB.
 
-There are no subprocess SDK backends — `claudesdk/` and `codexsdk/` were removed when the runtime moved in-process. Provider selection lives in `agent.olium.provider` (`openai-codex-oauth` (default), `anthropic-api-key`, `anthropic-oauth`, `openai-api-key`, `anthropic-cli`, `google-vertex`).
+There are no subprocess SDK backends — `claudesdk/` and `codexsdk/` were removed when the runtime moved in-process. Provider selection lives in `agent.olium.provider` (`openai-compatible` (shipped default), `openai-codex-oauth`, `openai-api-key`, `openai-responses`, `anthropic-api-key`, `anthropic-oauth`, `anthropic-cli`, `anthropic-claude-sdk-bridge`, `anthropic-compatible`, `anthropic-vertex`, `google-vertex`).
 
 Operational modes (CLI entry → backend):
 
@@ -322,13 +322,13 @@ Operational modes (CLI entry → backend):
 | Autopilot | `vigolium agent autopilot` | `pkg/cli/agent_autopilot.go`, `agent_autopilot_olium.go` | CLI calls `pkg/olium/autopilot.Run` directly. Server (`pkg/agent/autopilot_pipeline.go` `RunAutonomous`) layers vigolium-audit prep, auth preparation, and a frozen context bundle, then delegates to `olium/autopilot.Run` with the assembled brief on `Options.InitialPrompt` |
 | Swarm | `vigolium agent swarm` | `pkg/cli/agent_swarm.go` | `pkg/agent/swarm.go` — multi-phase pipeline (normalize → source analysis → code audit → SAST → discover → plan → extension → scan → triage → rescan). Native Go handles scanning; AI checkpoints go through `Engine.Run` |
 | Olium | `vigolium agent olium` (alias `vigolium olium` / `vigolium ol`) | `pkg/cli/agent_olium.go` | Direct olium TUI (or `-p` one-shot non-interactive) — useful for ad-hoc prompts and provider debugging |
-| Audit | `vigolium agent audit` | `pkg/cli/agent_audit.go` | Separate harness in `pkg/audit/` — spawns `claude` / `codex` CLI directly. Optional `claude -p` preflight (`--no-preflight` / `--preflight-timeout`) |
+| Audit leg | `vigolium agent audit --driver=audit` | `pkg/cli/agent_audit.go` | Separate harness in `pkg/audit/` — spawns `claude` / `codex` CLI directly. Optional `claude -p` preflight (`--no-preflight` / `--preflight-timeout`) |
 | Piolium | `vigolium agent audit --driver=piolium` | `pkg/cli/agent_piolium.go` | Separate harness in `pkg/piolium/` — drives the user's piolium Pi extension via `pi --mode json -p /piolium-<mode>` |
-| Audit | `vigolium agent audit` | `pkg/cli/agent_audit.go` | Unified driver dispatcher in `pkg/agent/audit_drivers.go` + `audit_agent.go`: runs audit and/or piolium back-to-back under one parent AgenticScan with per-driver child rows, `--driver={both,audit,piolium}` (default `both`), `--fallback` for audit-on-piolium-failure, post-pass project-wide findings dedup once both drivers exit |
+| Audit | `vigolium agent audit` | `pkg/cli/agent_audit.go` | Unified driver dispatcher in `pkg/agent/audit_drivers.go` + `audit_agent.go`: runs audit and/or piolium back-to-back under one parent AgenticScan with per-driver child rows, `--driver={auto,both,audit,piolium}` (default `auto`: audit, falling back to piolium only when audit cannot start), post-pass project-wide findings dedup once both drivers exit |
 | Session | `vigolium agent session` | `pkg/cli/agent_session.go`, `agent_session_tui.go` | Browse / replay session artifacts under `agent.sessions_dir` |
 
 REST API exposes the same modes:
-- `POST /api/agent/run/query`, `POST /api/agent/run/autopilot`, `POST /api/agent/run/swarm`, `POST /api/agent/run/audit`, `POST /api/agent/run/audit` (handlers under `pkg/server/handlers_agent_audit*.go`; takes `driver: "piolium"|"audit"|"both"`, default `"both"`, with multiplexed SSE `driver` field when `stream: true`)
+- `POST /api/agent/run/query`, `POST /api/agent/run/autopilot`, `POST /api/agent/run/swarm`, `POST /api/agent/run/audit` (handlers under `pkg/server/handlers_agent_audit*.go`; takes `driver: "auto"|"both"|"audit"|"piolium"`, default `"auto"`, with multiplexed SSE `driver` field when `stream: true`)
 - `GET /api/agent/status/list`, `GET /api/agent/status/:id`
 - `GET /api/agent/sessions`, `GET /api/agent/sessions/:id`, `…/logs`, `…/artifacts`, `…/artifacts/:filename`
 - `POST /api/agent/chat/completions` — OpenAI-compatible endpoint
@@ -373,7 +373,7 @@ Notification backends live in `pkg/notify/`. Implement the backend interface and
 
 ### Naming
 
-- Module IDs: `active-<name>` or `passive-<name>`, kebab-case
+- Module IDs: kebab-case, no `active-`/`passive-` prefix (`cache-deception`)
 - Package directories: lowercase, no underscores for Go packages; underscores allowed for module subdirectories (`xss_light_scanner/`)
 - Test files: `*_test.go` alongside source, or in `test/` for integration/E2E
 

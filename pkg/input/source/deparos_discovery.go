@@ -1006,7 +1006,7 @@ func (d *DeparosDiscoverySource) buildDeparosConfig(target string) *deparosconfi
 
 // loadEmbeddedFuzzWordlist loads fuzz.txt from the embedded presets filesystem.
 func loadEmbeddedFuzzWordlist() [][]byte {
-	data, err := wordlists.WordlistsFS.ReadFile("fuzz.txt")
+	data, err := wordlists.ReadList("fuzz.txt")
 	if err != nil {
 		zap.L().Warn("Failed to read embedded fuzz.txt", zap.Error(err))
 		return nil

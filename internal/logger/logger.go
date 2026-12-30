@@ -256,11 +256,6 @@ func openLogFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 }
 
-// InitLevel initializes the logger with just a level (backward compatibility).
-func InitLevel(level Level) *zap.Logger {
-	return Init(Config{Level: level})
-}
-
 // dirOf returns the directory component of a file path.
 func dirOf(path string) string {
 	for i := len(path) - 1; i >= 0; i-- {

@@ -403,18 +403,16 @@ Respond with JSON: {"findings": [...]}
 |---|---|---|
 | `SourceCode` | Gathered from `--source`/`--files` | Concatenated source code |
 | `Language` | Auto-detected | Primary language (Go, Python, JS, etc.) |
-| `Framework` | `--framework` flag | Framework hint |
 | `FilePath` | Gathered | Primary file path |
 | `RepoPath` | `--source` flag | Repository root path |
-| `TargetURL` | `--target` flag | Target URL |
+| `TargetURL` | The run's target (`-t` on `autopilot` and `swarm`) | Target URL; empty for `agent query` |
 | `Hostname` | Derived from target | Hostname for DB lookups |
-| `Endpoints` | `--endpoints` flag | Pre-discovered endpoints |
 | `PreviousFindings` | Database (JSON) | Prior findings for context |
 | `DiscoveredEndpoints` | Database (JSON) | HTTP records from DB |
 | `ModuleList` | Module registry (JSON) | Available scanner modules |
 | `ScanStats` | Database (JSON) | Aggregate scan statistics |
 | `AvailableCommands` | Hardcoded reference | CLI commands the agent can invoke |
-| `Extra` | `--extra` flag | Custom key-value pairs |
+| `Extra` | Set internally by the swarm and autopilot pipelines | Custom key-value pairs; no CLI flag sets it |
 
 Only variables listed in the frontmatter `variables` array trigger database queries, keeping prompts fast.
 

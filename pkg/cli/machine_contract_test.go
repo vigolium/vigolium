@@ -58,7 +58,17 @@ func preparedMachineTree(t *testing.T) *cobra.Command {
 	rootCmd.InitDefaultHelpCmd()
 	rootCmd.InitDefaultCompletionCmd()
 	prepareCommandTree(rootCmd)
+	resetCommandTreeFlags(rootCmd)
 	return rootCmd
+}
+
+// resetCommandTreeFlags puts every flag an earlier test parsed on the shared
+// tree back to its default, so a test's result does not depend on test order.
+func resetCommandTreeFlags(root *cobra.Command) {
+	walkTree(root, func(c *cobra.Command) {
+		c.PersistentFlags().VisitAll(resetFlagToDefault)
+		c.Flags().VisitAll(resetFlagToDefault)
+	})
 }
 
 func isInteractiveAllowed(path string) bool {

@@ -13,6 +13,7 @@ The agent API provides four run modes, plus session history and status endpoints
 | `GET /api/agent/status/list`     | —                           | List runs with in-memory status          |
 | `GET /api/agent/status/:id`      | —                           | Get run status by ID                     |
 | `POST /api/agent/scans/:uuid/cancel` | —                       | Cancel an in-flight agent run            |
+| `POST /api/agent/scans/:uuid/update` | —                       | Partially update an agent run record     |
 | `GET /api/agent/sessions`        | `vigolium agent session`    | Paginated session history from DB        |
 | `GET /api/agent/sessions/:id`    | —                           | Full session detail with debug fields    |
 | `GET /api/agent/sessions/:id/logs`| —                          | Raw console `runtime.log` (plain text or SSE tail)|
@@ -1001,6 +1002,22 @@ A run executing in another process on the same database (such as a CLI
 records a cancel request that run polls, and returns `202 Accepted` with
 `"status": "cancel_requested"`. A UUID with no running run in the request's
 project returns `404` (`run not found or already finished`).
+
+---
+
+## POST /api/agent/scans/:uuid/update — Update an Agent Run Record
+
+Partially updates an agentic scan row and returns the updated row. Omitted fields
+stay unchanged; `id`, `uuid`, `project_uuid`, `created_at` and `session_dir` are
+ignored. This edits the record only: use `cancel` to stop a run.
+
+```bash
+curl -s -X POST http://localhost:9002/api/agent/scans/661f9511-f3ac-52e5-b827-557766551111/update \
+  -H "Content-Type: application/json" \
+  -d '{"status": "cancelled"}' | jq .
+```
+
+An invalid body returns `400`; a UUID outside the request's project returns `404`.
 
 ---
 

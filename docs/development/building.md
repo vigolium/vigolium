@@ -51,6 +51,9 @@ those two files:
   packs explicitly, and `build/scripts/stage-audit-blob.sh <goos> <goarch>`
   stages audit for one target. Both refuse a blob whose executable header is
   for another platform.
+- Release staging (`ensure-jstangle-dist`) repacks jstangle at zstd level 19
+  (`pack-jstangle BLOBPACK_FLAGS=-best`), about 9% smaller for roughly a minute
+  per target. Development builds use the faster in-process encoder.
 - The jstangle release gates still read the raw blobs (`--capabilities`, the
   fingerprint byte search). `ensure-jstangle-dist` also requires every `.pin`
   to record the current fingerprint, which is what keeps it visible to the
@@ -189,6 +192,20 @@ coverage floor (`coverage-gate`, `COVERAGE_MIN`), plus informational
 `govulncheck`, SBOM (CycloneDX), and dependency-review jobs. Everything under
 `platform/` is excluded from vet/test (see `GOLIST_EXCLUDE` in the Makefile and
 the `grep -Ev` filter in CI).
+
+- **Build cache.** Jobs that compile the same way share a Go build cache, named
+  by `build-cache` in `.github/actions/setup-vigolium`. One job per name sets
+  `save-build-cache`, which stores a new copy when CI runs on `main`. Other
+  branches only read it, so run CI on `main` after a large change.
+- **`pkg/cli`** has about 1,400 tests that run one at a time, so CI runs it as
+  four processes with `build/scripts/test-shards.sh ./pkg/cli 4`. That works
+  locally too, for example with `-race` added.
+- **Canary** is split into four jobs by test name (DVWA, Juice Shop, the VAmPI
+  known-issue scan, everything else), so a new test runs in the `other` job
+  unless its name matches one of the first three.
+- **`govulncheck`** scans a built binary (`build/scripts/vulncheck.sh`), because
+  a source scan needs more memory than a GitHub runner has. Advisories that have
+  no fixed version are listed with a reason in that script.
 
 ## Common gotchas
 

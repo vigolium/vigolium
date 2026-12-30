@@ -231,7 +231,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 // loadSecrets lazily loads the JWT secrets wordlist.
 func (m *Module) loadSecrets() ([][]byte, error) {
 	m.secretsOnce.Do(func() {
-		data, err := wordlists.WordlistsFS.ReadFile("jwt.secrets.list")
+		data, err := wordlists.ReadList("jwt.secrets.list")
 		if err != nil {
 			m.secretsErr = err
 			return
