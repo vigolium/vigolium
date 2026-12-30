@@ -418,3 +418,204 @@ func TestCompactBodies_RejectsPostgres(t *testing.T) {
 		t.Fatalf("postgres: %v", err)
 	}
 }
+
+// compactFixture seeds n records with a body over 1 KiB and returns their ids,
+// oldest first. Insertion order runs against sent_at, and every four records
+// share one sent_at so the uuid tie-break is exercised too.
+func compactFixture(t *testing.T, db *DB, n int) []string {
+	t.Helper()
+	tx, err := db.SQLDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	raw := append([]byte("HTTP/1.1 200 OK\r\n\r\n"), body(2<<10, 1)...)
+	ids := make([]string, n)
+	for i := n - 1; i >= 0; i-- {
+		ids[i] = fmt.Sprintf("rec-%06d", i)
+		if _, err := tx.Exec(`INSERT INTO http_records
+			(uuid, project_uuid, scheme, hostname, port, method, path, url, http_version, request_hash, response_content_type, raw_response, sent_at)
+			VALUES (?, ?, 'https', 'h', 443, 'GET', '/a', 'https://h/a', 'HTTP/1.1', ?, 'text/html', ?, ?)`,
+			ids[i], DefaultProjectUUID, ids[i], raw, sentAtText(day0.Add(time.Duration(i/4)*time.Second))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func smallCompactor(db *DB, dryRun bool) *compactor {
+	opts := CompactOptions{BodyOver: 1 << 10, KeepHead: 16, DryRun: dryRun}
+	return &compactor{db: db, opts: opts, filter: newCompactFilter(opts), sum: &CompactSummary{},
+		stamp: day0, scanLimit: compactScanLimit, writeBurst: compactWriteBurst}
+}
+
+// Each candidate read visits and sorts the whole table, so the number of reads
+// must not grow with the number of candidates.
+func TestCompactBodies_ReadsCandidatesOnce(t *testing.T) {
+	db, _ := newFileDB(t, "once.sqlite")
+	ids := compactFixture(t, db, 1000)
+	c := smallCompactor(db, true)
+	page, read, err := c.nextPage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read != len(ids) || len(page) != len(ids) || !c.exhausted {
+		t.Fatalf("one read returned %d of %d candidates (exhausted=%v)", len(page), len(ids), c.exhausted)
+	}
+	for i, key := range page {
+		if key.UUID != ids[i] {
+			t.Fatalf("candidate %d = %s, want %s (oldest first, then uuid)", i, key.UUID, ids[i])
+		}
+	}
+}
+
+// A store with more candidates than one read covers is walked across reads
+// without skipping or repeating a record, including across equal sent_at.
+func TestCompactBodies_WalksPastTheScanLimit(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		db, _ := newFileDB(t, "limit.sqlite")
+		ids := compactFixture(t, db, 600)
+		c := smallCompactor(db, dryRun)
+		c.scanLimit = 7
+		if err := c.run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if c.sum.RecordsCompacted != int64(len(ids)) || c.sum.Remaining != 0 {
+			t.Fatalf("dry=%v: %+v, want all %d records", dryRun, c.sum, len(ids))
+		}
+		var marked int
+		if err := db.QueryRow("SELECT COUNT(*) FROM http_records WHERE body_compaction IS NOT NULL").Scan(&marked); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]int{true: 0, false: len(ids)}[dryRun]; marked != want {
+			t.Fatalf("dry=%v: %d records marked, want %d", dryRun, marked, want)
+		}
+	}
+}
+
+// A record can change between the metadata read and its turn. One that another
+// pass compacted meanwhile keeps the recorded original; one that is gone or no
+// longer selected is left alone.
+func TestCompactBodies_RowChangedAfterTheRead(t *testing.T) {
+	db, _ := newFileDB(t, "stale.sqlite")
+	ctx := context.Background()
+	compactFixture(t, db, 4)
+	c := smallCompactor(db, false)
+	c.filter = newCompactFilter(CompactOptions{SkipContentTypes: []string{"image/*"}})
+	page, _, err := c.nextPage(ctx)
+	if err != nil || len(page) != 4 {
+		t.Fatalf("page = %v, %v", page, err)
+	}
+
+	// Another pass keeps a head that is itself over this pass's threshold.
+	other := smallCompactor(db, false)
+	other.opts.BodyOver, other.opts.KeepHead = 1800, 1500
+	if err := other.compactRow(ctx, db.SQLDB(), page[0]); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, "DELETE FROM http_records WHERE uuid = ?", page[1].UUID)
+	mustExec(t, db, "UPDATE http_records SET response_content_type = 'image/png' WHERE uuid = ?", page[2].UUID)
+
+	for _, key := range page {
+		if err := c.compactRow(ctx, db.SQLDB(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.sum.RecordsCompacted != 1 {
+		t.Fatalf("compacted %d records, want only the unchanged one", c.sum.RecordsCompacted)
+	}
+	if m := loadRecord(t, db, page[0].UUID).BodyCompaction; m == nil || m.Response.OriginalLength != 2<<10 || m.Response.KeptLength != 1500 {
+		t.Fatalf("the other pass's marker was overwritten: %+v", m)
+	}
+	if loadRecord(t, db, page[2].UUID).BodyCompaction != nil {
+		t.Fatal("a record that became protected must be kept whole")
+	}
+}
+
+// Records stored while a long pass runs are compacted by that pass, as long as
+// they sort after the records it has handled.
+func TestCompactBodies_PicksUpRecordsStoredDuringThePass(t *testing.T) {
+	db, _ := newFileDB(t, "live.sqlite")
+	ids := compactFixture(t, db, compactCatchUp)
+	// Stands in for a concurrent writer: handling the first record stores one more.
+	mustExec(t, db, `CREATE TRIGGER live AFTER UPDATE OF body_compaction ON http_records WHEN NEW.uuid = '`+ids[0]+`' BEGIN
+		INSERT INTO http_records (uuid, project_uuid, scheme, hostname, port, method, path, url, http_version, request_hash, raw_response, sent_at)
+		SELECT 'late', project_uuid, scheme, hostname, port, method, path, url, http_version, 'late', OLD.raw_response, '2030-01-01 00:00:00+00:00'
+		  FROM http_records WHERE uuid = OLD.uuid; END`)
+	sum, err := db.CompactBodies(context.Background(), CompactOptions{BodyOver: 1 << 10, KeepHead: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.RecordsCompacted != int64(len(ids))+1 {
+		t.Fatalf("compacted %d, want %d and the late record", sum.RecordsCompacted, len(ids))
+	}
+}
+
+// An interrupted pass keeps what it committed; the next one finishes the rest.
+func TestCompactBodies_ResumesAfterCancellation(t *testing.T) {
+	db, _ := newFileDB(t, "cancel.sqlite")
+	ids := compactFixture(t, db, 200)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := smallCompactor(db, false)
+	page, _, err := c.nextPage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range page[:50] {
+		if err := c.compactRow(ctx, db.SQLDB(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	opts := CompactOptions{BodyOver: 1 << 10, KeepHead: 16}
+	if _, err := db.CompactBodies(ctx, opts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled pass: %v", err)
+	}
+	sum, err := db.CompactBodies(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(len(ids) - 50); sum.RecordsCompacted != want {
+		t.Fatalf("second pass compacted %d, want %d", sum.RecordsCompacted, want)
+	}
+}
+
+// A pass must leave gaps another writer can use; back-to-back transactions
+// would hold it off until its busy_timeout.
+func TestCompactBodies_LetsAnotherWriterIn(t *testing.T) {
+	db, path := newFileDB(t, "yield.sqlite")
+	compactFixture(t, db, 10*compactCommitEvery)
+	writer, _ := openFileDB(t, path, false)
+
+	c := smallCompactor(db, false)
+	c.writeBurst = 0
+	done := make(chan error, 1)
+	started := time.Now()
+	go func() { done <- c.run(context.Background()) }()
+	writes := 0
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(started); took < 9*compactWritePause {
+				t.Fatalf("pass took %v: it did not pause between transactions", took)
+			}
+			if writes == 0 {
+				t.Fatal("no write landed during the pass")
+			}
+			return
+		default:
+			if _, err := writer.Exec("UPDATE projects SET name = name"); err != nil {
+				t.Fatalf("write during the pass: %v", err)
+			}
+			writes++
+			time.Sleep(time.Millisecond)
+		}
+	}
+}

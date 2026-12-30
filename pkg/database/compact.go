@@ -44,12 +44,29 @@ import (
 // bodyCompactionVersion is the shape version written into body_compaction.
 const bodyCompactionVersion = 1
 
-// compactMetaPage is how many candidate rows one metadata read returns. Only
-// small columns are read at this stage; the blobs are loaded one row at a time.
-const compactMetaPage = 256
+// compactScanLimit is how many candidate rows one metadata read covers. No index
+// serves that read: each one visits the whole table and sorts every candidate,
+// so a small page makes a pass quadratic. The limit is there only to bound
+// memory (about 100 bytes a row); the blobs are loaded one row at a time.
+const compactScanLimit = 128 << 10
+
+// compactCatchUp is the candidate count from which a pass that writes reads
+// again after handling a page, to pick up records stored while it worked. A pass
+// over fewer rows is too short to need it.
+const compactCatchUp = 256
 
 // compactCommitEvery is how many compacted rows share one transaction.
 const compactCommitEvery = 32
+
+// Transactions follow each other with almost no gap, which would keep a scan
+// writing to the same store waiting until its busy_timeout runs out. So after
+// compactWriteBurst of writing, the pass leaves the lock free for
+// compactWritePause: longer than the 100 ms SQLite's busy handler sleeps
+// between attempts at most, so a waiting writer always gets its turn.
+const (
+	compactWriteBurst = 500 * time.Millisecond
+	compactWritePause = 120 * time.Millisecond
+)
 
 // BodyCompaction is the marker stored in http_records.body_compaction.
 type BodyCompaction struct {
@@ -162,10 +179,15 @@ func (o *CompactOptions) Validate() error {
 	return nil
 }
 
+// compactKey is a candidate's position in the pass: oldest first, then by uuid.
+type compactKey struct {
+	SentAt string
+	UUID   string
+}
+
 // compactCandidate is one row's metadata, read without its blobs.
 type compactCandidate struct {
-	UUID           string
-	SentAt         string
+	compactKey
 	Path           string
 	ContentType    string
 	RequestLength  int64
@@ -193,7 +215,7 @@ func (db *DB) CompactBodies(ctx context.Context, opts CompactOptions) (*CompactS
 	sum := &CompactSummary{DryRun: opts.DryRun, MaxDBSize: opts.MaxDBSize, BudgetMet: true}
 	sum.DBBytesBefore = db.fileBytes()
 
-	c := &compactor{db: db, opts: opts, filter: filter, sum: sum, stamp: now().UTC()}
+	c := &compactor{db: db, opts: opts, filter: filter, sum: sum, stamp: now().UTC(), scanLimit: compactScanLimit, writeBurst: compactWriteBurst}
 	if err := c.run(ctx); err != nil {
 		return sum, err
 	}
@@ -208,12 +230,16 @@ type compactor struct {
 	sum    *CompactSummary
 	stamp  time.Time
 
-	// cursor is the (sent_at, uuid) of the last candidate read, for keyset
-	// paging. Compaction rewrites rows the metadata query may match again, so
-	// offset paging would skip or repeat rows.
-	cursorSent string
-	cursorUUID string
-	exhausted  bool
+	// scanLimit and writeBurst are compactScanLimit and compactWriteBurst,
+	// except in tests.
+	scanLimit  int
+	writeBurst time.Duration
+
+	// cursor is the last candidate read, for keyset paging. Compaction rewrites
+	// rows the metadata query may match again, so offset paging would skip or
+	// repeat rows.
+	cursor    compactKey
+	exhausted bool
 
 	// base is the live size (see liveBytes) last measured, and saved the body
 	// bytes freed since. A budget is judged against base - saved after every
@@ -292,13 +318,23 @@ func (c *compactor) compactUntilBudget(ctx context.Context) error {
 
 	var tx *sql.Tx
 	pending := 0
+	var burst time.Time // when the current run of writes began
 	commit := func() error {
 		if tx == nil {
 			return nil
 		}
 		err := tx.Commit()
 		tx, pending = nil, 0
-		return err
+		if err != nil || time.Since(burst) < c.writeBurst {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(compactWritePause):
+		}
+		burst = time.Now()
+		return nil
 	}
 	defer func() {
 		if tx != nil {
@@ -307,26 +343,24 @@ func (c *compactor) compactUntilBudget(ctx context.Context) error {
 	}()
 
 	for !c.exhausted {
-		page, err := c.nextPage(ctx, c.on(tx))
+		page, read, err := c.nextPage(ctx)
 		if err != nil {
 			return err
 		}
-		for _, cand := range page {
-			if !c.filter.selects(cand) || !c.hasCompactablePart(cand) {
-				continue
-			}
+		burst = time.Now()
+		for _, key := range page {
 			if !c.opts.DryRun && tx == nil {
 				if tx, err = c.db.SQLDB().BeginTx(ctx, nil); err != nil {
 					return fmt.Errorf("begin compaction transaction: %w", err)
 				}
 			}
-			if err := c.compactRow(ctx, c.on(tx), cand); err != nil {
+			if err := c.compactRow(ctx, c.on(tx), key); err != nil {
 				return err
 			}
 			pending++
 			if budget > 0 && c.base-c.saved <= budget {
 				if c.opts.DryRun {
-					c.rewind(cand)
+					c.rewind(key)
 					return nil
 				}
 				if err := commit(); err != nil {
@@ -334,7 +368,7 @@ func (c *compactor) compactUntilBudget(ctx context.Context) error {
 				}
 				measure()
 				if c.base <= budget {
-					c.rewind(cand)
+					c.rewind(key)
 					return nil
 				}
 				continue
@@ -345,15 +379,23 @@ func (c *compactor) compactUntilBudget(ctx context.Context) error {
 				}
 			}
 		}
+		// The next read visits the whole table, so it must not hold the write
+		// lock against a running scan.
+		if err := commit(); err != nil {
+			return fmt.Errorf("commit compaction: %w", err)
+		}
+		if !c.opts.DryRun && read >= compactCatchUp {
+			c.exhausted = false
+		}
 	}
-	return commit()
+	return nil
 }
 
-// rewind moves the cursor back to cand, the last row this pass handled, when
+// rewind moves the cursor back to key, the last row this pass handled, when
 // it stops part way through a page: the rest of that page is still ahead of the
 // cursor, for a resumed round or for countRemaining.
-func (c *compactor) rewind(cand compactCandidate) {
-	c.cursorSent, c.cursorUUID = cand.SentAt, cand.UUID
+func (c *compactor) rewind(key compactKey) {
+	c.cursor = key
 	c.exhausted = false
 }
 
@@ -371,7 +413,6 @@ func (c *compactor) hasCompactablePart(cand compactCandidate) bool {
 // issued while a transaction is open goes through that transaction: a handle
 // limited to one connection would otherwise wait on itself.
 type queryer interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
@@ -384,8 +425,9 @@ func (c *compactor) on(tx *sql.Tx) queryer {
 	return c.db.SQLDB()
 }
 
-// nextPage reads the next page of candidate metadata after the cursor.
-func (c *compactor) nextPage(ctx context.Context, q queryer) ([]compactCandidate, error) {
+// nextPage reads up to scanLimit candidates after the cursor, oldest first. It
+// returns the keys of those the pass selects, and how many rows it read.
+func (c *compactor) nextPage(ctx context.Context) (page []compactKey, read int, err error) {
 	where := []string{"(length(raw_response) > ? OR length(raw_request) > ?)"}
 	args := []any{c.opts.BodyOver, c.opts.BodyOver}
 	if c.opts.ProjectUUID != "" {
@@ -398,9 +440,9 @@ func (c *compactor) nextPage(ctx context.Context, q queryer) ([]compactCandidate
 		where = append(where, "sent_at < ?")
 		args = append(args, sentAtText(*c.opts.OlderThan))
 	}
-	if c.cursorUUID != "" {
+	if c.cursor.UUID != "" {
 		where = append(where, "(CAST(sent_at AS TEXT), uuid) > (?, ?)")
-		args = append(args, c.cursorSent, c.cursorUUID)
+		args = append(args, c.cursor.SentAt, c.cursor.UUID)
 	}
 	query := `SELECT uuid, CAST(sent_at AS TEXT), COALESCE(path, ''), COALESCE(response_content_type, ''),
 	        COALESCE(length(raw_request), 0), COALESCE(length(raw_response), 0), body_compaction
@@ -408,62 +450,82 @@ func (c *compactor) nextPage(ctx context.Context, q queryer) ([]compactCandidate
 	  WHERE ` + strings.Join(where, " AND ") + `
 	  ORDER BY CAST(sent_at AS TEXT) ASC, uuid ASC
 	  LIMIT ?`
-	args = append(args, compactMetaPage)
+	args = append(args, c.scanLimit)
 
-	rows, err := q.QueryContext(ctx, query, args...)
+	rows, err := c.db.SQLDB().QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read compaction candidates: %w", err)
+		return nil, 0, fmt.Errorf("read compaction candidates: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var page []compactCandidate
+	var last compactKey
 	for rows.Next() {
 		var cand compactCandidate
 		var marker sql.NullString
 		if err := rows.Scan(&cand.UUID, &cand.SentAt, &cand.Path, &cand.ContentType,
 			&cand.RequestLength, &cand.ResponseLength, &marker); err != nil {
-			return nil, fmt.Errorf("scan compaction candidate: %w", err)
+			return nil, 0, fmt.Errorf("scan compaction candidate: %w", err)
 		}
-		if marker.Valid && marker.String != "" {
-			var m BodyCompaction
-			if err := json.Unmarshal([]byte(marker.String), &m); err != nil {
-				// An unreadable marker is treated as "this row was compacted, by
-				// a shape this binary cannot read": both parts are left alone,
-				// because recompacting would overwrite whatever it recorded.
-				zap.L().Warn("unreadable body_compaction marker; leaving the record as is",
-					zap.String("uuid", cand.UUID), zap.Error(err))
-				m = BodyCompaction{Response: &CompactedBody{}, Request: &CompactedBody{}}
-			}
-			cand.Marker = &m
+		cand.Marker = parseCompactionMarker(cand.UUID, marker)
+		read++
+		last = cand.compactKey
+		if c.filter.selects(cand) && c.hasCompactablePart(cand) {
+			page = append(page, cand.compactKey)
 		}
-		page = append(page, cand)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if len(page) < compactMetaPage {
+	if read < c.scanLimit {
 		c.exhausted = true
 	}
-	if n := len(page); n > 0 {
-		c.cursorSent, c.cursorUUID = page[n-1].SentAt, page[n-1].UUID
+	if read > 0 {
+		c.cursor = last
 	}
-	return page, nil
+	return page, read, nil
+}
+
+// parseCompactionMarker decodes a body_compaction value; nil means the record
+// was never compacted.
+func parseCompactionMarker(uuid string, stored sql.NullString) *BodyCompaction {
+	if !stored.Valid || stored.String == "" {
+		return nil
+	}
+	var m BodyCompaction
+	if err := json.Unmarshal([]byte(stored.String), &m); err != nil {
+		// An unreadable marker is treated as "this row was compacted, by
+		// a shape this binary cannot read": both parts are left alone,
+		// because recompacting would overwrite whatever it recorded.
+		zap.L().Warn("unreadable body_compaction marker; leaving the record as is",
+			zap.String("uuid", uuid), zap.Error(err))
+		m = BodyCompaction{Response: &CompactedBody{}, Request: &CompactedBody{}}
+	}
+	return &m
 }
 
 // compactRow loads one row's blobs, compacts the parts over the threshold, and
-// writes the result (or, on a dry run, only counts it).
-func (c *compactor) compactRow(ctx context.Context, q queryer, cand compactCandidate) error {
+// writes the result (or, on a dry run, only counts it). The marker and the
+// filtered columns are read again with the blobs: the row may have changed
+// since its page was read, and compacting a part another pass already compacted
+// would replace the recorded original hash with the hash of the head.
+func (c *compactor) compactRow(ctx context.Context, q queryer, key compactKey) error {
+	cand := compactCandidate{compactKey: key}
 	var rawReq, rawResp []byte
+	var stored sql.NullString
 	if err := q.QueryRowContext(ctx,
-		"SELECT raw_request, raw_response FROM http_records WHERE uuid = ?", cand.UUID,
-	).Scan(&rawReq, &rawResp); err != nil {
+		`SELECT COALESCE(path, ''), COALESCE(response_content_type, ''), raw_request, raw_response, body_compaction
+		   FROM http_records WHERE uuid = ?`, key.UUID,
+	).Scan(&cand.Path, &cand.ContentType, &rawReq, &rawResp, &stored); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		return fmt.Errorf("load record %s: %w", cand.UUID, err)
+		return fmt.Errorf("load record %s: %w", key.UUID, err)
+	}
+	if !c.filter.selects(cand) {
+		return nil
 	}
 
-	marker := cand.Marker
+	marker := parseCompactionMarker(key.UUID, stored)
 	if marker == nil {
 		marker = &BodyCompaction{}
 	}
@@ -499,7 +561,7 @@ func (c *compactor) compactRow(ctx context.Context, q queryer, cand compactCandi
 	marker.KeepHead = c.opts.KeepHead
 	encoded, err := json.Marshal(marker)
 	if err != nil {
-		return fmt.Errorf("encode body_compaction for %s: %w", cand.UUID, err)
+		return fmt.Errorf("encode body_compaction for %s: %w", key.UUID, err)
 	}
 
 	set := []string{"body_compaction = ?"}
@@ -512,10 +574,10 @@ func (c *compactor) compactRow(ctx context.Context, q queryer, cand compactCandi
 		set = append(set, "raw_request = ?")
 		args = append(args, newReq)
 	}
-	args = append(args, cand.UUID)
+	args = append(args, key.UUID)
 	if _, err := q.ExecContext(ctx,
 		"UPDATE http_records SET "+strings.Join(set, ", ")+" WHERE uuid = ?", args...); err != nil {
-		return fmt.Errorf("compact record %s: %w", cand.UUID, err)
+		return fmt.Errorf("compact record %s: %w", key.UUID, err)
 	}
 	return nil
 }
@@ -531,15 +593,11 @@ func (c *compactor) account(part *CompactedBody) {
 // uncompacted part over the threshold — what a budget left behind.
 func (c *compactor) countRemaining(ctx context.Context) error {
 	for !c.exhausted {
-		page, err := c.nextPage(ctx, c.db.SQLDB())
+		page, _, err := c.nextPage(ctx)
 		if err != nil {
 			return err
 		}
-		for _, cand := range page {
-			if c.filter.selects(cand) && c.hasCompactablePart(cand) {
-				c.sum.Remaining++
-			}
-		}
+		c.sum.Remaining += int64(len(page))
 	}
 	return nil
 }
