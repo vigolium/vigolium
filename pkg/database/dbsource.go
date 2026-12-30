@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/schema"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/utils"
 	"github.com/vigolium/vigolium/pkg/work"
@@ -444,14 +446,7 @@ func (s *DBInputSource) fetchNextBatch(ctx context.Context) ([]*HTTPRecord, erro
 	// scalar columns per record. The hostname/source WHERE filters below don't
 	// require selecting those columns. Modules receive the reconstructed
 	// HttpRequestResponse, never the HTTPRecord, so no consumer reads the rest.
-	q := s.applyEligibility(s.db.NewSelect().Model(&records).
-		Column(scanRecordColumns...))
-
-	limit := s.pageSize
-	if limit <= 0 {
-		limit = 128
-	}
-	if err := q.OrderExpr("created_at ASC, uuid ASC").Limit(int64(limit)).Scan(ctx); err != nil {
+	if err := s.pageQueryLocked(&records).Scan(ctx); err != nil {
 		return nil, err
 	}
 	if !s.oneShot {
@@ -503,18 +498,8 @@ func (s *DBInputSource) lookbackLocked(ctx context.Context) ([]*HTTPRecord, erro
 	if s.readCursorAt.IsZero() {
 		return nil, nil
 	}
-	from := dbTimestampString(s.db.Driver(), s.readCursorAt.Add(-pollLookback))
-	at := dbTimestampString(s.db.Driver(), s.readCursorAt)
 	var keys []*HTTPRecord
-	q := s.db.NewSelect().Model(&keys).Column("uuid", "created_at").
-		Where("created_at >= ?", from).
-		Where("(created_at < ? OR (created_at = ? AND uuid <= ?))", at, at, s.readCursorUUID)
-	q = applyHostScopeFilter(q, s.hostScopes)
-	q = applyProjectFilter(q, s.projectUUID)
-	if len(s.includeSources) > 0 {
-		q = q.Where("source IN (?)", bun.List(s.includeSources))
-	}
-	if err := q.OrderExpr("created_at ASC, uuid ASC").Limit(maxLookbackRows).Scan(ctx); err != nil {
+	if err := s.lookbackQueryLocked(&keys).Scan(ctx); err != nil {
 		return nil, err
 	}
 	var unseen []string
@@ -539,6 +524,81 @@ func (s *DBInputSource) lookbackLocked(ctx context.Context) ([]*HTTPRecord, erro
 		return nil, err
 	}
 	return rows, nil
+}
+
+// pageQueryLocked selects the records after the read cursor into dest, in
+// cursor order. Caller holds s.mu.
+func (s *DBInputSource) pageQueryLocked(dest *[]*HTTPRecord) *bun.SelectQuery {
+	limit := s.pageSize
+	if limit <= 0 {
+		limit = 128
+	}
+	q := s.db.NewSelect().Model(dest).Column(scanRecordColumns...)
+	if s.mergesSources() {
+		keys := s.sourceKeys(limit, func(arm *bun.SelectQuery) *bun.SelectQuery {
+			if s.readCursorAt.IsZero() {
+				return arm
+			}
+			return arm.Where("(created_at, uuid) > (?, ?)",
+				dbTimestampString(s.db.Driver(), s.readCursorAt), s.readCursorUUID)
+		})
+		q = q.Where("uuid IN (?)", s.db.NewSelect().Column("uuid").TableExpr("(?) AS k", keys).
+			OrderExpr("created_at ASC, uuid ASC").Limit(int64(limit)))
+	} else {
+		q = s.applyEligibility(q)
+	}
+	return q.OrderExpr("created_at ASC, uuid ASC").Limit(int64(limit))
+}
+
+// lookbackQueryLocked selects the keys inside the lookback window into dest, in
+// cursor order. Caller holds s.mu.
+func (s *DBInputSource) lookbackQueryLocked(dest *[]*HTTPRecord) *bun.SelectQuery {
+	from := dbTimestampString(s.db.Driver(), s.readCursorAt.Add(-pollLookback))
+	at := dbTimestampString(s.db.Driver(), s.readCursorAt)
+	q := s.db.NewSelect().Model(dest).Column("uuid", "created_at")
+	if s.mergesSources() {
+		q = q.ModelTableExpr("(?) AS ?TableAlias", s.sourceKeys(maxLookbackRows, func(arm *bun.SelectQuery) *bun.SelectQuery {
+			return arm.Where("created_at >= ?", from).
+				Where("(created_at, uuid) <= (?, ?)", at, s.readCursorUUID)
+		}))
+	} else {
+		q = q.Where("created_at >= ?", from).
+			Where("(created_at < ? OR (created_at = ? AND uuid <= ?))", at, at, s.readCursorUUID)
+		q = s.applyRecordFilters(q)
+	}
+	return q.OrderExpr("created_at ASC, uuid ASC").Limit(maxLookbackRows)
+}
+
+// mergesSources reports whether polls read through sourceKeys. The index it
+// relies on leads with project_uuid and holds no origin columns, so a source
+// without a project, or with a host scope (which the planner may serve from a
+// host index), keeps the plain query.
+func (s *DBInputSource) mergesSources() bool {
+	return len(s.includeSources) > 0 && s.projectUUID != "" && len(s.hostScopes) == 0
+}
+
+// sourceKeys selects the (uuid, created_at) of the first limit records of each
+// allowed source, in cursor order, that match window. The caller sorts and
+// limits again, which leaves the first limit records overall.
+//
+// A plain `source IN (…) ORDER BY created_at, uuid` cannot read the source
+// index in order, so SQLite walks (project_uuid, created_at, uuid) instead and
+// checks the source of every row: an idle poll then re-reads each scanner,
+// spider or imported record in the project. One source at a time, with the
+// keyset as a row value, is a bounded range of
+// idx_records_project_source_created.
+func (s *DBInputSource) sourceKeys(limit int, window func(*bun.SelectQuery) *bun.SelectQuery) schema.QueryWithArgs {
+	arms := make([]string, len(s.includeSources))
+	args := make([]any, len(s.includeSources))
+	for i, source := range s.includeSources {
+		arm := window(s.db.NewSelect().Model((*HTTPRecord)(nil)).Column("uuid", "created_at")).
+			Where("source = ?", source)
+		arm = applyProjectFilter(arm, s.projectUUID)
+		// Wrapped, because SQLite allows no LIMIT on a bare UNION ALL member.
+		arms[i] = "SELECT * FROM (?) AS a"
+		args[i] = arm.OrderExpr("created_at ASC, uuid ASC").Limit(int64(limit))
+	}
+	return bun.SafeQuery(strings.Join(arms, " UNION ALL "), args...)
 }
 
 // servedSince reports whether r could have been missed by this source: it was
@@ -567,8 +627,8 @@ func (s *DBInputSource) pruneServedLocked() {
 
 // applyEligibility restricts q to the records this source will serve: after the
 // read cursor, in the in-scope origins, in the owning project, and from the
-// allowed sources. One builder for both the page query and the Count snapshot,
-// so the count is over exactly the rows iteration walks. Caller holds s.mu (it
+// allowed sources. The Count snapshot and the plain page query share it;
+// pageQueryLocked's per-source form selects the same rows. Caller holds s.mu (it
 // reads the cursor).
 func (s *DBInputSource) applyEligibility(q *bun.SelectQuery) *bun.SelectQuery {
 	if !s.readCursorAt.IsZero() {
@@ -576,7 +636,12 @@ func (s *DBInputSource) applyEligibility(q *bun.SelectQuery) *bun.SelectQuery {
 		q = q.Where("(created_at > ? OR (created_at = ? AND uuid > ?))",
 			cursorAt, cursorAt, s.readCursorUUID)
 	}
+	return s.applyRecordFilters(q)
+}
 
+// applyRecordFilters restricts q to the in-scope origins, the owning project
+// and the allowed sources.
+func (s *DBInputSource) applyRecordFilters(q *bun.SelectQuery) *bun.SelectQuery {
 	q = applyHostScopeFilter(q, s.hostScopes)
 	q = applyProjectFilter(q, s.projectUUID)
 
