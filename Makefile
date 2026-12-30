@@ -996,7 +996,7 @@ ensure-jstangle-dist: verify-jstangle
 	done; \
 	if [ -n "$$stale" ]; then \
 		echo "$(PREFIX) jstangle blobs missing or stale for$$stale — rebuilding all targets..."; \
-		$(MAKE) --no-print-directory update-jstangle; \
+		$(MAKE) --no-print-directory update-jstangle BLOBPACK_FLAGS=-best; \
 		for name in $(JSTANGLE_RES_BINS); do \
 			bin="$(JSTANGLE_RES_DST_DIR)/$$name"; \
 			if [ ! -f "$$bin" ] || ! LC_ALL=C grep -q -a -F "$$source_hash" "$$bin"; then \

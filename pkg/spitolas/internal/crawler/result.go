@@ -15,7 +15,6 @@ type Result struct {
 	Graph     *state.Graph
 	Stats     Stats
 	Fragments fragment.FragmentStats
-	Session   *CrawlSession
 
 	// HarvestedCookies is the browser's cookie jar at end of crawl (including any
 	// WAF/bot clearance cookies the real browser earned). BrowserUserAgent is the

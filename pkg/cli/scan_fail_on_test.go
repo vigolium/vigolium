@@ -128,22 +128,17 @@ func TestWithFailOnGateInterrupted(t *testing.T) {
 // what it found.
 func resetGateEvalState(t *testing.T) {
 	t.Helper()
-	prevFailOn, prevFailOnPartial := scanFailOn, scanFailOnPartial
-	prevTriggered, prevEvalErr := failOnGateTriggered, gateEvalErr
-	prevReason, prevSignals := partialGateReason, activeScanSignals
+	swapGlobal(t, &scanFailOn, "")
+	swapGlobal(t, &scanFailOnPartial, false)
+	swapGlobal(t, &failOnGateTriggered, false)
+	swapGlobal(t, &gateEvalErr, nil)
+	swapGlobal(t, &partialGateReason, "")
+	swapGlobal(t, &activeScanSignals, nil)
 	clearInterrupts := func() {
 		directScanInterrupted.Store(false)
 		noteScanStopRequest("")
 	}
-	t.Cleanup(func() {
-		scanFailOn, scanFailOnPartial = prevFailOn, prevFailOnPartial
-		failOnGateTriggered, gateEvalErr = prevTriggered, prevEvalErr
-		partialGateReason, activeScanSignals = prevReason, prevSignals
-		clearInterrupts()
-	})
-	scanFailOn, scanFailOnPartial = "", false
-	failOnGateTriggered, gateEvalErr = false, nil
-	partialGateReason, activeScanSignals = "", nil
+	t.Cleanup(clearInterrupts)
 	clearInterrupts()
 }
 
