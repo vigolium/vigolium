@@ -231,7 +231,7 @@ keeps it out of context. Shaping flags and traps: **`references/agent-loop.md`**
 - A positional on a scan command is a target URL, never a file: `-T` lists, `-i` specs ([inputs](references/invariants.md#targets-and-inputs)).
 - `project use` re-scopes every shell (`--print-env` pins one); check `project_source` ([projects](references/invariants.md#projects-and-pinning)).
 - `$VIGOLIUM_DB_PATH` turns reads unscoped once the store exists; assert `db_path` ([database](references/invariants.md#which-database-a-command-opens)).
-- `--passive-only` sends no attack traffic, and is not on `run` ([modules](references/invariants.md#module-selection)).
+- `--passive-only` sends no attack traffic, and is not on `run` ([modules](references/invariants.md#phase-and-module-selection)).
 - `replay -u`, `fuzz -u` and `traffic --replay` send traffic; `traffic --uuid` reads ([reads vs sends](references/invariants.md#reads-versus-sends)).
 - A `query` hint is a read and safe to run; senders are in `next[]` ([reads vs sends](references/invariants.md#reads-versus-sends)).
 - `finding --id` is the integer id; a UUID belongs to `traffic --uuid` or `--scan-uuid` ([identifiers](references/invariants.md#reads-versus-sends)).

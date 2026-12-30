@@ -857,8 +857,8 @@ A flow that exceeds the total fails naming the session and step it stopped on,
 rather than letting six three-step flows spend nine silent minutes before the
 first scan request.
 
-When a login fails and the scan continues anyway (`--auth-best-effort`, or a
-session loaded from the database), DynamicAssessment prints
+When a login fails and the scan continues anyway (an agent swarm's generated
+auth config, or a session loaded from the database), DynamicAssessment prints
 `configured authentication could not be applied — assessment runs
 unauthenticated` and the phase is recorded as partial with the reason
 `auth_unavailable`, plus `login_budget`, `cancelled` or `scan_budget` naming the

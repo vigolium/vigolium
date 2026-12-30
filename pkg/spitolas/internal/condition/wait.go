@@ -261,10 +261,3 @@ func waitAny(ctx context.Context, page waitPage, conditions []*WaitCondition) Wa
 func WaitForElement(ctx context.Context, page *browser.Page, selector string, timeout time.Duration) bool {
 	return NewWaitCondition(selector, timeout).Wait(ctx, page) == WaitSuccess
 }
-
-// WaitForVisible is a helper to wait for an element to be visible.
-func WaitForVisible(ctx context.Context, page *browser.Page, selector string, timeout time.Duration) bool {
-	cond := NewWaitCondition(selector, timeout)
-	cond.Visible = true
-	return cond.Wait(ctx, page) == WaitSuccess
-}

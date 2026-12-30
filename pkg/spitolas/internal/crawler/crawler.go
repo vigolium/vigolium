@@ -18,7 +18,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/form"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/fragment"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/mab"
-	"github.com/vigolium/vigolium/pkg/spitolas/internal/metrics"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/network"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/state"
 )
@@ -77,8 +76,6 @@ type Crawler struct {
 	// ND Cluster manager (optional) - for near-duplicate state clustering
 	clusterMgr *state.NDClusterManager
 
-	session *CrawlSession
-
 	// Used to generate action combinations with different form input values.
 	eventableConditions *condition.EventableConditionChecker
 
@@ -90,9 +87,6 @@ type Crawler struct {
 	// start URL). It sets the backoff and is cleared by the next reset that
 	// succeeds.
 	resetFails atomic.Int32
-
-	// Metrics collector for benchmark tracking (optional)
-	metricsCollector *metrics.Collector
 
 	// MAB policy for adaptive action selection (optional, used when strategy=adaptive)
 	// RLCRAWLER PARITY: Exp3.1 Multi-Armed Bandit algorithm
@@ -369,17 +363,10 @@ func New(cfg *config.Config) (*Crawler, error) {
 		return nil, fmt.Errorf("invalid config: %w", err)
 	}
 
-	candidatesConfig := &action.UnfiredFragmentCandidatesConfig{
-		MaxRepeat:             action.DefaultMaxRepeat,
-		SkipExploredActions:   true,
-		ApplyNonSelAdvantage:  false,
-		RestoreConnectedEdges: false,
-	}
-
 	c := &Crawler{
 		config:              cfg,
 		graph:               state.NewGraph(),
-		candidates:          action.NewUnfiredFragmentCandidates(candidatesConfig, nil), // StateProvider set after graph init
+		candidates:          action.NewUnfiredFragmentCandidates(),
 		extractor:           action.NewCandidateElementExtractor(cfg),
 		comparator:          state.NewComparator(cfg),
 		formHandler:         form.NewHandler(cfg),
@@ -395,7 +382,7 @@ func New(cfg *config.Config) (*Crawler, error) {
 		selfRegisterHosts:   make(map[string]bool),
 		wallHosts:           make(map[string]bool),
 		speculativeScript:   renderSpeculativeScript(cfg.SpeculativeMaxLinks),
-		// NOTE: the primary tab's stateMachine and crawlPath, and session, are
+		// NOTE: the primary tab's stateMachine and crawlPath are
 		// initialized in initializeIndexState()
 	}
 	c.primary = &tabWorker{id: 0, formHandler: c.formHandler, extractor: c.extractor}
@@ -462,16 +449,6 @@ func (c *Crawler) SetFormTrainer(trainer *form.FormTrainer) {
 // GetFormTrainer returns the form trainer.
 func (c *Crawler) GetFormTrainer() *form.FormTrainer {
 	return c.formTrainer
-}
-
-// SetMetricsCollector sets the metrics collector for benchmark tracking.
-func (c *Crawler) SetMetricsCollector(collector *metrics.Collector) {
-	c.metricsCollector = collector
-}
-
-// GetMetricsCollector returns the metrics collector.
-func (c *Crawler) GetMetricsCollector() *metrics.Collector {
-	return c.metricsCollector
 }
 
 // SetClusterManager sets the ND cluster manager for near-duplicate state clustering.
@@ -803,17 +780,10 @@ func (c *Crawler) logMABSummary() {
 
 // buildResult builds the crawl result.
 func (c *Crawler) buildResult(ctx context.Context) *Result {
-	// The extra tabs handed their paths over when they closed.
-	c.recordCrawlPath(c.primary)
-	if c.session != nil {
-		c.session.MarkEnd()
-	}
-
 	res := &Result{
 		Config:    c.config,
 		Graph:     c.graph,
 		Fragments: c.fragManager.GetStats(),
-		Session:   c.session,
 	}
 
 	// Harvest the browser session (cookies + UA) while the browser is still
@@ -864,16 +834,4 @@ func (c *Crawler) GetStats() Stats {
 	c.mu.Unlock()
 	st.ConsecutiveFailures = int(c.consecutiveFails.Load())
 	return st
-}
-
-// IsRunning returns true if crawler is running.
-func (c *Crawler) IsRunning() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.running
-}
-
-// Graph returns the state graph.
-func (c *Crawler) Graph() *state.Graph {
-	return c.graph
 }

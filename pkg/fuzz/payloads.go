@@ -127,7 +127,7 @@ func loadWordlist(ref string) ([]string, error) {
 		ref = name
 	}
 	if name, ok := builtinWordlists[ref]; ok {
-		data, err := wordlists.WordlistsFS.ReadFile(name)
+		data, err := wordlists.ReadList(name)
 		if err != nil {
 			return nil, fmt.Errorf("read builtin wordlist %q: %w", ref, err)
 		}

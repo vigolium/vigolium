@@ -60,40 +60,6 @@ func EvalCondition(page *browser.Page, expression string) bool {
 	}
 }
 
-// EvalConditionWithError evaluates a JavaScript expression and returns the result with error info.
-func EvalConditionWithError(page *browser.Page, expression string) (bool, error) {
-	script := `
-		(function() {
-			try {
-				var result = ` + expression + `;
-				return { success: true, value: !!result };
-			} catch (e) {
-				return { success: false, error: e.message };
-			}
-		})()
-	`
-
-	result, err := page.Eval(script)
-	if err != nil {
-		return false, err
-	}
-
-	if result == nil {
-		return false, nil
-	}
-
-	// Try to extract value from result map
-	if m, ok := result.(map[string]interface{}); ok {
-		if success, ok := m["success"].(bool); ok && success {
-			if val, ok := m["value"].(bool); ok {
-				return val, nil
-			}
-		}
-	}
-
-	return false, nil
-}
-
 // Common JavaScript condition expressions
 
 // JSDocumentReady checks if document.readyState is "complete".

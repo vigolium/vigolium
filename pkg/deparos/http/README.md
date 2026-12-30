@@ -200,5 +200,5 @@ Coverage:
 
 ## References
 
-- Architecture: [docs/architecture/04-http-pipeline.md](../../../docs/architecture/04-http-pipeline.md)
+- Architecture: [docs/architecture/native-scan.md](../../../docs/architecture/native-scan.md)
 - Go `net/http` with RoundTripper middleware pattern
