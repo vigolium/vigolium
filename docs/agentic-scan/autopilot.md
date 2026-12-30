@@ -345,6 +345,11 @@ it reaches both execution paths):
 only — for offline or byte-for-byte reproducible runs. A bad `--knowledge-base`
 path fails fast at flag-validation time.
 
+HTTP-traffic files in the KB (HAR, Burp, curl, OpenAPI, Postman, WSDL, URL lists,
+raw HTTP) are ingested as records instead (`--knowledge-base-no-traffic` turns
+this off). API specs resolve against `-t`; captured requests keep the host they
+were recorded on.
+
 ---
 
 ## Multi-app fan-out
