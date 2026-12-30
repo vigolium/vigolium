@@ -204,8 +204,6 @@ func (ecc *EventableConditionChecker) Count() int {
 	return len(ecc.conditions)
 }
 
-// Predefined condition factories
-
 // GetCandidateElementsForInputs generates CandidateElement variants with different form input values.
 func (ecc *EventableConditionChecker) GetCandidateElementsForInputs(elementXPath string, baseCandidate *action.CandidateElement) []*action.CandidateElement {
 	// Collect all linked inputs from matching conditions

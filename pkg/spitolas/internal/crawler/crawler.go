@@ -90,8 +90,6 @@ type Crawler struct {
 	// succeeds.
 	resetFails atomic.Int32
 
-	// Metrics collector for benchmark tracking (optional)
-
 	// MAB policy for adaptive action selection (optional, used when strategy=adaptive)
 	// RLCRAWLER PARITY: Exp3.1 Multi-Armed Bandit algorithm
 	mabPolicy *mab.MABExp3Policy

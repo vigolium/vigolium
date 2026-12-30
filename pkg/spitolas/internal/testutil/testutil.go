@@ -29,8 +29,3 @@ func LoadTestHTML(t testing.TB, filename string) string {
 	}
 	return string(content)
 }
-
-// ResetCounters is a placeholder - tests should call package-specific reset functions directly.
-// For state tests: state.ResetCounter()
-// For action tests: action.ResetCounter()
-// This avoids import cycles in the testutil package.
