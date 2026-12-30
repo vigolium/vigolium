@@ -459,6 +459,10 @@ func (qb *QueryBuilder) ExecuteWithCount(ctx context.Context) ([]*HTTPRecord, in
 		if err := qb.fewMatchesPage(nil, qb.filters.Limit, qb.filters.Offset).Scan(ctx, &records); err != nil {
 			return nil, 0, err
 		}
+		// A page the limit did not cut ends at the last match.
+		if n := len(records); n < qb.filters.Limit && (n > 0 || qb.filters.Offset <= 0) {
+			return records, int64(max(qb.filters.Offset, 0) + n), nil
+		}
 		total, err := qb.Count(ctx)
 		if err != nil {
 			return nil, 0, err
