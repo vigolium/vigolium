@@ -43,10 +43,10 @@ type probeLanes struct {
 //
 // It starts as that loop and widens by one probe at a time while the host
 // answers cleanly, up to maxExtraProbes for all calls against host together. The
-// first sign of distress (429, 503, WAF block, reset or timeout) ends the
-// fan-out against host for the rest of the scan, leaving the plain loop. Probes
-// that ran into it without a result are repeated one by one at the end, until a
-// repeat meets distress as well, so that a burst costs no findings.
+// first distress the requester sees (429, 503, WAF block, transport failure)
+// ends the fan-out against host for the rest of the scan, leaving the plain loop.
+// Probes that ran into it without a result are repeated one by one at the end,
+// until a repeat meets distress as well.
 //
 // A panic in probe is re-raised on the caller's goroutine.
 func FanOutProbes(sc *ScanContext, client *http.Requester, host string, n int, probe func(i int) *output.ResultEvent) []*output.ResultEvent {
