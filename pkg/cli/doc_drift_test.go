@@ -182,6 +182,7 @@ func TestDocLinksResolve(t *testing.T) {
 var docPathAllowlist = map[string]string{
 	"pkg/modules/active/my_check/":                "the module the walkthrough creates",
 	"pkg/audit/bin/_bin/vigolium-audit.zst":       "built by make ensure-audit",
+	"internal/resources/deparos/jstangle/":        "built by make ensure-jstangle",
 	"test/benchmark/coverage-report.md":           "written by a benchmark target",
 	"test/testdata/vulnerable-apps/my-nextjs-app": "the app the walkthrough adds",
 }
