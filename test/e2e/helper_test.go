@@ -136,7 +136,7 @@ func getFreePort(t *testing.T) int {
 // terminalRunStatuses are the statuses at which a scan or agent run is finished.
 // Kept in one place so the REST-driven scan/agent tests (both e2e and canary)
 // share the same terminal set.
-var terminalRunStatuses = []string{"completed", "failed", "stopped", "cancelled", "error"}
+var terminalRunStatuses = []string{"completed", "completed_with_warnings", "failed", "stopped", "cancelled", "error"}
 
 func isTerminalRunStatus(s string) bool {
 	for _, ts := range terminalRunStatuses {
