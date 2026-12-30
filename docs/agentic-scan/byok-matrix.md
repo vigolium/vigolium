@@ -137,7 +137,7 @@ secret to leak:
 | `DebugRequestMiddleware`       | JSON body fields (`api_key`, `oauth_token`, `oauth_cred_file`, `oauth_cred_json`, `llm_api_key`, `password`, `secret`, env-shaped keys); sensitive headers (`Authorization`, `Cookie`, `X-API-Key`, `X-Anthropic-Key`, `X-OpenAI-Key`, `Proxy-Authorization`) |
 | `pkg/agent/audit_redact.go`    | argv tokens following `--api-key` / `--oauth-token` / `--oauth-cred-file`; env vars by name (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, etc.) |
 | `pkg/olium/provider/debug.go`  | `VIGOLIUM_OLIUM_DEBUG=1` stderr dumps — regex-scrubs `sk-ant-…`, `sk-…`, `Bearer …`, `AIza…`, `gh[pousr]_…` |
-| `pkg/olium/provider/secret`    | `%v`, `%+v`, `%#v`, `%s`, `%q` on a `Secret`-wrapped key prints `<redacted>` |
+| `pkg/olium/provider/secret.go` | `%v`, `%+v`, `%#v`, `%s`, `%q` on a `Secret`-wrapped key prints `<redacted>` |
 | `internal/config/flatconfig.go`| `vigolium config ls` masks entries whose key matches a sensitive suffix (`api_key`, `bot_token`, `webhook_url`, `password`) or contains a sensitive word (`key`, `token`, `secret`, `authorization`); also masks `*.webhook.*.url` paths to catch tokenized hook URLs |
 
 Webhook URLs are additionally scrubbed in `*url.Error` chains via

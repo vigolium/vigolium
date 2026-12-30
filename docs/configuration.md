@@ -95,6 +95,76 @@ Higher-precedence sources override lower ones. Within the config file, environme
 | `VIGOLIUM_AUTO_UPDATE` | Set truthy to update the binary in place and re-exec it when a newer release is detected (interactive terminals only; see [Update check](#update-check)) |
 | `VIGOLIUM_UPDATE_BASE_URL` | Release prefix `vigolium update` reads `metadata.json`, `checksums.txt` and its `.minisig` from (default `https://cdn.vigolium.com/vigolium-release`; https only). Signatures are still required |
 
+`vigolium config env` lists every `VIGOLIUM_*` variable the binary reads, with its current state. The less common ones:
+
+**Limits and policy**
+
+| Variable | Purpose |
+|---|---|
+| `VIGOLIUM_PINNED` | 1/true: the env pins bind — a flag that widens them (another --config/--db, --ignore-scope, --redirect-mode any, --no-redact, a higher tier, …) exits 2 refused_by_policy |
+| `VIGOLIUM_RATE_CEILING` | Requests/second no command may exceed: lowers every --rate-limit (an unlimited 0 included), --concurrency and --max-per-host to it, once-per-dial notice on stderr; a non-positive value is exit 2 |
+| `VIGOLIUM_REQUIRE_SCOPE` | 1/true: senders (fuzz, replay, dns, kit param-mine, finding verify) refuse when the scope names no hosts (--require-scope) |
+| `VIGOLIUM_REDACT` | 1/true masks credentials in -j views, 0/false never does; beats coding-agent detection, --redact/--no-redact beat it |
+| `VIGOLIUM_PROJECT_READONLY` | Set to true to refuse project create/delete/config writes from the CLI |
+| `VIGOLIUM_AUTO_MIGRATE` | 1/true lets an open migrate a store an older vigolium wrote; 0/false refuses it with schema_outdated (default: refuse) |
+| `VIGOLIUM_CALLER_TAG` | Comma-separated key=value caller tags for the invocation (--caller-tag): stored in scans.tags and on scan.started as caller_tags |
+
+**Output and reports**
+
+| Variable | Purpose |
+|---|---|
+| `VIGOLIUM_JSON_PRETTY` | Indent -j output |
+| `VIGOLIUM_JSON_LEGACY_KEYS` | Render pre-envelope legacy keys in -j output (--json-legacy-keys) |
+| `VIGOLIUM_REPORT_SHARED_URL` | URL for the HTML report's "Raw Report URL" button (--report-url) |
+| `VIGOLIUM_PDF_TIMEOUT` | Timeout for PDF report rendering |
+| `VIGOLIUM_CHROME_NO_SANDBOX` | Launch the PDF renderer's Chrome with --no-sandbox |
+
+**Server, storage and OAST**
+
+| Variable | Purpose |
+|---|---|
+| `VIGOLIUM_SERVER_HOST` | Address `server` binds (--host) |
+| `VIGOLIUM_STORAGE_ENABLED` | Turn cloud storage on or off |
+| `VIGOLIUM_STORAGE_BUCKET_NAME` | Cloud storage bucket (config template placeholder) |
+| `VIGOLIUM_STORAGE_ACCESS_KEY` | Cloud storage access key (config template placeholder) |
+| `VIGOLIUM_STORAGE_SECRET_KEY` | Cloud storage secret key (config template placeholder) |
+| `VIGOLIUM_DB_PASSWORD` | PostgreSQL password (config template placeholder) |
+| `VIGOLIUM_OAST_DOMAIN` | Interactsh server (config template placeholder for oast.server_url) |
+| `VIGOLIUM_OAST_TOKEN` | Interactsh token (config template placeholder; `kit oast new` fallback) |
+
+**Agents and audit**
+
+| Variable | Purpose |
+|---|---|
+| `VIGOLIUM_AGENT` | Marks the caller as a coding agent (suppresses the update notice, like CLAUDECODE) |
+| `VIGOLIUM_SKILLS_DIR` | Extra directory of agent skills |
+| `VIGOLIUM_AUDIT_BINARY` | Path of a vigolium-audit helper to use instead of the downloaded (or embedded) one |
+| `VIGOLIUM_AUDIT_CACHE_DIR` | Directory the vigolium-audit helper is extracted to |
+| `VIGOLIUM_AUDIT_NPM_REGISTRY` | https npm registry or mirror the vigolium-audit helper is downloaded from (default https://registry.npmjs.org) |
+| `VIGOLIUM_AUDIT_` | Variables with this prefix are passed through to the audit driver |
+| `VIGOLIUM_PIOLIUM_USERHOME` | Home directory the piolium driver runs under |
+
+**Authentication and requests**
+
+| Variable | Purpose |
+|---|---|
+| `VIGOLIUM_TOTP_SECRET` | TOTP seed for `auth totp` / session login |
+| `VIGOLIUM_TRANSFORM_KEY_` | Prefix: `VIGOLIUM_TRANSFORM_KEY_<NAME>` is the key a --request-transform credential reference named `<name>` resolves to (uppercased, non-alphanumerics as _); wins over --request-transform-keys |
+| `VIGOLIUM_COOKIES_ACK` | Acknowledges the `kit cookies` approval/EDR notice so it is not printed (like --yes) |
+
+**Crawling, diagnostics and internals**
+
+| Variable | Purpose |
+|---|---|
+| `VIGOLIUM_WORDLIST_DIR` | Directory of discovery wordlists |
+| `VIGOLIUM_BROWSER_HEADED` | Run the spidering browser with a visible window |
+| `VIGOLIUM_SPIDER_HOST_PARALLELISM` | Hosts the targeted re-spider crawls in parallel |
+| `VIGOLIUM_SPIDER_NO_SESSION_REUSE` | Start each re-spider host with a fresh browser session |
+| `VIGOLIUM_OLIUM_DEBUG` | Log the agent runtime's provider traffic |
+| `VIGOLIUM_SQL_TRACE` | Log every SQL statement |
+| `VIGOLIUM_PACKAGE_MANAGER` | How this binary was installed (brew, npm, …), for update instructions |
+| `VIGOLIUM_AUTO_UPDATE_REEXECED` | Internal: set on the process re-executed after a self-update |
+
 ### Session database
 
 `VIGOLIUM_DB_PATH` supplies a default for the global `--db` flag, so a shell can be pinned to one database for a whole engagement instead of repeating `--db` on every command:
@@ -213,6 +283,10 @@ exits 1 with `error.code: config_invalid` when any error-level issue is found;
 
 ## Config Sections
 
+The examples show the values in the generated config file
+(`public/vigolium-configs.example.yaml`), unless a comment says otherwise. A key
+you remove from that file falls back to the built-in default, which can differ.
+
 ### `scanning_strategy`
 
 Controls which scan phases run for each strategy preset.
@@ -281,7 +355,8 @@ scanning_pace:
   concurrency: 25          # global worker count
   rate_limit: 100          # max requests/sec across all hosts
   max_per_host: 40         # max concurrent requests per host
-  max_duration: 45m        # per-phase base duration (each phase scales it by its duration_factor)
+  max_duration: 1h         # per-phase base duration, scaled by each duration_factor (built-in default when unset: 45m)
+  scan_max_duration: 1h    # total wall clock of the scan ("0" = unlimited; --max-time)
   max_requests: 0          # stop the scan after N requests to the targets (0 = unlimited; --max-requests)
   max_requests_per_host: 0 # at most N requests to any one host (0 = unlimited; --max-requests-per-host)
 
@@ -290,7 +365,7 @@ scanning_pace:
     concurrency: 0
     rate_limit: 0
     concurrency_factor: 0  # multiplier on common concurrency
-    duration_factor: 0     # multiplier on common max_duration
+    duration_factor: 0.5   # multiplier on common max_duration
   spidering:
     duration_factor: 0.1
   known_issue_scan:
@@ -303,10 +378,10 @@ scanning_pace:
     feedback_drain_timeout: 500ms  # wait for feedback loop items
 ```
 
-> **Total scan cap (CLI):** `max_duration` above is only the per-phase base — on its
-> own it does not bound total scan time, so back-to-back phases can sum well past it.
-> The `--scanning-max-duration` CLI flag additionally caps the **total** wall-clock
-> time of the whole scan at the value you pass: the per-phase `duration_factor`s then
+> **Total scan cap:** `max_duration` above is only the per-phase base. The whole scan
+> is capped by `scan_max_duration` (default `1h`), which does not rescale the phases.
+> The `--max-time` flag (also `--scanning-max-duration`) sets the **total** wall-clock
+> cap and also replaces the per-phase base: the per-phase `duration_factor`s then
 > distribute that budget across phases (and remaining phases are skipped once it
 > elapses) instead of each phase getting the full value sequentially. A single-phase
 > run (e.g. `vigolium run known-issue-scan`) therefore matches the value exactly.
@@ -333,7 +408,7 @@ request) applies to the native scan as well as to known-issue-scan.
 
 The banner's `Speed:` line and the scan's config snapshot both report this
 resolved value. `rate_limit_known_issue_scan` in the snapshot reports
-`scanning_pace.known-issue-scan.rate_limit`, the one phase that can legitimately
+`scanning_pace.known_issue_scan.rate_limit`, the one phase that can legitimately
 run at a different rate.
 
 #### Which phase enforces which dial
@@ -461,10 +536,10 @@ discovery:
     timeout: 10s                   # per-request timeout (1s-300s)
     custom_headers: {}
     enable_cookie_jar: false
-    max_consecutive_errors: 0
-    max_consecutive_waf_blocks: 0
+    max_consecutive_errors: 50     # stop after N network errors in a row; 0 = never (built-in default)
+    max_consecutive_waf_blocks: 50 # stop after N WAF/CDN blocks in a row; 0 = never (built-in default)
     observed_max_items: 4000
-    disable_secret_scan: false  # disable the in-process secret scanner
+    disable_secret_scan: true   # no in-process secret scan during discovery (built-in default: false)
 
   jstangle:
     enabled: true
@@ -945,7 +1020,7 @@ agent:
     llm_api_key: ""                # prefer ${ENV_VAR}
     reasoning_effort: medium
     system_prompt: ""
-    max_tokens: 1000000
+    max_tokens: 0                  # output tokens per response; 0 = provider default
     temperature: 0.0
     max_turns: 32
     cache_size: 1024
@@ -965,16 +1040,11 @@ agent:
     max_high_risk: 20
     min_risk_score: 50
 
-  guardrails:
-    log_commands: false
-    max_turns: 0
-    disallowed_tools: []
-
   audit:
-    enable: false
+    enable: true                   # built-in default when unset: false
     mode: balanced
     sync_interval: 30
-    default_agent: ""              # empty = infer claude/codex from provider
+    default_agent: codex           # claude | codex; empty = infer from provider
 ```
 
 Supported providers are `openai-compatible`, `openai-codex-oauth`,
@@ -1028,7 +1098,7 @@ known_issue_scan:
   exclude_tags: [dos]
   severities: []                   # filter: critical, high, medium, low, info
   templates_dir: ""                # custom templates path
-  enrich_targets: true             # feed discovered paths into known-issue scan
+  enrich_targets: false            # feed discovered paths into known-issue scan (built-in default: true)
   severity_overrides:              # remap recorded severity by template ID (case-insensitive)
     config-json-exposure-fuzz: medium
 ```
@@ -1317,6 +1387,81 @@ Field notes:
 - `result_url` is the [storage](storage.md) `gs://` URL for the result
   bundle. Empty when storage is disabled or the run did not request
   `--upload-results`.
+
+### `storage`
+
+Cloud object storage for sources and result bundles. Off by default; every key
+is described in [Cloud Storage](storage.md#enabling-storage).
+
+### `output`
+
+```yaml
+output:
+  redact_evidence: true   # unset = true; false keeps raw evidence (--no-redact)
+```
+
+Scrubs credential headers, cookie values and sensitive query parameters from
+report evidence (HTML, PDF, SARIF, Markdown) and notifications. JSONL exports and
+the database are never redacted.
+
+### `offline`
+
+```yaml
+offline: false            # true = --offline for every run
+```
+
+Keeps scans off every network path that is not the target: third-party lookups,
+OAST, template clones, browser downloads and update checks.
+
+### Other keys
+
+Keys the sections above do not show. `vigolium config ls` prints every key with
+its value, default and source.
+
+| Key | Purpose |
+|---|---|
+| `database.auto_migrate_on_read` | Migrate a store written by an older vigolium when any command opens it. Off: the open is refused with `schema_outdated`. `VIGOLIUM_AUTO_MIGRATE` overrides it |
+| `scanning_strategy.port_sweep.dial_timeout_ms`, `http_timeout_ms` | TCP connect and HTTP confirmation timeouts of the port sweep (1500, 4000) |
+| `scanning_strategy.port_sweep.honeypot_ratio` | Open/probed port ratio at which a host is suspected to be a honeypot (0.7; 0 disables the check) |
+| `scanning_strategy.scan_logs.persist_logs` | Mirror raw console output to `run.log` in the scan's session directory |
+| `scanning_strategy.scan_logs.status_retention_days` | Days a scan's `status.json` is kept after its last write (30; 0 = forever) |
+| `scanning_pace.adaptive_per_host` | Back off per host on 429/5xx, connection errors and timeouts, and recover as responses turn healthy (off) |
+| `scanning_pace.min_per_host`, `max_per_host_ceiling` | Floor and ceiling of the adaptive limit (0 = automatic) |
+| `scanning_pace.reserve` | Share of the total time budget kept for later phases (`dynamic_assessment: 0.5`, `known_issue_scan: 0.1`) |
+| `scanning_pace.<phase>.request_share` | Share of the unspent `max_requests` budget a phase may use (0 = phase default: 0.4 for discovery, uncapped otherwise) |
+| `scanning_pace.<phase>.active_module_timeout` | Cap on one active-module call; `dynamic-assessment` ships `5m` |
+| `discovery.auto_fuzz_low_yield` | Turn on fuzzing of the original target when spidering found little or hit a login wall (on) |
+| `discovery.dedup_cluster_cap` | Near-identical responses kept per cluster (10; 0 = no cap) |
+| `discovery.expand_seed_parents` | Also scan the parent directories of each seed URL |
+| `discovery.passive_module_tags` | Passive modules, by tag, to run during discovery |
+| `discovery.deparos_dedup.*` | Which statuses are dropped (`drop_client_errors`), kept once per host (`keep_one_per_host`) or kept per path (`keep_per_path`, capped by `per_path_cap` 100 and `auth_wall_cap` 25), and whether records differing only by a reflected URL collapse (`normalize_reflected`) |
+| `discovery.extensions.confirm_required`, `confirm_via_*` | Sweep a server-side extension only after observed URLs, a fingerprint or (off by default) a probe confirms it |
+| `discovery.extensions.probe_filenames` | Base names for that probe (empty = built-in) |
+| `discovery.extensions.js_bundle_sweep`, `js_bundle_names` | Probe common JS bundle names on server-rendered apps (on; empty names = built-in) |
+| `discovery.engine.prefix_breaker.*` | Tuning of the breaker for name prefixes that answer anything (`min_samples`, `trip_ratio`, `prefix_segments`, `length_bucket`; 0 = built-in) |
+| `spidering.browser_path` | Browser binary to use instead of auto-detection |
+| `spidering.stealth` | `auto` (on for the chromium engine), `on` or `off`: drop the browser's automation markers |
+| `spidering.exclude_selectors`, `exclude_selectors_extra` | CSS selectors the crawl never clicks; `_extra` adds to the list instead of replacing it |
+| `spidering.interaction.deny_click_pattern`, `spidering.deny_click_extra` | Destructive-click guard: the pattern that replaces the built-in one, and patterns added to it |
+| `dynamic-assessment.max_feedback_rounds` | Rounds in which newly found requests are assessed again |
+| `dynamic-assessment.max_param_shape_samples` | Requests scanned per parameter shape (0 = built-in default; negative = no limit) |
+| `dynamic-assessment.max_module_tier` | Hard ceiling on module tiers (`light`, `moderate`, `heavy`, `intrusive`), explicit selections included |
+| `dynamic-assessment.external_lookups` | Let modules query third parties such as the npm registry; discloses internal package names (off) |
+| `known_issue_scan.tech_selection` | `auto` skips templates for products no fingerprinted origin runs; `off` runs every template |
+| `known_issue_scan.templates_version`, `templates_sha256` | Pin the nuclei-templates release and its archive hash |
+| `known_issue_scan.group_by_value` | Collapse findings that repeat one extracted value across URLs |
+| `oast.fallback_to_default` | Use the public server when `server_url` does not answer (off) |
+| `oast.keep_session`, `session_poll_interval` | Keep the registration after the scan for late callbacks (on), and the minutes between server polls (5; 0 = off) |
+| `mutation_strategy.field_type_defaults` | Sample values per semantic field type |
+| `server.disable_swagger` | Do not serve the Swagger UI |
+| `server.agent_heavy_max`, `agent_light_max`, `agent_queue_timeout` | Agent run concurrency pools; see the [agent API](api-references/agent.md#overview) |
+| `server.mirror_fs_path` | Mirror ingested traffic and findings to this directory (`--mirror-fs`) |
+| `server.license` | License identifier shown in `/server-info` |
+| `agent.retention` | How long finished agent runs are kept, such as `72h` or `30d` (empty = forever); findings are never removed |
+| `agent.olium.always_on_skills` | Skills loaded whatever the planner picks (empty = `triage-finding`, `write-jsext`) |
+| `agent.olium.bridge_binary` | `vigolium-audit` binary that hosts the Claude SDK bridge |
+| `agent.olium.google_cloud_project`, `google_cloud_location` | Project and region for the Vertex providers |
+| `agent.olium.custom_provider.extra_body`, `provider_routing` | Extra request-body fields and OpenRouter routing; see [agent setup](getting-started/setup-agent.md#provider-routing-openrouter) |
 
 ## Scanning Profiles
 

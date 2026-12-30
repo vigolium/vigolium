@@ -1300,4 +1300,4 @@ session.post(url2, body); // cookies from url1 are sent automatically
 
 **Avoid hardcoding the extension id** if you plan to distribute extensions — the filename without extension is used as the default ID, which is usually fine.
 
-**Test incrementally** — start with `--only extension` and a small known dataset so your module's `console.log` output is easy to read.
+**Test incrementally** — start with `--only extension` and a small known dataset so your module's `vigolium.log.info` output is easy to read. `console` is not defined in the engine.

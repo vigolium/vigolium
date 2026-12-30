@@ -159,7 +159,7 @@ vigolium scan -t https://example.com --ext ./custom-check.js
 vigolium scan -i api-spec.yaml -I openapi --only extension --ext ./api-fuzzer.js
 
 # Extensions with custom variables
-# (set variables in vigolium-configs.yaml, access via vigolium.config.get("key"))
+# (set variables in vigolium-configs.yaml, access via vigolium.config.key)
 vigolium run extension -t https://example.com --ext ./scanner-with-config.js
 
 # Run extension against a single URL
