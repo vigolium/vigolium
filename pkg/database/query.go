@@ -340,9 +340,6 @@ type QueryBuilder struct {
 	db         *DB
 	filters    QueryFilters
 	omitBodies bool
-	// orderFirst keeps SQLite from choosing a plan by the host, method or status
-	// filter, so the rows are read in page order. See windowPage.
-	orderFirst bool
 }
 
 // NewQueryBuilder creates a new query builder
@@ -429,11 +426,11 @@ func (qb *QueryBuilder) Count(ctx context.Context) (int64, error) {
 
 // Execute executes the query and returns results
 func (qb *QueryBuilder) Execute(ctx context.Context) ([]*HTTPRecord, error) {
-	if records, ok, err := qb.selectivePage(ctx, qb.filters.Limit, nil); ok || err != nil {
-		return records, err
-	}
 	records := make([]*HTTPRecord, 0)
 	query := qb.BuildRecordsQuery()
+	if qb.fewMatches(ctx) {
+		query = qb.fewMatchesPage(nil, qb.filters.Limit, qb.filters.Offset)
+	}
 	if err := query.Scan(ctx, &records); err != nil {
 		return nil, err
 	}
@@ -450,22 +447,24 @@ func (qb *QueryBuilder) Execute(ctx context.Context) ([]*HTTPRecord, error) {
 // CONCURRENTLY, so it occupies two pool connections for its duration. On SQLite
 // that is worth remembering when this runs alongside a busy RecordWriter.
 //
-// A page that selectivePage answers is the exception: its count follows it.
+// A selection of few matches is the exception: it runs its two short queries one
+// after the other (see fewMatches).
 //
 // Still preferable to Execute + Count, which serializes the same two queries.
 // Callers that do not need an exact total on every refresh should use Execute
 // alone rather than paying the count.
 func (qb *QueryBuilder) ExecuteWithCount(ctx context.Context) ([]*HTTPRecord, int64, error) {
-	if records, ok, err := qb.selectivePage(ctx, qb.filters.Limit, nil); err != nil {
-		return nil, 0, err
-	} else if ok {
+	records := make([]*HTTPRecord, 0)
+	if qb.fewMatches(ctx) {
+		if err := qb.fewMatchesPage(nil, qb.filters.Limit, qb.filters.Offset).Scan(ctx, &records); err != nil {
+			return nil, 0, err
+		}
 		total, err := qb.Count(ctx)
 		if err != nil {
 			return nil, 0, err
 		}
 		return records, total, nil
 	}
-	records := make([]*HTTPRecord, 0)
 	count, err := qb.BuildRecordsQuery().ScanAndCount(ctx, &records)
 	if err != nil {
 		return nil, 0, err
@@ -497,20 +496,14 @@ func (qb *QueryBuilder) applyFilters(query *bun.SelectQuery) {
 		query.Where("r.url IN (?)", bun.List(urls))
 	}
 
-	// A unary + keeps SQLite from using an index for the column's term.
-	filterAlias := "r"
-	if qb.orderFirst {
-		filterAlias = "+r"
-	}
-
 	// Host filtering (direct column, no join)
 	// Accepts a bare host, host:port, an origin or a bracketed IPv6 address
 	// (ParseHostFilter), so the `host` a traffic row prints filters back to it.
-	applyRecordHostFilter(query, qb.filters.HostPattern, filterAlias)
+	applyRecordHostFilter(query, qb.filters.HostPattern, "r")
 
 	// Method filtering
 	if len(qb.filters.Methods) > 0 {
-		query.Where(filterAlias+".method IN (?)", bun.List(qb.filters.Methods))
+		query.Where("r.method IN (?)", bun.List(qb.filters.Methods))
 	}
 
 	// Path filtering (fuzzy by default, wildcards supported)
@@ -524,7 +517,7 @@ func (qb *QueryBuilder) applyFilters(query *bun.SelectQuery) {
 
 	// Status code filtering (direct column, no join)
 	if len(qb.filters.StatusCodes) > 0 {
-		query.Where(filterAlias+".status_code IN (?)", bun.List(qb.filters.StatusCodes))
+		query.Where("r.status_code IN (?)", bun.List(qb.filters.StatusCodes))
 	}
 
 	// Content type filtering

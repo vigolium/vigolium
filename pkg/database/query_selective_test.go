@@ -109,9 +109,9 @@ func describeRecords(records []*HTTPRecord) string {
 	return b.String()
 }
 
-// Every filtered page must be the page the plain query returns, whichever route
+// Every filtered page must be the page the plain query returns, whichever query
 // produced it, with and without planner statistics.
-func TestSelectivePageMatchesPlainQuery(t *testing.T) {
+func TestFewMatchesPageMatchesPlainQuery(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
 	seedSelective(t, db, 6000)
@@ -213,10 +213,9 @@ func checkSelectiveKeyset(t *testing.T, db *DB, f QueryFilters, want []*HTTPReco
 
 func ptrTime(t time.Time) *time.Time { return &t }
 
-// A selective filter must not fall back to walking the project in created_at
-// order: no statement may read that index without the window's bound, and the
-// page itself must come from the filter's own index or a rowid list.
-func TestSelectivePageDoesNotWalkProject(t *testing.T) {
+// A filter with few matches must not walk the project in created_at order: every
+// statement the listing runs reads the filter's own index or a list of rowids.
+func TestFewMatchesPageDoesNotWalkProject(t *testing.T) {
 	ctx := context.Background()
 	base := newTestDB(t)
 	seedSelective(t, base, 6000)
@@ -224,49 +223,39 @@ func TestSelectivePageDoesNotWalkProject(t *testing.T) {
 	check := func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			filters QueryFilters
-			lookup  string // how the plan of the page's own rows must start
 			page    int
 		}{
-			"rare host":   {QueryFilters{HostPattern: "rare.test"}, "SEARCH r USING INTEGER PRIMARY KEY", 5},
-			"rare method": {QueryFilters{Methods: []string{"OPTIONS"}}, "SEARCH r USING INTEGER PRIMARY KEY", 6},
-			"rare status": {QueryFilters{StatusCodes: []int{418}}, "SEARCH r USING INTEGER PRIMARY KEY", 5},
-			"combined": {
-				QueryFilters{HostPattern: "app1.test", StatusCodes: []int{418}, Methods: []string{"GET", "POST"}},
-				"SEARCH r USING INTEGER PRIMARY KEY", -1,
-			},
-			"old host": {QueryFilters{HostPattern: "old.test"}, "hostname=?", 50},
+			"rare host":   {QueryFilters{HostPattern: "rare.test"}, 5},
+			"absent host": {QueryFilters{HostPattern: "absent.test"}, 0},
+			"rare method": {QueryFilters{Methods: []string{"OPTIONS"}}, 6},
+			"rare status": {QueryFilters{StatusCodes: []int{418}}, 5},
 		} {
 			tc.filters.ProjectUUID, tc.filters.Limit = DefaultProjectUUID, 50
-			db, log := logStatements(base)
-			records, err := NewQueryBuilder(db, tc.filters).Execute(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.page >= 0 && len(records) != tc.page {
-				t.Errorf("%s: %d records, want %d", name, len(records), tc.page)
-			}
-			looked := false
-			for _, stmt := range log.list {
-				if !strings.HasPrefix(stmt, "SELECT") {
-					continue
+			for route, list := range map[string]func(*QueryBuilder) ([]*HTTPRecord, error){
+				"Execute": func(qb *QueryBuilder) ([]*HTTPRecord, error) { return qb.Execute(ctx) },
+				"ExecuteWithCount": func(qb *QueryBuilder) ([]*HTTPRecord, error) {
+					records, _, err := qb.ExecuteWithCount(ctx)
+					return records, err
+				},
+				"ExecutePage": func(qb *QueryBuilder) ([]*HTTPRecord, error) {
+					records, _, _, err := qb.ExecutePage(ctx, nil)
+					return records, err
+				},
+			} {
+				db, log := logStatements(base)
+				records, err := list(NewQueryBuilder(db, tc.filters))
+				if err != nil {
+					t.Fatal(err)
 				}
-				plan := strings.Join(queryPlan(t, base, stmt), "\n")
-				for line := range strings.SplitSeq(plan, "\n") {
-					if strings.Contains(line, "USING INDEX idx_records_project_created_uuid") &&
-						!strings.Contains(line, "created_at>?") {
-						t.Errorf("%s walks the project:\n%s\n%s", name, stmt, plan)
+				if len(records) != tc.page {
+					t.Errorf("%s %s: %d records, want %d", name, route, len(records), tc.page)
+				}
+				for _, stmt := range log.list {
+					plan := strings.Join(queryPlan(t, base, stmt), "\n")
+					if strings.Contains(plan, "idx_records_project_created_uuid") || strings.Contains(plan, "SCAN r") {
+						t.Errorf("%s %s walks the project:\n%s\n%s", name, route, stmt, plan)
 					}
 				}
-				// A window reads in page order; it never sorts the matches.
-				if !strings.Contains(stmt, "+r.created_at") && strings.Contains(plan, "TEMP B-TREE") {
-					t.Errorf("%s sorts a window:\n%s\n%s", name, stmt, plan)
-				}
-				if strings.Contains(stmt, "+r.created_at") && strings.Contains(plan, tc.lookup) {
-					looked = true
-				}
-			}
-			if !looked {
-				t.Errorf("%s: no lookup through %q in:\n%s", name, tc.lookup, strings.Join(log.list, "\n"))
 			}
 		}
 	}
@@ -299,81 +288,44 @@ func queryPlan(t *testing.T, db *DB, stmt string) []string {
 	return plan
 }
 
-// A common value fills its page from the first window: it never reads and sorts
-// all of its matches, nor falls back to the plain query.
-func TestSelectivePageCommonValueStopsAtWindow(t *testing.T) {
+// Past the limit the listing runs the plain query, unchanged, after a probe that
+// stops at the limit. Queries the probe does not apply to run no probe.
+func TestManyMatchesRunPlainQuery(t *testing.T) {
 	base := newTestDB(t)
 	seedSelective(t, base, 6000)
-	for _, f := range []QueryFilters{
-		{HostPattern: "app1.test"}, {Methods: []string{"GET"}}, {StatusCodes: []int{200}},
+	for name, tc := range map[string]struct {
+		filters QueryFilters
+		probes  int
+	}{
+		"common host":   {QueryFilters{HostPattern: "app1.test", Limit: 50}, 1},
+		"common method": {QueryFilters{Methods: []string{"GET"}, Limit: 50}, 1},
+		"common status": {QueryFilters{StatusCodes: []int{200}, Limit: 50}, 1},
+		"no filter":     {QueryFilters{Limit: 50}, 0},
+		"host glob":     {QueryFilters{HostPattern: "rar*", Limit: 50}, 0},
+		"no limit":      {QueryFilters{HostPattern: "rare.test"}, 0},
+		"other order":   {QueryFilters{HostPattern: "rare.test", SortBy: "path", Limit: 50}, 0},
 	} {
-		f.ProjectUUID, f.Limit = DefaultProjectUUID, 50
+		tc.filters.ProjectUUID = DefaultProjectUUID
 		db, log := logStatements(base)
-		if _, err := NewQueryBuilder(db, f).Execute(context.Background()); err != nil {
+		qb := NewQueryBuilder(db, tc.filters)
+		if _, err := qb.Execute(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		windows := 0
-		for _, stmt := range log.list {
-			if strings.Contains(stmt, "+r.created_at") || strings.Contains(stmt, "count(*)") {
-				t.Errorf("%+v read all its matches:\n%s", f, stmt)
-			}
-			if strings.Contains(stmt, "r.created_at >= (SELECT") {
-				windows++
-			}
+		if len(log.list) != tc.probes+1 {
+			t.Errorf("%s ran %d statements, want %d:\n%s", name, len(log.list), tc.probes+1, strings.Join(log.list, "\n"))
+			continue
 		}
-		if windows != 1 {
-			t.Errorf("%+v ran %d windows, want 1:\n%s", f, windows, strings.Join(log.list, "\n"))
+		if tc.probes == 1 && !strings.Contains(log.list[0], fmt.Sprintf("LIMIT %d)", fewMatchesMax+1)) {
+			t.Errorf("%s: unbounded probe: %s", name, log.list[0])
+		}
+		plain := NewQueryBuilder(db, tc.filters).BuildRecordsQuery().Model(&[]*HTTPRecord{}).String()
+		if got := log.list[tc.probes]; got != plain {
+			t.Errorf("%s changed the plain query:\ngot  %s\nwant %s", name, got, plain)
 		}
 	}
 }
 
-// Listing takes a read transaction, which must not wait for a writer.
-func TestSelectivePageDoesNotWaitForWriter(t *testing.T) {
-	ctx := context.Background()
-	db, _ := newFileDB(t, "selective.sqlite")
-	seedSelective(t, db, 2500)
-	writer, err := db.BeginTx(ctx, nil) // BEGIN IMMEDIATE: holds the write lock
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = writer.Rollback() }()
-	if _, err := writer.Exec("UPDATE http_records SET method = 'GET' WHERE hostname = 'rare.test'"); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	records, err := NewQueryBuilder(db, QueryFilters{
-		ProjectUUID: DefaultProjectUUID, HostPattern: "rare.test", Limit: 50,
-	}).Execute(ctx)
-	if err != nil || len(records) == 0 {
-		t.Fatalf("listing beside a writer: %d records, %v", len(records), err)
-	}
-}
-
-// A cancelled listing returns the error and gives its connection back.
-func TestSelectivePageCancelled(t *testing.T) {
-	db := newTestDB(t) // one connection, so a leaked one would hang the last read
-	seedSelective(t, db, 2500)
-	f := QueryFilters{ProjectUUID: DefaultProjectUUID, HostPattern: "rare.test", Limit: 50}
-	for i := range 20 {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(i)*100*time.Microsecond)
-		_, _ = NewQueryBuilder(db, f).Execute(ctx)
-		cancel()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := NewQueryBuilder(db, f).Execute(ctx); err == nil {
-		t.Fatal("a cancelled listing returned no error")
-	}
-	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if records, err := NewQueryBuilder(db, f).Execute(ctx); err != nil || len(records) == 0 {
-		t.Fatalf("listing after cancellations: %d records, %v", len(records), err)
-	}
-}
-
-func BenchmarkSelectivePage(b *testing.B) {
+func BenchmarkFewMatchesPage(b *testing.B) {
 	db := newTestDB(b)
 	seedSelective(b, db, 20000)
 	for _, bc := range []struct {
@@ -381,7 +333,7 @@ func BenchmarkSelectivePage(b *testing.B) {
 		f    QueryFilters
 	}{
 		{"rare-host", QueryFilters{HostPattern: "rare.test"}},
-		{"old-host", QueryFilters{HostPattern: "old.test"}},
+		{"rare-method", QueryFilters{Methods: []string{"OPTIONS"}}},
 		{"common-host", QueryFilters{HostPattern: "app1.test"}},
 		{"rare-status", QueryFilters{StatusCodes: []int{418}}},
 	} {

@@ -185,34 +185,31 @@ func (qb *QueryBuilder) KeysetOrder() string { return qb.keysetOrder().identity(
 
 // ExecutePage reads one page of records; see FindingsQueryBuilder.ExecutePage.
 func (qb *QueryBuilder) ExecutePage(ctx context.Context, after *Keyset) ([]*HTTPRecord, int64, bool, error) {
+	order := qb.keysetOrder()
+	records := make([]*HTTPRecord, 0)
+	query := qb.db.NewSelect().Model(&records)
+	if qb.omitBodies {
+		query = query.ExcludeColumn(recordBodyColumns...)
+	}
+	qb.applyFilters(query)
+	order.after(query, after)
+	order.apply(query)
 	limit := qb.filters.Limit
-	fetch := 0
 	if limit > 0 {
-		fetch = limit + 1 // one more than the page, to tell whether rows remain
+		query.Limit(int64(limit + 1))
 	}
-	records, ok, err := qb.selectivePage(ctx, fetch, after)
-	if err != nil {
+	if after == nil && qb.filters.Offset > 0 {
+		query.Offset(int64(qb.filters.Offset))
+	}
+	if qb.fewMatches(ctx) {
+		offset := qb.filters.Offset
+		if after != nil {
+			offset = 0
+		}
+		query = qb.fewMatchesPage(after, limit+1, offset)
+	}
+	if err := query.Scan(ctx, &records); err != nil {
 		return nil, 0, false, err
-	}
-	if !ok {
-		order := qb.keysetOrder()
-		records = make([]*HTTPRecord, 0)
-		query := qb.db.NewSelect().Model(&records)
-		if qb.omitBodies {
-			query = query.ExcludeColumn(recordBodyColumns...)
-		}
-		qb.applyFilters(query)
-		order.after(query, after)
-		order.apply(query)
-		if fetch > 0 {
-			query.Limit(int64(fetch))
-		}
-		if after == nil && qb.filters.Offset > 0 {
-			query.Offset(int64(qb.filters.Offset))
-		}
-		if err := query.Scan(ctx); err != nil {
-			return nil, 0, false, err
-		}
 	}
 	more := limit > 0 && len(records) > limit
 	if more {
