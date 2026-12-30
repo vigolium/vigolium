@@ -45,6 +45,9 @@ type Pin struct {
 	// SourceHash is the jstangle source fingerprint, recorded only when the
 	// packer was given one AND the executable contains it verbatim.
 	SourceHash string `json:"source_hash,omitempty"`
+	// ZstdLevel is set when the blob was packed at the release level
+	// (blobpack -best); 0 means the faster in-process encoder.
+	ZstdLevel int `json:"zstd_level,omitempty"`
 }
 
 // ParsePin decodes a pin file and validates its fields.
@@ -88,8 +91,9 @@ func (p Pin) Marshal() ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// Compress writes src to dst as a single zstd frame at the best compression
-// level, with the frame checksum on. Used only at stage time.
+// Compress writes src to dst as a single zstd frame at the best level the
+// in-process encoder has, with the frame checksum on. Used only at stage time;
+// release jstangle blobs are packed smaller by blobpack -best.
 func Compress(dst io.Writer, src io.Reader) error {
 	enc, err := zstd.NewWriter(dst,
 		zstd.WithEncoderLevel(zstd.SpeedBestCompression),

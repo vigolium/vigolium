@@ -162,6 +162,25 @@ func TestReadListAndListNames_HideGzipSuffix(t *testing.T) {
 	}
 }
 
+// jwt.secrets.list is embedded only as .gz; the plain file next to it is the
+// editable source, so the two must not drift.
+func TestJWTSecretsGzipMatchesSource(t *testing.T) {
+	src, err := os.ReadFile("jwt.secrets.list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded, err := ReadList("jwt.secrets.list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(src) != string(embedded) {
+		t.Error("jwt.secrets.list.gz is stale: run gzip -9nc jwt.secrets.list > jwt.secrets.list.gz")
+	}
+	if _, err := WordlistsFS.ReadFile("jwt.secrets.list"); err == nil {
+		t.Error("the uncompressed jwt.secrets.list is embedded too")
+	}
+}
+
 // The tiers must be monotonic: selecting "large" never drops a word "long"
 // would have tried. A curated replacement list has to keep this property.
 func TestLargeTierIsSupersetOfLong(t *testing.T) {
