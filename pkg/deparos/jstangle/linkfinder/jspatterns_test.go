@@ -134,7 +134,7 @@ func TestJSPatternsIndividual(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			seen := make(map[string]struct{})
-			extractUsingJSPatterns(tt.input, seen)
+			extractUsingJSPatterns(newScanText(tt.input), seen)
 
 			for _, exp := range tt.expected {
 				_, found := seen[exp]
@@ -161,12 +161,12 @@ func TestJSPatternsNegative(t *testing.T) {
 	for _, tt := range inputs {
 		t.Run(tt.name, func(t *testing.T) {
 			seen := make(map[string]struct{})
-			extractUsingJSPatterns(tt.input, seen)
+			extractUsingJSPatterns(newScanText(tt.input), seen)
 
 			// These should extract nothing or only specific expected values
 			// The important thing is they don't crash
 			assert.NotPanics(t, func() {
-				extractUsingJSPatterns(tt.input, seen)
+				extractUsingJSPatterns(newScanText(tt.input), seen)
 			})
 		})
 	}
@@ -256,7 +256,7 @@ func TestJSPatternsRealWorld(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			seen := make(map[string]struct{})
-			extractUsingJSPatterns(tt.input, seen)
+			extractUsingJSPatterns(newScanText(tt.input), seen)
 
 			for _, exp := range tt.expected {
 				_, found := seen[exp]

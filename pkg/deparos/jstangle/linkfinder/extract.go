@@ -24,11 +24,12 @@ func extractRawPaths(data string) map[string]struct{} {
 	data = unescapeBody(data)
 
 	// Extract using all methods
-	extractUsingURLRegex(data, seen)
-	extractUsingJSPatterns(data, seen)
+	text := newScanText(data)
+	extractUsingURLRegex(text, seen)
+	extractUsingJSPatterns(text, seen)
 	extractUsingLinkfinder(data, seen)
-	extractUsingHTMLHref(data, seen)
-	extractUsingWindowOpen(data, seen)
+	extractUsingHTMLHref(text, seen)
+	extractUsingWindowOpen(text, seen)
 	extractFromQuotes(data, seen)
 
 	return seen
@@ -180,8 +181,8 @@ func processMatchesForPatterns(pattern *regexp.Regexp, data string, seen map[str
 }
 
 // extractUsingURLRegex extracts direct HTTP(S) URLs.
-func extractUsingURLRegex(data string, seen map[string]struct{}) {
-	matches := urlRegex.FindAllStringSubmatch(data, -1)
+func extractUsingURLRegex(text scanText, seen map[string]struct{}) {
+	matches := urlScan.findAll(text)
 	for _, match := range matches {
 		if len(match) > 1 && match[1] != "" {
 			path := strings.TrimSpace(match[1])
@@ -192,19 +193,19 @@ func extractUsingURLRegex(data string, seen map[string]struct{}) {
 
 // extractUsingJSPatterns extracts using JavaScript-specific patterns.
 // Uses 4 merged patterns instead of 14 original patterns for performance.
-func extractUsingJSPatterns(data string, seen map[string]struct{}) {
-	patterns := []*regexp.Regexp{
-		jsHTTPMethodPattern,
-		jsPropertyPattern,
-		jsVariablePattern,
-		jsAttributePattern,
+func extractUsingJSPatterns(text scanText, seen map[string]struct{}) {
+	scans := []*anchoredScan{
+		jsHTTPScan,
+		jsPropertyScan,
+		jsVariableScan,
+		jsAttributeScan,
 	}
 
-	for _, pattern := range patterns {
-		matches := pattern.FindAllStringSubmatch(data, -1)
+	for _, scan := range scans {
+		matches := scan.findAll(text)
 		for _, match := range matches {
 			// Extract from named groups: href, href1, href2, href3, etc.
-			for i, name := range pattern.SubexpNames() {
+			for i, name := range scan.plain.SubexpNames() {
 				if strings.HasPrefix(name, "href") && i < len(match) && match[i] != "" {
 					path := strings.TrimSpace(match[i])
 					seen[path] = struct{}{}
@@ -232,8 +233,8 @@ func extractUsingLinkfinder(data string, seen map[string]struct{}) {
 }
 
 // extractUsingHTMLHref extracts from HTML href/src/action attributes.
-func extractUsingHTMLHref(data string, seen map[string]struct{}) {
-	matches := htmlHrefPattern.FindAllStringSubmatch(data, -1)
+func extractUsingHTMLHref(text scanText, seen map[string]struct{}) {
+	matches := htmlHrefScan.findAll(text)
 	for _, match := range matches {
 		i := htmlHrefPattern.SubexpIndex("href")
 		if i > 0 && i < len(match) && match[i] != "" {
@@ -244,8 +245,8 @@ func extractUsingHTMLHref(data string, seen map[string]struct{}) {
 }
 
 // extractUsingWindowOpen extracts URLs from window.open() calls.
-func extractUsingWindowOpen(data string, seen map[string]struct{}) {
-	matches := windowOpenRegex.FindAllStringSubmatch(data, -1)
+func extractUsingWindowOpen(text scanText, seen map[string]struct{}) {
+	matches := windowOpenScan.findAll(text)
 	for _, match := range matches {
 		i := windowOpenRegex.SubexpIndex("href")
 		if i > 0 && i < len(match) && match[i] != "" {
