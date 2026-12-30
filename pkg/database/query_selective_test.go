@@ -343,6 +343,17 @@ func checkManyMatches(t *testing.T, base *DB) {
 	}
 }
 
+// PostgreSQL plans these queries itself: nothing is probed, or it would use the
+// missing connection.
+func TestFewMatchesSkipsPostgres(t *testing.T) {
+	qb := NewQueryBuilder(&DB{driver: driverPostgres}, QueryFilters{
+		ProjectUUID: DefaultProjectUUID, HostPattern: "rare.test", Limit: 50,
+	})
+	if qb.fewMatches(context.Background()) {
+		t.Fatal("PostgreSQL took the SQLite path")
+	}
+}
+
 func BenchmarkFewMatchesPage(b *testing.B) {
 	db := newTestDB(b)
 	seedSelective(b, db, 20000)
