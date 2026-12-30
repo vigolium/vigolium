@@ -130,8 +130,10 @@ func (r *Runner) preflightFor(url string) *preflightProbe {
 	return r.preflight[preflightKey(url)]
 }
 
-// fetchPreflight sends one GET to target and records the outcome.
-func fetchPreflight(ctx context.Context, requester *http.Requester, target string) *preflightProbe {
+// fetchPreflight sends one GET to target and records the outcome. retryTimeouts
+// allows a second attempt when a sent request timed out: safe for a plain GET,
+// but off by default everywhere else.
+func fetchPreflight(ctx context.Context, requester *http.Requester, target string, retryTimeouts bool) *preflightProbe {
 	p := &preflightProbe{target: target}
 	rr, err := httpmsg.GetRawRequestFromURL(target)
 	if err != nil {
@@ -141,9 +143,7 @@ func fetchPreflight(ctx context.Context, requester *http.Requester, target strin
 	chain, _, err := requester.ExecuteContext(ctx, rr, http.Options{
 		DisableCompression: true,
 		NoRedirects:        true,
-		// A plain GET learning whether the host answers: a timed-out attempt
-		// is safe to retry (timeouts stay unretried by default).
-		RetryTimeouts: true,
+		RetryTimeouts:      retryTimeouts,
 	})
 	if err != nil {
 		p.class, p.detail = http.ClassifyTransportError(err), err.Error()
@@ -156,9 +156,9 @@ func fetchPreflight(ctx context.Context, requester *http.Requester, target strin
 }
 
 // probePreflightTargets fetches every distinct target concurrently (see
-// forEachTarget, at most width at once) and returns the answers by
-// preflightKey. A target skipped because ctx was cancelled has no entry.
-func probePreflightTargets(ctx context.Context, requester *http.Requester, targets []string, width int) map[string]*preflightProbe {
+// forEachTarget) and returns the answers by preflightKey. A target skipped
+// because ctx was cancelled has no entry.
+func probePreflightTargets(ctx context.Context, requester *http.Requester, targets []string, serverOf probeServerFunc, retryTimeouts bool) map[string]*preflightProbe {
 	out := make(map[string]*preflightProbe, len(targets))
 	var mu sync.Mutex
 	seen := make(map[string]struct{}, len(targets))
@@ -171,11 +171,11 @@ func probePreflightTargets(ctx context.Context, requester *http.Requester, targe
 		seen[key] = struct{}{}
 		distinct = append(distinct, target)
 	}
-	forEachTarget(distinct, width, func(target string) {
+	forEachTarget(ctx, distinct, serverOf, func(target string) {
 		if ctx.Err() != nil {
 			return
 		}
-		probe := fetchPreflight(ctx, requester, target)
+		probe := fetchPreflight(ctx, requester, target, retryTimeouts)
 		// A request cut off by cancellation says nothing about the target.
 		if !probe.reached && ctx.Err() != nil {
 			return
@@ -235,14 +235,14 @@ func applyPreflightTally(o *database.PhaseOutcome, admitted []string, probes map
 // Unreachable targets are kept in the plan when others answered: dropping them
 // would save the later phases' timeouts but turn a transient blip into a silent
 // drop. The row says which ones did not answer (targets_unreachable, partial).
-// The seed phase gives each of them one more attempt (see seedCLITargets).
+// The seed phase checks them once more (see recheckSource).
 func (r *Runner) runPreflight(ctx context.Context, infra *phaseInfra, admitted []string, o *database.PhaseOutcome) error {
 	if infra == nil || infra.httpRequester == nil || len(admitted) == 0 {
 		return nil
 	}
 	// Priority lane: the whole scan waits on this answer, so it may use a
 	// host's reserved headroom instead of queueing behind module traffic.
-	probes := probePreflightTargets(ctx, infra.httpRequester.WithLane(egress.LanePriority), admitted, probeConcurrency(r.options.ProxyURL, admitted))
+	probes := probePreflightTargets(ctx, infra.httpRequester.WithLane(egress.LanePriority), admitted, probeServer(r.options.ProxyURL), true)
 	reached, checked := applyPreflightTally(o, admitted, probes)
 	if !checked {
 		// Interrupted: no verdict. The phase loop records the cancellation.

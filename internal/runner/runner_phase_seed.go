@@ -2,11 +2,13 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"sync"
+	"io"
+	"slices"
 
 	"github.com/vigolium/vigolium/pkg/core"
-	"github.com/vigolium/vigolium/pkg/httpmsg"
+	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/input/source"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/terminal"
@@ -18,10 +20,10 @@ import (
 // This is used when discovery is skipped but downstream phases (KnownIssueScan, DynamicAssessment)
 // need DB records to operate on.
 //
-// Targets that did not answer the preflight are fetched last, once each and
-// without the retry the preflight already gave them, at the preflight's width
-// rather than --concurrency: they are still tried, so a short blip does not
-// drop a target, but a list of dead hosts is not waited out in full again.
+// Targets that did not answer the preflight are checked again after the others,
+// with the preflight's fan-out, and only those that answer now are fetched: a
+// target that has come back is seeded, and a list of dead hosts is not waited
+// out at --concurrency.
 func (r *Runner) seedCLITargets(ctx context.Context, infra *phaseInfra) error {
 	r.printPhaseStart("Seed", "ingest CLI targets into database (discovery skipped)")
 
@@ -48,41 +50,22 @@ func (r *Runner) seedCLITargets(ctx context.Context, infra *phaseInfra) error {
 		},
 	}
 
-	var reports []core.ExecutionReport
-	var processed, responded int64
-	execute := func(cfg core.ExecutorConfig, src source.InputSource) error {
-		executor := core.NewExecutor(cfg, src, nil, nil)
-		_, err := executor.Execute(ctx)
-		rep := executor.Report()
-		reports = append(reports, rep)
-		processed += executor.Processed()
-		responded += rep.Responded
-		return err
+	input, recheck := r.inputSource, (*recheckSource)(nil)
+	if r.anyTargetDown() {
+		recheck = r.recheckUnreachable(infra)
+		input = recheck
 	}
-
-	live := &holdUnreachableSource{InputSource: r.inputSource, preflightFor: r.preflightFor}
-	err := execute(executorCfg, live)
-	if held := live.held; err == nil && len(held) > 0 {
-		retryCfg := executorCfg
-		retryCfg.HTTPRequester = infra.httpRequester.WithoutRetries()
-		width := probeConcurrency(r.options.ProxyURL, r.options.Targets)
-		for len(held) > 0 && err == nil {
-			var batch []*work.WorkItem
-			batch, held = takePerHost(held, max(r.options.Concurrency, 1))
-			retryCfg.Workers = max(r.options.Concurrency, min(len(batch), width))
-			err = execute(retryCfg, &sliceInputSource{items: batch})
-		}
-	}
-	for _, rep := range reports {
-		// The runs are one pass over one input, and "nothing answered" is
-		// judged over all of it.
-		rep.Responded = responded
-		r.currentPhase.Load().noteExecution(rep)
-	}
+	executor := core.NewExecutor(executorCfg, input, nil, nil)
+	_, err := executor.Execute(ctx)
+	r.currentPhase.Load().noteExecution(executor.Report())
 	if err != nil {
 		return err
 	}
 
+	processed := executor.Processed()
+	if recheck != nil {
+		processed += recheck.stillDown
+	}
 	if r.repository != nil && processed > 0 {
 		if err := r.repository.IncrementProcessedCount(ctx, infra.scanUUID, processed); err != nil {
 			zap.L().Warn("Seed: failed to increment processed count", zap.Error(err))
@@ -96,52 +79,85 @@ func (r *Runner) seedCLITargets(ctx context.Context, infra *phaseInfra) error {
 	return nil
 }
 
-// holdUnreachableSource passes on the items of a source and keeps back, in
-// held, those whose target did not answer the preflight. held is complete once
-// the source is exhausted. Without a preflight nothing is held.
-type holdUnreachableSource struct {
+// recheckSource serves an input source's items, except that those whose target
+// did not answer the preflight wait until the others are served. Then recheck
+// probes them together, and the ones that answer are served (see recheckHeld).
+// After EOF, stillDown counts the items left out. Next is called by one goroutine.
+type recheckSource struct {
 	source.InputSource
-	preflightFor func(url string) *preflightProbe
+	down    func(target string) bool
+	recheck func(ctx context.Context, targets []string) map[string]*preflightProbe
 
-	mu   sync.Mutex
-	held []*work.WorkItem
+	held      []*work.WorkItem
+	stillDown int64
+	rechecked bool
 }
 
-func (s *holdUnreachableSource) Next(ctx context.Context) (*work.WorkItem, error) {
-	for {
-		item, err := s.InputSource.Next(ctx)
-		if err != nil {
-			return item, err
-		}
-		target := item.Target
-		if target == "" {
-			target = item.Request.Target()
-		}
-		if probe := s.preflightFor(target); probe == nil || probe.reached {
-			return item, nil
-		}
-		s.mu.Lock()
-		s.held = append(s.held, item)
-		s.mu.Unlock()
+// targetDown reports whether target was sent the preflight GET and did not answer.
+func (r *Runner) targetDown(target string) bool {
+	probe := r.preflightFor(target)
+	return probe != nil && !probe.reached
+}
+
+func (r *Runner) anyTargetDown() bool {
+	return slices.ContainsFunc(r.options.Targets, r.targetDown)
+}
+
+// recheckUnreachable wraps the runner's input for the seed phase.
+func (r *Runner) recheckUnreachable(infra *phaseInfra) *recheckSource {
+	return &recheckSource{
+		InputSource: r.inputSource,
+		down:        r.targetDown,
+		recheck: func(ctx context.Context, targets []string) map[string]*preflightProbe {
+			return probePreflightTargets(ctx, infra.httpRequester, targets, probeServer(r.options.ProxyURL), false)
+		},
 	}
 }
 
-// Count is the size of the whole input, held items included: the executors that
-// run those report no total of their own, so the phase's progress adds up.
-func (s *holdUnreachableSource) Count() int64 { return source.GetTotal(s.InputSource) }
+func (s *recheckSource) Next(ctx context.Context) (*work.WorkItem, error) {
+	for !s.rechecked {
+		item, err := s.InputSource.Next(ctx)
+		switch {
+		case errors.Is(err, io.EOF):
+			s.rechecked = true
+			s.recheckHeld(ctx)
+		case err != nil || !s.down(item.Target):
+			return item, err
+		default:
+			s.held = append(s.held, item)
+		}
+	}
+	if len(s.held) == 0 {
+		return nil, io.EOF
+	}
+	item := s.held[0]
+	s.held = s.held[1:]
+	return item, nil
+}
 
-// takePerHost splits items into a batch with at most perHost items for each
-// host:port and the rest, both in order.
-func takePerHost(items []*work.WorkItem, perHost int) (batch, rest []*work.WorkItem) {
-	taken := make(map[string]int)
-	for _, item := range items {
-		key := httpmsg.TargetHostPortKey(item.Request)
-		if taken[key] >= perHost {
-			rest = append(rest, item)
+// recheckHeld drops the held items whose target failed to answer again. One not
+// really asked stays, for the executor to account for: ctx was cancelled, or
+// the breaker or the request budget refused it (class other).
+func (s *recheckSource) recheckHeld(ctx context.Context) {
+	if len(s.held) == 0 {
+		return
+	}
+	targets := make([]string, len(s.held))
+	for i, item := range s.held {
+		targets[i] = item.Target
+	}
+	probes := s.recheck(ctx, targets)
+	up := s.held[:0]
+	for _, item := range s.held {
+		if probe := probes[preflightKey(item.Target)]; probe != nil && !probe.reached && probe.class != http.TransportErrOther {
+			s.stillDown++
+			item.Complete()
 			continue
 		}
-		taken[key]++
-		batch = append(batch, item)
+		up = append(up, item)
 	}
-	return batch, rest
+	s.held = up
 }
+
+// Count is the size of the wrapped source, for the phase's progress.
+func (s *recheckSource) Count() int64 { return source.GetTotal(s.InputSource) }

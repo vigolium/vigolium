@@ -52,13 +52,13 @@ func (r *Runner) runHeuristicsCheckPhase(ctx context.Context, infra *phaseInfra)
 	// Probe every target's root page concurrently — each probe is one to three
 	// blocking requests, and targets are typically distinct hosts, so a serial
 	// loop pays the full sum of per-target latency for nothing. forEachTarget
-	// bounds same-host concurrency. Results are collected under a mutex; the
+	// bounds same-server concurrency. Results are collected under a mutex; the
 	// per-target log lines are emitted afterwards in target order so the phase
 	// output stays deterministic regardless of probe completion order.
 	results := make(map[string]*HeuristicsResult, len(r.options.Targets))
 	var resultsMu sync.Mutex
 	progress := r.currentPhase.Load().trackTargets(len(r.options.Targets))
-	forEachTarget(r.options.Targets, probeConcurrency(r.options.ProxyURL, r.options.Targets), func(target string) {
+	forEachTarget(ctx, r.options.Targets, probeServer(r.options.ProxyURL), func(target string) {
 		if ctx.Err() != nil {
 			return
 		}

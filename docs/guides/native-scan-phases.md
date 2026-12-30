@@ -34,10 +34,9 @@ scheduled on its own gate too, but `--only` may name it beside spidering and dis
 scan's input (`-t`, positional URLs, `-T`, a piped URL list, `scan-url -S`): scope admission, then one GET
 to each admitted target URL through the shared requester. No admitted target answering stops the scan
 with exit `1` (`error.code: no_targets_reachable`) before any phase runs; some not answering keeps them
-all in the plan and marks the scan `partial` (`targets_unreachable`). Hosts are checked in parallel, up to
-256 at once (fewer under a low open-file limit, 20 per host or proxy) and always within `--rate-limit`. When
-discovery is skipped, `seed` fetches the unreachable targets last, once each and without a retry, so one that
-has recovered is still scanned. The heuristics check reuses the
+all in the plan and marks the scan `partial` (`targets_unreachable`). Up to 128 targets are checked at once,
+20 per server address or proxy, within `--rate-limit`; when discovery is skipped, `seed` checks the
+unreachable ones again and fetches those that have come back. The heuristics check reuses the
 root page preflight fetched, so with heuristics on the GET costs nothing extra for a root target.
 `--skip preflight` turns the GET off (scope admission still applies). It is skipped for `run probe`,
 plans that never reach the target (`run external-harvest`), scan-on-receive and `-i`/`--all-records`

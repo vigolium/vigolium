@@ -1,9 +1,11 @@
 package runner
 
 import (
+	"context"
 	neturl "net/url"
+	"slices"
 	"sync"
-	"sync/atomic"
+	"time"
 
 	"github.com/sourcegraph/conc/pool"
 	"github.com/vigolium/vigolium/pkg/core/network"
@@ -11,110 +13,99 @@ import (
 )
 
 const (
-	// maxProbesPerHost caps how many URLs of one host:port are probed at once.
-	maxProbesPerHost = 20
-	// maxProbeConcurrency caps how many targets are probed at once over all
-	// hosts. A host that never answers holds its place for the whole timeout,
-	// twice with the retry, so a list with many dead hosts takes (dead hosts /
-	// this) × that long. The global rate limit still paces the sends, so live
-	// hosts, which answer at once, see no more traffic than before.
-	maxProbeConcurrency = 256
-	// probeFDShare is the share of the open-file limit probes may use (1/4):
-	// a dial that fails for lack of a descriptor would report a live target
-	// as unreachable.
-	probeFDShare = 4
+	// maxProbesPerServer caps how many targets are probed at once on one
+	// server, by resolved address, so names or URLs that share a machine never
+	// add up to more. It is also the cap on name lookups in flight.
+	maxProbesPerServer = 20
+	// probeLookupWait is how long a name lookup may take before its target is
+	// probed as one without a known address.
+	probeLookupWait = time.Second
+	// maxProbes caps how many targets are probed at once over all servers. A
+	// host that never answers holds its place for the whole timeout, twice with
+	// the retry, so a list with many dead hosts takes (dead hosts / this) x that
+	// long. Kept well under the smallest usual open-file limit (256).
+	maxProbes = 128
 )
 
-// probeConcurrency is how many of targets may be probed at once: up to
-// maxProbeConcurrency, less under a low open-file limit. When a target is
-// reached through a proxy its probes all connect to that one proxy, so the
-// per-host cap applies.
-func probeConcurrency(cliProxy string, targets []string) int {
-	if choice := proxyenv.FromEnvironment(cliProxy); choice.Any() {
-		for _, target := range targets {
-			if u, err := neturl.Parse(target); err == nil && choice.For(u) != nil {
-				return maxProbesPerHost
+// probeServerFunc names the server a target's probe connects to, or reports
+// false when it is not known.
+type probeServerFunc func(ctx context.Context, target string) (server string, ok bool)
+
+// probeServer is the probeServerFunc of a scan that uses cliProxy: the proxy
+// for a proxied target, else the first address the target's host resolves to.
+func probeServer(cliProxy string) probeServerFunc {
+	choice := proxyenv.FromEnvironment(cliProxy)
+	return func(ctx context.Context, target string) (string, bool) {
+		u, err := neturl.Parse(target)
+		if err != nil || u.Hostname() == "" {
+			return "", false
+		}
+		if choice.For(u) != nil {
+			return "proxy", true
+		}
+		return lookupServer(ctx, u.Hostname())
+	}
+}
+
+// lookupServer resolves host through the scan's dialer, which keeps the answer
+// for the connection that follows. It gives up after probeLookupWait.
+func lookupServer(ctx context.Context, host string) (string, bool) {
+	dialer := network.CurrentDialer()
+	if dialer == nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeLookupWait)
+	defer cancel()
+	found := make(chan string, 1)
+	go func() {
+		ip := ""
+		if data, err := dialer.GetDNSData(host); err == nil && data != nil {
+			// Sorted: servers rotate the order of their answers.
+			if ips := append(slices.Clone(data.A), data.AAAA...); len(ips) > 0 {
+				ip = slices.Min(ips)
 			}
 		}
+		found <- ip
+	}()
+	select {
+	case ip := <-found:
+		return ip, ip != ""
+	case <-ctx.Done():
+		return "", false
 	}
-	return probeConcurrencyFor(network.OpenFileLimit())
 }
 
-func probeConcurrencyFor(fdLimit uint64, known bool) int {
-	if !known || fdLimit/probeFDShare >= maxProbeConcurrency {
-		return maxProbeConcurrency
+// forEachTarget calls fn once for every target and returns when all calls have:
+// at most maxProbes at once, and at most maxProbesPerServer of them for one
+// server or for targets whose server is not known.
+func forEachTarget(ctx context.Context, targets []string, serverOf probeServerFunc, fn func(target string)) {
+	var mu sync.Mutex
+	servers := make(map[string]chan struct{})
+	slotsOf := func(server string) chan struct{} {
+		mu.Lock()
+		defer mu.Unlock()
+		if servers[server] == nil {
+			servers[server] = make(chan struct{}, maxProbesPerServer)
+		}
+		return servers[server]
 	}
-	return max(int(fdLimit/probeFDShare), maxProbesPerHost)
-}
+	lookups := make(chan struct{}, maxProbesPerServer)
 
-// forEachTarget calls fn once for every target URL and returns when all calls
-// have. At most width calls run at once, and at most maxProbesPerHost of them
-// for one host:port, so a wide fan-out over many hosts never becomes a burst at
-// the host a list names many times.
-func forEachTarget(targets []string, width int, fn func(target string)) {
-	type hostQueue struct {
-		mu   sync.Mutex
-		rest []string
-	}
-	var hosts []*hostQueue
-	byHost := make(map[string]*hostQueue)
+	p := pool.New().WithMaxGoroutines(maxProbes)
 	for _, target := range targets {
-		key := breakerKeyForTarget(target)
-		q := byHost[key]
-		if q == nil {
-			q = &hostQueue{}
-			byHost[key] = q
-			hosts = append(hosts, q)
-		}
-		q.rest = append(q.rest, target)
-	}
-
-	// Each entry of ready is the right to run one call for that host. A host
-	// gets at most maxProbesPerHost entries, and an entry goes back only when
-	// its call is done. Entries are dealt round by round, so one host's many
-	// URLs do not hold up the others.
-	slots := 0
-	for _, q := range hosts {
-		slots += min(len(q.rest), maxProbesPerHost)
-	}
-	if slots == 0 {
-		return
-	}
-	ready := make(chan *hostQueue, slots)
-	for round := range maxProbesPerHost {
-		for _, q := range hosts {
-			if len(q.rest) > round {
-				ready <- q
-			}
-		}
-	}
-
-	var left atomic.Int64
-	left.Store(int64(len(targets)))
-	run := func(q *hostQueue) {
-		q.mu.Lock()
-		if len(q.rest) == 0 {
-			q.mu.Unlock()
-			return
-		}
-		target := q.rest[0]
-		q.rest = q.rest[1:]
-		q.mu.Unlock()
-		// Deferred so a panicking call cannot leave the other workers waiting.
-		defer func() {
-			ready <- q // never blocks: this entry was just taken out
-			if left.Add(-1) == 0 {
-				close(ready)
-			}
-		}()
-		fn(target)
-	}
-	p := pool.New()
-	for range min(max(width, 1), slots) {
 		p.Go(func() {
-			for q := range ready {
-				run(q)
+			lookups <- struct{}{}
+			release := sync.OnceFunc(func() { <-lookups })
+			defer release()
+			// Without an address the lookup slot is kept: the probe looks the
+			// name up again.
+			if server, ok := serverOf(ctx, target); ok {
+				release()
+				slots := slotsOf(server)
+				slots <- struct{}{}
+				defer func() { <-slots }()
 			}
+			fn(target)
 		})
 	}
 	p.Wait()

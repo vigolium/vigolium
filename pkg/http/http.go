@@ -1837,18 +1837,6 @@ func (r *Requester) WithLane(lane egress.Lane) *Requester {
 	return &clone
 }
 
-// WithoutRetries returns a shallow clone that makes one attempt per request,
-// for a host that has already used its retries: Options.NoRetry for a caller
-// (the executor) that does not set the per-request options itself.
-func (r *Requester) WithoutRetries() *Requester {
-	if r == nil || r.retries == 0 {
-		return r
-	}
-	clone := *r
-	clone.retries = 0
-	return &clone
-}
-
 // Gate returns the egress gate this requester sends through (nil-safe: a nil
 // requester returns a nil gate, which admits everything).
 func (r *Requester) Gate() *egress.Gate {
