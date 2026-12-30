@@ -353,7 +353,8 @@ func (u *UnfiredFragmentCandidates) PollStateByPriority(strategy interface{}) st
 // returns:
 //   - (stateID, nil): a claimed state; release it with TaskDone(stateID).
 //   - ("", nil): the frontier is drained — no unclaimed state has pending
-//     actions and no consumer is active (the Crawljax termination rule). Every other waiter observes the same and returns.
+//     actions and no consumer is active (the Crawljax termination rule). Every
+//     other waiter observes the same and returns.
 //   - ("", ctx.Err()): ctx ended while waiting.
 //
 // Note: strategy is any to avoid import cycle with config package.
