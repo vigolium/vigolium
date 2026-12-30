@@ -175,8 +175,9 @@ func gatherKnowledgeBaseTrafficFiles(kbPath string) (rootAbs string, files []kbT
 // ("", 0) when the KB holds no traffic files, nothing parsed, or ingestion
 // failed; every failure is non-fatal (logged to w) so the autopilot run
 // continues on the prose brief alone. repo must be non-nil (the caller gates on
-// it — records need somewhere to land). target is the -t URL that spec files and
-// raw requests resolve against, as in `scan -t <target> -i <file>`.
+// it — records need somewhere to land). target is the -t URL that API specs
+// (OpenAPI, WSDL, Postman) resolve against; captured traffic, raw requests
+// included, keeps the host it was recorded on.
 func ingestKnowledgeBaseTraffic(ctx context.Context, repo *database.Repository, projectUUID, kbPath, target string, w io.Writer) (section string, saved int) {
 	if repo == nil {
 		return "", 0
@@ -189,8 +190,14 @@ func ingestKnowledgeBaseTraffic(ctx context.Context, repo *database.Repository, 
 	var records []*httpmsg.HttpRequestResponse
 	parsed := make([]string, 0, len(files))
 	for _, tf := range files {
-		recs, perr := source.ParseFileRecordsWithOptions(tf.AbsPath, tf.Format, kbTrafficMaxRecordsPerFile,
-			source.SpecOptions{BaseURL: target})
+		var opts source.SpecOptions
+		// Unlike `scan -i`, nobody picked this file for the target: a login
+		// captured on an SSO host must not become target traffic carrying that
+		// host's cookies and response.
+		if !rawRequestFormat(tf.Format) {
+			opts.BaseURL = target
+		}
+		recs, perr := source.ParseFileRecords(tf.AbsPath, tf.Format, kbTrafficMaxRecordsPerFile, opts)
 		if perr != nil && len(recs) == 0 {
 			_, _ = fmt.Fprintf(w, "%s Knowledge base: skipped %s (%s): %v\n",
 				terminal.WarningSymbol(), tf.RelPath, tf.Format, perr)

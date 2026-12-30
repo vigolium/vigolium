@@ -49,7 +49,8 @@ func ApplySpecOptions(src InputSource, o SpecOptions) {
 	applySpecOptions(fs.Format(), o)
 }
 
-// applySpecOptions configures format when it is a spec parser.
+// applySpecOptions sets o on format if it takes any: the spec parsers, and
+// burpraw, whose captured request BaseURL rebases.
 func applySpecOptions(format formats.Format, o SpecOptions) {
 	switch parser := format.(type) {
 	case *openapi.Format:

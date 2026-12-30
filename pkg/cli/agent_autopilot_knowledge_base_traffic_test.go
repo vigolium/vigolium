@@ -217,6 +217,22 @@ func TestIngestKnowledgeBaseTraffic_SpecUsesTarget(t *testing.T) {
 	require.Contains(t, section, "https://target.test/users")
 }
 
+// TestIngestKnowledgeBaseTraffic_RawRequestKeepsHost checks that a raw request
+// captured on another host is not recorded against the -t target.
+func TestIngestKnowledgeBaseTraffic_RawRequestKeepsHost(t *testing.T) {
+	ctx := context.Background()
+	const project = "proj-kb-raw"
+	repo := database.NewRepository(newExportTestDB(t))
+
+	dir := t.TempDir()
+	writeKBFile(t, dir, "login.txt", "GET /login HTTP/1.1\r\nHost: sso.test\r\nCookie: sid=x\r\n\r\n")
+
+	section, saved := ingestKnowledgeBaseTraffic(ctx, repo, project, dir, "https://target.test", io.Discard)
+	require.Equal(t, 1, saved)
+	require.Contains(t, section, "https://sso.test/login")
+	require.NotContains(t, section, "target.test")
+}
+
 func docPaths(docs []kbDoc) []string {
 	out := make([]string, len(docs))
 	for i, d := range docs {

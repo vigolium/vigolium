@@ -274,15 +274,9 @@ func NewParser(name string) (formats.Format, error) {
 // name or alias resolveFormat understands ("har", "burpxml", "openapi", …); an
 // unknown name is a hard error. When max > 0 parsing stops after max records.
 // A non-nil parse error is returned alongside whatever records were gathered
-// before it (a partially-parseable file still yields its good records).
-func ParseFileRecords(filePath, formatName string, max int) ([]*httpmsg.HttpRequestResponse, error) {
-	return ParseFileRecordsWithOptions(filePath, formatName, max, SpecOptions{})
-}
-
-// ParseFileRecordsWithOptions is ParseFileRecords with the options a
-// spec-shaped format needs, such as the base URL of an OpenAPI file. Other
-// formats ignore them.
-func ParseFileRecordsWithOptions(filePath, formatName string, max int, o SpecOptions) ([]*httpmsg.HttpRequestResponse, error) {
+// before it (a partially-parseable file still yields its good records). o
+// configures the parser as ApplySpecOptions does.
+func ParseFileRecords(filePath, formatName string, max int, o SpecOptions) ([]*httpmsg.HttpRequestResponse, error) {
 	format, err := resolveFormat(formatName)
 	if err != nil {
 		return nil, err
