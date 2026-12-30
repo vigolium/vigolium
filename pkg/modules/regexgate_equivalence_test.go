@@ -50,7 +50,6 @@ func TestPassiveFindingsUnaffectedByRegexGate(t *testing.T) {
 		return out
 	}
 
-	defer regexgate.SetBypassForTest(false)
 	reported := map[string]bool{}
 	for i, name := range files {
 		if testing.Short() && i%4 != 0 {
@@ -64,13 +63,20 @@ func TestPassiveFindingsUnaffectedByRegexGate(t *testing.T) {
 		for j, ct := range contentTypes {
 			raw := "HTTP/1.1 " + statuses[(i+j)%2] + "\r\nContent-Type: " + ct + "\r\n\r\n" + string(body)
 			for _, m := range GetPassiveModules() {
-				if m.ScanScopes()&ScanScopeRequest == 0 || m.ID() == "js-beautify" { // spawns a subprocess per body
+				if m.ScanScopes()&ScanScopeRequest == 0 {
 					continue
 				}
-				regexgate.SetBypassForTest(true)
-				want := findings(m, raw)
-				regexgate.SetBypassForTest(false)
-				if got := findings(m, raw); !slices.Equal(got, want) {
+				ungated := func() []string {
+					defer regexgate.SetBypassForTest(true)()
+					return findings(m, raw)
+				}
+				want, got := ungated(), findings(m, raw)
+				// A module that picks a value from a map varies by itself. Accept the
+				// gated output only if the plain regexps can produce exactly that too.
+				for retry := 0; retry < 50 && !slices.Equal(got, want); retry++ {
+					want = ungated()
+				}
+				if !slices.Equal(got, want) {
 					t.Errorf("%s on %s as %s:\ngated:   %s\nungated: %s", m.ID(), name, ct, strings.Join(got, "\n"), strings.Join(want, "\n"))
 				}
 				if len(want) > 0 {

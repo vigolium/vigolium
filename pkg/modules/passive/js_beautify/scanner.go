@@ -26,7 +26,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
-	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/utils"
 	"go.uber.org/zap"
 )
@@ -84,7 +83,7 @@ func getScanner() *jstangle.Service {
 
 // bundleMarkers identifies runtime shapes that make a script worth unpacking
 // even if it isn't obviously minified.
-var bundleMarkers = regexgate.MustCompile(`__webpack_require__|webpackChunk|webpackJsonp|self\.__next_f|System\.register|__esModule|Object\.defineProperty\(exports`)
+var bundleMarkers = regexp.MustCompile(`__webpack_require__|webpackChunk|webpackJsonp|self\.__next_f|System\.register|__esModule|Object\.defineProperty\(exports`)
 
 const (
 	minWorthLen        = 500
@@ -100,9 +99,12 @@ func worthBeautifying(code string) bool {
 	if len(code) < minWorthLen {
 		return false
 	}
+	if bundleMarkers.MatchString(code) {
+		return true
+	}
 	newlines := strings.Count(code, "\n")
 	avgLine := len(code) / (newlines + 1)
-	return avgLine >= minifiedAvgLine || bundleMarkers.MatchText(regexgate.NewText(code))
+	return avgLine >= minifiedAvgLine
 }
 
 // scriptTagRe matches <script ...>...</script> blocks (inline scripts).

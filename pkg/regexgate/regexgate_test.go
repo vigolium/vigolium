@@ -25,12 +25,13 @@ func TestRequiredLiterals(t *testing.T) {
 		{`^abc$`, []litSet{{"abc"}}},
 		{`(?m)^abc$`, []litSet{{"abc"}}},
 		{`a\bbc`, []litSet{{"abc"}}},
-		{`[Tt]oken`, []litSet{{"token"}}},
+		{`[Tt]oken`, []litSet{{"token"}}}, // the parser reads this as (?i)t
+		{`[abc]oken`, []litSet{{"oken"}}},
 		{`(?:abc)+`, []litSet{{"abc"}}},
 		{`(?:abc){2,}`, []litSet{{"abc"}}},
 		{`x(?i:Token)y`, []litSet{{"xtokeny"}}},
 		{`abc[\s\S]*?def`, []litSet{{"abc"}, {"def"}}},
-		{`(?:token|authtoken)`, []litSet{{"token"}}},
+		{`(?:token|authtoken)`, []litSet{{"token", "authtoken"}}},
 
 		// Not provable, or not worth a search.
 		{``, nil},
@@ -235,4 +236,15 @@ func FuzzGateAgreesWithRegexp(f *testing.F) {
 		checkSame(t, MustCompile(expr), text)
 		checkPattern(t, rand.New(rand.NewSource(seed)), expr, 3)
 	})
+}
+
+func TestGateOff(t *testing.T) {
+	re, text := MustCompile(`needle`), NewText("haystack")
+	if re.CanMatch(text) {
+		t.Fatal("the gate should reject text without the literal")
+	}
+	defer SetBypassForTest(true)()
+	if !re.CanMatch(text) {
+		t.Fatal("the gate still rejects text while it is off")
+	}
 }

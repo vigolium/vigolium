@@ -40,12 +40,8 @@ const (
 	// maxLits bounds the size of one set. Past this the substring searches start
 	// to cost as much as the automaton they are meant to avoid.
 	maxLits = 48
-	// maxClassLits is the largest character class expanded into alternatives.
-	maxClassLits = 8
 	// minLit is the shortest literal worth searching for.
 	minLit = 2
-	// maxSets is how many required sets are kept, most selective first.
-	maxSets = 4
 )
 
 // MustCompile is regexp.MustCompile plus derivation of the literal gate.
@@ -55,19 +51,19 @@ func MustCompile(expr string) *Regexp {
 	if tree, err := syntax.Parse(expr, syntax.Perl); err == nil {
 		r.need = required(tree)
 		slices.SortStableFunc(r.need, func(a, b litSet) int { return b.score() - a.score() })
-		if len(r.need) > maxSets {
-			r.need = r.need[:maxSets]
-		}
 	}
 	return r
 }
 
-// bypass makes every pattern run ungated; see SetBypassForTest.
 var bypass atomic.Bool
 
-// SetBypassForTest turns the literal gate off (true) or back on (false) for the
-// whole process, so a test can compare gated output with plain regexp output.
-func SetBypassForTest(off bool) { bypass.Store(off) }
+// SetBypassForTest turns the gate off (true) or on (false) for the whole process,
+// so a test can compare gated output with plain regexp output. It returns a
+// function that restores the previous mode.
+func SetBypassForTest(off bool) (restore func()) {
+	prev := bypass.Swap(off)
+	return func() { bypass.Store(prev) }
+}
 
 // CanMatch reports whether the pattern might match t. False is a proof that it
 // does not; true says nothing.
@@ -198,8 +194,6 @@ func exact(re *syntax.Regexp) litSet {
 		return litSet{""}
 	case syntax.OpCapture:
 		return exact(re.Sub[0])
-	case syntax.OpCharClass:
-		return exactClass(re.Rune)
 	case syntax.OpQuest:
 		if sub := exact(re.Sub[0]); sub != nil {
 			return append(litSet{""}, sub...)
@@ -224,26 +218,6 @@ func exact(re *syntax.Regexp) litSet {
 		return out
 	}
 	return nil
-}
-
-// exactClass expands a small character class given as lo,hi rune pairs.
-func exactClass(pairs []rune) litSet {
-	var out litSet
-	for i := 0; i+1 < len(pairs); i += 2 {
-		for r := pairs[i]; r <= pairs[i+1]; r++ {
-			b, ok := foldRune(r)
-			if !ok {
-				return nil
-			}
-			if s := string(rune(b)); !slices.Contains(out, s) {
-				if len(out) == maxClassLits {
-					return nil
-				}
-				out = append(out, s)
-			}
-		}
-	}
-	return out
 }
 
 // cross returns every concatenation of one element of a with one of b, or nil
@@ -309,31 +283,13 @@ func required(re *syntax.Regexp) []litSet {
 	return nil
 }
 
-// usable wraps a set for use in Regexp.need, dropping literals implied by a
-// shorter one. It returns nil when the set holds a literal too short to filter
-// on; dropping only that literal would be unsound.
+// usable wraps a set for use in Regexp.need. It returns nil when the set holds a
+// literal too short to filter on; dropping only that literal would be unsound.
 func usable(set litSet) []litSet {
 	if set.score() < 0 {
 		return nil
 	}
-	var out litSet
-	for i, lit := range set {
-		implied := func(j int) bool {
-			other := set[j]
-			return j != i && strings.Contains(lit, other) && (len(other) < len(lit) || j < i)
-		}
-		redundant := false
-		for j := range set {
-			if implied(j) {
-				redundant = true
-				break
-			}
-		}
-		if !redundant {
-			out = append(out, lit)
-		}
-	}
-	return []litSet{out}
+	return []litSet{set}
 }
 
 func mostSelective(sets []litSet) litSet {

@@ -2,6 +2,7 @@ package server_action_input_audit
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -10,21 +11,20 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
-	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 var (
-	useServerRe = regexgate.MustCompile(`(?:'use server'|"use server")`)
+	useServerRe = regexp.MustCompile(`(?:'use server'|"use server")`)
 
 	// Patterns indicating the action processes user input
-	formDataAccessRe = regexgate.MustCompile(`formData\.get\s*\(|formData\.getAll\s*\(|formData\.entries\s*\(|formData\.has\s*\(`)
+	formDataAccessRe = regexp.MustCompile(`formData\.get\s*\(|formData\.getAll\s*\(|formData\.entries\s*\(|formData\.has\s*\(`)
 	// Patterns indicating user input is used in sensitive operations
-	dbWriteRe = regexgate.MustCompile(`\.create\s*\(|\.update\s*\(|\.delete\s*\(|\.insert\s*\(|\.upsert\s*\(|\.save\s*\(|\.execute\s*\(|prisma\.|db\.|\.query\s*\(|\.run\s*\(`)
+	dbWriteRe = regexp.MustCompile(`\.create\s*\(|\.update\s*\(|\.delete\s*\(|\.insert\s*\(|\.upsert\s*\(|\.save\s*\(|\.execute\s*\(|prisma\.|db\.|\.query\s*\(|\.run\s*\(`)
 
 	// Patterns indicating runtime validation is present
-	validationRe = regexgate.MustCompile(
+	validationRe = regexp.MustCompile(
 		`z\.(?:parse|safeParse|object|string|number|array|enum|union|intersection|literal|nativeEnum|coerce)` +
 			`|\.parse\s*\(|\.safeParse\s*\(|\.parseAsync\s*\(` +
 			`|yup\.(?:object|string|number|array|mixed|reach)` +
@@ -113,23 +113,23 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	body := ctx.Response().BodyText()
+	body := ctx.Response().BodyToString()
 
 	// Step 1: Must contain "use server" directive
-	if !useServerRe.MatchText(body) {
+	if !useServerRe.MatchString(body) {
 		return nil, nil
 	}
 
 	// Step 2: Must process user input (FormData access or DB writes with arguments)
-	hasFormData := formDataAccessRe.MatchText(body)
-	hasDBWrite := dbWriteRe.MatchText(body)
+	hasFormData := formDataAccessRe.MatchString(body)
+	hasDBWrite := dbWriteRe.MatchString(body)
 
 	if !hasFormData && !hasDBWrite {
 		return nil, nil
 	}
 
 	// Step 3: Check for validation library patterns - if present, no issue
-	if validationRe.MatchText(body) {
+	if validationRe.MatchString(body) {
 		return nil, nil
 	}
 
@@ -137,7 +137,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	extracted := []string{"Server Action with 'use server' directive lacks runtime input validation"}
 
 	if hasFormData {
-		matches := formDataAccessRe.FindAllText(body, 5)
+		matches := formDataAccessRe.FindAllString(body, 5)
 		seen := make(map[string]bool)
 		for _, match := range matches {
 			trimmed := strings.TrimSpace(match)
@@ -149,7 +149,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	if hasDBWrite {
-		matches := dbWriteRe.FindAllText(body, 5)
+		matches := dbWriteRe.FindAllString(body, 5)
 		seen := make(map[string]bool)
 		for _, match := range matches {
 			trimmed := strings.TrimSpace(match)

@@ -44,8 +44,8 @@ var (
 
 	// Pattern 4: Server fetch without no-store
 	fetchWithAuthRe  = regexgate.MustCompile(`fetch\s*\([\s\S]{0,200}?(?:Authorization|cookies\(\)|headers\(\))`)
-	noStoreRe        = regexgate.MustCompile(`cache\s*:\s*['"]no-store['"]`)
-	revalidateZeroRe = regexgate.MustCompile(`revalidate\s*:\s*0`)
+	noStoreRe        = regexp.MustCompile(`cache\s*:\s*['"]no-store['"]`)
+	revalidateZeroRe = regexp.MustCompile(`revalidate\s*:\s*0`)
 )
 
 // cacheIssue represents a single detected caching issue.
@@ -183,8 +183,8 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 
 	// Pattern 4: Server fetch with auth but without no-store
 	// Only applies to server components (no "use client" directive)
-	if !jsframework.UseClientDirectiveRe.MatchText(text) && fetchWithAuthRe.MatchText(text) {
-		if !noStoreRe.MatchText(text) && !revalidateZeroRe.MatchText(text) {
+	if fetchWithAuthRe.MatchText(text) && !jsframework.UseClientDirectiveRe.MatchString(body) {
+		if !noStoreRe.MatchString(body) && !revalidateZeroRe.MatchString(body) {
 			issues = append(issues, cacheIssue{
 				name:     "Server Fetch Without no-store",
 				desc:     "Server component fetches data with auth headers/cookies but does not set cache: 'no-store' or revalidate: 0",

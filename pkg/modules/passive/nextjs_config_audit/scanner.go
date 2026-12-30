@@ -2,6 +2,7 @@ package nextjs_config_audit
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -71,7 +72,7 @@ var configPatterns = []configPattern{
 var (
 	moduleExportRe  = regexgate.MustCompile(`module\.exports|export\s+default`)
 	imagesConfigRe  = regexgate.MustCompile(`images\s*[:\{]`)
-	headersConfigRe = regexgate.MustCompile(`headers\s*[:\(]`)
+	headersConfigRe = regexp.MustCompile(`headers\s*[:\(]`)
 )
 
 // Module implements the Next.js config audit passive scanner.
@@ -187,7 +188,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	// Check for missing security headers configuration
-	if moduleExportRe.MatchText(body) && imagesConfigRe.MatchText(body) && !headersConfigRe.MatchText(body) {
+	if moduleExportRe.MatchText(body) && imagesConfigRe.MatchText(body) && !headersConfigRe.MatchString(body.String()) {
 		results = append(results, &output.ResultEvent{
 			ModuleID: ModuleID,
 			Host:     urlx.Host,

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
-	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
@@ -26,33 +26,33 @@ const minSensitiveCount = 1000
 // paginationPattern defines a JSON field pattern that reveals record counts.
 type paginationPattern struct {
 	name    string
-	pattern *regexgate.Regexp
+	pattern *regexp.Regexp
 }
 
 var paginationPatterns = []paginationPattern{
 	// Total count fields
-	{name: "total_count", pattern: regexgate.MustCompile(`"total_count"\s*:\s*(\d+)`)},
-	{name: "totalCount", pattern: regexgate.MustCompile(`"totalCount"\s*:\s*(\d+)`)},
-	{name: "total", pattern: regexgate.MustCompile(`"total"\s*:\s*(\d+)`)},
-	{name: "totalItems", pattern: regexgate.MustCompile(`"totalItems"\s*:\s*(\d+)`)},
-	{name: "total_items", pattern: regexgate.MustCompile(`"total_items"\s*:\s*(\d+)`)},
-	{name: "totalResults", pattern: regexgate.MustCompile(`"totalResults"\s*:\s*(\d+)`)},
-	{name: "total_results", pattern: regexgate.MustCompile(`"total_results"\s*:\s*(\d+)`)},
-	{name: "totalRecords", pattern: regexgate.MustCompile(`"totalRecords"\s*:\s*(\d+)`)},
-	{name: "total_records", pattern: regexgate.MustCompile(`"total_records"\s*:\s*(\d+)`)},
-	{name: "totalElements", pattern: regexgate.MustCompile(`"totalElements"\s*:\s*(\d+)`)},
-	{name: "record_count", pattern: regexgate.MustCompile(`"record_count"\s*:\s*(\d+)`)},
-	{name: "recordCount", pattern: regexgate.MustCompile(`"recordCount"\s*:\s*(\d+)`)},
-	{name: "count", pattern: regexgate.MustCompile(`"count"\s*:\s*(\d+)`)},
+	{name: "total_count", pattern: regexp.MustCompile(`"total_count"\s*:\s*(\d+)`)},
+	{name: "totalCount", pattern: regexp.MustCompile(`"totalCount"\s*:\s*(\d+)`)},
+	{name: "total", pattern: regexp.MustCompile(`"total"\s*:\s*(\d+)`)},
+	{name: "totalItems", pattern: regexp.MustCompile(`"totalItems"\s*:\s*(\d+)`)},
+	{name: "total_items", pattern: regexp.MustCompile(`"total_items"\s*:\s*(\d+)`)},
+	{name: "totalResults", pattern: regexp.MustCompile(`"totalResults"\s*:\s*(\d+)`)},
+	{name: "total_results", pattern: regexp.MustCompile(`"total_results"\s*:\s*(\d+)`)},
+	{name: "totalRecords", pattern: regexp.MustCompile(`"totalRecords"\s*:\s*(\d+)`)},
+	{name: "total_records", pattern: regexp.MustCompile(`"total_records"\s*:\s*(\d+)`)},
+	{name: "totalElements", pattern: regexp.MustCompile(`"totalElements"\s*:\s*(\d+)`)},
+	{name: "record_count", pattern: regexp.MustCompile(`"record_count"\s*:\s*(\d+)`)},
+	{name: "recordCount", pattern: regexp.MustCompile(`"recordCount"\s*:\s*(\d+)`)},
+	{name: "count", pattern: regexp.MustCompile(`"count"\s*:\s*(\d+)`)},
 
 	// Page count fields
-	{name: "total_pages", pattern: regexgate.MustCompile(`"total_pages"\s*:\s*(\d+)`)},
-	{name: "totalPages", pattern: regexgate.MustCompile(`"totalPages"\s*:\s*(\d+)`)},
-	{name: "page_count", pattern: regexgate.MustCompile(`"page_count"\s*:\s*(\d+)`)},
-	{name: "pageCount", pattern: regexgate.MustCompile(`"pageCount"\s*:\s*(\d+)`)},
-	{name: "last_page", pattern: regexgate.MustCompile(`"last_page"\s*:\s*(\d+)`)},
-	{name: "lastPage", pattern: regexgate.MustCompile(`"lastPage"\s*:\s*(\d+)`)},
-	{name: "num_pages", pattern: regexgate.MustCompile(`"num_pages"\s*:\s*(\d+)`)},
+	{name: "total_pages", pattern: regexp.MustCompile(`"total_pages"\s*:\s*(\d+)`)},
+	{name: "totalPages", pattern: regexp.MustCompile(`"totalPages"\s*:\s*(\d+)`)},
+	{name: "page_count", pattern: regexp.MustCompile(`"page_count"\s*:\s*(\d+)`)},
+	{name: "pageCount", pattern: regexp.MustCompile(`"pageCount"\s*:\s*(\d+)`)},
+	{name: "last_page", pattern: regexp.MustCompile(`"last_page"\s*:\s*(\d+)`)},
+	{name: "lastPage", pattern: regexp.MustCompile(`"lastPage"\s*:\s*(\d+)`)},
+	{name: "num_pages", pattern: regexp.MustCompile(`"num_pages"\s*:\s*(\d+)`)},
 }
 
 // contextPatterns help confirm this is actually a paginated API response.
@@ -130,7 +130,6 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	body := ctx.Response().BodyToString()
-	text := ctx.Response().BodyText()
 	if body == "" {
 		return nil, nil
 	}
@@ -143,7 +142,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	var matches []string
 	var maxVal int64
 	for _, pat := range paginationPatterns {
-		if m := pat.pattern.FindTextSubmatch(text); len(m) > 1 {
+		if m := pat.pattern.FindStringSubmatch(body); len(m) > 1 {
 			matches = append(matches, fmt.Sprintf("%s = %s", pat.name, m[1]))
 			if v, err := strconv.ParseInt(m[1], 10, 64); err == nil {
 				if v > maxVal {

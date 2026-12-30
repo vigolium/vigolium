@@ -3,8 +3,6 @@ package dependency_confusion
 import (
 	"sort"
 	"testing"
-
-	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 func sortedEq(t *testing.T, got, want []string) {
@@ -67,7 +65,7 @@ func TestExtractScopedCandidates_OnlyScopedInternal(t *testing.T) {
 	`
 	// Only scoped, non-public names survive. Bare imports (left-pad, lodash),
 	// relative imports, and known-public scopes (@angular, @babel) are dropped.
-	sortedEq(t, extractScopedCandidates(regexgate.NewText(body)),
+	sortedEq(t, extractScopedCandidates(body),
 		[]string{"@acme/private-ui", "@acme/utils", "@acme/lazy", "@acme/reexport"})
 }
 
@@ -79,7 +77,7 @@ func TestExtractScopedCandidates_KnownPublicScopesSkipped(t *testing.T) {
 		import d from "@tanstack/react-query";
 		import e from "@mui/material/Button";
 	`
-	if got := extractScopedCandidates(regexgate.NewText(body)); len(got) != 0 {
+	if got := extractScopedCandidates(body); len(got) != 0 {
 		t.Fatalf("expected all known-public scopes skipped, got %v", got)
 	}
 }
@@ -94,7 +92,7 @@ func TestExtractScopedCandidates_JunkNotExtracted(t *testing.T) {
 		const bad = "@Bad/Uppercase";
 		var chunk = "@acme/"; // no package part
 	`
-	if got := extractScopedCandidates(regexgate.NewText(body)); len(got) != 0 {
+	if got := extractScopedCandidates(body); len(got) != 0 {
 		t.Fatalf("expected no packages from non-import junk, got %v", got)
 	}
 }
@@ -107,13 +105,13 @@ func TestExtractScopedCandidates_ImportWordInStringLiteral(t *testing.T) {
 		var msg = "please require a token";
 		import real from "@acme/real-lib";
 	`
-	sortedEq(t, extractScopedCandidates(regexgate.NewText(body)), []string{"@acme/real-lib"})
+	sortedEq(t, extractScopedCandidates(body), []string{"@acme/real-lib"})
 }
 
 func TestExtractScopedCandidates_Minified(t *testing.T) {
 	// Minified bundles drop whitespace: import{a as b}from"@acme/x";
 	body := `import{a as b}from"@acme/min-a";export*from"@acme/min-b";const n=require("@acme/min-c");`
-	sortedEq(t, extractScopedCandidates(regexgate.NewText(body)),
+	sortedEq(t, extractScopedCandidates(body),
 		[]string{"@acme/min-a", "@acme/min-b", "@acme/min-c"})
 }
 
@@ -123,7 +121,7 @@ func TestExtractScopedCandidates_Dedup(t *testing.T) {
 		const b = require("@acme/dup");
 		import("@acme/dup");
 	`
-	sortedEq(t, extractScopedCandidates(regexgate.NewText(body)), []string{"@acme/dup"})
+	sortedEq(t, extractScopedCandidates(body), []string{"@acme/dup"})
 }
 
 func TestIsKnownPublicScope(t *testing.T) {
