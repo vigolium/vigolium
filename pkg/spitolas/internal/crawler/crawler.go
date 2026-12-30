@@ -76,8 +76,6 @@ type Crawler struct {
 	// ND Cluster manager (optional) - for near-duplicate state clustering
 	clusterMgr *state.NDClusterManager
 
-	session *CrawlSession
-
 	// Used to generate action combinations with different form input values.
 	eventableConditions *condition.EventableConditionChecker
 
@@ -365,17 +363,10 @@ func New(cfg *config.Config) (*Crawler, error) {
 		return nil, fmt.Errorf("invalid config: %w", err)
 	}
 
-	candidatesConfig := &action.UnfiredFragmentCandidatesConfig{
-		MaxRepeat:             action.DefaultMaxRepeat,
-		SkipExploredActions:   true,
-		ApplyNonSelAdvantage:  false,
-		RestoreConnectedEdges: false,
-	}
-
 	c := &Crawler{
 		config:              cfg,
 		graph:               state.NewGraph(),
-		candidates:          action.NewUnfiredFragmentCandidates(candidatesConfig, nil), // StateProvider set after graph init
+		candidates:          action.NewUnfiredFragmentCandidates(),
 		extractor:           action.NewCandidateElementExtractor(cfg),
 		comparator:          state.NewComparator(cfg),
 		formHandler:         form.NewHandler(cfg),
@@ -391,7 +382,7 @@ func New(cfg *config.Config) (*Crawler, error) {
 		selfRegisterHosts:   make(map[string]bool),
 		wallHosts:           make(map[string]bool),
 		speculativeScript:   renderSpeculativeScript(cfg.SpeculativeMaxLinks),
-		// NOTE: the primary tab's stateMachine and crawlPath, and session, are
+		// NOTE: the primary tab's stateMachine and crawlPath are
 		// initialized in initializeIndexState()
 	}
 	c.primary = &tabWorker{id: 0, formHandler: c.formHandler, extractor: c.extractor}
@@ -789,17 +780,10 @@ func (c *Crawler) logMABSummary() {
 
 // buildResult builds the crawl result.
 func (c *Crawler) buildResult(ctx context.Context) *Result {
-	// The extra tabs handed their paths over when they closed.
-	c.recordCrawlPath(c.primary)
-	if c.session != nil {
-		c.session.MarkEnd()
-	}
-
 	res := &Result{
 		Config:    c.config,
 		Graph:     c.graph,
 		Fragments: c.fragManager.GetStats(),
-		Session:   c.session,
 	}
 
 	// Harvest the browser session (cookies + UA) while the browser is still

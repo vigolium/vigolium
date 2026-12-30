@@ -6,12 +6,6 @@ import (
 	"time"
 )
 
-// ExternalSiteConfig configures rate limiting and timeout for external sites.
-type ExternalSiteConfig struct {
-	RateLimit      int           // Requests per second (default: 2)
-	RequestTimeout time.Duration // Per-request timeout (default: 30s)
-}
-
 // CheckExternalAvailability verifies an external site is reachable.
 // Calls t.Skip() if the site is unreachable.
 func CheckExternalAvailability(t *testing.T, baseURL string) {

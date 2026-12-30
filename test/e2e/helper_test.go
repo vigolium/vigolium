@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/core/network"
 	hostlimit "github.com/vigolium/vigolium/pkg/core/ratelimit"
 	"github.com/vigolium/vigolium/pkg/core/services"
+	"github.com/vigolium/vigolium/pkg/database"
 	httpRequester "github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules"
@@ -134,17 +136,11 @@ func getFreePort(t *testing.T) int {
 }
 
 // terminalRunStatuses are the statuses at which a scan or agent run is finished.
-// Kept in one place so the REST-driven scan/agent tests (both e2e and canary)
-// share the same terminal set.
-var terminalRunStatuses = []string{"completed", "completed_with_warnings", "failed", "stopped", "cancelled", "error"}
+// "stopped" is only a scan status; the rest is the production agent-run list.
+var terminalRunStatuses = append(slices.Clone(database.TerminalAgenticScanStatuses), "stopped")
 
 func isTerminalRunStatus(s string) bool {
-	for _, ts := range terminalRunStatuses {
-		if ts == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(terminalRunStatuses, s)
 }
 
 // waitForTerminalStatus polls get(t, path) every interval until the decoded JSON

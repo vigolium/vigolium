@@ -68,12 +68,14 @@ func TestRefusedDialExpiryKeepsPolicy(t *testing.T) {
 	}
 	defer func() { _ = ln.Close() }()
 
-	for range 2 {
+	for i := range 2 {
+		if i > 0 {
+			time.Sleep(refusedDialTTL + 50*time.Millisecond)
+		}
 		if conn, err := d.Dial(context.Background(), "tcp", ln.Addr().String()); err == nil {
 			_ = conn.Close()
 			t.Fatal("dialed an excluded address")
 		}
-		time.Sleep(refusedDialTTL + 50*time.Millisecond)
 	}
 }
 

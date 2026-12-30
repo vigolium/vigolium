@@ -30,7 +30,7 @@ func TestAwaitStateMultiConsumerTermination(t *testing.T) {
 		fanout    = 3
 		maxStates = 200
 	)
-	u := NewUnfiredFragmentCandidates(nil, nil)
+	u := NewUnfiredFragmentCandidates()
 
 	var (
 		mu        sync.Mutex
@@ -122,7 +122,7 @@ func TestAwaitStateMultiConsumerTermination(t *testing.T) {
 func TestAwaitStateNoLostWakeup(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
-	u := NewUnfiredFragmentCandidates(nil, nil)
+	u := NewUnfiredFragmentCandidates()
 	u.AddActions(oneAction("a"), "a")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -172,7 +172,7 @@ func TestAwaitStateNoLostWakeup(t *testing.T) {
 func TestAwaitStateWakesOnLastTaskDone(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
-	u := NewUnfiredFragmentCandidates(nil, nil)
+	u := NewUnfiredFragmentCandidates()
 	u.AddActions(oneAction("a"), "a")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -208,7 +208,7 @@ func TestAwaitStateWakesOnLastTaskDone(t *testing.T) {
 func TestAwaitStateContextCancelWakesWaiters(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
-	u := NewUnfiredFragmentCandidates(nil, nil)
+	u := NewUnfiredFragmentCandidates()
 	u.AddActions(oneAction("a"), "a")
 	if id := u.PollStateByPriority("normal"); id != "a" {
 		t.Fatalf("claim = %q", id)
@@ -237,7 +237,7 @@ func TestAwaitStateContextCancelWakesWaiters(t *testing.T) {
 // TestPollStateByPrioritySkipsClaimed: a claimed state is not handed out again
 // until TaskDone, and is re-offered then if it still has actions.
 func TestPollStateByPrioritySkipsClaimed(t *testing.T) {
-	u := NewUnfiredFragmentCandidates(nil, nil)
+	u := NewUnfiredFragmentCandidates()
 	u.AddActions(append(oneAction("a"), oneAction("a2")...), "a")
 	u.AddActions(oneAction("b"), "b")
 
@@ -260,8 +260,9 @@ func TestPollStateByPrioritySkipsClaimed(t *testing.T) {
 // TestCandidatesStatsUnderWriters: Stats must not deadlock against writers
 // (it used to take the read lock twice).
 func TestCandidatesStatsUnderWriters(t *testing.T) {
-	u := NewUnfiredFragmentCandidates(nil, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	u := NewUnfiredFragmentCandidates()
+	// Generous: on a loaded machine the race build takes over 2s without a deadlock.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {

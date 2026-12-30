@@ -43,13 +43,6 @@ export interface ServerInfoResponse {
   view_only?: boolean;
 }
 
-export interface DemoStatusResponse {
-  active: boolean;
-  feature_enabled: boolean;
-  label?: string;
-  expires?: string;
-}
-
 export interface Finding {
   id: number;
   http_record_uuids: string[];
@@ -358,31 +351,6 @@ export interface RunScanRequest {
   repo_url?: string;
 }
 
-// POST /api/scan-all-records
-export interface ScanAllRecordsRequest {
-  hostname?: string;
-  methods?: string[];
-  path?: string;
-  status_codes?: number[];
-  source?: string;
-  search?: string;
-  min_risk_score?: number;
-  remark?: string;
-  force?: boolean;
-  dry_run?: boolean;
-  modules?: string[];
-  module_tags?: string[];
-  concurrency?: number;
-  timeout?: string;
-  max_per_host?: number;
-  rate_limit?: number;
-  scanning_max_duration?: string;
-  heuristics_check?: string;
-  headers?: Record<string, string>;
-  scanning_profile?: string;
-  intensity?: string;
-}
-
 // POST /api/repos/upload
 export interface RepoUploadResponse {
   repo_id: string;
@@ -600,11 +568,6 @@ export interface CreateProjectRequest {
   description?: string;
 }
 
-export interface UpdateProjectRequest {
-  name?: string;
-  description?: string;
-}
-
 export interface ProjectHTTPRecordStats {
   total: number;
   success: number;
@@ -726,26 +689,6 @@ export interface CreditBalance {
   org_id: string;
   org_name: string;
   customer_id?: string;
-}
-
-export interface CheckoutRequest {
-  credits_amount: number;
-}
-
-export interface CheckoutResponse {
-  url: string;
-}
-
-export interface PaymentHistoryItem {
-  id: string;
-  amount: number;
-  credits: number;
-  status: string;
-  created_at: string;
-}
-
-export interface PortalResponse {
-  url: string;
 }
 
 // --- Team types ---
