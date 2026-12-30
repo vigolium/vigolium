@@ -91,7 +91,7 @@ const publishedKeysList = "aspnet.machinekeys.list"
 // parsed once. The slice is shared: callers must not modify it, and a caller
 // adding its own keys appends to a copy (slices.Clip).
 var PublishedKeys = sync.OnceValues(func() ([]MachineKey, error) {
-	data, err := wordlists.WordlistsFS.ReadFile(publishedKeysList)
+	data, err := wordlists.ReadList(publishedKeysList)
 	if err != nil {
 		return nil, fmt.Errorf("loading %s: %w", publishedKeysList, err)
 	}

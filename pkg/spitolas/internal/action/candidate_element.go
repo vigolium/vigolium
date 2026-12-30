@@ -75,15 +75,6 @@ func NewFormInput(inputType InputType, identification *Identification) *FormInpu
 	}
 }
 
-// NewFormInputWithValue creates a new FormInput with a value.
-func NewFormInputWithValue(inputType InputType, identification *Identification, value string) *FormInput {
-	return &FormInput{
-		Type:           inputType,
-		Identification: identification,
-		InputValues:    []InputValue{{Value: value, Checked: value == "1"}},
-	}
-}
-
 // GetTypeFromStr converts string to InputType.
 func GetTypeFromStr(typeStr string) InputType {
 	switch strings.ToUpper(typeStr) {
@@ -203,26 +194,6 @@ func (f *FormInput) Equals(other *FormInput) bool {
 	return f.Identification.Equals(other.Identification) && f.Type == other.Type
 }
 
-// ContainsInput checks if slice contains FormInput with same Identification.
-func ContainsInput(inputs []*FormInput, id *Identification) bool {
-	for _, input := range inputs {
-		if input.Identification != nil && input.Identification.Equals(id) {
-			return true
-		}
-	}
-	return false
-}
-
-// GetInput returns FormInput with matching Identification from slice.
-func GetInput(inputs []*FormInput, id *Identification) *FormInput {
-	for _, input := range inputs {
-		if input.Identification != nil && input.Identification.Equals(id) {
-			return input
-		}
-	}
-	return nil
-}
-
 // CandidateElement represents an element that can be crawled (clicked, hovered, etc).
 // This is BEFORE the event is fired. Once fired, it becomes an Eventable.
 type CandidateElement struct {
@@ -263,15 +234,6 @@ func NewCandidateElement(identification *Identification, relatedFrame string, fo
 		FormInputs:     formInputs,
 		EventType:      EventTypeClick,
 	}
-}
-
-// NewCandidateElementWithXPath creates a CandidateElement with XPath identification.
-func NewCandidateElementWithXPath(xpath string, formInputs []*FormInput) *CandidateElement {
-	return NewCandidateElement(
-		NewIdentification(HowXPath, xpath),
-		"",
-		formInputs,
-	)
 }
 
 // GetIdentification returns the identification.
@@ -365,13 +327,6 @@ func (c *CandidateElement) SetEquivalentAccess(count int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.equivalentAccess = count
-}
-
-// IsDirectAccess returns whether direct access occurred.
-func (c *CandidateElement) IsDirectAccess() bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.directAccess
 }
 
 // SetDirectAccess sets direct access and increments duplicate access.

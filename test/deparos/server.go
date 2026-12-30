@@ -113,13 +113,6 @@ func (ts *TestServer) AddScenario(s ResponseScenario) {
 	ts.scenarios[s.Path] = s
 }
 
-// RemoveScenario removes a scenario by path.
-func (ts *TestServer) RemoveScenario(path string) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	delete(ts.scenarios, path)
-}
-
 // GetRequests returns all logged requests.
 func (ts *TestServer) GetRequests() []RequestLog {
 	ts.mu.RLock()
@@ -140,11 +133,4 @@ func (ts *TestServer) GetRequestsForPath(path string) []RequestLog {
 		}
 	}
 	return result
-}
-
-// ClearRequestLog clears the request log.
-func (ts *TestServer) ClearRequestLog() {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	ts.requestLog = make([]RequestLog, 0)
 }

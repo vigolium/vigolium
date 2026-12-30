@@ -114,9 +114,8 @@ vigolium.http.login({ url, body, ... })      // returns authed session
 vigolium.http.cachedGet(url, opts)           // memoized within the run
 ```
 
-`HttpResponse` exposes `status`, `headers`, `body`, `raw`, plus helpers like
-`.json()`, `.text()`. Treat `headers` as case-insensitive but values as
-arrays-or-strings; normalize with `vigolium.utils.headerValue(h, "name")`.
+`HttpResponse` exposes `status`, `headers`, `body`, `raw` and `elapsed_ms`.
+There are no `.json()` or `.text()` helpers: parse with `JSON.parse(res.body)`.
 
 ### `vigolium.parse` and `vigolium.utils`
 
@@ -137,7 +136,8 @@ vigolium.log.warn("...")   // surfaces in operator console
 vigolium.log.error("...")  // tagged red; doesn't abort the script
 ```
 
-Don't use `console.log` — it's a no-op in this engine.
+Don't use `console.log`: `console` is not defined in this engine, so the call
+throws a `ReferenceError`.
 
 ### `vigolium.db` (only when a repository is wired up — usually true at run time)
 
@@ -159,9 +159,11 @@ vigolium.scan.createFinding(findingObj)      // bypasses return-array path
 ### `vigolium.oast` (out-of-band callback testing)
 
 ```javascript
-var oast = vigolium.oast.allocate();         // { url, hostname, ... }
-// fire a request that triggers a callback to oast.url
-var hits = vigolium.oast.poll(oast.id, 30);  // wait up to 30s for callbacks
+var cb = vigolium.oast.url({ class: "ssrf", target: ctx.request.url, param: "url" });
+if (!cb) return null;                        // null when OAST is unavailable
+// fire a request that triggers a callback to cb
+var hits = vigolium.oast.poll(30000);        // milliseconds; default 5000, max 30000
+// returns every interaction of the current scan: { protocol, target_url, parameter_name, ... }
 ```
 
 Use this for SSRF, blind XSS, blind SQLi, log4shell-style probes.

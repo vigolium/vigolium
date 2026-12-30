@@ -239,6 +239,11 @@ type workerPool struct {
 	// an empty feedback channel as idle, which still holds because feedback
 	// only comes from items that are outstanding.
 	inFlight atomic.Int64
+	// queued counts items sent to the worker queue that no worker has opened
+	// (or parked) yet. inFlight does not cover them, so without this count the
+	// drain loop could see an idle pool while items still sat in the queue, and
+	// shut the workers down with those items never processed.
+	queued atomic.Int64
 
 	// itemSlots caps outstanding items (ExecutorConfig.MaxOutstandingItems).
 	// A worker takes a slot before it dequeues and the item's tracker gives it
@@ -607,7 +612,7 @@ func (e *Executor) Execute(ctx context.Context) (bool, error) {
 	stallTimeout := e.feedbackDrainMaxStall()
 	var idleSince time.Time
 	lastProgress := time.Now()
-	prevInFlight := e.pool.inFlight.Load()
+	prevInFlight := e.pool.queued.Load() + e.pool.inFlight.Load()
 drainLoop:
 	for {
 		select {
@@ -629,11 +634,10 @@ drainLoop:
 			// already gives.
 			drainDelay = min(drainDelay*2, drainPollMax)
 			drainTimer.Reset(drainDelay)
-			// Items fed but not yet picked up are not in flight, but they are not
-			// done either: closing itemCh now would let the workers exit past
-			// them. Read before inFlight, which an item joins on its way out.
-			queued := len(itemCh)
-			cur := e.pool.inFlight.Load()
+			// queued is read first: a worker raises inFlight before it lowers
+			// queued, so an item changing hands is seen by one of the two.
+			queued := e.pool.queued.Load()
+			cur := queued + e.pool.inFlight.Load()
 			if cur < prevInFlight {
 				lastProgress = time.Now() // a worker completed an item
 			}
@@ -656,7 +660,7 @@ drainLoop:
 				idleSince = time.Time{}
 				continue
 			}
-			if queued != 0 || cur != 0 || len(e.pool.feedbackCh) != 0 {
+			if cur != 0 || len(e.pool.feedbackCh) != 0 {
 				idleSince = time.Time{}
 				if stallTimeout > 0 && time.Since(lastProgress) >= stallTimeout {
 					zap.L().Warn("feedback drain abandoned: workers still in flight but no progress within stall timeout (a module may be ignoring cancellation)",

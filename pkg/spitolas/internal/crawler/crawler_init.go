@@ -135,8 +135,6 @@ func (c *Crawler) initializeIndexState(ctx context.Context) error {
 
 	c.primary.stateMachine = state.NewStateMachine(c.graph, indexState)
 
-	c.session = NewCrawlSession(c.config, indexState)
-
 	c.primary.crawlPath = state.NewCrawlPath(indexState.ID)
 
 	zap.L().Debug("Index state captured", zap.String("state", indexState.Name))

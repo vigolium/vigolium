@@ -273,7 +273,7 @@ Run JavaScript/TypeScript code directly or write custom scan modules and hooks w
 
 ```bash
 # Execute inline JavaScript
-vigolium js --code 'let r = vigolium.http.get(TARGET); console.log(r.status)' --target https://example.com
+vigolium js --code 'let r = vigolium.http.get(TARGET); r.status' --target https://example.com
 
 # Run a JS file with timeout
 vigolium js --code-file ./my-script.js --target https://example.com --timeout 60s
@@ -345,6 +345,12 @@ Scanning:
   vigolium run <phase>         Run a single native scan phase (alias for scan --only <phase>)
   vigolium scan-url <url>      Quick native scan of a single URL
   vigolium scan-request        Native scan from a raw HTTP request
+  vigolium fuzz                Inject payloads into a request and report response anomalies
+  vigolium fingerprint         Fingerprint origins and store the result as host facts
+  vigolium dns                 Resolve names and store the answers
+  vigolium oast                Attribute callbacks logged by your own OAST endpoint
+  vigolium match-not-found     Classify responses against an origin's stored not-found baseline
+  vigolium kit                 Standalone security utilities (cookies, jwt-crack, param-mine, secret-scan, ...)
 
 Agentic scan (in-process olium engine):
   vigolium agent autopilot     Autonomous AI-driven vulnerability scanning
@@ -353,6 +359,9 @@ Agentic scan (in-process olium engine):
   vigolium agent olium         Direct olium TUI (or one-shot non-interactive via -p)
   vigolium agent audit         Unified driver dispatcher (vigolium-audit and/or piolium, --driver=auto|both|audit|piolium)
   vigolium agent session       Browse/replay agent session artifacts
+  vigolium agent triage        Triage stored findings with the agent
+  vigolium agent cancel        Cancel a running agent run
+  vigolium audit               Top-level alias for `vigolium agent audit`
   vigolium olium | vigolium ol Top-level alias for `vigolium agent olium`
 
 Server & ingestion:
@@ -362,8 +371,13 @@ Server & ingestion:
 
 Data & projects:
   vigolium db                  Database operations (list, stats, export, clean, seed)
-  vigolium finding             Browse and manage findings (load, tui)
-  vigolium traffic             Browse and replay HTTP records (tui, replay)
+  vigolium finding             Browse and manage findings (show, load, mark, verify; --tui)
+  vigolium traffic             Browse and replay HTTP records (request, headers, body; --tui, --replay)
+  vigolium endpoints           List endpoints (origin + path template) aggregated from stored traffic
+  vigolium params              List parameters per endpoint, from stored traffic
+  vigolium hosts               Read stored host facts (DNS, TLS, fingerprint, not-found baseline)
+  vigolium status              One-screen orientation: database, project, scope, running scans
+  vigolium log                 View raw logs for a native or agentic scan
   vigolium replay              Mutate a stored/supplied HTTP request and diff baseline vs replay
   vigolium project             Manage projects (create, list, use, config)
   vigolium scope               Manage scope rules
@@ -372,16 +386,23 @@ Data & projects:
 
 Extensions & auth:
   vigolium js                  Execute JavaScript/TypeScript code
-  vigolium ext                 Manage JavaScript extensions (eval, lint)
+  vigolium ext                 Manage JavaScript extensions (alias of `vigolium extensions`: ls, docs, eval, lint, test)
   vigolium auth                Manage authentication sessions (list, load, lint, totp)
 
 Setup & introspection:
   vigolium init                Initialize a Vigolium workspace
-  vigolium config              Manage configuration (ls, set, path, clean)
+  vigolium config              Manage configuration (ls, get, set, unset, env, validate, clean)
   vigolium strategy            Inspect scanning strategies and phases
   vigolium module              Inspect/enable scanner modules
   vigolium doctor              Diagnose environment & dependencies
+  vigolium skills              List, inspect, and install bundled coding-agent skills
+  vigolium schema              Print the JSON Schema of -j documents, --events lines and errors
+  vigolium explain-argv        Resolve a command line without running it
+  vigolium update              Update Vigolium and its nuclei templates
   vigolium version             Show version info
+
+Compatibility shims (accept another tool's flags):
+  vigolium ffuf | katana | gau | nuclei | arjun | dig | host
 ```
 
 ### Flags

@@ -19,16 +19,6 @@ type Graph struct {
 	stateOrder []string                       // Discovery order
 	indexState *State                         // Initial state
 
-	expiredEdges  []*action.Eventable // Edges that have been "removed" but can be restored
-	expiredStates []*State            // States that have been "removed" but can be restored
-
-	// Default threshold for distance-based near-duplicate detection
-	nearDuplicateThreshold float64
-
-	// Only HybridStateVertexImpl computes real distances.
-	// When compareMode == CompareModeExact, skip near-dup computation.
-	compareMode CompareMode
-
 	// structIndex buckets state IDs by URL template + top SimHash bits for
 	// structural clone detection.
 	structIndex map[string][]string
@@ -39,13 +29,10 @@ type Graph struct {
 // NewGraph creates a new state graph.
 func NewGraph() *Graph {
 	return &Graph{
-		states:                 make(map[string]*State),
-		edges:                  make(map[string][]*action.Eventable),
-		inEdges:                make(map[string][]*action.Eventable),
-		stateOrder:             make([]string, 0),
-		expiredEdges:           make([]*action.Eventable, 0),
-		expiredStates:          make([]*State, 0),
-		nearDuplicateThreshold: 0.1,
+		states:     make(map[string]*State),
+		edges:      make(map[string][]*action.Eventable),
+		inEdges:    make(map[string][]*action.Eventable),
+		stateOrder: make([]string, 0),
 	}
 }
 
@@ -89,8 +76,6 @@ func (g *Graph) PutIfAbsent(s *State) (*State, bool) {
 		g.structIndex[key] = append(g.structIndex[key], s.ID)
 	}
 
-	g.setNearDuplicateLocked(s)
-
 	g.states[s.ID] = s
 	g.stateOrder = append(g.stateOrder, s.ID)
 
@@ -101,157 +86,9 @@ func (g *Graph) PutIfAbsent(s *State) (*State, bool) {
 	zap.L().Debug("State added to graph",
 		zap.String("state_id", s.ID),
 		zap.String("state_name", s.Name),
-		zap.Int("total_states", len(g.states)),
-		zap.String("nearest_state", s.NearestStateID),
-		zap.Float64("dist_to_nearest", s.DistToNearest),
-		zap.Bool("is_near_duplicate", s.IsNearDuplicate))
+		zap.Int("total_states", len(g.states)))
 
 	return s, true
-}
-
-// setNearDuplicateLocked calculates and sets the nearest state information.
-// Only HybridStateVertexImpl overrides these with real distance computation.
-// Therefore, skip near-dup computation for CompareModeExact (the default).
-// Must be called with lock held.
-func (g *Graph) setNearDuplicateLocked(vertex *State) {
-	// Only compute near-duplicates when using distance or fragment comparison mode.
-	if g.compareMode == CompareModeExact {
-		return
-	}
-
-	var minDistance = -1.0
-	var closestVertex *State
-
-	for _, existingState := range g.states {
-		dist := g.calculateDistanceLocked(vertex, existingState)
-
-		if minDistance == -1 || dist < minDistance {
-			minDistance = dist
-			closestVertex = existingState
-		}
-	}
-
-	if closestVertex != nil {
-		vertex.DistToNearest = minDistance
-		vertex.NearestStateID = closestVertex.ID
-
-		// Default: distance <= threshold means it's a near-duplicate
-		vertex.IsNearDuplicate = g.inThresholdLocked(vertex, closestVertex)
-
-		zap.L().Debug("Near-duplicate calculation completed",
-			zap.String("state_id", vertex.ID),
-			zap.String("nearest_id", closestVertex.ID),
-			zap.Float64("distance", minDistance),
-			zap.Bool("is_near_duplicate", vertex.IsNearDuplicate))
-	}
-}
-
-// calculateDistanceLocked calculates distance between two states.
-// Uses Levenshtein distance on stripped DOM (normalized to 0-1).
-// Must be called with lock held.
-func (g *Graph) calculateDistanceLocked(s1, s2 *State) float64 {
-	if s1 == nil || s2 == nil {
-		return 1.0
-	}
-
-	if s1.ID == s2.ID {
-		return 0.0
-	}
-
-	dom1 := s1.StrippedDOM
-	dom2 := s2.StrippedDOM
-
-	if len(dom1) == 0 && len(dom2) == 0 {
-		return 0.0
-	}
-
-	if len(dom1) == 0 || len(dom2) == 0 {
-		return 1.0
-	}
-
-	// Use sampling for very long strings
-	const maxCompareLen = 10000
-	if len(dom1) > maxCompareLen || len(dom2) > maxCompareLen {
-		return g.calculateDistanceSampledLocked(dom1, dom2, maxCompareLen)
-	}
-
-	// Calculate Levenshtein distance
-	distance := levenshteinDistance(dom1, dom2)
-
-	// Normalize to 0-1 range
-	maxLen := max(len(dom1), len(dom2))
-	return float64(distance) / float64(maxLen)
-}
-
-// calculateDistanceSampledLocked calculates distance using sampling for long strings.
-// Must be called with lock held.
-func (g *Graph) calculateDistanceSampledLocked(s1, s2 string, sampleSize int) float64 {
-	samples := 3
-	chunkSize := sampleSize / samples
-
-	totalDistance := 0
-	totalLen := 0
-
-	for i := 0; i < samples; i++ {
-		var start1, start2 int
-		switch i {
-		case 0: // Beginning
-			start1, start2 = 0, 0
-		case 1: // Middle
-			start1 = (len(s1) - chunkSize) / 2
-			start2 = (len(s2) - chunkSize) / 2
-		case 2: // End
-			start1 = len(s1) - chunkSize
-			start2 = len(s2) - chunkSize
-		}
-
-		if start1 < 0 {
-			start1 = 0
-		}
-		if start2 < 0 {
-			start2 = 0
-		}
-
-		end1 := min(start1+chunkSize, len(s1))
-		end2 := min(start2+chunkSize, len(s2))
-
-		chunk1 := s1[start1:end1]
-		chunk2 := s2[start2:end2]
-
-		if len(chunk1) > 0 && len(chunk2) > 0 {
-			distance := levenshteinDistance(chunk1, chunk2)
-			totalDistance += distance
-			totalLen += max(len(chunk1), len(chunk2))
-		}
-	}
-
-	if totalLen == 0 {
-		return 1.0
-	}
-
-	return float64(totalDistance) / float64(totalLen)
-}
-
-// inThresholdLocked checks if the distance between two states is within threshold.
-// Must be called with lock held.
-func (g *Graph) inThresholdLocked(s1, s2 *State) bool {
-	dist := g.calculateDistanceLocked(s1, s2)
-	return dist <= g.nearDuplicateThreshold
-}
-
-// SetNearDuplicateThreshold sets the threshold for near-duplicate detection.
-// Values should be between 0 and 1 (default 0.1 = 10% difference allowed).
-func (g *Graph) SetNearDuplicateThreshold(threshold float64) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.nearDuplicateThreshold = threshold
-}
-
-// SetCompareMode sets the comparison mode for the graph.
-func (g *Graph) SetCompareMode(mode CompareMode) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.compareMode = mode
 }
 
 // AddEdge adds an Eventable edge between two states.
@@ -408,253 +245,6 @@ func (g *Graph) HasState(id string) bool {
 	return ok
 }
 
-// RemoveEdge removes an edge from the graph and adds it to expired edges.
-// The edge is tracked in expiredEdges for potential restoration.
-func (g *Graph) RemoveEdge(sourceID, targetID string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	var removedEdge *action.Eventable
-
-	// Remove from outgoing edges
-	if edges, ok := g.edges[sourceID]; ok {
-		for i, edge := range edges {
-			if edge.TargetStateID == targetID {
-				removedEdge = edge
-				g.edges[sourceID] = append(edges[:i], edges[i+1:]...)
-				break
-			}
-		}
-	}
-
-	// Remove from incoming edges
-	if inEdges, ok := g.inEdges[targetID]; ok {
-		for i, edge := range inEdges {
-			if edge.SourceStateID == sourceID {
-				g.inEdges[targetID] = append(inEdges[:i], inEdges[i+1:]...)
-				break
-			}
-		}
-	}
-
-	if removedEdge != nil {
-		g.expiredEdges = append(g.expiredEdges, removedEdge)
-		zap.L().Debug("Edge removed and added to expired list",
-			zap.Int64("eventable_id", removedEdge.ID),
-			zap.String("source", sourceID),
-			zap.String("target", targetID))
-		return true
-	}
-
-	return false
-}
-
-// RemoveSpecificEdge removes a specific edge from the graph by matching eventable identity.
-// Unlike RemoveEdge(sourceID, targetID) which removes ALL edges between two nodes.
-func (g *Graph) RemoveSpecificEdge(eventable *action.Eventable) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	sourceID := eventable.SourceStateID
-	targetID := eventable.TargetStateID
-
-	// Remove from outgoing edges
-	found := false
-	if edges, ok := g.edges[sourceID]; ok {
-		for i, edge := range edges {
-			if edge.ID == eventable.ID && edge.TargetStateID == targetID {
-				g.edges[sourceID] = append(edges[:i], edges[i+1:]...)
-				found = true
-				break
-			}
-		}
-	}
-
-	if !found {
-		return false
-	}
-
-	// Remove from incoming edges
-	if inEdges, ok := g.inEdges[targetID]; ok {
-		for i, edge := range inEdges {
-			if edge.ID == eventable.ID && edge.SourceStateID == sourceID {
-				g.inEdges[targetID] = append(inEdges[:i], inEdges[i+1:]...)
-				break
-			}
-		}
-	}
-
-	// Track expired edge
-	g.expiredEdges = append(g.expiredEdges, eventable)
-	zap.L().Debug("Specific edge removed and added to expired list",
-		zap.Int64("eventable_id", eventable.ID),
-		zap.String("source", sourceID),
-		zap.String("target", targetID))
-
-	return true
-}
-
-// RestoreEdge restores a previously removed edge.
-func (g *Graph) RestoreEdge(edge *action.Eventable) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	// Find and remove from expired edges
-	found := false
-	for i, expired := range g.expiredEdges {
-		if expired.ID == edge.ID {
-			g.expiredEdges = append(g.expiredEdges[:i], g.expiredEdges[i+1:]...)
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		return false
-	}
-
-	// Re-add the edge
-	g.edges[edge.SourceStateID] = append(g.edges[edge.SourceStateID], edge)
-	g.inEdges[edge.TargetStateID] = append(g.inEdges[edge.TargetStateID], edge)
-
-	zap.L().Debug("Edge restored from expired list",
-		zap.Int64("eventable_id", edge.ID),
-		zap.String("source", edge.SourceStateID),
-		zap.String("target", edge.TargetStateID))
-
-	return true
-}
-
-// RemoveState removes a state by adding it to expired states.
-// Also removes all incoming edges to this state.
-func (g *Graph) RemoveState(stateID string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	state, exists := g.states[stateID]
-	if !exists {
-		return false
-	}
-
-	// Check if already expired
-	for _, expired := range g.expiredStates {
-		if expired.ID == stateID {
-			zap.L().Warn("Trying to remove already expired state", zap.String("state_id", stateID))
-			return false
-		}
-	}
-
-	g.expiredStates = append(g.expiredStates, state)
-
-	if inEdges, ok := g.inEdges[stateID]; ok {
-		for _, inEdge := range inEdges {
-			// Remove from source's outgoing edges
-			if outEdges, ok := g.edges[inEdge.SourceStateID]; ok {
-				for i, e := range outEdges {
-					if e.ID == inEdge.ID {
-						g.edges[inEdge.SourceStateID] = append(outEdges[:i], outEdges[i+1:]...)
-						break
-					}
-				}
-			}
-			// Add to expired edges
-			g.expiredEdges = append(g.expiredEdges, inEdge)
-		}
-		// Clear incoming edges
-		delete(g.inEdges, stateID)
-	}
-
-	zap.L().Debug("State removed and added to expired list",
-		zap.String("state_name", state.Name),
-		zap.String("state_id", stateID))
-
-	return true
-}
-
-// RestoreState restores a previously removed state and its incoming edges.
-func (g *Graph) RestoreState(stateID string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	// Find and remove from expired states
-	var restoredState *State
-	for i, expired := range g.expiredStates {
-		if expired.ID == stateID {
-			restoredState = expired
-			g.expiredStates = append(g.expiredStates[:i], g.expiredStates[i+1:]...)
-			break
-		}
-	}
-
-	if restoredState == nil {
-		zap.L().Debug("No need to restore unexpired state", zap.String("state_id", stateID))
-		return false
-	}
-
-	edgesToRestore := make([]*action.Eventable, 0)
-	for _, expired := range g.expiredEdges {
-		if expired.TargetStateID == stateID {
-			edgesToRestore = append(edgesToRestore, expired)
-		}
-	}
-
-	for _, edge := range edgesToRestore {
-		// Remove from expired list
-		for i, e := range g.expiredEdges {
-			if e.ID == edge.ID {
-				g.expiredEdges = append(g.expiredEdges[:i], g.expiredEdges[i+1:]...)
-				break
-			}
-		}
-		// Re-add to graph
-		g.edges[edge.SourceStateID] = append(g.edges[edge.SourceStateID], edge)
-		g.inEdges[edge.TargetStateID] = append(g.inEdges[edge.TargetStateID], edge)
-	}
-
-	zap.L().Debug("State restored with incoming edges",
-		zap.String("state_name", restoredState.Name),
-		zap.String("state_id", stateID),
-		zap.Int("restored_edges", len(edgesToRestore)))
-
-	return true
-}
-
-// GetExpiredEdges returns all expired edges.
-func (g *Graph) GetExpiredEdges() []*action.Eventable {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-
-	result := make([]*action.Eventable, len(g.expiredEdges))
-	copy(result, g.expiredEdges)
-	return result
-}
-
-// GetExpiredStates returns all expired states.
-func (g *Graph) GetExpiredStates() []*State {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-
-	result := make([]*State, len(g.expiredStates))
-	copy(result, g.expiredStates)
-	return result
-}
-
-// GetMeanStateStringSize returns the mean DOM string size across all states.
-func (g *Graph) GetMeanStateStringSize() int {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-
-	if len(g.states) == 0 {
-		return 0
-	}
-
-	total := 0
-	for _, s := range g.states {
-		total += len(s.StrippedDOM)
-	}
-	return total / len(g.states)
-}
-
 // ShortestPath finds the shortest path between two states using Dijkstra.
 // Returns nil if no path exists.
 func (g *Graph) ShortestPath(sourceID, targetID string) []*action.Eventable {
@@ -790,11 +380,6 @@ func (pq *priorityQueue) Pop() interface{} {
 	item.index = -1
 	*pq = old[0 : n-1]
 	return item
-}
-
-// ResetEventableIDCounter resets the eventable ID counter (for testing).
-func ResetEventableIDCounter() {
-	action.ResetEventableIDCounter()
 }
 
 // KShortestPaths finds up to k shortest paths between two states using Yen's algorithm.

@@ -6,12 +6,12 @@ This page walks you through wiring each piece up. Pick the section that matches 
 
 | What | Section | When you need it |
 |---|---|---|
-| olium provider | [Olium agent](#1-olium-agent-the-engine-everything-runs-on) | Always — every agent command needs one provider. |
-| Codex (OpenAI OAuth) | [Codex](#2-codex-cheapest-with-a-chatgpt-subscription) | You have a ChatGPT Plus/Pro/Team subscription. |
+| olium provider | [Olium agent](#1-olium-agent--the-engine-everything-runs-on) | Always — every agent command needs one provider. |
+| Codex (OpenAI OAuth) | [Codex](#2-codex--cheapest-with-a-chatgpt-subscription-recommended) | You have a ChatGPT Plus/Pro/Team subscription. |
 | Local model (Ollama, etc.) | [Local / OpenAI-compatible](#3-local-models-ollama-openrouter-lm-studio-) | You want to run agents offline or against OpenRouter / vLLM / LM Studio. |
 | Claude | [Claude](#4-claude-anthropic) | You have an Anthropic API key, a Claude subscription, or the `claude` CLI installed (not recommended — see section). |
-| Vigolium audit | [Vigolium audit](#5-vigolium-audit-source-code-driver) | You want a whitebox source-code audit with no extra install. |
-| Piolium audit | [Piolium audit](#6-piolium-audit-pi-native-driver) | You want piolium's 17-phase Pi-native audit (separate install). |
+| Vigolium audit | [Vigolium audit](#5-vigolium-audit--source-code-driver) | You want a whitebox source-code audit with no extra install. |
+| Piolium audit | [Piolium audit](#6-piolium-audit--pi-native-driver) | You want piolium's 17-phase Pi-native audit (separate install). |
 
 All settings live in `~/.vigolium/vigolium-configs.yaml`. You can edit it directly, or use `vigolium config set <key> <value>`.
 

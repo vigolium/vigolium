@@ -389,15 +389,15 @@ scanning_pace:
   #   concurrency: 30
   #   concurrency_factor: 0.6     # alternative: 60% of common concurrency
   #   max_duration: 1h
-    duration_factor: 0.5          # 0.5x base → 22m30s
+    duration_factor: 0.5          # 0.5x base → 30m
   known_issue_scan:
     duration_factor: 0.5          # 0.5x base → 30m
   spidering:
-    duration_factor: 0.1          # 0.1x base → 4m30s
+    duration_factor: 0.1          # 0.1x base → 6m
   external_harvester:
-    duration_factor: 0.1          # 0.1x base → 4m30s
+    duration_factor: 0.1          # 0.1x base → 6m
   dynamic-assessment:
-    duration_factor: 1.0          # 1x base → 45m
+    duration_factor: 1.0          # 1x base → 1h
     # Per-call cap on a single active-module scan of one record/insertion point.
     # When the phase max_duration fires, this also unblocks every in-flight
     # active module so the phase stops on time instead of overrunning. Slow
@@ -1797,7 +1797,7 @@ agent:
     # Default: ~/.vigolium/vigolium-audit/
     # plugin_dir: ~/.vigolium/vigolium-audit/
 
-    # Audit mode: "deep" (10-phase), "balanced" (6-phase), or "lite" (3-phase).
+    # Audit mode: "deep" (12-phase), "balanced" (9-phase), or "lite" (3-phase).
     # Default: balanced
     mode: balanced
 
