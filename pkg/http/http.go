@@ -712,6 +712,36 @@ type CallStats struct {
 	BudgetRefused atomic.Int64
 }
 
+// Add counts everything o counted into s as well.
+func (s *CallStats) Add(o *CallStats) {
+	if s == nil || o == nil {
+		return
+	}
+	s.Throttled.Add(o.Throttled.Load())
+	s.Abandoned.Add(o.Abandoned.Load())
+	s.Refused.Add(o.Refused.Load())
+	s.TransportErrors.Add(o.TransportErrors.Load())
+	s.BudgetRefused.Add(o.BudgetRefused.Load())
+}
+
+// WithProbeStats returns a shallow clone that counts request outcomes into
+// stats instead of this call's CallStats, so a module running several probes at
+// once can tell which of them was throttled. The caller merges stats back
+// (CallStats.Add); the executor reads only the call's own. uncached also takes
+// the clone off the request cache, for repeating a request whose throttled
+// response may still be cached.
+func (r *Requester) WithProbeStats(stats *CallStats, uncached bool) *Requester {
+	if r == nil {
+		return nil
+	}
+	clone := *r
+	clone.callStats = stats
+	if uncached {
+		clone.clusterer = nil
+	}
+	return &clone
+}
+
 // noteCallError counts a transient send failure on this requester's stats.
 func (r *Requester) noteCallError(err error) {
 	if r != nil && r.callStats != nil && IsTransientTransportError(err) {
@@ -1651,6 +1681,20 @@ func (r *Requester) sendBaselineProbe(ctx context.Context, host string, opts Opt
 	r.reportHostFeedback(host, ratelimit.FeedbackOutcome{Status: responseChainStatus(resp), WAFBlocked: classifyWAFBlock(resp) != nil})
 	resp.Close()
 	return nil
+}
+
+// HostConcurrency is how many requests the host limiter currently lets run
+// against host at once: its live verdict where hosts are paced individually,
+// else the configured per-host cap. 0 without a limiter. A module that fans its
+// own probes out sizes itself with it instead of queueing on the limiter.
+func (r *Requester) HostConcurrency(host string) int {
+	if r == nil || r.services == nil || r.services.HostLimiter == nil {
+		return 0
+	}
+	if limit, _ := r.services.HostLimiter.CurrentLimit(host); limit > 0 {
+		return limit
+	}
+	return r.services.HostLimiter.CeilingPerHost()
 }
 
 // persistentlyThrottled reports a host that has answered several throttles
