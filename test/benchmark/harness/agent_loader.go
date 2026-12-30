@@ -172,26 +172,3 @@ func LoadAgentE2EDefinitionsFromDir(dir string) ([]*AgentE2EDefinition, error) {
 	}
 	return defs, nil
 }
-
-// AgentDefinitionsDir returns the path to the whitebox agent definitions directory.
-func AgentDefinitionsDir() string {
-	base := DefinitionsDir()
-	return filepath.Join(base, "whitebox", "agent")
-}
-
-// AgentFixturesDir returns the path to the agent fixtures directory.
-func AgentFixturesDir() string {
-	candidates := []string{
-		"../../testdata/agent-fixtures",
-		"../testdata/agent-fixtures",
-		"test/testdata/agent-fixtures",
-	}
-	for _, c := range candidates {
-		if abs, err := filepath.Abs(c); err == nil {
-			if _, err := os.Stat(abs); err == nil {
-				return abs
-			}
-		}
-	}
-	return "test/testdata/agent-fixtures"
-}

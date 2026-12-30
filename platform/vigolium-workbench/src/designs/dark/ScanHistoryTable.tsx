@@ -1,18 +1,15 @@
 'use client';
 
-import { useState, useMemo } from 'react';
-import { RefreshCw, Terminal, Filter, Layers } from 'lucide-react';
-import { useScans, useDeleteScan, useStopScan, usePauseScan, useResumeScan, useScanLogs, useAgentSessions } from '@/api/hooks';
+import { useState } from 'react';
+import { RefreshCw, Layers } from 'lucide-react';
+import { useScans, useDeleteScan, useStopScan, usePauseScan, useResumeScan, useAgentSessions } from '@/api/hooks';
 import { useToast } from '@/contexts/ToastContext';
-import type { ScansQueryParams, Scan, ScanLog, ScanLogsQueryParams, AgentSession, AgentSessionsQueryParams } from '@/api/types';
+import type { ScansQueryParams, Scan, AgentSession, AgentSessionsQueryParams } from '@/api/types';
 import { agentStatusTone, type AgentStatusTone } from '@/api/types';
 import { formatDuration, truncate } from '@/lib/formatters';
 import { formatDate } from '@/lib/formatters';
 
 const HISTORY_PAGE_SIZE = 5;
-
-const LOG_LEVELS = ['all', 'trace', 'info', 'warn', 'error'] as const;
-const LOG_PHASES = ['all', 'config', 'heuristics', 'harvest', 'spidering', 'discovery', 'seed', 'spa', 'sast', 'audit'] as const;
 
 function StatusBadge({ status }: { status: string }) {
   const color =
@@ -26,10 +23,6 @@ function StatusBadge({ status }: { status: string }) {
       {status}
     </span>
   );
-}
-
-function tryParseJson(s: string): Record<string, unknown> | null {
-  try { return JSON.parse(s); } catch { return null; }
 }
 
 function ScanActions({ scan, onStop, onDelete, onPause, onResume }: { scan: Scan; onStop: (uuid: string) => void; onDelete: (uuid: string) => void; onPause: (uuid: string) => void; onResume: (uuid: string) => void }) {

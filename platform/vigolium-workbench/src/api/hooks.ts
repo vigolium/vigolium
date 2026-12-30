@@ -7,7 +7,6 @@ import { isTerminalAgentStatus } from './types';
 import type {
   Project,
   CreateProjectRequest,
-  UpdateProjectRequest,
   DeleteProjectResponse,
   StatsResponse,
   ServerInfoResponse,
@@ -27,7 +26,6 @@ import type {
   ScanURLRequest,
   ScanRequestRequest,
   RunScanRequest,
-  ScanAllRecordsRequest,
   RepoUploadResponse,
   IngestRequest,
   IngestResponse,
@@ -55,12 +53,7 @@ import type {
   DbRecordsQueryParams,
   DbMutationResponse,
   CurrentUser,
-  DemoStatusResponse,
   CreditBalance,
-  CheckoutRequest,
-  CheckoutResponse,
-  PaymentHistoryItem,
-  PortalResponse,
   TeamMember,
   InviteMemberRequest,
   ProjectStats,
@@ -69,19 +62,6 @@ import type {
 /** Prefix query keys with current project UUID so switching projects invalidates all data. */
 function projectKey(...parts: unknown[]): unknown[] {
   return [getProjectUUID() ?? 'default', ...parts];
-}
-
-// Demo session status (cloud only) — tells the UI whether the visitor is in demo mode
-export function useDemoStatus() {
-  return useQuery({
-    queryKey: ['demo-status'],
-    queryFn: async () => {
-      const res = await fetch(withDemoKey('/api/demo/status'));
-      if (!res.ok) return { active: false, feature_enabled: false } as DemoStatusResponse;
-      return res.json() as Promise<DemoStatusResponse>;
-    },
-    staleTime: 60_000,
-  });
 }
 
 // Current user from WorkOS session (server-side)
@@ -128,14 +108,6 @@ export function useProjects() {
   });
 }
 
-export function useProject(uuid: string | null) {
-  return useQuery({
-    queryKey: ['project', uuid],
-    queryFn: () => apiGet<Project>(`/api/projects/${uuid}`),
-    enabled: uuid !== null,
-  });
-}
-
 export function useProjectStats(uuid: string | null) {
   return useQuery({
     queryKey: ['project-stats', uuid],
@@ -157,18 +129,6 @@ export function useCreateProject() {
     // /select-project — breaking the create-then-go-to-app flow.
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['projects'] });
-    },
-  });
-}
-
-export function useUpdateProject() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ uuid, ...body }: UpdateProjectRequest & { uuid: string }) =>
-      apiPut<Project>(`/api/projects/${uuid}`, body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['projects'] });
-      qc.invalidateQueries({ queryKey: ['project'] });
     },
   });
 }
@@ -384,17 +344,6 @@ export function useRunScan() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: RunScanRequest) => apiPost<ScanResponse>('/api/scans/run', req),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: projectKey('scan-status') });
-      qc.invalidateQueries({ queryKey: projectKey('scans') });
-    },
-  });
-}
-
-export function useScanAllRecords() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (req: ScanAllRecordsRequest) => apiPost<ScanResponse>('/api/scan-all-records', req),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: projectKey('scan-status') });
       qc.invalidateQueries({ queryKey: projectKey('scans') });
@@ -717,151 +666,6 @@ export function useCredits() {
     staleTime: 30_000,
     refetchInterval: 60_000,
     enabled: !isStaticBuild,
-  });
-}
-
-export function useCreateCheckout() {
-  return useMutation({
-    mutationFn: async (req: CheckoutRequest) => {
-      assertNotDemo('/api/billing/checkout');
-      const res = await fetch(withDemoKey('/api/billing/checkout'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Checkout failed');
-      }
-      return res.json() as Promise<CheckoutResponse>;
-    },
-  });
-}
-
-export function usePaymentHistory() {
-  return useQuery({
-    queryKey: ['billing', 'history'],
-    queryFn: async () => {
-      const res = await fetch(withDemoKey('/api/billing/history'));
-      if (!res.ok) throw new Error('Failed to fetch history');
-      return res.json() as Promise<PaymentHistoryItem[]>;
-    },
-  });
-}
-
-export function useCreatePortalSession() {
-  return useMutation({
-    mutationFn: async () => {
-      assertNotDemo('/api/billing/portal');
-      const res = await fetch(withDemoKey('/api/billing/portal'), { method: 'POST' });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Portal session failed');
-      }
-      return res.json() as Promise<PortalResponse>;
-    },
-  });
-}
-
-export interface RedeemVoucherResponse {
-  code: string;
-  credits: number;
-  balance: number;
-}
-
-export function useRedeemVoucher() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (code: string) => {
-      assertNotDemo('/api/billing/redeem');
-      const res = await fetch(withDemoKey('/api/billing/redeem'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Voucher redemption failed');
-      }
-      return res.json() as Promise<RedeemVoucherResponse>;
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['billing'] });
-      qc.invalidateQueries({ queryKey: ['current-user'] });
-    },
-  });
-}
-
-// --- On-demand audit hooks ---
-
-export interface OnDemandAuditUploadResponse {
-  source: string;
-  bucket: string;
-  key: string;
-  size: number;
-  filename: string;
-  project_uuid: string;
-}
-
-export interface OnDemandAuditSubmitResponse {
-  id: string;
-  agentic_scan_uuid: string;
-  scan_uuid: string;
-  project_uuid: string;
-  execution: string;
-  status: string;
-  queued_at: string;
-  cost: number;
-  remaining_credits: number;
-}
-
-export function useOnDemandAuditUpload() {
-  return useMutation({
-    mutationFn: async (file: File) => {
-      assertNotDemo('/api/on-demand-audit/upload');
-      const projectUuid = getProjectUUID();
-      if (!projectUuid) {
-        throw new Error('No project selected — pick one from the project switcher.');
-      }
-      const form = new FormData();
-      form.append('file', file);
-      const res = await fetch(withDemoKey('/api/on-demand-audit/upload'), {
-        method: 'POST',
-        headers: { 'X-Project-UUID': projectUuid },
-        body: form,
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Upload failed');
-      }
-      return res.json() as Promise<OnDemandAuditUploadResponse>;
-    },
-  });
-}
-
-export function useOnDemandAuditSubmit() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (body: { source: string }) => {
-      assertNotDemo('/api/on-demand-audit/submit');
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      const projectUuid = getProjectUUID();
-      if (projectUuid) headers['X-Project-UUID'] = projectUuid;
-      const res = await fetch(withDemoKey('/api/on-demand-audit/submit'), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Submit failed');
-      }
-      return res.json() as Promise<OnDemandAuditSubmitResponse>;
-    },
-    onSuccess: () => {
-      // Refresh credit balance after the deduction.
-      qc.invalidateQueries({ queryKey: ['billing', 'credits'] });
-    },
   });
 }
 

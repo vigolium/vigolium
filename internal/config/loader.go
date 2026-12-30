@@ -559,19 +559,6 @@ func ProjectConfigPath(projectUUID string) string {
 	return filepath.Join(ProjectConfigDir(projectUUID), "config.yaml")
 }
 
-// LoadProjectConfig loads the project-specific config overlay if it exists.
-// Returns nil (no error) if the file doesn't exist.
-func LoadProjectConfig(projectUUID string) (*ProfileSettings, error) {
-	profile, err := LoadProfile(ProjectConfigPath(projectUUID))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return profile, nil
-}
-
 // LoadSettingsWithProject loads global settings, then overlays project-specific
 // config on top (ApplyProjectOverlay). This implements the merge strategy:
 // global → project → scanning profile → CLI flags; the profile and CLI layers

@@ -1340,22 +1340,11 @@ func (p *Pool) Size() int {
 	return len(p.browsers)
 }
 
-// WaitContext creates a context with timeout.
-func WaitContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	if timeout > 0 {
-		return context.WithTimeout(ctx, timeout)
-	}
-	return ctx, func() {}
-}
-
 // offlineMode drops the browser download rungs (--offline).
 var offlineMode atomic.Bool
 
 // SetOffline turns the browser download fallbacks off (true) or on.
 func SetOffline(v bool) { offlineMode.Store(v) }
-
-// Offline reports whether browser downloads are disabled.
-func Offline() bool { return offlineMode.Load() }
 
 // PopupURLs lists the URLs of page targets opened by p (window.open /
 // target=_blank) and still open, after giving each up to wait to load so its

@@ -12,10 +12,9 @@ import (
 
 // stateQueue is an unbounded blocking queue for state IDs.
 type stateQueue struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	items  []string
-	closed bool
+	mu    sync.Mutex
+	cond  *sync.Cond
+	items []string
 }
 
 func newStateQueue() *stateQueue {
@@ -30,46 +29,6 @@ func (q *stateQueue) Add(stateID string) {
 	q.items = append(q.items, stateID)
 	q.mu.Unlock()
 	q.cond.Signal()
-}
-
-// Take blocks until a state ID is available or context is cancelled.
-func (q *stateQueue) Take(ctx context.Context) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	// Watch for context cancellation
-	stopWatch := make(chan struct{})
-	defer close(stopWatch)
-	go func() {
-		select {
-		case <-ctx.Done():
-			q.cond.Broadcast()
-		case <-stopWatch:
-		}
-	}()
-
-	for len(q.items) == 0 && !q.closed {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		q.cond.Wait()
-	}
-
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-
-	if q.closed && len(q.items) == 0 {
-		return "", fmt.Errorf("queue closed")
-	}
-
-	item := q.items[0]
-	q.items = q.items[1:]
-	return item, nil
 }
 
 // RemoveAll removes all occurrences of stateID from the queue.
@@ -91,19 +50,6 @@ func (q *stateQueue) RemoveAll(stateID string) int {
 	return removed
 }
 
-// Contains checks if a state ID is in the queue.
-func (q *stateQueue) Contains(stateID string) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	for _, id := range q.items {
-		if id == stateID {
-			return true
-		}
-	}
-	return false
-}
-
 // Snapshot returns a copy of all items currently in the queue.
 func (q *stateQueue) Snapshot() []string {
 	q.mu.Lock()
@@ -112,14 +58,6 @@ func (q *stateQueue) Snapshot() []string {
 	result := make([]string, len(q.items))
 	copy(result, q.items)
 	return result
-}
-
-// Close closes the queue, waking all waiters.
-func (q *stateQueue) Close() {
-	q.mu.Lock()
-	q.closed = true
-	q.mu.Unlock()
-	q.cond.Broadcast()
 }
 
 // DefaultMaxRepeat is the default maximum times an explored action can be repeated.
@@ -289,172 +227,6 @@ func NewUnfiredFragmentCandidates(config *UnfiredFragmentCandidatesConfig, state
 	return u
 }
 
-// getBestAction returns the best action using fragment-based prioritization.
-func (u *UnfiredFragmentCandidates) getBestAction(
-	availableActions []*CandidateCrawlAction,
-	stateID string,
-	fragmentManager FragmentPrioritizer,
-) *CandidateCrawlAction {
-	if fragmentManager != nil {
-		fragmentManager.SetAccess(stateID)
-	}
-
-	unexploredActionFound := false
-	maxInfluence := 0.0
-	maxExploredInfluence := 0.0
-	var bestExploredAction *CandidateCrawlAction
-	var bestAction *CandidateCrawlAction
-
-	for _, action := range availableActions {
-		element := action.GetCandidateElement()
-
-		// Skip if directAccess or equivalentAccess >= MAX_REPEAT
-		if element.IsDirectAccess() || element.GetEquivalentAccess() >= u.maxRepeat {
-			continue
-		}
-
-		// Skip explored actions if we already found unexplored ones
-		if unexploredActionFound && element.WasExplored() {
-			continue
-		}
-
-		// Calculate influence and duplication factor
-		var influence, duplicationFactor float64
-		if fragmentManager != nil {
-			influence = fragmentManager.CalculateCandidateInfluence(element)
-			duplicationFactor = fragmentManager.CalculateDuplicationFactor(element, stateID)
-		} else {
-			influence = 1.0
-			duplicationFactor = 1.0
-		}
-
-		score := influence * duplicationFactor
-
-		if !element.WasExplored() {
-			unexploredActionFound = true
-			if score > maxInfluence {
-				maxInfluence = score
-				bestAction = action
-			}
-		} else {
-			if score > maxExploredInfluence {
-				maxExploredInfluence = score
-				bestExploredAction = action
-			}
-		}
-	}
-
-	if bestAction != nil {
-		zap.L().Debug("Best action found (unexplored)", zap.Float64("influence", maxInfluence))
-	} else if bestExploredAction != nil {
-		zap.L().Debug("Best action found (explored)", zap.Float64("influence", maxExploredInfluence))
-	}
-
-	if bestAction != nil {
-		return bestAction
-	}
-	return bestExploredAction
-}
-
-// PollActionOrNull polls the best action for a state.
-// Returns (action, switchToStateID) where switchToStateID is non-empty if crawler should switch states.
-func (u *UnfiredFragmentCandidates) PollActionOrNull(
-	stateID string,
-	onURLSet map[string]bool,
-	fragmentManager FragmentPrioritizer,
-	afterBacktrack bool,
-) (*CandidateCrawlAction, string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	var bestStateID string
-	var bestAction *CandidateCrawlAction
-
-	zap.L().Debug("Polling action for state", zap.String("state_id", stateID))
-
-	// Check if state was in unreachable cache and restore it
-	if _, ok := u.unreachableCache[stateID]; ok {
-		u.rediscoveredStateLocked(stateID)
-	}
-
-	queue := u.cache[stateID]
-	if len(queue) == 0 {
-		return nil, ""
-	}
-
-	// Get best action using prioritization
-	bestAction = u.getBestAction(queue, stateID, fragmentManager)
-
-	if bestAction != nil {
-		element := bestAction.GetCandidateElement()
-
-		if element.WasExplored() {
-			// Found explored action as best - check if we should switch to unexplored state
-			if u.unexploredStates && !afterBacktrack && fragmentManager != nil {
-				// Get states with candidates as slice
-				statesWithCandidates := u.getStatesWithCandidatesLocked()
-
-				switchStateID := fragmentManager.GetClosestUnexploredState(
-					stateID, onURLSet, statesWithCandidates, u.applyNonSelAdvantage)
-
-				if switchStateID != "" && switchStateID != stateID {
-					// Switch to unexplored state
-					if u.skipExploredActions {
-						zap.L().Debug("Best action explored, purging state and switching",
-							zap.String("from", stateID), zap.String("to", switchStateID))
-						u.cache[stateID] = nil
-						delete(u.cache, stateID)
-						u.removeStateFromQueueLocked(stateID)
-					}
-					return nil, switchStateID
-				}
-			} else {
-				// No unexplored states or after backtrack
-				zap.L().Debug("Element already explored",
-					zap.Int("equivalent_access", element.GetEquivalentAccess()))
-				bestStateID = stateID
-			}
-		} else {
-			bestStateID = stateID
-		}
-	} else {
-		// No actions available
-		zap.L().Debug("No actions available, purging state", zap.String("state_id", stateID))
-		u.cache[stateID] = nil
-		delete(u.cache, stateID)
-		return nil, ""
-	}
-
-	if bestAction != nil {
-		// Remove action from queue
-		u.removeActionFromQueueLocked(stateID, bestAction)
-
-		// Check if we should skip and clear queue
-		if (u.skipExploredActions && bestAction.GetCandidateElement().WasExplored()) ||
-			(bestAction.GetCandidateElement().GetEquivalentAccess() >= u.maxRepeat) {
-			zap.L().Debug("Best action explored, purging state", zap.String("state_id", stateID))
-			u.cache[stateID] = nil
-			delete(u.cache, stateID)
-			u.removeStateFromQueueLocked(stateID)
-			return nil, ""
-		}
-	}
-
-	// Check if queue is empty after removal
-	if len(u.cache[stateID]) == 0 {
-		zap.L().Debug("All actions polled for state", zap.String("state_id", stateID))
-		delete(u.cache, stateID)
-		u.removeStateFromQueueLocked(stateID)
-	}
-
-	// Mark state as seen if we have a valid action
-	if bestStateID != "" && bestAction != nil && fragmentManager != nil {
-		fragmentManager.SeenState(bestStateID)
-	}
-
-	return bestAction, ""
-}
-
 // PollActionOrNullSimple polls action without prioritization (FIFO).
 func (u *UnfiredFragmentCandidates) PollActionOrNullSimple(stateID string) *CandidateCrawlAction {
 	u.mu.Lock()
@@ -479,69 +251,6 @@ func (u *UnfiredFragmentCandidates) PollActionOrNullSimple(stateID string) *Cand
 	}
 
 	return action
-}
-
-// GetNextNonDuplicate finds the next state in the queue that is not a near-duplicate.
-// then consumes tasks from queue until reaching that state.
-func (u *UnfiredFragmentCandidates) GetNextNonDuplicate(ctx context.Context) (string, error) {
-	if u.stateProvider == nil {
-		return "", fmt.Errorf("no state provider")
-	}
-
-	// Iterate queue snapshot to find first non-near-duplicate
-	snapshot := u.statesWithCandidates.Snapshot()
-	var nextUniqueID string
-	for _, id := range snapshot {
-		if !u.stateProvider.HasNearDuplicate(id) {
-			nextUniqueID = id
-			break
-		}
-	}
-
-	if nextUniqueID == "" {
-		return "", nil
-	}
-
-	// Consume tasks from queue until we reach the unique state
-	for {
-		stateID, err := u.statesWithCandidates.Take(ctx)
-		if err != nil {
-			return "", err
-		}
-
-		u.consumersLock.Lock()
-		atomic.AddInt32(&u.runningConsumers, 1)
-		atomic.AddInt32(&u.pendingStates, -1)
-		u.consumersLock.Unlock()
-
-		if stateID == nextUniqueID {
-			return stateID, nil
-		}
-	}
-}
-
-// getStatesWithCandidatesLocked returns slice of state IDs with pending actions.
-// Must be called with lock held.
-func (u *UnfiredFragmentCandidates) getStatesWithCandidatesLocked() []string {
-	result := make([]string, 0, len(u.cache))
-	for stateID := range u.cache {
-		if len(u.cache[stateID]) > 0 {
-			result = append(result, stateID)
-		}
-	}
-	return result
-}
-
-// removeActionFromQueueLocked removes a specific action from the queue.
-// Must be called with lock held.
-func (u *UnfiredFragmentCandidates) removeActionFromQueueLocked(stateID string, action *CandidateCrawlAction) {
-	queue := u.cache[stateID]
-	for i, a := range queue {
-		if a == action {
-			u.cache[stateID] = append(queue[:i], queue[i+1:]...)
-			return
-		}
-	}
 }
 
 // removeStateFromQueueLocked removes ALL occurrences of a state from the queue.
@@ -687,43 +396,6 @@ func (u *UnfiredFragmentCandidates) ReAddAction(action *CandidateCrawlAction, st
 		zap.String("xpath", action.GetCandidateElement().GetIdentification().Value))
 }
 
-// IsEmpty returns true if there are no pending actions.
-func (u *UnfiredFragmentCandidates) IsEmpty() bool {
-	u.consumersLock.RLock()
-	running := atomic.LoadInt32(&u.runningConsumers)
-	pending := atomic.LoadInt32(&u.pendingStates)
-	u.consumersLock.RUnlock()
-	active := u.active.Load()
-
-	empty := running <= 0 && pending == 0 && active == 0
-
-	zap.L().Debug("isEmpty check",
-		zap.Bool("empty", empty),
-		zap.Int32("running_consumers", running),
-		zap.Int32("active_consumers", active),
-		zap.Int32("pending_states", pending))
-
-	return empty
-}
-
-// AwaitNewTask blocks until a state with pending actions is available.
-func (u *UnfiredFragmentCandidates) AwaitNewTask(ctx context.Context) (string, error) {
-	stateID, err := u.statesWithCandidates.Take(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	u.consumersLock.Lock()
-	atomic.AddInt32(&u.runningConsumers, 1)
-	atomic.AddInt32(&u.pendingStates, -1)
-	zap.L().Debug("Consumed task",
-		zap.String("state_id", stateID),
-		zap.Int32("running_consumers", atomic.LoadInt32(&u.runningConsumers)),
-		zap.Int32("pending_states", atomic.LoadInt32(&u.pendingStates)))
-	u.consumersLock.Unlock()
-	return stateID, nil
-}
-
 // TaskDone indicates that a task is done. A state claimed by PollStateByPriority
 // or AwaitState is released (and the active count drops); otherwise this pairs
 // with AwaitNewTask/GetNextNonDuplicate. Either way the state is re-queued when
@@ -781,44 +453,6 @@ func (u *UnfiredFragmentCandidates) StateUpdated(stateID string) {
 	u.PurgeActionsForState(stateID)
 }
 
-// RemoveAction removes a specific candidate element from a state's queue.
-func (u *UnfiredFragmentCandidates) RemoveAction(candidate *CandidateElement, stateID string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	if _, ok := u.unreachableCache[stateID]; ok {
-		u.rediscoveredStateLocked(stateID)
-	}
-
-	if !u.statesWithCandidates.Contains(stateID) {
-		return
-	}
-
-	queue := u.cache[stateID]
-	if queue == nil {
-		return
-	}
-
-	// Go pointer comparison is the equivalent.
-	var toRemove *CandidateCrawlAction
-	for _, action := range queue {
-		if action.GetCandidateElement() == candidate {
-			toRemove = action
-			break
-		}
-	}
-
-	if toRemove != nil {
-		u.removeActionFromQueueLocked(stateID, toRemove)
-	}
-
-	if len(u.cache[stateID]) == 0 {
-		zap.L().Debug("All actions removed for state", zap.String("state_id", stateID))
-		delete(u.cache, stateID)
-		u.removeStateFromQueueLocked(stateID)
-	}
-}
-
 // Form input caching methods
 
 // MapInput stores worked form inputs for an eventable.
@@ -862,27 +496,6 @@ func (u *UnfiredFragmentCandidates) ShouldDisableInputForAction(action *Candidat
 	return u.skipInputs[action]
 }
 
-// DisableInputsForPath marks an eventable to skip form inputs.
-func (u *UnfiredFragmentCandidates) DisableInputsForPath(event *Eventable) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	if u.skipInputsForPath[event.ID] {
-		return
-	}
-
-	zap.L().Debug("Disabling related inputs for eventable",
-		zap.Int64("event_id", event.ID),
-		zap.Int("inputs_before", len(event.RelatedFormInputs)))
-
-	event.SetRelatedFormInputs(make([]*FormInput, 0))
-	u.skipInputsForPath[event.ID] = true
-
-	zap.L().Debug("Disabled inputs",
-		zap.Int64("event_id", event.ID),
-		zap.Int("inputs_after", len(event.RelatedFormInputs)))
-}
-
 // ShouldDisableInputForPath checks if form inputs should be skipped for an eventable.
 func (u *UnfiredFragmentCandidates) ShouldDisableInputForPath(event *Eventable) bool {
 	u.mu.RLock()
@@ -892,103 +505,6 @@ func (u *UnfiredFragmentCandidates) ShouldDisableInputForPath(event *Eventable) 
 }
 
 // Statistics and utility methods
-
-// GetCacheSize returns the number of states with pending actions.
-func (u *UnfiredFragmentCandidates) GetCacheSize() int {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	return len(u.cache)
-}
-
-// GetTotalPendingActions returns the total number of pending actions across all states.
-func (u *UnfiredFragmentCandidates) GetTotalPendingActions() int {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	total := 0
-	for _, actions := range u.cache {
-		total += len(actions)
-	}
-	return total
-}
-
-// GetUnreachableCount returns the number of actions in unreachable cache.
-func (u *UnfiredFragmentCandidates) GetUnreachableCount() int {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	total := 0
-	for _, actions := range u.unreachableCache {
-		total += len(actions)
-	}
-	return total
-}
-
-// GetCrawlerLostCount returns the crawler lost counter.
-func (u *UnfiredFragmentCandidates) GetCrawlerLostCount() int64 {
-	return atomic.LoadInt64(&u.crawlerLostCount)
-}
-
-// GetUnfiredActionsCount returns the unfired actions counter.
-func (u *UnfiredFragmentCandidates) GetUnfiredActionsCount() int64 {
-	return atomic.LoadInt64(&u.unfiredActionsCount)
-}
-
-// GetPendingForState returns pending actions for a specific state.
-func (u *UnfiredFragmentCandidates) GetPendingForState(stateID string) []*CandidateCrawlAction {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	actions := u.cache[stateID]
-	result := make([]*CandidateCrawlAction, len(actions))
-	copy(result, actions)
-	return result
-}
-
-// HasPendingForState returns true if a state has pending actions.
-func (u *UnfiredFragmentCandidates) HasPendingForState(stateID string) bool {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	return len(u.cache[stateID]) > 0
-}
-
-// Close closes the candidates manager.
-func (u *UnfiredFragmentCandidates) Close() {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	if !u.closed {
-		u.closed = true
-		u.statesWithCandidates.Close()
-		u.stateReady.Broadcast()
-	}
-}
-
-// IsClosed returns true if closed.
-func (u *UnfiredFragmentCandidates) IsClosed() bool {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	return u.closed
-}
-
-// SetUnexploredStates sets the unexploredStates flag.
-func (u *UnfiredFragmentCandidates) SetUnexploredStates(value bool) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	u.unexploredStates = value
-}
-
-// HasUnexploredStates returns the unexploredStates flag.
-func (u *UnfiredFragmentCandidates) HasUnexploredStates() bool {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	return u.unexploredStates
-}
 
 // Stats represents queue statistics.
 type Stats struct {
@@ -1240,46 +756,11 @@ func (u *UnfiredFragmentCandidates) SetMABPolicy(policy MABPolicy) {
 	u.mabPolicy = policy
 }
 
-// GetMABPolicy returns the current MAB policy.
-func (u *UnfiredFragmentCandidates) GetMABPolicy() MABPolicy {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-	return u.mabPolicy
-}
-
-// MarkFailed marks an action as failed.
-// Currently a no-op as UnfiredFragmentCandidates doesn't track failure state.
-func (u *UnfiredFragmentCandidates) MarkFailed(action *CandidateCrawlAction, err error) {
-	zap.L().Debug("Action marked as failed",
-		zap.String("action", action.String()),
-		zap.Error(err))
-}
-
 // MarkExecuted marks an action as executed.
 // Currently a no-op as UnfiredFragmentCandidates doesn't track execution state.
 func (u *UnfiredFragmentCandidates) MarkExecuted(action *CandidateCrawlAction) {
 	zap.L().Debug("Action marked as executed",
 		zap.String("action", action.String()))
-}
-
-// PollAny polls the next action from any state.
-// Returns (action, stateID) or (nil, "") if no actions available.
-func (u *UnfiredFragmentCandidates) PollAny() (*CandidateCrawlAction, string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	// Get first available action from any state
-	for stateID, actions := range u.cache {
-		if len(actions) > 0 {
-			act := actions[0]
-			u.cache[stateID] = actions[1:]
-			if len(u.cache[stateID]) == 0 {
-				delete(u.cache, stateID)
-			}
-			return act, stateID
-		}
-	}
-	return nil, ""
 }
 
 // HasPending returns true if there are any pending actions.

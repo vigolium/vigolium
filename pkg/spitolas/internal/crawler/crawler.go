@@ -18,7 +18,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/form"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/fragment"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/mab"
-	"github.com/vigolium/vigolium/pkg/spitolas/internal/metrics"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/network"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/state"
 )
@@ -92,7 +91,6 @@ type Crawler struct {
 	resetFails atomic.Int32
 
 	// Metrics collector for benchmark tracking (optional)
-	metricsCollector *metrics.Collector
 
 	// MAB policy for adaptive action selection (optional, used when strategy=adaptive)
 	// RLCRAWLER PARITY: Exp3.1 Multi-Armed Bandit algorithm
@@ -462,16 +460,6 @@ func (c *Crawler) SetFormTrainer(trainer *form.FormTrainer) {
 // GetFormTrainer returns the form trainer.
 func (c *Crawler) GetFormTrainer() *form.FormTrainer {
 	return c.formTrainer
-}
-
-// SetMetricsCollector sets the metrics collector for benchmark tracking.
-func (c *Crawler) SetMetricsCollector(collector *metrics.Collector) {
-	c.metricsCollector = collector
-}
-
-// GetMetricsCollector returns the metrics collector.
-func (c *Crawler) GetMetricsCollector() *metrics.Collector {
-	return c.metricsCollector
 }
 
 // SetClusterManager sets the ND cluster manager for near-duplicate state clustering.
@@ -864,16 +852,4 @@ func (c *Crawler) GetStats() Stats {
 	c.mu.Unlock()
 	st.ConsecutiveFailures = int(c.consecutiveFails.Load())
 	return st
-}
-
-// IsRunning returns true if crawler is running.
-func (c *Crawler) IsRunning() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.running
-}
-
-// Graph returns the state graph.
-func (c *Crawler) Graph() *state.Graph {
-	return c.graph
 }

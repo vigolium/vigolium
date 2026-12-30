@@ -26,14 +26,6 @@ const (
 	EngineFingerprint BrowserEngine = "fingerprint"
 )
 
-// GetChromiumPath returns the path to the embedded Chromium binary.
-// It extracts the browser to a cache directory if not already extracted.
-// If cacheDir is empty, uses ~/.cache/spitolas/
-// Deprecated: Use GetBrowserPath(EngineChromium, cacheDir) instead.
-func GetChromiumPath(cacheDir string) (string, error) {
-	return GetBrowserPath(EngineChromium, cacheDir)
-}
-
 // GetBrowserPath returns the path to the embedded browser binary for the specified engine.
 // It extracts the browser to a cache directory if not already extracted.
 // If cacheDir is empty, uses ~/.cache/spitolas/ ($VIGOLIUM_STATE_DIR/cache/spitolas/

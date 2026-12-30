@@ -30,13 +30,6 @@ export const AGENT_OPTIONS = [
   { value: 'custom', label: 'custom' },
 ];
 
-export const PROFILE_OPTIONS: { value: ScanProfile; label: string; description: string; icon: string }[] = [
-  { value: 'quick', label: 'Quick Scan', description: 'Fast surface-level scan with light profile', icon: 'zap' },
-  { value: 'deep', label: 'Deep Scan', description: 'Thorough scan with crawling & discovery', icon: 'layers' },
-  { value: 'code-review', label: 'Code Review', description: 'Static analysis & source code audit', icon: 'scroll-text' },
-  { value: 'autopilot', label: 'Autopilot', description: 'AI agent drives the CLI autonomously', icon: 'bot' },
-];
-
 export const AUDIT_PREP_MODE_OPTIONS = [
   { value: '', label: 'Default' },
   { value: 'lite', label: 'Lite' },
