@@ -50,6 +50,11 @@ type commandSignals struct {
 	done   chan struct{}
 	cancel context.CancelCauseFunc
 	once   sync.Once
+	// stderr is the process's stderr when the handler was installed. The
+	// watcher must not read os.Stderr: a native scan points that global at its
+	// capture pipe while it runs and puts it back when it ends, unsynchronized
+	// with a signal arriving.
+	stderr *os.File
 }
 
 // startCommandSignals returns parent wrapped so that the first shutdown signal
@@ -66,6 +71,7 @@ func startCommandSignals(parent context.Context) (context.Context, func()) {
 		ch:     make(chan os.Signal, 2),
 		done:   make(chan struct{}),
 		cancel: cancel,
+		stderr: os.Stderr,
 	}
 	signal.Notify(s.ch, scanShutdownSignals...)
 	go s.watch()
@@ -98,7 +104,7 @@ func (s *commandSignals) watch() {
 	}
 	zap.L().Info("Shutdown signal received; stopping", zap.String("signal", sig.String()))
 	if !globalSilent {
-		fmt.Fprintln(os.Stderr, terminal.WarnPrefix()+" stopping — finishing cleanup and writing partial results (Ctrl-C again to exit now)")
+		fmt.Fprintln(s.stderr, terminal.WarnPrefix()+" stopping — finishing cleanup and writing partial results (Ctrl-C again to exit now)")
 	}
 	s.cancel(fmt.Errorf("%w (%s)", errInterruptSignal, sig))
 
@@ -112,7 +118,7 @@ func (s *commandSignals) watch() {
 	// deliberately left for the next run's collector: it may hold a
 	// --db-isolate database that has not been merged yet.
 	if !globalSilent {
-		fmt.Fprintln(os.Stderr, terminal.WarnPrefix()+" exiting without finishing cleanup")
+		fmt.Fprintln(s.stderr, terminal.WarnPrefix()+" exiting without finishing cleanup")
 	}
 	commandSignalExit(ExitIncomplete)
 }
