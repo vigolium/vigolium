@@ -104,7 +104,7 @@ func (s *commandSignals) watch() {
 	}
 	zap.L().Info("Shutdown signal received; stopping", zap.String("signal", sig.String()))
 	if !globalSilent {
-		fmt.Fprintln(s.stderr, terminal.WarnPrefix()+" stopping — finishing cleanup and writing partial results (Ctrl-C again to exit now)")
+		_, _ = fmt.Fprintln(s.stderr, terminal.WarnPrefix()+" stopping — finishing cleanup and writing partial results (Ctrl-C again to exit now)")
 	}
 	s.cancel(fmt.Errorf("%w (%s)", errInterruptSignal, sig))
 
@@ -118,7 +118,7 @@ func (s *commandSignals) watch() {
 	// deliberately left for the next run's collector: it may hold a
 	// --db-isolate database that has not been merged yet.
 	if !globalSilent {
-		fmt.Fprintln(s.stderr, terminal.WarnPrefix()+" exiting without finishing cleanup")
+		_, _ = fmt.Fprintln(s.stderr, terminal.WarnPrefix()+" exiting without finishing cleanup")
 	}
 	commandSignalExit(ExitIncomplete)
 }
