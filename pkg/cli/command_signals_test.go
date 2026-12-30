@@ -52,6 +52,25 @@ func TestCommandSignalsCancelThenEscalate(t *testing.T) {
 	}
 }
 
+// A native scan swaps os.Stderr for its capture pipe and back while the handler
+// is live, so the watcher must not read that global when a signal arrives. The
+// race detector is what fails here.
+func TestCommandSignalsIgnoreStderrSwap(t *testing.T) {
+	orig := os.Stderr
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		os.Stderr = orig
+		_ = devNull.Close()
+	})
+
+	ctx, stop := startCommandSignals(context.Background())
+	defer stop()
+	activeCommandSignals.ch <- os.Interrupt
+	os.Stderr = devNull
+	<-ctx.Done()
+}
+
 // A stopped handler leaves the context uninterrupted, so a command that ended
 // on its own is not reported as interrupted.
 func TestCommandSignalsStopIsNotAnInterrupt(t *testing.T) {

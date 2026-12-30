@@ -3,7 +3,15 @@
 import { jstangle } from '../src/index';
 import type { AnalysisProfile } from '../src/protocol';
 
+// The fastest of three runs: a single sample also times JIT warm-up, which
+// falls on whichever profile goes first, and any other load on the machine.
 async function elapsed(source: string, profile: AnalysisProfile, maxRequests: number): Promise<number> {
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) best = Math.min(best, await runOnce(source, profile, maxRequests));
+  return best;
+}
+
+async function runOnce(source: string, profile: AnalysisProfile, maxRequests: number): Promise<number> {
   const started = performance.now();
   const result = await jstangle(source, {
     profile,
@@ -27,9 +35,12 @@ for (let i = 0; i < 6_000; i++) {
   readable += `function f${i}(x){const u="/api/v1/items/${i}";return fetch(u+"?q="+x,{method:"POST",body:JSON.stringify({x})});}\n`;
 }
 
-const endpoints = await elapsed(readable, 'endpoints', 10_000);
-const dom = await elapsed(readable, 'dom-security', 10_000);
-const full = await elapsed(readable, 'full', 10_000);
+// Each function yields two records: the POST, and a low-confidence GET for the
+// URL constant it is built from. The limit has to hold all 12,000, or the scan
+// ends `partial` and the timings below compare truncated runs.
+const endpoints = await elapsed(readable, 'endpoints', 20_000);
+const dom = await elapsed(readable, 'dom-security', 20_000);
+const full = await elapsed(readable, 'full', 20_000);
 
 // Wall-time gates are intentionally below the reference-run targets (30% and
 // 70%) to tolerate shared CI runner noise while still preventing lost profile
