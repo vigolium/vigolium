@@ -978,7 +978,7 @@ Four levels of deduplication prevent noise and redundancy:
 
 1. **Request-level**: `DedupManager` prevents scanning duplicate requests (checked before module dispatch).
 
-2. **Finding-level (inline)**: the project-scoped `finding_hash` constraint atomically rejects a duplicate insert. `appendRecordsToFinding()` then appends new HTTP record UUIDs, the request/response pair (as `AdditionalEvidence`), and the latest scan link to the existing finding instead of creating another row.
+2. **Finding-level (inline)**: the project-scoped `finding_hash` constraint atomically rejects a duplicate insert. `appendRepeatsToFinding()` then appends new HTTP record UUIDs, the request/response pair (as `AdditionalEvidence`), and the latest scan link to the existing finding instead of creating another row.
 
 3. **Finding-level (post-phase grouping)**: `DeduplicateFindings()` runs after the KnownIssueScan and dynamic-assessment phases. It groups findings that share the same `(module_id, severity, matched_at[0] URL)` within a project — this catches cases where the same module fires multiple times on the same URL with different payloads (e.g., an injection probe producing dozens of results per endpoint).
 
