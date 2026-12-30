@@ -1,7 +1,7 @@
 name: Set up vigolium build
 description: >
-  Go toolchain (module cache on), Bun, and the embedded jstangle helper restored
-  from cache when its TypeScript sources are unchanged. Every Go build in this
+  Go toolchain with module and build caches, Bun, and the embedded jstangle
+  helper restored from cache when its TypeScript sources are unchanged. Every Go build in this
   repo needs the helper for its go:embed, and building it with bun is the
   slowest setup step, so it is rebuilt only on a cache miss.
 
@@ -18,6 +18,18 @@ inputs:
       runner's own platform.
     required: false
     default: ""
+  build-cache:
+    description: >
+      Which Go build cache to restore. Jobs that compile the same way share a
+      name; -race and cross builds need their own.
+    required: false
+    default: test
+  save-build-cache:
+    description: >
+      'true' to save the build cache when the job succeeds. Set it on one job
+      per build-cache name, the one that compiles the most.
+    required: false
+    default: "false"
 
 outputs:
   jstangle:
@@ -27,11 +39,62 @@ outputs:
 runs:
   using: composite
   steps:
+    # setup-go's own cache is keyed on go.sum alone, so the first job to finish
+    # saved whatever it had compiled and no later run could replace it: most
+    # jobs then recompiled the tree from a cache another job had filled. The two
+    # halves are cached separately here instead.
     - name: Set up Go
+      id: go
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        cache: false
+
+    - name: Locate Go caches
+      id: go-dirs
+      shell: bash
+      run: |
+        {
+          echo "mod=$(go env GOMODCACHE)"
+          echo "build=$(go env GOCACHE)"
+        } >> "$GITHUB_OUTPUT"
+
+    # Module downloads depend only on go.sum, so one entry serves every job.
+    - name: Cache Go modules
+      id: go-mod
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.go-dirs.outputs.mod }}
+        key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+
+    # Whichever job saves the entry must save all of it, not only its own part.
+    - name: Download Go modules
+      if: steps.go-mod.outputs.cache-hit != 'true'
+      shell: bash
+      run: go mod download
+
+    # The commit is part of the key, so each run saves a cache that includes its
+    # own packages, and the next one starts from the newest. Go's cache is
+    # content-addressed: an entry from an older tree is ignored, never misused.
+    - name: Restore and save Go build cache
+      if: inputs.save-build-cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.go-dirs.outputs.build }}
+        key: go-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+          go-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+
+    - name: Restore Go build cache
+      if: inputs.save-build-cache != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.go-dirs.outputs.build }}
+        key: go-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+          go-build-${{ inputs.build-cache }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
 
     - name: Resolve jstangle target
       id: target

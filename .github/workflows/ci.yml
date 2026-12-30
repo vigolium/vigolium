@@ -79,9 +79,23 @@ jobs:
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
+        with:
+          build-cache: unit
+          save-build-cache: "true"
 
+      # -count=1 because the restored build cache also holds test results, and
+      # a CI run must run the tests. pkg/cli is left to the next step.
       - name: Unit tests
-        run: go test -short -coverprofile=coverage.out $(go list ./... | grep -Ev '/platform/|/node_modules/')
+        run: go test -short -count=1 -coverprofile=coverage.out $(go list ./... | grep -Ev '/platform/|/node_modules/|/pkg/cli$')
+
+      # pkg/cli has about 1,400 tests that run one at a time, longer than any
+      # other package, so it runs as four processes. Its profile joins the rest.
+      - name: Unit tests (pkg/cli)
+        env:
+          SHARD_COVERPROFILE: ${{ runner.temp }}/coverage-cli.out
+        run: |
+          build/scripts/test-shards.sh ./pkg/cli 4 -cover
+          tail -n +2 "$SHARD_COVERPROFILE" >> coverage.out
 
       # Enforce the coverage floor against the profile produced above (no second
       # test run). Reuses the same COVERAGE_MIN gate as `make test-ci`.
@@ -89,7 +103,7 @@ jobs:
         run: make coverage-gate
 
   race:
-    name: Unit tests (race detector)
+    name: Unit tests (race detector, ${{ matrix.group }})
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     # Advisory (non-blocking). Added 2026-10-10 as a two-week burn-down of
@@ -98,16 +112,35 @@ jobs:
     # it gate: delete this line and move `race` from ADVISORY to the required
     # set in the ci-ok job below.
     continue-on-error: true
+    # -race makes the suite several times slower, and in one job pkg/cli alone
+    # ran past go test's 10-minute default. The groups cover every package once:
+    # `rest` is whatever the other two leave.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [cli, modules, rest]
     steps:
       - uses: actions/checkout@v6
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
+        with:
+          build-cache: race
+          save-build-cache: ${{ matrix.group == 'rest' }}
 
       - name: Unit tests with -race
         env:
           GORACE: halt_on_error=1
-        run: go test -short -race -p 4 $(go list ./... | grep -Ev '/platform/|/node_modules/')
+          GROUP: ${{ matrix.group }}
+        run: |
+          pkgs=$(go list ./... | grep -Ev '/platform/|/node_modules/')
+          case "$GROUP" in
+            cli) build/scripts/test-shards.sh ./pkg/cli 4 -race; exit ;;
+            modules) pkgs=$(grep -E '/pkg/modules(/|$)' <<<"$pkgs") ;;
+            rest) pkgs=$(grep -Ev '/pkg/modules(/|$)|/pkg/cli$' <<<"$pkgs") ;;
+            *) echo "::error::unknown group $GROUP"; exit 1 ;;
+          esac
+          go test -short -race -count=1 -timeout 20m -p 4 $pkgs
 
   postgres:
     name: PostgreSQL e2e
@@ -139,6 +172,8 @@ jobs:
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
+        with:
+          save-build-cache: "true"
 
       # pgTestConfigFromEnv (test/e2e/pg_helpers_test.go) reads these; the
       # values match its defaults but are spelled out so the job documents its
@@ -239,6 +274,8 @@ jobs:
         uses: ./.github/actions/setup-vigolium
         with:
           jstangle-target: ${{ matrix.goos }}-${{ matrix.goarch }}
+          build-cache: cross-${{ matrix.goos }}-${{ matrix.goarch }}
+          save-build-cache: "true"
 
       # vet type-checks every package including tests; the build additionally
       # proves the main binary links. Default builds embed no vigolium-audit:
@@ -310,6 +347,8 @@ jobs:
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
+        with:
+          build-cache: unit
 
       - name: Combined coverage report
         run: make coverage-combined
@@ -340,8 +379,13 @@ jobs:
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
 
+      # Built without the release's -s -w, because govulncheck needs the symbol
+      # table to tell which vulnerable functions the binary contains.
+      - name: Build the binary to scan
+        run: go build -o "$RUNNER_TEMP/vigolium" ./cmd/vigolium
+
       - name: Run govulncheck
-        run: govulncheck $(go list ./... | grep -Ev '/platform/|/node_modules/')
+        run: build/scripts/vulncheck.sh "$RUNNER_TEMP/vigolium"
 
   sbom:
     name: SBOM (CycloneDX)
@@ -361,10 +405,26 @@ jobs:
           artifact-name: vigolium-sbom.cdx.json
 
   canary:
-    name: Canary e2e (Docker)
+    name: Canary e2e (Docker, ${{ matrix.app }})
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    timeout-minutes: 90
+    timeout-minutes: 75
+    # One job per vulnerable app. As one job the suite took 57 to 60 minutes of
+    # its 60-minute limit, so it passed or timed out by luck. Tests are picked by
+    # the app in their name; `other` skips those names, so a test that names no
+    # app still runs. test/cicontract checks that every test lands in one job.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: DVWA
+            select: -run DVWA
+          - app: JuiceShop
+            select: -run JuiceShop
+          - app: VAmPI
+            select: -run VAmPI
+          - app: other
+            select: -skip DVWA|JuiceShop|VAmPI
     steps:
       - uses: actions/checkout@v6
 
@@ -373,10 +433,14 @@ jobs:
 
       # Same suite as `make test-canary`; called directly so the stub tag from
       # setup-vigolium ($VIGOLIUM_CI_TAGS) survives the explicit -tags.
+      # -v so the log names each test and how long it took.
       - name: Canary suite
+        env:
+          SELECT: ${{ matrix.select }}
         run: |
           tags="canary${VIGOLIUM_CI_TAGS:+,$VIGOLIUM_CI_TAGS}"
-          go test -tags="$tags" -count=1 -timeout 60m ./test/e2e/...
+          read -ra select <<<"$SELECT"
+          go test -tags="$tags" -count=1 -v -timeout 60m "${select[@]}" ./test/e2e/...
 
   benchmark-whitebox:
     name: Whitebox detection benchmark (Docker)
@@ -394,12 +458,17 @@ jobs:
       # Every case appends one JSON line (commit, case_id, module, findings,
       # requests, duration) to $BENCH_OUT; compare two nights' artifacts with
       # `make bench-diff BASE=... HEAD=...`.
+      # The skipped tests run one app's definition, for local use;
+      # TestWhitebox_Active and TestWhitebox_Passive run the same definitions
+      # as subtests, so in CI they would scan those apps a second time.
       - name: Whitebox benchmark
         env:
           BENCH_OUT: ${{ runner.temp }}/benchmark-whitebox.jsonl
         run: |
           tags="canary${VIGOLIUM_CI_TAGS:+,$VIGOLIUM_CI_TAGS}"
-          go test -tags="$tags" -count=1 -timeout 100m ./test/benchmark/whitebox/...
+          go test -tags="$tags" -count=1 -v -timeout 100m \
+            -skip '^TestWhitebox_(DVWA|VAmPI|JuiceShop|VulnerableJava)_(Active|Passive)$' \
+            ./test/benchmark/whitebox/...
 
       - name: Upload benchmark results
         if: always()

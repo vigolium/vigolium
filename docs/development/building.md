@@ -193,6 +193,18 @@ coverage floor (`coverage-gate`, `COVERAGE_MIN`), plus informational
 `platform/` is excluded from vet/test (see `GOLIST_EXCLUDE` in the Makefile and
 the `grep -Ev` filter in CI).
 
+- **Build cache.** Jobs that compile the same way share a Go build cache, named
+  by `build-cache` in `.github/actions/setup-vigolium`. One job per name sets
+  `save-build-cache` and stores a new copy on each commit it runs on.
+- **`pkg/cli`** has about 1,400 tests that run one at a time, so CI runs it as
+  four processes with `build/scripts/test-shards.sh ./pkg/cli 4`. That works
+  locally too, for example with `-race` added.
+- **Canary** is one job per vulnerable app, picked by the app in the test's
+  name. Tests that name no app run in the `other` job.
+- **`govulncheck`** scans a built binary (`build/scripts/vulncheck.sh`), because
+  a source scan needs more memory than a GitHub runner has. Advisories that have
+  no fixed version are listed with a reason in that script.
+
 ## Common gotchas
 
 - **"package jstangle: no embedded binary"** → run `make ensure-jstangle`.
