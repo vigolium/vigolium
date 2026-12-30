@@ -396,8 +396,11 @@ func readStoreBounded(ctx context.Context, store StoreInfo, matcher *Matcher, na
 		err     error
 	}
 	done := make(chan outcome, 1)
+	// Read here, not in the goroutine: an abandoned goroutine may first be
+	// scheduled after a test has restored the variable.
+	read := readStoreFn
 	go func() {
-		cookies, err := readStoreFn(bounded, store, matcher, names)
+		cookies, err := read(bounded, store, matcher, names)
 		done <- outcome{cookies, err}
 	}()
 	select {
