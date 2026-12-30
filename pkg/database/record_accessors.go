@@ -120,3 +120,25 @@ func (r *HTTPRecord) MarshalJSON() ([]byte, error) {
 		ResponseBody:    respBody,
 	})
 }
+
+// ReportJSON returns what MarshalJSON would, without the four fields that carry
+// the messages themselves (raw_request, raw_response, request_body and
+// response_body), and the two parsed bodies beside it. The HTML report embeds no
+// raw message and caps every body, so encoding them only to cut them is the
+// larger part of rendering it.
+func (r *HTTPRecord) ReportJSON() (fields, reqBody, respBody []byte, err error) {
+	type alias HTTPRecord
+	reqHeaders, respHeaders, reqBody, respBody := r.ParsedView()
+	stripped := alias(*r)
+	stripped.RawRequest, stripped.RawResponse = nil, nil
+	fields, err = json.Marshal(&struct {
+		*alias
+		RequestHeaders  map[string][]string `json:"request_headers,omitempty"`
+		ResponseHeaders map[string][]string `json:"response_headers,omitempty"`
+	}{
+		alias:           &stripped,
+		RequestHeaders:  reqHeaders,
+		ResponseHeaders: respHeaders,
+	})
+	return fields, reqBody, respBody, err
+}

@@ -234,6 +234,10 @@ type exportEnvelope struct {
 // marshaling it (output.EnvelopeTyper).
 func (e exportEnvelope) EnvelopeType() string { return e.Type }
 
+// EnvelopeData lets the HTML report read a record's bodies without marshaling
+// them (output.ReportRecord).
+func (e exportEnvelope) EnvelopeData() any { return e.Data }
+
 // exportQuery is everything that selects the rows of one export: which record
 // types, the row filters, and the project and scan the rows belong to. Every
 // caller of streamExportData builds one; `vigolium export` derives its own
