@@ -164,7 +164,6 @@ func (c *Crawler) closeExtraTabs() {
 
 	var wg sync.WaitGroup
 	for _, w := range tabs {
-		c.recordCrawlPath(w)
 		if w.page == nil {
 			continue
 		}
@@ -177,14 +176,4 @@ func (c *Crawler) closeExtraTabs() {
 		}(w)
 	}
 	wg.Wait()
-}
-
-// recordCrawlPath closes w's current crawl path and adds it to the session.
-func (c *Crawler) recordCrawlPath(w *tabWorker) {
-	if w == nil || w.crawlPath == nil || c.session == nil {
-		return
-	}
-	w.crawlPath.Close()
-	c.session.AddCrawlPath(w.crawlPath.ImmutableCopy())
-	w.crawlPath = nil
 }

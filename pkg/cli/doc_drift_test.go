@@ -1,13 +1,14 @@
 package cli
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 
@@ -30,21 +31,36 @@ const docRepoRoot = "../.."
 // describes the past) are left out.
 func driftDocs(t *testing.T) map[string]string {
 	t.Helper()
+	for _, name := range driftRootDocs {
+		if _, err := os.Stat(filepath.Join(docRepoRoot, name)); err != nil {
+			t.Skipf("%s is not in this checkout", name)
+		}
+	}
+	docs, err := loadDriftDocs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return docs
+}
+
+var driftRootDocs = []string{"README.md", "HACKING.md", "SECURITY.md", "CLAUDE.md"}
+
+// loadDriftDocs reads the files once for every test here, which only read the map.
+var loadDriftDocs = sync.OnceValues(func() (map[string]string, error) {
 	out := map[string]string{}
-	add := func(p string) {
+	add := func(p string) error {
 		data, err := os.ReadFile(p)
 		if err != nil {
-			t.Fatalf("read %s: %v", p, err)
+			return err
 		}
 		rel, _ := filepath.Rel(docRepoRoot, p)
 		out[filepath.ToSlash(rel)] = string(data)
+		return nil
 	}
-	for _, name := range []string{"README.md", "HACKING.md", "SECURITY.md", "CLAUDE.md"} {
-		p := filepath.Join(docRepoRoot, name)
-		if _, err := os.Stat(p); err != nil {
-			t.Skipf("%s is not in this checkout", name)
+	for _, name := range driftRootDocs {
+		if err := add(filepath.Join(docRepoRoot, name)); err != nil {
+			return nil, err
 		}
-		add(p)
 	}
 	for _, dir := range []string{"docs", "public/skills", "internal/resources/olium/skills", "pkg"} {
 		err := filepath.WalkDir(filepath.Join(docRepoRoot, dir), func(p string, d fs.DirEntry, err error) error {
@@ -57,24 +73,14 @@ func driftDocs(t *testing.T) map[string]string {
 			if d.IsDir() || !strings.HasSuffix(p, ".md") || (dir == "pkg" && d.Name() != "README.md") {
 				return nil
 			}
-			add(p)
-			return nil
+			return add(p)
 		})
 		if err != nil {
-			t.Fatalf("walk %s: %v", dir, err)
+			return nil, fmt.Errorf("walk %s: %w", dir, err)
 		}
 	}
-	return out
-}
-
-func sortedDocNames(docs map[string]string) []string {
-	names := make([]string, 0, len(docs))
-	for n := range docs {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	return names
-}
+	return out, nil
+})
 
 var (
 	mdHeading    = regexp.MustCompile(`^#{1,6}\s+(.*?)\s*#*\s*$`)
@@ -127,7 +133,7 @@ func TestDocLinksResolve(t *testing.T) {
 	docs := driftDocs(t)
 	anchors := map[string]map[string]bool{}
 	checked := 0
-	for _, name := range sortedDocNames(docs) {
+	for _, name := range sortedMapKeys(docs) {
 		_, prose := doclex.Fences(docs[name])
 		for line, text := range prose {
 			text = mdCodeSpan.ReplaceAllString(text, "``")
@@ -150,11 +156,15 @@ func TestDocLinksResolve(t *testing.T) {
 					continue
 				}
 				if anchors[rel] == nil {
-					data, err := os.ReadFile(filepath.Join(docRepoRoot, rel))
-					if err != nil {
-						t.Fatal(err)
+					target, ok := docs[rel]
+					if !ok { // a link to markdown outside the maintained set
+						data, err := os.ReadFile(filepath.Join(docRepoRoot, rel))
+						if err != nil {
+							t.Fatal(err)
+						}
+						target = string(data)
 					}
-					anchors[rel] = docAnchors(string(data))
+					anchors[rel] = docAnchors(target)
 				}
 				if !anchors[rel][anchor] {
 					t.Errorf("%s:%d: link %q names no heading in %s", name, line, target, rel)
@@ -183,7 +193,7 @@ var docRepoPath = regexp.MustCompile(`^(?:pkg|cmd|internal|public|docs|test)/[\w
 func TestDocPathsExist(t *testing.T) {
 	docs := driftDocs(t)
 	checked := 0
-	for _, name := range sortedDocNames(docs) {
+	for _, name := range sortedMapKeys(docs) {
 		_, prose := doclex.Fences(docs[name])
 		for line, text := range prose {
 			// A linked span belongs to the link's own repository.
@@ -210,22 +220,20 @@ func TestDocPathsExist(t *testing.T) {
 	}
 }
 
+// topLevelSettings is the set of top-level config keys.
+var topLevelSettings = sync.OnceValue(func() map[string]bool {
+	top := map[string]bool{}
+	for _, e := range config.SettingEntries(nil) {
+		key, _, _ := strings.Cut(e.Key, ".")
+		top[key] = true
+	}
+	return top
+})
+
 // settingsFences returns the YAML fences of body that show vigolium config:
 // a mapping with at least one top-level settings key.
-func settingsFences(t *testing.T, name, body string) map[int]map[string]any {
-	t.Helper()
-	top := map[string]bool{}
-	var tree map[string]any
-	raw, err := yaml.Marshal(config.DefaultSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := yaml.Unmarshal(raw, &tree); err != nil {
-		t.Fatal(err)
-	}
-	for k := range tree {
-		top[k] = true
-	}
+func settingsFences(body string) map[int]map[string]any {
+	top := topLevelSettings()
 	out := map[int]map[string]any{}
 	fences, _ := doclex.Fences(body)
 	for _, f := range fences {
@@ -253,8 +261,8 @@ func settingsFences(t *testing.T, name, body string) map[int]map[string]any {
 func TestDocConfigKeysExist(t *testing.T) {
 	docs := driftDocs(t)
 	checked := 0
-	for _, name := range sortedDocNames(docs) {
-		for line, doc := range settingsFences(t, name, docs[name]) {
+	for _, name := range sortedMapKeys(docs) {
+		for line, doc := range settingsFences(docs[name]) {
 			checked++
 			raw, err := yaml.Marshal(doc)
 			if err != nil {
@@ -325,7 +333,7 @@ func TestDocConfigValuesMatchShippedConfig(t *testing.T) {
 			}
 		}
 	}
-	for line, doc := range settingsFences(t, name, body) {
+	for line, doc := range settingsFences(body) {
 		compare(line, "", doc, shipped)
 	}
 	if checked < 50 {
@@ -355,7 +363,7 @@ func TestDocExtensionAPIExists(t *testing.T) {
 	}
 	docs := driftDocs(t)
 	checked := 0
-	for _, name := range sortedDocNames(docs) {
+	for _, name := range sortedMapKeys(docs) {
 		for i, line := range strings.Split(docs[name], "\n") {
 			for _, m := range jsAPICall.FindAllStringSubmatch(line, -1) {
 				checked++

@@ -231,8 +231,6 @@ func LargeSiteServer() *TestServer {
 }
 
 // ClickablesSiteServer creates a test server for clickable element tests.
-// Note: This is distinct from ClickableSiteServer which serves the same files but
-// is used for element extraction tests (CandidateElementExtractorTest).
 func ClickablesSiteServer() *TestServer {
 	baseDir := filepath.Join(getProjectRoot(), "test", "spitolas", "testdata", "html", "site")
 	ts := &TestServer{

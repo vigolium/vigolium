@@ -153,11 +153,8 @@ func TestStateMachineRewind(t *testing.T) {
 	g.AddEdge(index.ID, state2.ID, e1)
 	g.AddEdge(state2.ID, state4.ID, e2)
 
-	// In Go, we use Backtracker to find path back to index
-	bt := NewBacktracker(g)
-
 	// After rewind, we should be able to reach index from any state
-	pathToIndex := bt.GetPathToIndex(state4.ID)
+	pathToIndex := g.ShortestPath(state4.ID, index.ID)
 
 	// Path from state4 to index should exist (state4 -> state2 -> index? No direct edge)
 	// Actually in our setup: state4 has no outgoing edges, so path should be nil
@@ -169,7 +166,7 @@ func TestStateMachineRewind(t *testing.T) {
 
 	// This tests that we cannot go directly from index to state4
 	// In graph terms: no direct edge from index to state4
-	pathDirect := bt.FindPathToState(index.ID, state4.ID)
+	pathDirect := g.ShortestPath(index.ID, state4.ID)
 	expectedPathLength := 2 // index -> state2 -> state4
 
 	if len(pathDirect) != expectedPathLength {

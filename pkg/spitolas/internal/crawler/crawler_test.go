@@ -285,10 +285,7 @@ func TestCrawlerStateMachineNotInitializedBeforeCrawl(t *testing.T) {
 		t.Error("crawler.primary.stateMachine should be nil before Crawl() is called")
 	}
 
-	// Session and crawlPath are also nil before crawl
-	if crawler.session != nil {
-		t.Error("crawler.session should be nil before Crawl() is called")
-	}
+	// crawlPath is also nil before crawl
 	if crawler.primary.crawlPath != nil {
 		t.Error("crawler.primary.crawlPath should be nil before Crawl() is called")
 	}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useMemo, useCallback } from 'react';
-import { useDemoRouter } from '@/lib/useDemoHref';
+import { useRouter } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import Prism from 'prismjs';
@@ -141,7 +141,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
   const validTab = tabs.includes(initialTab as never) ? initialTab as SettingsTab : defaultTab;
 
   const { schemeId, setScheme } = useTheme();
-  const router = useDemoRouter();
+  const router = useRouter();
   const [activeTab, setActiveTabState] = useState<SettingsTab>(validTab);
   const setActiveTab = useCallback((tab: SettingsTab) => {
     setActiveTabState(tab);
