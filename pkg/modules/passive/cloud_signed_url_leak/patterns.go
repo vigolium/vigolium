@@ -1,6 +1,10 @@
 package cloud_signed_url_leak
 
-import "regexp"
+import (
+	"regexp"
+
+	"github.com/vigolium/vigolium/pkg/regexgate"
+)
 
 type signedURLType string
 
@@ -11,21 +15,21 @@ const (
 )
 
 type signedURLPattern struct {
-	re      *regexp.Regexp
+	re      *regexgate.Regexp
 	urlType signedURLType
 }
 
 var signedURLPatterns = []signedURLPattern{
 	{
-		re:      regexp.MustCompile(`https?://[^\s"'<>]+X-Amz-Signature=[0-9a-fA-F]+[^\s"'<>]*`),
+		re:      regexgate.MustCompile(`https?://[^\s"'<>]+X-Amz-Signature=[0-9a-fA-F]+[^\s"'<>]*`),
 		urlType: typeAWSPresigned,
 	},
 	{
-		re:      regexp.MustCompile(`https?://[^\s"'<>]+X-Goog-Signature=[0-9a-fA-F]+[^\s"'<>]*`),
+		re:      regexgate.MustCompile(`https?://[^\s"'<>]+X-Goog-Signature=[0-9a-fA-F]+[^\s"'<>]*`),
 		urlType: typeGCSSigned,
 	},
 	{
-		re:      regexp.MustCompile(`https?://[^\s"'<>]+[?&]sv=[^\s"'<>]*sig=[^\s"'<>]+`),
+		re:      regexgate.MustCompile(`https?://[^\s"'<>]+[?&]sv=[^\s"'<>]*sig=[^\s"'<>]+`),
 		urlType: typeAzureSAS,
 	},
 }

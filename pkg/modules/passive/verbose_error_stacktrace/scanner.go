@@ -79,10 +79,11 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
+	text := ctx.Response().BodyText()
 	var results []*output.ResultEvent
 
 	for _, stp := range modkit.StackTracePatterns {
-		match := stp.Regexp.FindString(body)
+		match := stp.Regexp.FindText(text)
 		if match == "" {
 			continue
 		}

@@ -4,13 +4,15 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 // BuildIDRegex extracts the buildId from __NEXT_DATA__ JSON.
 var BuildIDRegex = regexp.MustCompile(`"buildId"\s*:\s*"([^"]+)"`)
 
 // UseClientDirectiveRe matches the "use client" directive in JS/TS source.
-var UseClientDirectiveRe = regexp.MustCompile(`(?:'use client'|"use client")`)
+var UseClientDirectiveRe = regexgate.MustCompile(`(?:'use client'|"use client")`)
 
 // HasNextJSMarkers returns true if the body contains Next.js markers.
 func HasNextJSMarkers(body string) bool {

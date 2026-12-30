@@ -2,7 +2,6 @@ package client_auth_guard
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -11,13 +10,14 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 var (
 	// Client-side auth redirect patterns using useEffect
-	clientAuthRedirectRe = regexp.MustCompile(
+	clientAuthRedirectRe = regexgate.MustCompile(
 		`useEffect\s*\(` +
 			`[\s\S]{0,500}?` +
 			`(?:` +
@@ -28,7 +28,7 @@ var (
 	)
 
 	// Server-side auth indicators
-	serverAuthRe = regexp.MustCompile(`getServerSession|getSession|auth\s*\(\)|cookies\(\)\.get`)
+	serverAuthRe = regexgate.MustCompile(`getServerSession|getSession|auth\s*\(\)|cookies\(\)\.get`)
 )
 
 // Module implements the client auth guard passive scanner.
@@ -97,21 +97,21 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	body := ctx.Response().BodyToString()
+	body := ctx.Response().BodyText()
 
 	// Step 1: Check for "use client" directive
-	if !jsframework.UseClientDirectiveRe.MatchString(body) {
+	if !jsframework.UseClientDirectiveRe.MatchText(body) {
 		return nil, nil
 	}
 
 	// Step 2: Check for client-side auth redirect pattern
-	match := clientAuthRedirectRe.FindString(body)
+	match := clientAuthRedirectRe.FindText(body)
 	if match == "" {
 		return nil, nil
 	}
 
 	// Step 3: Check for server-side auth - if present, no issue
-	if serverAuthRe.MatchString(body) {
+	if serverAuthRe.MatchText(body) {
 		return nil, nil
 	}
 

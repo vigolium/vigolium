@@ -67,7 +67,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	var results []*output.ResultEvent
 
 	for _, sp := range signedURLPatterns {
-		matches := sp.re.FindAllString(body, 10)
+		matches := sp.re.FindAllText(ctx.Response().BodyText(), 10)
 		for _, match := range matches {
 			sigHash := utils.Sha1(match)
 			dedupKey := fmt.Sprintf("%s|%s", urlx.Host, sigHash)

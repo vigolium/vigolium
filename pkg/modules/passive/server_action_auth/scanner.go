@@ -2,7 +2,6 @@ package server_action_auth
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -11,14 +10,15 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 var (
-	useServerRe = regexp.MustCompile(`(?:'use server'|"use server")`)
-	mutationRe  = regexp.MustCompile(`\.(?:create|update|delete|insert|upsert|save|destroy|remove)\s*\(|prisma\.|db\.|\.execute\(`)
-	authCheckRe = regexp.MustCompile(`getSession|getServerSession|auth\s*\(\)|currentUser|cookies\(\)\.get|verifyToken|requireAuth|checkAuth|validateSession|getUser`)
+	useServerRe = regexgate.MustCompile(`(?:'use server'|"use server")`)
+	mutationRe  = regexgate.MustCompile(`\.(?:create|update|delete|insert|upsert|save|destroy|remove)\s*\(|prisma\.|db\.|\.execute\(`)
+	authCheckRe = regexgate.MustCompile(`getSession|getServerSession|auth\s*\(\)|currentUser|cookies\(\)\.get|verifyToken|requireAuth|checkAuth|validateSession|getUser`)
 )
 
 // Module implements the Server Action auth check passive scanner.
@@ -98,21 +98,21 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	body := ctx.Response().BodyToString()
+	body := ctx.Response().BodyText()
 
 	// Step 1: Check for "use server" directive
-	if !useServerRe.MatchString(body) {
+	if !useServerRe.MatchText(body) {
 		return nil, nil
 	}
 
 	// Step 2: Check for state-changing mutation patterns
-	mutations := mutationRe.FindAllString(body, 10)
+	mutations := mutationRe.FindAllText(body, 10)
 	if len(mutations) == 0 {
 		return nil, nil
 	}
 
 	// Step 3: Check for auth patterns - if present, no issue
-	if authCheckRe.MatchString(body) {
+	if authCheckRe.MatchText(body) {
 		return nil, nil
 	}
 

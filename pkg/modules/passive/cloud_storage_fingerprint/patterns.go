@@ -1,6 +1,6 @@
 package cloud_storage_fingerprint
 
-import "regexp"
+import "github.com/vigolium/vigolium/pkg/regexgate"
 
 type cloudProvider string
 
@@ -37,17 +37,17 @@ var serverPatterns = []struct {
 }
 
 type urlPattern struct {
-	re       *regexp.Regexp
+	re       *regexgate.Regexp
 	provider cloudProvider
 }
 
 var urlPatterns = []urlPattern{
-	{regexp.MustCompile(`https?://[\w.-]+\.s3[.\-][\w.-]*amazonaws\.com`), providerS3},
-	{regexp.MustCompile(`https?://s3[.\-][\w.-]*amazonaws\.com/[\w.-]+`), providerS3},
-	{regexp.MustCompile(`https?://storage\.googleapis\.com/[\w.-]+`), providerGCS},
-	{regexp.MustCompile(`https?://[\w.-]+\.storage\.googleapis\.com`), providerGCS},
-	{regexp.MustCompile(`https?://[\w.-]+\.blob\.core\.windows\.net`), providerAzure},
-	{regexp.MustCompile(`https?://[\w.-]+\.web\.core\.windows\.net`), providerAzure},
+	{regexgate.MustCompile(`https?://[\w.-]+\.s3[.\-][\w.-]*amazonaws\.com`), providerS3},
+	{regexgate.MustCompile(`https?://s3[.\-][\w.-]*amazonaws\.com/[\w.-]+`), providerS3},
+	{regexgate.MustCompile(`https?://storage\.googleapis\.com/[\w.-]+`), providerGCS},
+	{regexgate.MustCompile(`https?://[\w.-]+\.storage\.googleapis\.com`), providerGCS},
+	{regexgate.MustCompile(`https?://[\w.-]+\.blob\.core\.windows\.net`), providerAzure},
+	{regexgate.MustCompile(`https?://[\w.-]+\.web\.core\.windows\.net`), providerAzure},
 }
 
 var hostPatterns = []struct {

@@ -83,7 +83,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	body := ctx.Response().BodyToString()
 	if len(body) > 0 && len(body) < 1<<20 {
 		for _, up := range urlPatterns {
-			matches := up.re.FindAllString(body, 5)
+			matches := up.re.FindAllText(ctx.Response().BodyText(), 5)
 			for _, match := range matches {
 				detected[up.provider] = append(detected[up.provider], fmt.Sprintf("URL in body: %s", match))
 				discloses[up.provider] = true

@@ -3,6 +3,8 @@ package dependency_confusion
 import (
 	"regexp"
 	"strings"
+
+	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 // nodeBuiltins are Node.js core modules; they are never npm packages and would
@@ -144,7 +146,7 @@ func stripVersion(spec string) string {
 //     "-", or ".";
 //   - the binding region before "from" is restricted to identifier/binding
 //     characters [\w$*{},\s], so a match can never cross a quote or ";".
-var bundleImportRe = regexp.MustCompile(
+var bundleImportRe = regexgate.MustCompile(
 	`(?m)(?:^|[^\w.$-])(?:import|export)\s*(?:[\w$*{},\s]*?\bfrom\s*)?['"]([^'"]+)['"]` +
 		`|(?:^|[^\w.$-])(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)`)
 
@@ -161,10 +163,10 @@ var bundleImportRe = regexp.MustCompile(
 //
 // Order is unspecified: FlushFindings sorts before querying, so intra-response
 // order is never observed.
-func extractScopedCandidates(body string) []string {
+func extractScopedCandidates(body regexgate.Text) []string {
 	var names []string
 	seen := map[string]struct{}{}
-	for _, m := range bundleImportRe.FindAllStringSubmatch(body, -1) {
+	for _, m := range bundleImportRe.FindAllTextSubmatch(body, -1) {
 		spec := m[1]
 		if spec == "" {
 			spec = m[2]

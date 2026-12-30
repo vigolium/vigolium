@@ -2,13 +2,13 @@ package unsafe_html_sink
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -16,7 +16,7 @@ import (
 // sinkPattern defines a single unsafe HTML sink pattern to detect.
 type sinkPattern struct {
 	name     string
-	pattern  *regexp.Regexp
+	pattern  *regexgate.Regexp
 	severity severity.Severity
 	cwe      string
 	category string
@@ -35,35 +35,35 @@ var sinkPatterns = []sinkPattern{
 		// the prop name. React's own runtime bundle (main-*.js) ships a prop-filter
 		// that string-compares the name (`"dangerouslySetInnerHTML"!==a`); a bare
 		// pattern matched that on every React site — the dominant false positive.
-		pattern:  regexp.MustCompile(`dangerouslySetInnerHTML\s*[:=]`),
+		pattern:  regexgate.MustCompile(`dangerouslySetInnerHTML\s*[:=]`),
 		severity: severity.Low,
 		cwe:      "CWE-79",
 		category: "framework-xss",
 	},
 	{
 		name:     "v-html directive (Vue)",
-		pattern:  regexp.MustCompile(`v-html\s*=`),
+		pattern:  regexgate.MustCompile(`v-html\s*=`),
 		severity: severity.Low,
 		cwe:      "CWE-79",
 		category: "framework-xss",
 	},
 	{
 		name:     "{@html} tag (Svelte)",
-		pattern:  regexp.MustCompile(`\{@html\s`),
+		pattern:  regexgate.MustCompile(`\{@html\s`),
 		severity: severity.Low,
 		cwe:      "CWE-79",
 		category: "framework-xss",
 	},
 	{
 		name:     "bypassSecurityTrust* (Angular)",
-		pattern:  regexp.MustCompile(`bypassSecurityTrust(Html|Url|ResourceUrl|Script|Style)`),
+		pattern:  regexgate.MustCompile(`bypassSecurityTrust(Html|Url|ResourceUrl|Script|Style)`),
 		severity: severity.Low,
 		cwe:      "CWE-79",
 		category: "framework-xss",
 	},
 	{
 		name:       "innerHTML assignment",
-		pattern:    regexp.MustCompile(`\.innerHTML\s*=`),
+		pattern:    regexgate.MustCompile(`\.innerHTML\s*=`),
 		severity:   severity.Low,
 		cwe:        "CWE-79",
 		category:   "dom-xss",
@@ -71,7 +71,7 @@ var sinkPatterns = []sinkPattern{
 	},
 	{
 		name:       "outerHTML assignment",
-		pattern:    regexp.MustCompile(`\.outerHTML\s*=`),
+		pattern:    regexgate.MustCompile(`\.outerHTML\s*=`),
 		severity:   severity.Low,
 		cwe:        "CWE-79",
 		category:   "dom-xss",
@@ -79,14 +79,14 @@ var sinkPatterns = []sinkPattern{
 	},
 	{
 		name:     "insertAdjacentHTML call",
-		pattern:  regexp.MustCompile(`insertAdjacentHTML\s*\(`),
+		pattern:  regexgate.MustCompile(`insertAdjacentHTML\s*\(`),
 		severity: severity.Low,
 		cwe:      "CWE-79",
 		category: "dom-xss",
 	},
 	{
 		name:       "document.write call",
-		pattern:    regexp.MustCompile(`document\.write\s*\(`),
+		pattern:    regexgate.MustCompile(`document\.write\s*\(`),
 		severity:   severity.Low,
 		cwe:        "CWE-79",
 		category:   "dom-xss",
@@ -94,14 +94,14 @@ var sinkPatterns = []sinkPattern{
 	},
 	{
 		name:     "eval() call",
-		pattern:  regexp.MustCompile(`\beval\s*\(`),
+		pattern:  regexgate.MustCompile(`\beval\s*\(`),
 		severity: severity.Low,
 		cwe:      "CWE-94",
 		category: "code-injection",
 	},
 	{
 		name:     "new Function() call",
-		pattern:  regexp.MustCompile(`new\s+Function\s*\(`),
+		pattern:  regexgate.MustCompile(`new\s+Function\s*\(`),
 		severity: severity.Low,
 		cwe:      "CWE-94",
 		category: "code-injection",
@@ -196,6 +196,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	body := ctx.Response().BodyToString()
+	text := ctx.Response().BodyText()
 	pathLower := strings.ToLower(urlx.Path)
 	isTestFile := strings.Contains(pathLower, "test") ||
 		strings.Contains(pathLower, "spec") ||
@@ -209,7 +210,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 			continue
 		}
 
-		matches := sp.pattern.FindAllStringIndex(body, -1)
+		matches := sp.pattern.FindAllTextIndex(text, -1)
 		if len(matches) == 0 {
 			continue
 		}

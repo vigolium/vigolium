@@ -11,21 +11,22 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 var (
-	useServerRe = regexp.MustCompile(`(?:'use server'|"use server")`)
+	useServerRe = regexgate.MustCompile(`(?:'use server'|"use server")`)
 
 	// Detects .bind(null, identifier) patterns — the standard way to pass args to server actions
-	bindCallRe = regexp.MustCompile(`\.bind\s*\(\s*null\s*,\s*(\w+(?:\.\w+)*)\s*\)`)
+	bindCallRe = regexgate.MustCompile(`\.bind\s*\(\s*null\s*,\s*(\w+(?:\.\w+)*)\s*\)`)
 
 	// Identifier names that suggest resource references (IDOR risk)
 	sensitiveIDRe = regexp.MustCompile(`(?i)(?:^|\.)(id|userId|user_id|postId|post_id|commentId|comment_id|orderId|order_id|accountId|account_id|resourceId|resource_id|slug|uuid|itemId|item_id|teamId|team_id|orgId|org_id|projectId|project_id|documentId|document_id)$`)
 
 	// Authorization patterns that mitigate the risk
-	authzCheckRe = regexp.MustCompile(`canAccess|isOwner|checkPermission|authorize|verifyOwnership|belongsTo|hasPermission|getSession|auth\s*\(\)|verifySession|requireAuth|checkAuth`)
+	authzCheckRe = regexgate.MustCompile(`canAccess|isOwner|checkPermission|authorize|verifyOwnership|belongsTo|hasPermission|getSession|auth\s*\(\)|verifySession|requireAuth|checkAuth`)
 )
 
 // Module implements the Server Action bind audit passive scanner.
@@ -105,15 +106,15 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	body := ctx.Response().BodyToString()
+	body := ctx.Response().BodyText()
 
 	// Must contain "use server" directive
-	if !useServerRe.MatchString(body) {
+	if !useServerRe.MatchText(body) {
 		return nil, nil
 	}
 
 	// Find .bind(null, identifier) calls
-	matches := bindCallRe.FindAllStringSubmatch(body, 20)
+	matches := bindCallRe.FindAllTextSubmatch(body, 20)
 	if len(matches) == 0 {
 		return nil, nil
 	}
@@ -143,7 +144,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	// Check for authorization patterns - if present, risk is mitigated
-	if authzCheckRe.MatchString(body) {
+	if authzCheckRe.MatchText(body) {
 		return nil, nil
 	}
 

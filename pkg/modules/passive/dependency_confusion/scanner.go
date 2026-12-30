@@ -126,7 +126,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	names := extractScopedCandidates(resp.BodyToString())
+	names := extractScopedCandidates(resp.BodyText())
 	if len(names) == 0 {
 		return nil, nil
 	}
