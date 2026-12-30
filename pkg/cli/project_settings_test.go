@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
+	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/types"
 )
 
@@ -26,6 +28,20 @@ func writeProjectOverlay(t *testing.T, projectUUID, body string) {
 	config.InvalidateProjectOverlay(projectUUID)
 }
 
+// registerProject creates projectUUID in the store under the current HOME, so
+// resolving it passes the existence check.
+func registerProject(t *testing.T, projectUUID string) {
+	t.Helper()
+	ctx := context.Background()
+	repo, err := openProjectRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateProject(ctx, &database.Project{UUID: projectUUID, Name: projectUUID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestProjectOverlayHonouredByScanResolver: the settings `vigolium scan` loads
 // carry the resolved project's overlay (global → project), and the scanning
 // profile and CLI flags still outrank it in resolveNativeScanOptions.
@@ -33,6 +49,9 @@ func TestProjectOverlayHonouredByScanResolver(t *testing.T) {
 	resetProjectScopeGlobals(t)
 	swapGlobal(t, &dbPathEnvPinned, false)
 	t.Setenv("HOME", t.TempDir())
+	// Drop a connection an earlier test left cached: it points at another store.
+	clicommon.ResetDBCache()
+	t.Cleanup(clicommon.ResetDBCache)
 	t.Chdir(t.TempDir()) // no ./vigolium-configs.yaml: global settings are the defaults
 	clicommon.ResetConfigWarningsForTest()
 
@@ -43,6 +62,7 @@ func TestProjectOverlayHonouredByScanResolver(t *testing.T) {
 	}
 	writeProjectOverlay(t, overlayTestProject,
 		"scope:\n  host:\n    include: [\"app.example.com\"]\nscanning_pace:\n  concurrency: 7\n")
+	registerProject(t, overlayTestProject)
 	globalInclude := config.DefaultSettings().Scope.Host.Include
 
 	resolve := func(t *testing.T, args ...string) (*types.Options, *config.Settings) {
@@ -159,6 +179,7 @@ func TestProjectOverlayHonouredByScanResolver(t *testing.T) {
 	t.Run("a broken overlay is fatal", func(t *testing.T) {
 		const broken = "0b0b0b0b-1111-2222-3333-444444444444"
 		writeProjectOverlay(t, broken, "scope: [\n")
+		registerProject(t, broken)
 		swapGlobal(t, &globalProjectUUID, broken)
 		clicommon.ResetProjectResolutionForTest()
 		if _, err := loadProjectSettings(""); err == nil {

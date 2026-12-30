@@ -73,7 +73,7 @@ func TestFailOnGateFromEvents(t *testing.T) {
 }
 
 func TestWithFailOnGate(t *testing.T) {
-	t.Cleanup(func() { scanFailOn = ""; failOnGateTriggered = false })
+	resetGateEvalState(t)
 
 	// A prior error always wins (scan failure outranks the gate).
 	failOnGateTriggered = true
@@ -104,8 +104,7 @@ func (e *simpleErr) Error() string { return e.s }
 // A gracefully interrupted scan is exit 5 with code interrupted; an earlier
 // error (1) and the gate (4) still take precedence.
 func TestWithFailOnGateInterrupted(t *testing.T) {
-	prev := activeScanSignals
-	t.Cleanup(func() { activeScanSignals = prev; directScanInterrupted.Store(false) })
+	resetGateEvalState(t)
 	activeScanSignals = &scanSignalCoordinator{}
 	activeScanSignals.interrupted.Store(true)
 
@@ -124,14 +123,28 @@ func TestWithFailOnGateInterrupted(t *testing.T) {
 	}
 }
 
-// resetGateEvalState restores the gate state the evaluation-error tests touch.
+// resetGateEvalState starts the test from clean exit-gate state (gates, partial
+// coverage, interrupts and stop requests all feed withFailOnGate) and restores
+// what it found.
 func resetGateEvalState(t *testing.T) {
 	t.Helper()
-	prevFailOn, prevTriggered, prevEvalErr := scanFailOn, failOnGateTriggered, gateEvalErr
+	prevFailOn, prevFailOnPartial := scanFailOn, scanFailOnPartial
+	prevTriggered, prevEvalErr := failOnGateTriggered, gateEvalErr
+	prevReason, prevSignals := partialGateReason, activeScanSignals
+	clearInterrupts := func() {
+		directScanInterrupted.Store(false)
+		noteScanStopRequest("")
+	}
 	t.Cleanup(func() {
-		scanFailOn, failOnGateTriggered, gateEvalErr = prevFailOn, prevTriggered, prevEvalErr
+		scanFailOn, scanFailOnPartial = prevFailOn, prevFailOnPartial
+		failOnGateTriggered, gateEvalErr = prevTriggered, prevEvalErr
+		partialGateReason, activeScanSignals = prevReason, prevSignals
+		clearInterrupts()
 	})
-	scanFailOn, failOnGateTriggered, gateEvalErr = "", false, nil
+	scanFailOn, scanFailOnPartial = "", false
+	failOnGateTriggered, gateEvalErr = false, nil
+	partialGateReason, activeScanSignals = "", nil
+	clearInterrupts()
 }
 
 // A gate whose query failed (a locked store, say) must fail the run with exit
@@ -219,12 +232,6 @@ func TestEvaluateFailOnGateRecordsQueryError(t *testing.T) {
 // the interrupt keeps its own exit code.
 func TestPartialGateMissingScanRowIsUnknown(t *testing.T) {
 	resetGateEvalState(t)
-	prevReason, prevSignals := partialGateReason, activeScanSignals
-	t.Cleanup(func() {
-		partialGateReason, activeScanSignals = prevReason, prevSignals
-		directScanInterrupted.Store(false)
-	})
-	partialGateReason = ""
 	activeScanSignals = &scanSignalCoordinator{}
 
 	// A store with the schema but no row for this scan.
