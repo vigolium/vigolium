@@ -148,7 +148,7 @@ func (h *Handlers) HandleListRecords(c fiber.Ctx) error {
 	// also made HasMore compute false — so a paging client stopped at the first
 	// page and a dashboard showed "0 records" above a populated table. Say the
 	// count is unavailable instead of asserting a wrong one.
-	total, countErr := qb.Count(ctx)
+	total, countErr := qb.CountForPage(ctx, len(records))
 	if countErr != nil {
 		zap.L().Warn("record count failed; total reported as unavailable", zap.Error(countErr))
 		total = 0 // keeps the merge arithmetic below sane; resolved at the response

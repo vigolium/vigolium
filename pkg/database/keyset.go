@@ -144,6 +144,11 @@ func (fqb *FindingsQueryBuilder) ExecutePage(ctx context.Context, after *Keyset)
 	if more {
 		findings = findings[:limit]
 	}
+	if after == nil {
+		if total, ok := fqb.filters.pageTotal(len(findings), more); ok {
+			return findings, total, more, nil
+		}
+	}
 	total, err := fqb.Count(ctx)
 	if err != nil {
 		return nil, 0, false, err
@@ -207,6 +212,11 @@ func (qb *QueryBuilder) ExecutePage(ctx context.Context, after *Keyset) ([]*HTTP
 	more := limit > 0 && len(records) > limit
 	if more {
 		records = records[:limit]
+	}
+	if after == nil {
+		if total, ok := qb.filters.pageTotal(len(records), more); ok {
+			return records, total, more, nil
+		}
 	}
 	total, err := qb.Count(ctx)
 	if err != nil {

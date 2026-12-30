@@ -206,6 +206,24 @@ func (f QueryFilters) UsesLinkedFindings() bool {
 	return len(f.Severity) > 0
 }
 
+// pageTotal is how many rows match the filters, read off one offset page of them
+// instead of counted: a page that was not cut short by the limit ends at the last
+// match. rows is the page's length and more whether matches may follow it. ok is
+// false when the page does not tell, which includes an empty page past an offset
+// (the offset may be beyond the end). It does not apply to a cursor page, whose
+// position in the list is unknown.
+//
+// The count repeats the page's whole scan, and a page that comes back short has
+// already read every row: for a filter no index serves (--search, --header,
+// --body) skipping it halves the query.
+func (f QueryFilters) pageTotal(rows int, more bool) (total int64, ok bool) {
+	offset := max(f.Offset, 0)
+	if more || (rows == 0 && offset > 0) {
+		return 0, false
+	}
+	return int64(offset + rows), true
+}
+
 // nonBlank returns the input with empty strings dropped.
 func nonBlank(in []string) []string {
 	var out []string
@@ -424,6 +442,16 @@ func (qb *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	return int64(count), err
 }
 
+// CountForPage is Count for a caller that already holds the page Execute returned
+// for this builder: rows is that page's length. It runs no query when the page
+// alone gives the total (see pageTotal).
+func (qb *QueryBuilder) CountForPage(ctx context.Context, rows int) (int64, error) {
+	if total, ok := qb.filters.pageTotal(rows, qb.filters.Limit > 0 && rows >= qb.filters.Limit); ok {
+		return total, nil
+	}
+	return qb.Count(ctx)
+}
+
 // Execute executes the query and returns results
 func (qb *QueryBuilder) Execute(ctx context.Context) ([]*HTTPRecord, error) {
 	records := make([]*HTTPRecord, 0)
@@ -635,7 +663,7 @@ func whereRegion(query *bun.SelectQuery, build func(string) string, driver, term
 		predicate = "NOT " + predicate
 	}
 	p := LikeContains(term)
-	query.Where(predicate, p, p)
+	query.Where(predicate, p, p, p, p)
 }
 
 // applyRemarkFilter narrows to records carrying a remark containing term. A
@@ -1084,6 +1112,14 @@ func (fqb *FindingsQueryBuilder) Count(ctx context.Context) (int64, error) {
 	fqb.applyFindingFilters(query)
 	count, err := query.Count(ctx)
 	return int64(count), err
+}
+
+// CountForPage is QueryBuilder.CountForPage for findings.
+func (fqb *FindingsQueryBuilder) CountForPage(ctx context.Context, rows int) (int64, error) {
+	if total, ok := fqb.filters.pageTotal(rows, fqb.filters.Limit > 0 && rows >= fqb.filters.Limit); ok {
+		return total, nil
+	}
+	return fqb.Count(ctx)
 }
 
 // Execute executes the query and returns findings
