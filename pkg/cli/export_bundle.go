@@ -3,7 +3,6 @@ package cli
 import (
 	"archive/tar"
 	"bufio"
-	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -52,15 +51,22 @@ type bundleFilters struct {
 	Limit        int      `json:"limit,omitempty"`
 }
 
+// bundleStats is what one bundle holds: the item tally and the session UUIDs
+// included.
+type bundleStats struct {
+	counts   exportCounts
+	sessions []string
+}
+
 // exportBundle writes the .tar.gz bundle (export.jsonl + report.html +
-// manifest.json + any requested agent session dirs) from the run's shared item set.
+// manifest.json + any requested agent session dirs) from the run's items.
 func (r *exportRun) exportBundle(ctx context.Context, outputPath string) ([]exportedFile, error) {
 	db, err := r.openDB()
 	if err != nil {
 		return nil, err
 	}
 
-	items, err := r.loadItems(ctx, db)
+	produce, err := r.itemProducer(ctx, db)
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +80,8 @@ func (r *exportRun) exportBundle(ctx context.Context, outputPath string) ([]expo
 
 	root := bundleRootName(outputPath)
 
-	includedSessions, err := publishTarGz(outputPath, func(tw *tar.Writer) ([]string, error) {
-		return writeBundleMembers(tw, root, items, meta, settings.Agent.EffectiveSessionsDir(), r.projectUUID)
+	stats, err := publishTarGz(outputPath, func(tw *tar.Writer) (bundleStats, error) {
+		return writeBundleMembers(tw, root, produce, meta, settings.Agent.EffectiveSessionsDir(), r.projectUUID)
 	})
 	if err != nil {
 		return nil, err
@@ -85,12 +91,12 @@ func (r *exportRun) exportBundle(ctx context.Context, outputPath string) ([]expo
 	// single-format run, and the bundle row's detail in the unified summary
 	// otherwise — where the stats block is suppressed and it would be a stray.
 	entry := exportedFile{label: "bundle", path: outputPath}
-	if len(includedSessions) > 0 {
-		entry.detail = fmt.Sprintf("%d sessions", len(includedSessions))
+	if len(stats.sessions) > 0 {
+		entry.detail = fmt.Sprintf("%d sessions", len(stats.sessions))
 	}
-	r.printStats("bundle", outputPath, countExportItems(items))
+	r.printStats("bundle", outputPath, stats.counts)
 	if entry.detail != "" && !r.multi {
-		fmt.Fprintf(os.Stderr, "  Sessions:           %d included\n", len(includedSessions))
+		fmt.Fprintf(os.Stderr, "  Sessions:           %d included\n", len(stats.sessions))
 	}
 	return []exportedFile{entry}, nil
 }
@@ -145,45 +151,50 @@ func publishTarGz[T any](outputPath string, members func(*tar.Writer) (T, error)
 	return out, nil
 }
 
-// writeBundleStream writes the whole tar/gzip archive into w and returns the
-// session UUIDs it included.
-func writeBundleStream(w io.Writer, root string, items []any, meta output.HTMLReportMeta, sessionsBase, projectUUID string) ([]string, error) {
-	return writeTarGz(w, func(tw *tar.Writer) ([]string, error) {
-		return writeBundleMembers(tw, root, items, meta, sessionsBase, projectUUID)
+// writeBundleStream writes the whole tar/gzip archive into w.
+func writeBundleStream(w io.Writer, root string, produce output.ReportItemProducer, meta output.HTMLReportMeta, sessionsBase, projectUUID string) (bundleStats, error) {
+	return writeTarGz(w, func(tw *tar.Writer) (bundleStats, error) {
+		return writeBundleMembers(tw, root, produce, meta, sessionsBase, projectUUID)
 	})
 }
 
 // writeBundleMembers writes every archive member into tw.
-func writeBundleMembers(tw *tar.Writer, root string, items []any, meta output.HTMLReportMeta, sessionsBase, projectUUID string) ([]string, error) {
+//
+// export.jsonl and report.html are each the size of the store, so neither is
+// built in memory: one pass over the items stages both in scratch files, which
+// are then copied into the archive (a tar member's size is in its header, so it
+// must be known before the member is written).
+func writeBundleMembers(tw *tar.Writer, root string, produce output.ReportItemProducer, meta output.HTMLReportMeta, sessionsBase, projectUUID string) (bundleStats, error) {
+	jsonlPath, err := scratchFilePath("vigolium-bundle-*.jsonl")
+	if err != nil {
+		return bundleStats{}, fmt.Errorf("stage export.jsonl for the bundle: %w", err)
+	}
+	defer func() { _ = os.Remove(jsonlPath) }()
+	htmlPath, err := scratchFilePath("vigolium-bundle-*.html")
+	if err != nil {
+		return bundleStats{}, fmt.Errorf("stage report.html for the bundle: %w", err)
+	}
+	defer func() { _ = os.Remove(htmlPath) }()
+
+	counts, err := stageBundleItems(produce, jsonlPath, htmlPath, meta)
+	if err != nil {
+		return bundleStats{}, err
+	}
+
 	now := time.Now().UTC()
-
 	if err := writeTarDir(tw, root+"/", now); err != nil {
-		return nil, err
+		return bundleStats{}, err
 	}
-
-	jsonlBytes, err := encodeItemsAsJSONL(items)
-	if err != nil {
-		return nil, err
+	if err := writeTarFile(tw, root+"/export.jsonl", jsonlPath, now); err != nil {
+		return bundleStats{}, err
 	}
-	if err := writeTarBytes(tw, root+"/export.jsonl", jsonlBytes, now); err != nil {
-		return nil, err
-	}
-
-	// report.html is a required member. It used to warn on stderr and publish
-	// the archive anyway, which meant the only signal that the human-readable
-	// half of the deliverable was missing went to a stream nothing downstream
-	// reads — and the exit code said success.
-	htmlBytes, err := renderBundleHTML(items, meta)
-	if err != nil {
-		return nil, fmt.Errorf("render report.html for bundle: %w", err)
-	}
-	if err := writeTarBytes(tw, root+"/report.html", htmlBytes, now); err != nil {
-		return nil, err
+	if err := writeTarFile(tw, root+"/report.html", htmlPath, now); err != nil {
+		return bundleStats{}, err
 	}
 
 	includedSessions, err := writeSessionsToTar(tw, root, sessionsBase, topExportScanUUIDs, now)
 	if err != nil {
-		return nil, err
+		return bundleStats{}, err
 	}
 
 	manifest := bundleManifest{
@@ -191,8 +202,8 @@ func writeBundleMembers(tw *tar.Writer, root string, items []any, meta output.HT
 		GeneratedAt:     now.Format(time.RFC3339),
 		BundleRoot:      root,
 		ProjectUUID:     projectUUID,
-		ItemCounts:      countItemsByType(items),
-		TotalItems:      len(items),
+		ItemCounts:      counts.byType,
+		TotalItems:      counts.total,
 		Sessions:        includedSessions,
 		Filters: bundleFilters{
 			Only:         topExportOnly,
@@ -210,13 +221,72 @@ func writeBundleMembers(tw *tar.Writer, root string, items []any, meta output.HT
 
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("failed to encode manifest: %w", err)
+		return bundleStats{}, fmt.Errorf("failed to encode manifest: %w", err)
 	}
 	manifestBytes = append(manifestBytes, '\n')
 	if err := writeTarBytes(tw, root+"/manifest.json", manifestBytes, now); err != nil {
-		return nil, err
+		return bundleStats{}, err
 	}
-	return includedSessions, nil
+	return bundleStats{counts: counts, sessions: includedSessions}, nil
+}
+
+// stageBundleItems writes every item to jsonlPath and renders the report from
+// the same pass, so the two members (and the returned tally) always describe
+// the same rows.
+func stageBundleItems(produce output.ReportItemProducer, jsonlPath, htmlPath string, meta output.HTMLReportMeta) (exportCounts, error) {
+	counts := newExportCounts()
+	f, err := os.OpenFile(jsonlPath, os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return counts, fmt.Errorf("stage export.jsonl for the bundle: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	w := bufio.NewWriter(f)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+
+	// produceErr keeps a failure of the read or of export.jsonl apart from a
+	// failure of the renderer, which is reported as the report's.
+	var produceErr error
+	err = renderBundleHTML(func(emit func(any) error) error {
+		var emitErr error
+		err := produce(func(item any) error {
+			if err := enc.Encode(item); err != nil {
+				return fmt.Errorf("failed to encode jsonl record: %w", err)
+			}
+			counts.add(item)
+			emitErr = emit(item)
+			return emitErr
+		})
+		if emitErr == nil {
+			produceErr = err
+		}
+		return err
+	}, htmlPath, meta)
+	if produceErr != nil {
+		return counts, produceErr
+	}
+	// report.html is a required member. It used to warn on stderr and publish
+	// the archive anyway, which meant the only signal that the human-readable
+	// half of the deliverable was missing went to a stream nothing downstream
+	// reads — and the exit code said success.
+	if err != nil {
+		return counts, fmt.Errorf("render report.html for bundle: %w", err)
+	}
+	if err := w.Flush(); err != nil {
+		return counts, fmt.Errorf("write export.jsonl for bundle: %w", err)
+	}
+	return counts, nil
+}
+
+// scratchFilePath creates an empty file in process scratch and returns its
+// path. Scratch rather than os.TempDir(): it is what gets collected when a run
+// is killed before its defers run.
+func scratchFilePath(pattern string) (string, error) {
+	f, err := scratch.CreateTemp(pattern)
+	if err != nil {
+		return "", err
+	}
+	return f.Name(), f.Close()
 }
 
 // bundleRootName returns the top-level directory inside the tarball, derived
@@ -282,54 +352,10 @@ func (r *exportRun) resolveBundleReportMeta(ctx context.Context, db *database.DB
 	}
 }
 
-func encodeItemsAsJSONL(items []any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	for _, item := range items {
-		if err := enc.Encode(item); err != nil {
-			return nil, fmt.Errorf("failed to encode jsonl record: %w", err)
-		}
-	}
-	return buf.Bytes(), nil
-}
-
-// renderBundleHTML is the bundle's HTML renderer, indirected through a package
-// var so a test can make the render fail and assert that the archive is not
-// published. `db export --format bundle` streams its report instead, through
-// renderDBBundleHTML.
-var renderBundleHTML = renderHTMLToBytes
-
-// renderHTMLToBytes calls output.GenerateHTMLReport with a temp file, reads
-// the bytes back, and removes the temp. Avoids refactoring the HTML generator.
-//
-// The temp file goes in process scratch rather than os.TempDir(): a bundle of a
-// large corpus writes a report of the same order of magnitude, and scratch is
-// what gets collected when a run is killed before its defers run.
-func renderHTMLToBytes(items []any, meta output.HTMLReportMeta) ([]byte, error) {
-	tmp, err := scratch.CreateTemp("vigolium-bundle-html-*.html")
-	if err != nil {
-		return nil, err
-	}
-	tmpPath := tmp.Name()
-	_ = tmp.Close()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	if err := output.GenerateHTMLReport(items, tmpPath, meta); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(tmpPath)
-}
-
-func countItemsByType(items []any) map[string]int {
-	counts := make(map[string]int)
-	for _, item := range items {
-		if env, ok := item.(exportEnvelope); ok {
-			counts[env.Type]++
-		}
-	}
-	return counts
-}
+// renderBundleHTML renders the bundle's report.html from a stream of items; a
+// package var so a test can make the render fail and assert that the archive is
+// not published.
+var renderBundleHTML = output.GenerateHTMLReportStreaming
 
 // writeSessionsToTar copies each requested session dir into the tarball under
 // <root>/sessions/<uuid>/. Missing dirs are warned-and-skipped. Returns the

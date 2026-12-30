@@ -255,6 +255,9 @@ type exportQuery struct {
 	// from and to bound the rows by their own timestamp (sent_at for records,
 	// found_at for findings, created_at for scans, interacted_at for OAST).
 	from, to *time.Time
+	// lastFindingID, when set, leaves out findings stored after that row (see
+	// itemProducer).
+	lastFindingID *int64
 }
 
 // topExportQuery is the query `vigolium export` runs: its flags, for the given
@@ -694,14 +697,72 @@ func (r *exportRun) loadItems(ctx context.Context, db *database.DB) ([]any, erro
 	if r.itemsSet {
 		return r.items, nil
 	}
-	q := topExportQuery(r.projectUUID)
-	q.scope = q.scope.restrictTo(r.sharedTypes)
-	items, err := queryExportData(ctx, db, q)
+	items, err := queryExportData(ctx, db, r.itemQuery())
 	if err != nil {
 		return nil, err
 	}
 	r.items, r.itemsSet = items, true
 	return items, nil
+}
+
+// itemQuery selects the item set the formats of this run render from.
+func (r *exportRun) itemQuery() exportQuery {
+	q := topExportQuery(r.projectUUID)
+	q.scope = q.scope.restrictTo(r.sharedTypes)
+	return q
+}
+
+// itemProducer yields the run's items one at a time, for the formats that can
+// render from a stream. On its own such a format reads straight from the
+// database, so the item set is never held in memory; when other formats of the
+// run need the same set, it is loaded once and replayed.
+//
+// A stream reads the records at the pace of the renderer, so a scan writing to
+// the same store can add records and their findings between the two tables' reads.
+// The findings are therefore bounded by the newest one stored before the records
+// are read: an export never holds a new finding without the exchange it cites.
+func (r *exportRun) itemProducer(ctx context.Context, db *database.DB) (output.ReportItemProducer, error) {
+	if !r.multi && !r.itemsSet {
+		return func(emit func(any) error) error {
+			q := r.itemQuery()
+			if q.scope.includes("findings") {
+				q.lastFindingID = new(int64)
+				if err := db.NewSelect().Model((*database.Finding)(nil)).ColumnExpr("COALESCE(MAX(f.id), 0)").Scan(ctx, q.lastFindingID); err != nil {
+					return fmt.Errorf("export findings: %w", err)
+				}
+			}
+			return streamExportData(ctx, db, q, emit)
+		}, nil
+	}
+	items, err := r.loadItems(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return replayItems(items), nil
+}
+
+// replayItems is the producer over an item set already in memory.
+func replayItems(items []any) output.ReportItemProducer {
+	return func(emit func(any) error) error {
+		for _, item := range items {
+			if err := emit(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// stagedOutputMode returns the mode (before the umask) to publish path with by
+// renaming a staged file over it: os.Create's for a new file, the file's own
+// when it exists. ok is false for a device, a pipe or a symlink (/dev/stdout, a
+// process substitution), which has to be written through instead.
+func stagedOutputMode(path string) (mode os.FileMode, ok bool) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0o666, true
+	}
+	return info.Mode().Perm(), info.Mode().IsRegular()
 }
 
 // reportMeta auto-detects the report target and duration once per run.
@@ -785,16 +846,12 @@ func (r *exportRun) exportReport(ctx context.Context, format, outputPath string)
 	if !ok {
 		return nil, fmt.Errorf("unsupported format %q; valid formats: %s", format, strings.Join(output.Names(output.SurfaceExport), ", "))
 	}
-	generate, defaultTitle := rf.Render, rf.DefaultTitle
+	defaultTitle := rf.DefaultTitle
 	if rf.NeedsChrome {
 		fmt.Fprintf(os.Stderr, "%s Generating %s (headless Chrome)...\n", terminal.InfoSymbol(), rf.Label)
 	}
 
 	db, err := r.openDB()
-	if err != nil {
-		return nil, err
-	}
-	items, err := r.loadItems(ctx, db)
 	if err != nil {
 		return nil, err
 	}
@@ -824,14 +881,43 @@ func (r *exportRun) exportReport(ctx context.Context, format, outputPath string)
 		ReportSharedURL: topExportReportURL,
 	}
 	applyReportFlags(&meta, false)
-	if err := generate(items, outputPath, meta); err != nil {
+	counts, err := r.renderReport(ctx, db, rf, outputPath, meta)
+	if err != nil {
 		return nil, err
 	}
-	r.printStats(format, outputPath, countExportItems(items))
+	r.printStats(format, outputPath, counts)
 	if outputPath == "" {
 		return nil, nil // streamed to stdout (github); nothing to list
 	}
 	return []exportedFile{{label: format, path: outputPath}}, nil
+}
+
+// renderReport renders one document format to outputPath and returns the tally
+// of the items it rendered. A format with a streaming renderer uses it, unless
+// outputPath has to be written through.
+func (r *exportRun) renderReport(ctx context.Context, db *database.DB, rf output.OutputFormat, outputPath string, meta output.HTMLReportMeta) (exportCounts, error) {
+	mode, staged := stagedOutputMode(outputPath)
+	if rf.RenderStream == nil || !staged {
+		items, err := r.loadItems(ctx, db)
+		if err != nil {
+			return exportCounts{}, err
+		}
+		return countExportItems(items), rf.Render(items, outputPath, meta)
+	}
+
+	produce, err := r.itemProducer(ctx, db)
+	if err != nil {
+		return exportCounts{}, err
+	}
+	counts := newExportCounts()
+	meta.FileMode = mode
+	err = rf.RenderStream(func(emit func(any) error) error {
+		return produce(func(item any) error {
+			counts.add(item)
+			return emit(item)
+		})
+	}, outputPath, meta)
+	return counts, err
 }
 
 // reportGenerator resolves a document/report format (alias-aware,
@@ -1348,6 +1434,9 @@ func streamFindings(ctx context.Context, db *database.DB, eq exportQuery, emitIt
 	}
 	if len(eq.severity) > 0 {
 		q = q.Where("LOWER(severity) IN (?)", bun.List(eq.severity))
+	}
+	if eq.lastFindingID != nil {
+		q = q.Where("f.id <= ?", *eq.lastFindingID)
 	}
 	q = eq.limitQuery(eq.timeRange(q, "f.found_at"))
 	rows, err := q.Rows(ctx)
