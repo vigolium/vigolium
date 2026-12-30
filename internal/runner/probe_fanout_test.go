@@ -20,6 +20,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/core/hosterrors"
 	"github.com/vigolium/vigolium/pkg/core/services"
 	"github.com/vigolium/vigolium/pkg/database"
+	"github.com/vigolium/vigolium/pkg/diagnostics"
 	vighttp "github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/input/source"
 	"github.com/vigolium/vigolium/pkg/types"
@@ -129,7 +130,29 @@ func TestForEachTargetBounds(t *testing.T) {
 	forEachTarget(context.Background(), nil, serverOf, func(string) { t.Error("called for an empty list") })
 }
 
+// needWideProbes skips a test of the full width under a low open-file limit.
+func needWideProbes(t *testing.T) {
+	t.Helper()
+	if probeWidth(diagnostics.OpenFileLimit()) < maxProbes {
+		t.Skip("low open-file limit")
+	}
+}
+
+// A low open-file limit keeps the old total of 20.
+func TestProbeWidth(t *testing.T) {
+	for _, tc := range []struct {
+		limit uint64
+		known bool
+		want  int
+	}{{0, false, 128}, {256, true, 20}, {1024, true, 20}, {4096, true, 128}, {^uint64(0), true, 128}} {
+		if got := probeWidth(tc.limit, tc.known); got != tc.want {
+			t.Errorf("probeWidth(%d, %v) = %d, want %d", tc.limit, tc.known, got, tc.want)
+		}
+	}
+}
+
 func TestForEachTargetWidth(t *testing.T) {
+	needWideProbes(t)
 	meet := newRendezvous(maxProbes)
 	targets := make([]string, maxProbes)
 	for i := range targets {
@@ -209,6 +232,7 @@ func manyServers(t *testing.T, n int, h http.HandlerFunc) []string {
 
 // Servers slow to answer are waited for together, and all count as reached.
 func TestPreflightProbesServersTogether(t *testing.T) {
+	needWideProbes(t)
 	clearProxyEnv(t)
 	meet := newRendezvous(60)
 	targets := manyServers(t, 60, func(http.ResponseWriter, *http.Request) { meet.wait() })
@@ -298,6 +322,7 @@ func TestSeedRechecksDownTargetsLast(t *testing.T) {
 
 // The recheck is as wide as the preflight, whatever --concurrency is.
 func TestSeedRechecksServersTogether(t *testing.T) {
+	needWideProbes(t)
 	clearProxyEnv(t)
 	meet := newRendezvous(60)
 	var up atomic.Bool

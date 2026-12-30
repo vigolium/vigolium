@@ -9,6 +9,7 @@ import (
 
 	"github.com/sourcegraph/conc/pool"
 	"github.com/vigolium/vigolium/pkg/core/network"
+	"github.com/vigolium/vigolium/pkg/diagnostics"
 	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 )
 
@@ -23,9 +24,21 @@ const (
 	// maxProbes caps how many targets are probed at once over all servers. A
 	// host that never answers holds its place for the whole timeout, twice with
 	// the retry, so a list with many dead hosts takes (dead hosts / this) x that
-	// long. Kept well under the smallest usual open-file limit (256).
+	// long.
 	maxProbes = 128
+	// wideProbeFDLimit is the open-file limit below which only
+	// maxProbesPerServer targets are probed at once in all. A dial that fails
+	// for lack of a descriptor would report a live target as unreachable, and
+	// idle connections to live hosts can take most of a low limit.
+	wideProbeFDLimit = 4096
 )
+
+func probeWidth(fdLimit uint64, known bool) int {
+	if known && fdLimit < wideProbeFDLimit {
+		return maxProbesPerServer
+	}
+	return maxProbes
+}
 
 // probeServerFunc names the server a target's probe connects to, or reports
 // false when it is not known.
@@ -76,7 +89,7 @@ func lookupServer(ctx context.Context, host string) (string, bool) {
 }
 
 // forEachTarget calls fn once for every target and returns when all calls have:
-// at most maxProbes at once, and at most maxProbesPerServer of them for one
+// at most probeWidth at once, and at most maxProbesPerServer of them for one
 // server or for targets whose server is not known.
 func forEachTarget(ctx context.Context, targets []string, serverOf probeServerFunc, fn func(target string)) {
 	var mu sync.Mutex
@@ -91,7 +104,7 @@ func forEachTarget(ctx context.Context, targets []string, serverOf probeServerFu
 	}
 	lookups := make(chan struct{}, maxProbesPerServer)
 
-	p := pool.New().WithMaxGoroutines(maxProbes)
+	p := pool.New().WithMaxGoroutines(probeWidth(diagnostics.OpenFileLimit()))
 	for _, target := range targets {
 		p.Go(func() {
 			lookups <- struct{}{}
