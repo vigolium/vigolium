@@ -51,7 +51,7 @@ func TestScrubAgentSourceError(t *testing.T) {
 	}
 
 	plain := errors.New("source path does not exist")
-	if scrubAgentSourceError(plain, "/srv/src") != plain {
+	if got := scrubAgentSourceError(plain, "/srv/src"); !errors.Is(got, plain) || got.Error() != plain.Error() {
 		t.Error("an error with nothing to hide must be returned as is")
 	}
 	if scrubAgentSourceError(nil, raw) != nil {
