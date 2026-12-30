@@ -329,13 +329,6 @@ func (c *CandidateElement) SetEquivalentAccess(count int) {
 	c.equivalentAccess = count
 }
 
-// IsDirectAccess returns whether direct access occurred.
-func (c *CandidateElement) IsDirectAccess() bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.directAccess
-}
-
 // SetDirectAccess sets direct access and increments duplicate access.
 func (c *CandidateElement) SetDirectAccess(direct bool) {
 	c.mu.Lock()

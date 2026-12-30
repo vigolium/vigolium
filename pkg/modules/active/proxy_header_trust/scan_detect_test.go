@@ -262,7 +262,7 @@ func TestScanPerRequest_ForwardedForTransientBlockNoFalsePositive(t *testing.T) 
 	}))
 	defer srv.Close()
 
-	client := modtest.Requester(t)
+	client := modtest.RequesterNoThrottlePause(t)
 	rr := modtest.Request(t, srv.URL+"/")
 
 	res, err := New().ScanPerRequest(rr, client, &modkit.ScanContext{})

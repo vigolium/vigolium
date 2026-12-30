@@ -338,9 +338,6 @@ func (c *Crawler) inspectNewState(ctx context.Context, w *tabWorker, page *brows
 		}
 
 		c.candidates.RediscoveredState(existingState.ID)
-		if c.graph.RestoreState(existingState.ID) {
-			zap.L().Debug("Restored expired state and its incoming edges", zap.String("state_id", existingState.ID))
-		}
 
 		c.mu.Lock()
 		c.stats.StatesDuplicate++

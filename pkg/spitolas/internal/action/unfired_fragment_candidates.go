@@ -4,97 +4,12 @@ package action
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 
 	"go.uber.org/zap"
 )
-
-// stateQueue is an unbounded blocking queue for state IDs.
-type stateQueue struct {
-	mu    sync.Mutex
-	cond  *sync.Cond
-	items []string
-}
-
-func newStateQueue() *stateQueue {
-	q := &stateQueue{}
-	q.cond = sync.NewCond(&q.mu)
-	return q
-}
-
-// Add appends a state ID to the queue and signals one waiter.
-func (q *stateQueue) Add(stateID string) {
-	q.mu.Lock()
-	q.items = append(q.items, stateID)
-	q.mu.Unlock()
-	q.cond.Signal()
-}
-
-// RemoveAll removes all occurrences of stateID from the queue.
-// Returns the number of items removed.
-func (q *stateQueue) RemoveAll(stateID string) int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	removed := 0
-	filtered := make([]string, 0, len(q.items))
-	for _, id := range q.items {
-		if id == stateID {
-			removed++
-		} else {
-			filtered = append(filtered, id)
-		}
-	}
-	q.items = filtered
-	return removed
-}
-
-// Snapshot returns a copy of all items currently in the queue.
-func (q *stateQueue) Snapshot() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	result := make([]string, len(q.items))
-	copy(result, q.items)
-	return result
-}
-
-// DefaultMaxRepeat is the default maximum times an explored action can be repeated.
-const DefaultMaxRepeat = 2
-
-// FragmentPrioritizer interface for fragment-based prioritization.
-// This is used to avoid import cycle with fragment package.
-type FragmentPrioritizer interface {
-	// CalculateCandidateInfluence calculates the influence score for a candidate element.
-	CalculateCandidateInfluence(element *CandidateElement) float64
-
-	// CalculateDuplicationFactor calculates the duplication factor for a candidate element.
-	CalculateDuplicationFactor(element *CandidateElement, stateID string) float64
-
-	// GetClosestUnexploredState returns the closest state with unexplored actions.
-	// Returns empty string if no unexplored states found.
-	GetClosestUnexploredState(currentStateID string, onURLSet map[string]bool, statesWithCandidates []string, applyNonSelAdvantage bool) string
-
-	// SetAccess sets access for the state's root fragment.
-	SetAccess(stateID string)
-
-	// SeenState marks a state as seen for prioritization.
-	SeenState(stateID string)
-}
-
-// StateProvider interface to get state information.
-// This is used to avoid import cycle with state package.
-type StateProvider interface {
-	// GetByID returns a state by its ID.
-	GetByID(id string) interface{}
-
-	// GetOutgoingStates returns IDs of states connected via outgoing edges.
-	GetOutgoingStates(stateID string) []string
-
-	// HasNearDuplicate returns true if a state has a near-duplicate.
-	HasNearDuplicate(stateID string) bool
-}
 
 // MABPolicy interface for Multi-Armed Bandit action selection.
 // This is used to avoid import cycle with mab package.
@@ -122,8 +37,8 @@ type UnfiredFragmentCandidates struct {
 	// Main cache: stateID -> list of unfired actions.
 	cache map[string][]*CandidateCrawlAction
 
-	// Unbounded blocking queue for state IDs with pending actions.
-	statesWithCandidates *stateQueue
+	// State IDs with pending actions, in discovery order. Guarded by mu.
+	statesWithCandidates []string
 
 	// Unreachable cache: actions that were purged but can be restored.
 	unreachableCache map[string][]*CandidateCrawlAction
@@ -133,37 +48,6 @@ type UnfiredFragmentCandidates struct {
 
 	// Actions to skip inputs for (by action).
 	skipInputs map[*CandidateCrawlAction]bool
-
-	// Eventables to skip inputs for (by eventable ID).
-	skipInputsForPath map[int64]bool
-
-	// Configuration.
-	skipExploredActions bool
-
-	maxRepeat int
-
-	applyNonSelAdvantage bool
-
-	restoreConnectedEdges bool
-
-	unexploredStates bool
-
-	// Consumer state tracking.
-	runningConsumers int32
-	pendingStates    int32
-
-	// State flow graph provider for state lookups.
-	stateProvider StateProvider
-
-	// Metrics counters.
-	crawlerLostCount    int64
-	unfiredActionsCount int64
-
-	// Lock for consumer state.
-	consumersLock sync.RWMutex
-
-	// Closed flag.
-	closed bool
 
 	// MAB policy for adaptive action selection (MAK strategy).
 	mabPolicy MABPolicy
@@ -175,7 +59,7 @@ type UnfiredFragmentCandidates struct {
 	// that are crawling and may still add states.
 	//
 	// stateReady is signalled (on mu) whenever a state becomes pollable, a
-	// claim is released, the queue is closed or a waiter's context ends. An
+	// claim is released or a waiter's context ends. An
 	// AwaitState caller waits on it, so the Crawljax termination rule — the
 	// queue is empty AND no consumer is active — is checked under the same
 	// lock every change is made under and no wake-up can be lost.
@@ -184,44 +68,14 @@ type UnfiredFragmentCandidates struct {
 	stateReady *sync.Cond
 }
 
-// UnfiredFragmentCandidatesConfig holds configuration for UnfiredFragmentCandidates.
-type UnfiredFragmentCandidatesConfig struct {
-	MaxRepeat             int
-	SkipExploredActions   bool
-	ApplyNonSelAdvantage  bool
-	RestoreConnectedEdges bool
-}
-
-// DefaultUnfiredFragmentCandidatesConfig returns default configuration.
-func DefaultUnfiredFragmentCandidatesConfig() *UnfiredFragmentCandidatesConfig {
-	return &UnfiredFragmentCandidatesConfig{
-		MaxRepeat:             DefaultMaxRepeat,
-		SkipExploredActions:   true,
-		ApplyNonSelAdvantage:  false,
-		RestoreConnectedEdges: false,
-	}
-}
-
 // NewUnfiredFragmentCandidates creates a new UnfiredFragmentCandidates.
-func NewUnfiredFragmentCandidates(config *UnfiredFragmentCandidatesConfig, stateProvider StateProvider) *UnfiredFragmentCandidates {
-	if config == nil {
-		config = DefaultUnfiredFragmentCandidatesConfig()
-	}
-
+func NewUnfiredFragmentCandidates() *UnfiredFragmentCandidates {
 	u := &UnfiredFragmentCandidates{
-		cache:                 make(map[string][]*CandidateCrawlAction),
-		statesWithCandidates:  newStateQueue(),
-		unreachableCache:      make(map[string][]*CandidateCrawlAction),
-		inputMap:              make(map[int64][]*FormInput),
-		skipInputs:            make(map[*CandidateCrawlAction]bool),
-		skipInputsForPath:     make(map[int64]bool),
-		skipExploredActions:   config.SkipExploredActions,
-		maxRepeat:             config.MaxRepeat,
-		applyNonSelAdvantage:  config.ApplyNonSelAdvantage,
-		restoreConnectedEdges: config.RestoreConnectedEdges,
-		unexploredStates:      true,
-		stateProvider:         stateProvider,
-		claimed:               make(map[string]bool),
+		cache:            make(map[string][]*CandidateCrawlAction),
+		unreachableCache: make(map[string][]*CandidateCrawlAction),
+		inputMap:         make(map[int64][]*FormInput),
+		skipInputs:       make(map[*CandidateCrawlAction]bool),
+		claimed:          make(map[string]bool),
 	}
 	u.stateReady = sync.NewCond(&u.mu)
 	return u
@@ -255,17 +109,10 @@ func (u *UnfiredFragmentCandidates) PollActionOrNullSimple(stateID string) *Cand
 
 // removeStateFromQueueLocked removes ALL occurrences of a state from the queue.
 // Must be called with lock held.
-//
-//	while(statesWithCandidates.remove(id)) { pendingStates--; }
 func (u *UnfiredFragmentCandidates) removeStateFromQueueLocked(stateID string) {
-	removed := u.statesWithCandidates.RemoveAll(stateID)
-	if removed > 0 {
-		atomic.AddInt32(&u.pendingStates, -int32(removed))
-		zap.L().Debug("Removed state from queue",
-			zap.String("state_id", stateID),
-			zap.Int("removed_count", removed),
-			zap.Int32("pending_states", atomic.LoadInt32(&u.pendingStates)))
-	}
+	u.statesWithCandidates = slices.DeleteFunc(u.statesWithCandidates, func(id string) bool {
+		return id == stateID
+	})
 }
 
 // RediscoveredState handles a rediscovered state (public API).
@@ -273,23 +120,7 @@ func (u *UnfiredFragmentCandidates) removeStateFromQueueLocked(stateID string) {
 func (u *UnfiredFragmentCandidates) RediscoveredState(stateID string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.rediscoveredStateLocked(stateID)
-}
-
-// rediscoveredStateLocked handles a rediscovered state.
-// Must be called with lock held.
-func (u *UnfiredFragmentCandidates) rediscoveredStateLocked(stateID string) {
 	u.restoreStateLocked(stateID)
-
-	if u.restoreConnectedEdges && u.stateProvider != nil {
-		connectedStates := u.stateProvider.GetOutgoingStates(stateID)
-		for _, connectedID := range connectedStates {
-			zap.L().Debug("Restoring connected state",
-				zap.String("connected", connectedID),
-				zap.String("rediscovered", stateID))
-			u.restoreStateLocked(connectedID)
-		}
-	}
 }
 
 // restoreStateLocked restores a state from unreachable cache.
@@ -306,22 +137,7 @@ func (u *UnfiredFragmentCandidates) restoreStateLocked(stateID string) {
 
 	// Add back to cache
 	u.cache[stateID] = append(u.cache[stateID], removed...)
-	atomic.AddInt64(&u.unfiredActionsCount, -int64(len(removed)))
 	delete(u.unreachableCache, stateID)
-
-	// Check if state has unexplored actions
-	hasUnexplored := false
-	for _, action := range u.cache[stateID] {
-		if !action.GetCandidateElement().WasExplored() {
-			hasUnexplored = true
-			break
-		}
-	}
-
-	if hasUnexplored && !u.unexploredStates {
-		zap.L().Debug("Unexplored states available again", zap.String("state_id", stateID))
-		u.unexploredStates = true
-	}
 
 	// Signal state has candidates
 	u.addPendingStateLocked(stateID)
@@ -329,15 +145,13 @@ func (u *UnfiredFragmentCandidates) restoreStateLocked(stateID string) {
 
 // addPendingStateLocked adds a state to the pending queue.
 // Must be called with lock held.
-// Uses unbounded queue — never drops states.
 func (u *UnfiredFragmentCandidates) addPendingStateLocked(stateID string) {
-	atomic.AddInt32(&u.pendingStates, 1)
-	u.statesWithCandidates.Add(stateID)
+	u.statesWithCandidates = append(u.statesWithCandidates, stateID)
 	// Wake every AwaitState waiter: the state may be unclaimed and pollable.
 	u.stateReady.Broadcast()
 	zap.L().Debug("Added state to queue",
 		zap.String("state_id", stateID),
-		zap.Int32("pending_states", atomic.LoadInt32(&u.pendingStates)))
+		zap.Int("queued_states", len(u.statesWithCandidates)))
 }
 
 // AddActions adds candidate elements for a state.
@@ -396,33 +210,26 @@ func (u *UnfiredFragmentCandidates) ReAddAction(action *CandidateCrawlAction, st
 		zap.String("xpath", action.GetCandidateElement().GetIdentification().Value))
 }
 
-// TaskDone indicates that a task is done. A state claimed by PollStateByPriority
-// or AwaitState is released (and the active count drops); otherwise this pairs
-// with AwaitNewTask/GetNextNonDuplicate. Either way the state is re-queued when
-// it still has actions, and every AwaitState waiter is woken: the release may
-// have made the state pollable again or brought the active count to zero.
+// TaskDone releases a state claimed by PollStateByPriority or AwaitState and
+// drops the active count. The state is re-queued when it still has actions, and
+// every AwaitState waiter is woken: the release may have made the state
+// pollable again or brought the active count to zero.
 func (u *UnfiredFragmentCandidates) TaskDone(stateID string) {
-	u.consumersLock.Lock()
-	defer u.consumersLock.Unlock()
-
 	u.mu.Lock()
+	defer u.mu.Unlock()
+
 	if u.claimed[stateID] {
 		delete(u.claimed, stateID)
 		u.active.Add(-1)
-	} else {
-		atomic.AddInt32(&u.runningConsumers, -1)
 	}
 	if len(u.cache[stateID]) > 0 {
 		u.addPendingStateLocked(stateID)
 	}
 	u.stateReady.Broadcast()
-	u.mu.Unlock()
 
 	zap.L().Debug("Task done",
 		zap.String("state_id", stateID),
-		zap.Int32("active_consumers", u.active.Load()),
-		zap.Int32("running_consumers", atomic.LoadInt32(&u.runningConsumers)),
-		zap.Int32("pending_states", atomic.LoadInt32(&u.pendingStates)))
+		zap.Int32("active_consumers", u.active.Load()))
 }
 
 // PurgeActionsForState removes all actions for a state and moves to unreachable cache.
@@ -437,14 +244,11 @@ func (u *UnfiredFragmentCandidates) PurgeActionsForState(stateID string) {
 	delete(u.cache, stateID)
 
 	if len(removed) > 0 {
-		atomic.AddInt64(&u.unfiredActionsCount, int64(len(removed)))
 		zap.L().Debug("Moving purged actions to unreachable cache",
 			zap.String("state_id", stateID),
 			zap.Int("count", len(removed)))
 		u.unreachableCache[stateID] = removed
 	}
-
-	atomic.AddInt64(&u.crawlerLostCount, 1)
 }
 
 // StateUpdated handles a state being updated.
@@ -494,14 +298,6 @@ func (u *UnfiredFragmentCandidates) ShouldDisableInputForAction(action *Candidat
 	defer u.mu.RUnlock()
 
 	return u.skipInputs[action]
-}
-
-// ShouldDisableInputForPath checks if form inputs should be skipped for an eventable.
-func (u *UnfiredFragmentCandidates) ShouldDisableInputForPath(event *Eventable) bool {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-
-	return u.skipInputsForPath[event.ID]
 }
 
 // Statistics and utility methods
@@ -557,8 +353,8 @@ func (u *UnfiredFragmentCandidates) PollStateByPriority(strategy interface{}) st
 // returns:
 //   - (stateID, nil): a claimed state; release it with TaskDone(stateID).
 //   - ("", nil): the frontier is drained — no unclaimed state has pending
-//     actions and no consumer is active (the Crawljax termination rule), or the
-//     candidates were closed. Every other waiter observes the same and returns.
+//     actions and no consumer is active (the Crawljax termination rule). Every
+//     other waiter observes the same and returns.
 //   - ("", ctx.Err()): ctx ended while waiting.
 //
 // Note: strategy is any to avoid import cycle with config package.
@@ -577,9 +373,6 @@ func (u *UnfiredFragmentCandidates) AwaitState(ctx context.Context, strategy any
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
-		}
-		if u.closed {
-			return "", nil
 		}
 		if stateID := u.nextUnclaimedStateLocked(); stateID != "" {
 			u.claimLocked(stateID)
@@ -610,7 +403,7 @@ func (u *UnfiredFragmentCandidates) nextUnclaimedStateLocked() string {
 	// run) and silently ignored the configured strategy; FIFO gives the BFS-style
 	// progression "normal"/"oldest_first" intend, while adaptive/MAB still drives
 	// ACTION selection within a state via PollByMode.
-	for _, stateID := range u.statesWithCandidates.Snapshot() {
+	for _, stateID := range u.statesWithCandidates {
 		if len(u.cache[stateID]) > 0 && !u.claimed[stateID] {
 			return stateID
 		}

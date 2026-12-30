@@ -200,13 +200,12 @@ func (c *Crawler) execute(ctx context.Context, w *tabWorker, crawlTask *state.St
 
 // reset navigates to the index URL and creates a NEW StateMachine.
 // 1. browser.handlePopups() - FIRST THING!
-// 2. Save crawlPath to session
-// 3. Get onURLSet + previousState from OLD StateMachine
-// 4. Create NEW StateMachine BEFORE navigate
-// 5. Create NEW CrawlPath
-// 6. Navigate to URL
-// 7. checkOnURLState() using NEW StateMachine
-// 8. crawlDepth.set(0) - LAST THING!
+// 2. Get onURLSet + previousState from OLD StateMachine
+// 3. Create NEW StateMachine BEFORE navigate
+// 4. Create NEW CrawlPath
+// 5. Navigate to URL
+// 6. checkOnURLState() using NEW StateMachine
+// 7. crawlDepth.set(0) - LAST THING!
 func (c *Crawler) reset(ctx context.Context, w *tabWorker, nextTarget string) error {
 	br := c.browser
 	if br == nil {
@@ -215,11 +214,6 @@ func (c *Crawler) reset(ctx context.Context, w *tabWorker, nextTarget string) er
 	page := w.page
 	if page != nil {
 		_ = page.HandlePopups()
-	}
-
-	if w.crawlPath != nil {
-		w.crawlPath.Close()
-		c.session.AddCrawlPath(w.crawlPath.ImmutableCopy())
 	}
 
 	var onURLSet []*state.State
@@ -440,24 +434,21 @@ func (c *Crawler) followPath(ctx context.Context, w *tabWorker, path []*action.E
 		}
 
 		if c.config.FormFillEnabled {
-			if !c.candidates.ShouldDisableInputForPath(edge) {
-				// Try to get cached input from candidates
-				cachedInputs := c.candidates.GetInput(edge)
-				if len(cachedInputs) > 0 {
-					// Use cached form inputs
-					zap.L().Debug("Used cached form input for backtracking", zap.Int64("eventable_id", edge.ID))
-					c.fillFormsWithInputs(page, cachedInputs)
-				} else {
-					// eventable.RelatedFormInputs with DOM-detected inputs
-					zap.L().Debug("No cached input, using getInputElements", zap.Int64("eventable_id", edge.ID))
-					handled := c.handleInputElements(w, page, edge)
-					// Cache the handled inputs for future backtracking
-					if len(handled) > 0 {
-						c.candidates.MapInput(edge, handled)
-					}
+			// Try to get cached input from candidates
+			cachedInputs := c.candidates.GetInput(edge)
+			if len(cachedInputs) > 0 {
+				// Use cached form inputs
+				zap.L().Debug("Used cached form input for backtracking", zap.Int64("eventable_id", edge.ID))
+				c.fillFormsWithInputs(page, cachedInputs)
+			} else {
+				// eventable.RelatedFormInputs with DOM-detected inputs
+				zap.L().Debug("No cached input, using getInputElements", zap.Int64("eventable_id", edge.ID))
+				handled := c.handleInputElements(w, page, edge)
+				// Cache the handled inputs for future backtracking
+				if len(handled) > 0 {
+					c.candidates.MapInput(edge, handled)
 				}
 			}
-			// If shouldDisableInput is true, skip form filling entirely
 		}
 
 		// Execute the event based on EventType
