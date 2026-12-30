@@ -417,10 +417,10 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     timeout-minutes: 75
-    # One job per vulnerable app. As one job the suite took 57 to 60 minutes of
-    # its 60-minute limit, so it passed or timed out by luck. Tests are picked by
-    # the app in their name; `other` skips those names, so a test that names no
-    # app still runs. test/cicontract checks that every test lands in one job.
+    # Four jobs of 10 to 25 minutes. As one job the suite took 57 to 60 minutes
+    # of its 60-minute limit, so it passed or timed out by luck. Tests are picked
+    # by name; `other` skips the names the rest pick, so a new test always runs.
+    # test/cicontract checks that every test lands in exactly one job.
     strategy:
       fail-fast: false
       matrix:
@@ -429,10 +429,11 @@ jobs:
             select: -run DVWA
           - app: JuiceShop
             select: -run JuiceShop
-          - app: VAmPI
-            select: -run VAmPI
+          # One VAmPI test that takes 22 minutes, as long as all of Juice Shop.
+          - app: known-issue-scan
+            select: -run OnlyKnownIssueScan
           - app: other
-            select: -skip DVWA|JuiceShop|VAmPI
+            select: -skip DVWA|JuiceShop|OnlyKnownIssueScan
     steps:
       - uses: actions/checkout@v6
 

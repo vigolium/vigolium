@@ -10,7 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The canary suite runs as one job per vulnerable app, picked by test name.
+// The canary suite is split into jobs by test name.
 // Every canary test must land in exactly one of them: a test in none is never
 // run, and nothing else would say so.
 func TestCIWorkflow_CanarySplitCoversEveryTest(t *testing.T) {
