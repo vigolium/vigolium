@@ -2,10 +2,17 @@ package runner
 
 import (
 	"net/http"
+	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/vigolium/vigolium/pkg/agent/recon"
+	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/knownissuescan"
+	"github.com/vigolium/vigolium/pkg/types"
 )
 
 // TestKnownIssueScanEdgeFetch: the wordlist gate sees each answer as sent, with
@@ -46,5 +53,65 @@ func TestFormatWordlistSkip(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Errorf("%q does not mention %q", line, want)
 		}
+	}
+}
+
+// TestStoredWordPress: each kind of stored evidence counts for the targets at or
+// above it on its own origin and project, and look-alikes do not.
+func TestStoredWordPress(t *testing.T) {
+	repo, db := newHarvestTestRepo(t)
+	const project = "proj-wp"
+	record := func(proj, rawURL string, status int, body, tech string) {
+		t.Helper()
+		u, _ := url.Parse(rawURL)
+		port, _ := strconv.Atoi(u.Port())
+		rec := &database.HTTPRecord{
+			UUID: uuid.NewString(), ProjectUUID: proj, Scheme: u.Scheme, Hostname: u.Hostname(), Port: port,
+			Method: "GET", Path: u.Path, URL: rawURL, HTTPVersion: "HTTP/1.1", RequestHash: uuid.NewString(),
+			StatusCode: status, HasResponse: true, RawResponse: []byte("HTTP/1.1 200 OK\r\n\r\n" + body + "\x00\xff"),
+		}
+		if tech != "" {
+			rec.Technology = []string{tech}
+		}
+		if _, err := db.NewInsert().Model(rec).Exec(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const ref = `<img src="/wp-content/uploads/a.png">`
+	record(project, "http://path.test:8080/blog/wp-login.php", 200, "", "")
+	record(project, "http://body.test:8080/about", 200, ref, "")
+	record(project, "http://body.test:9090/about", 200, "nothing", "")
+	record(project, "http://tech.test:8080/", 200, "", "WordPress")
+	record(project, "http://none.test:8080/wp-login.php", 404, "Cannot GET /wp-content/x", "")
+	record(project, "http://none.test:8080/icons.css", 200, ".fa-wordpress{}", "")
+	record("proj-other", "http://none.test:8080/a", 200, ref, "")
+	if _, err := db.NewInsert().Model(&database.Finding{
+		ProjectUUID: project, URL: "http://find.test:8080/x", Hostname: "find.test", ModuleID: "wp-misconfig",
+		ModuleName: "x", Severity: "info", FindingHash: "h", HTTPRecordUUIDs: []string{},
+	}).Exec(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveHostObservations(t.Context(), project, "s", []database.HostObservationInput{{
+		Hostname: "print.test", Port: 8080, Complete: true,
+		Fingerprint: &recon.TechStackReport{Stacks: []recon.StackDetection{{Name: "WordPress"}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := &Runner{repository: repo, options: &types.Options{ProjectUUID: project}}
+	got, err := r.storedWordPress(t.Context(), []string{
+		"http://path.test:8080", "http://path.test:8080/blog", "http://path.test:8080/shop",
+		"http://body.test:8080", "http://body.test:9090", "http://tech.test:8080", "http://none.test:8080",
+		"http://find.test:8080", "http://print.test:8080/sub",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"http://path.test:8080": true, "http://path.test:8080/blog": true, "http://body.test:8080": true,
+		"http://tech.test:8080": true, "http://find.test:8080": true, "http://print.test:8080/sub": true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored evidence = %v\nwant %v", got, want)
 	}
 }

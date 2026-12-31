@@ -355,6 +355,7 @@ func (r *Runner) runKnownIssueScan(ctx context.Context, infra *phaseInfra, onRes
 		// The WordPress plugin/theme wordlists run only where a target shows a
 		// sign of WordPress, under the same switch.
 		cfg.GateWordlists = knownIssueScanCfg.TechSelectionEnabled()
+		cfg.StoredWordPress = r.storedWordPress
 		cfg.OnWordlistSkip = func(s knownissuescan.WordlistSkip) {
 			r.printPhaseDetail(formatWordlistSkip(s))
 		}

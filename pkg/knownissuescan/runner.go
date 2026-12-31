@@ -92,10 +92,12 @@ type Config struct {
 	Duplicate func(*output.ResultEvent) bool
 
 	// GateWordlists skips the WordPress plugin and theme wordlists on targets
-	// that show no sign of WordPress (see gateWordlists). OnWordlistSkip, when
-	// set, is told what was left out.
-	GateWordlists  bool
-	OnWordlistSkip func(WordlistSkip)
+	// that show no sign of WordPress (see gateWordlists). StoredWordPress, when
+	// set, adds what the project already stores to that check; OnWordlistSkip,
+	// when set, is told what was left out.
+	GateWordlists   bool
+	StoredWordPress StoredWordPress
+	OnWordlistSkip  func(WordlistSkip)
 }
 
 // Run executes the known-issue scan using the nuclei Go library.
@@ -201,6 +203,9 @@ func Run(ctx context.Context, cfg Config) error {
 	defer cancel()
 
 	passes = gateWordlists(scanCtx, cfg, passes)
+	if err := scanCtx.Err(); err != nil {
+		return err // stopped during the check: a curtailment, not a clean run
+	}
 
 	// Normalize severity-override keys to lowercase once so per-finding lookups
 	// are a cheap case-insensitive map hit (nuclei template IDs are lowercase by

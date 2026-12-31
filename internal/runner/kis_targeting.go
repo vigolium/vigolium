@@ -200,6 +200,54 @@ func (r *Runner) knownIssueScanTechExcludes(ctx context.Context, scanUUID string
 	return techExcludeTags(stacks)
 }
 
+// storedWordPress returns the targets that hold, at or below their own path,
+// something this project already stored that points at WordPress. A fingerprint
+// counts for the whole origin.
+func (r *Runner) storedWordPress(ctx context.Context, targets []string) (map[string]bool, error) {
+	type target struct{ raw, scheme, dir string }
+	byEndpoint := make(map[string][]target)
+	hosts := make([]database.HostTarget, 0, len(targets))
+	for _, t := range targets {
+		u, err := url.Parse(t)
+		if err != nil {
+			return nil, err
+		}
+		ep := httpmsg.URLHostPort(u)
+		byEndpoint[ep] = append(byEndpoint[ep], target{t, u.Scheme, strings.TrimRight(u.Path, "/") + "/"})
+		hosts = append(hosts, database.HostTarget{Hostname: u.Hostname()})
+	}
+	out := make(map[string]bool)
+	seen, err := r.repository.WordPressURLs(ctx, r.options.ProjectUUID, hosts)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range seen {
+		u, err := url.Parse(s)
+		if err != nil {
+			continue
+		}
+		for _, t := range byEndpoint[httpmsg.URLHostPort(u)] {
+			if u.Scheme == t.scheme && strings.HasPrefix(u.Path+"/", t.dir) {
+				out[t.raw] = true
+			}
+		}
+	}
+	reports, err := r.storedFingerprints(ctx, r.options.ProjectUUID, "")
+	if err != nil {
+		return nil, err
+	}
+	for ep, rep := range reports {
+		for _, st := range rep.Stacks {
+			if strings.Contains(strings.ToLower(st.Name+" "+st.Tag), "wordpress") {
+				for _, t := range byEndpoint[httpmsg.HostPort(ep.host, ep.port)] {
+					out[t.raw] = true
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
 var cveIDPattern = regexp.MustCompile(`(?i)\bCVE-\d{4}-\d{4,}\b`)
 
 // nativeDuplicateIndex answers whether a nuclei match repeats a native finding

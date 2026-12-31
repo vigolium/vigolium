@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"sync"
 
 	"go.uber.org/zap"
+	"golang.org/x/time/rate"
 )
 
 // WordPress wordlist gating.
@@ -24,10 +26,11 @@ import (
 // ignore list; the library does not see that list, and applying all of it would
 // also drop critical and high templates.
 //
-// So only these two are gated, per target, on a handful of live requests. The
-// check fails open: the templates are skipped only when every WordPress path is
-// answered the way a random path is. Anything else, an error included, runs
-// them.
+// So only these two are gated, per target, on a handful of live requests and on
+// what the project already stores about the target. The check fails open: the
+// templates are skipped only when every WordPress path is plainly missing and
+// nothing stored points at WordPress. Anything else (an error, a block, a login
+// wall, a check that ran out of time) runs them.
 
 // wordpressWordlistIDs are the gated templates, stored as http/fuzzing/<id>.yaml.
 var wordpressWordlistIDs = []string{"wordpress-plugins-detect", "wordpress-themes-detect"}
@@ -36,11 +39,11 @@ var wordpressWordlistIDs = []string{"wordpress-plugins-detect", "wordpress-theme
 var wordpressWordlistTags = []string{"fuzz", "wordpress", "fuzzing", "vuln"}
 
 // wordpressProbePaths ship with every WordPress install and survive a theme or
-// plugin that hides WordPress from the rendered pages. The first ones live in
-// the directories the wordlists enumerate.
+// plugin that hides WordPress from the rendered pages. Security plugins tend to
+// hide one kind of file, so each entry is a different kind.
 var wordpressProbePaths = []string{
 	"wp-content/plugins/index.php",
-	"wp-content/themes/index.php",
+	"xmlrpc.php",
 	"wp-content/plugins/akismet/readme.txt",
 	"wp-includes/css/dashicons.min.css",
 	"wp-login.php",
@@ -64,6 +67,14 @@ type Page struct {
 // PageFetch sends one GET.
 type PageFetch func(ctx context.Context, rawURL string) (Page, error)
 
+// StoredWordPress returns which targets something already stored for them points
+// at WordPress.
+type StoredWordPress func(ctx context.Context, targets []string) (map[string]bool, error)
+
+// wordlistCheckShare caps the whole check at this fraction of the phase's time,
+// so a slow target cannot use up the budget of the templates that matter more.
+const wordlistCheckShare = 10
+
 // WordlistSkip reports the wordlist templates left out of the scan.
 type WordlistSkip struct {
 	TemplateIDs []string
@@ -83,7 +94,9 @@ func gateWordlists(ctx context.Context, cfg Config, passes []scanPass) []scanPas
 	for _, ps := range passes {
 		targets = append(targets, ps.targets...)
 	}
-	wordpress := wordpressTargets(ctx, targets, cfg.Edge.Fetch)
+	checkCtx, cancel := context.WithTimeout(ctx, cfg.Timeout/wordlistCheckShare)
+	defer cancel()
+	wordpress := wordpressTargets(checkCtx, cfg, targets)
 
 	skip := WordlistSkip{TemplateIDs: ids, Targets: len(targets)}
 	out := make([]scanPass, 0, len(passes)+1)
@@ -148,14 +161,23 @@ func containsFold(list []string, want string) bool {
 	})
 }
 
-// wordpressTargets returns the targets that may be a WordPress install.
-func wordpressTargets(ctx context.Context, targets []string, fetch PageFetch) map[string]bool {
+// wordpressTargets returns the targets that may be a WordPress install. The
+// requests keep to the phase's own rate and concurrency; the shared requester
+// adds the per-host slots.
+func wordpressTargets(ctx context.Context, cfg Config, targets []string) map[string]bool {
 	var (
-		mu  sync.Mutex
-		wg  sync.WaitGroup
-		out = make(map[string]bool, len(targets))
-		sem = make(chan struct{}, preflightConcurrency)
+		mu      sync.Mutex
+		wg      sync.WaitGroup
+		out     = make(map[string]bool, len(targets))
+		sem     = make(chan struct{}, max(1, min(preflightConcurrency, cfg.Concurrency)))
+		limiter = rate.NewLimiter(rate.Limit(cfg.RateLimit), 1)
 	)
+	fetch := func(ctx context.Context, rawURL string) (Page, error) {
+		if err := limiter.Wait(ctx); err != nil {
+			return Page{}, err
+		}
+		return cfg.Edge.Fetch(ctx, rawURL)
+	}
 	for _, t := range targets {
 		wg.Add(1)
 		go func() {
@@ -169,16 +191,29 @@ func wordpressTargets(ctx context.Context, targets []string, fetch PageFetch) ma
 		}()
 	}
 	wg.Wait()
+
+	clear := slices.DeleteFunc(slices.Clone(targets), func(t string) bool { return out[t] })
+	if cfg.StoredWordPress == nil || len(clear) == 0 {
+		return out
+	}
+	stored, err := cfg.StoredWordPress(ctx, clear)
+	if err != nil {
+		zap.L().Debug("KnownIssueScan: stored WordPress evidence unavailable; wordlists not skipped", zap.Error(err))
+	}
+	for _, t := range clear {
+		out[t] = err != nil || stored[t]
+	}
 	return out
 }
 
 // maybeWordPress reports whether target could be a WordPress install: its own
-// page names WordPress, or a WordPress path is answered differently from a
-// random path with the same extension. True on any inconclusive answer.
+// page or its not-found page names WordPress, or a WordPress path is answered
+// differently from a random path with the same extension. True on any
+// inconclusive answer.
 func maybeWordPress(ctx context.Context, target string, fetch PageFetch) bool {
 	base := strings.TrimRight(target, "/") + "/"
 	home, err := fetch(ctx, base)
-	if err != nil || inconclusive(home) || namesWordPress(home) {
+	if err != nil || home.Blocked || !(isRedirect(home) || isPlain(home)) || namesWordPress(home) {
 		return true
 	}
 	controls := map[string]Page{}
@@ -186,38 +221,42 @@ func maybeWordPress(ctx context.Context, target string, fetch PageFetch) bool {
 		ext := path.Ext(p)
 		control, ok := controls[ext]
 		if !ok {
-			control, err = fetch(ctx, base+randomName()+"/"+randomName()+ext)
-			if err != nil || inconclusive(control) {
+			missing := base + randomName() + "/" + randomName() + ext
+			control, err = fetch(ctx, missing)
+			if err != nil || control.Blocked || !(isPlain(control) || movesWholeSite(control, missing)) || namesWordPress(control) {
 				return true
 			}
 			controls[ext] = control
 		}
 		page, err := fetch(ctx, base+p)
-		if err != nil || inconclusive(page) || !answersLikeMissing(page, control) {
+		if err != nil || page.Blocked || page.Status != control.Status {
+			return true
+		}
+		// An app that answers every path with its shell sends the same body.
+		if page.Status == http.StatusOK && !bytes.Equal(page.Body, control.Body) {
 			return true
 		}
 	}
 	return false
 }
 
-// inconclusive reports an answer that says nothing about the path.
-func inconclusive(p Page) bool {
-	return p.Blocked || p.Status < 200 || p.Status >= 500 ||
-		p.Status == http.StatusTooManyRequests || p.Status == http.StatusRequestTimeout
+// isPlain reports a found or not-found answer. Every other status (401, 403,
+// 429, 5xx, a 202 challenge) may come from something in front of the site.
+func isPlain(p Page) bool {
+	return p.Status == http.StatusOK || p.Status == http.StatusNotFound || p.Status == http.StatusGone
 }
 
-// answersLikeMissing reports whether page is what the host sends for a path
-// that does not exist: a plain not-found, or the control's own status. A 2xx
-// must also carry the control's body, so an app that answers every path with
-// its shell is told apart from a real file.
-func answersLikeMissing(page, control Page) bool {
-	if page.Status == http.StatusNotFound || page.Status == http.StatusGone {
-		return true
-	}
-	if page.Status != control.Status {
+func isRedirect(p Page) bool { return p.Status >= 300 && p.Status < 400 }
+
+// movesWholeSite reports a redirect that keeps the requested path, such as http
+// to https. One that drops it may be a login wall.
+func movesWholeSite(p Page, rawURL string) bool {
+	from, err := url.Parse(rawURL)
+	if err != nil || !isRedirect(p) {
 		return false
 	}
-	return page.Status >= 300 || bytes.Equal(page.Body, control.Body)
+	to, err := url.Parse(p.Header.Get("Location"))
+	return err == nil && strings.HasSuffix(to.Path, from.Path)
 }
 
 func namesWordPress(p Page) bool {
