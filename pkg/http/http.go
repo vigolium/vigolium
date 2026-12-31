@@ -42,6 +42,10 @@ import (
 
 const (
 	MaxBodyRead = int64(30 * 1024 * 1024) // 30MB
+	// SweepMaxBodyRead is MaxBodyRead on the sweep profile. A sweep reads
+	// hundreds of front pages at once, so the cap times the workers is what a
+	// list of hosts that serve large files can make it hold.
+	SweepMaxBodyRead = int64(4 * 1024 * 1024)
 	// responseHeaderTimeoutFloor is the minimum transport ResponseHeaderTimeout.
 	// It sits comfortably above the slowest time-based probe (time-blind SQLi
 	// sleeps ~6s) so those responses are never aborted at the transport layer, and
@@ -65,6 +69,11 @@ type Options struct {
 	// probes use it (modkit.SendTimed): a retried sleep payload doubles the
 	// server-side delay and the measured attempt is not the one that slept.
 	NoRetry bool
+	// DeferRetry sends the request exactly once and leaves the retry to the
+	// caller: a failure --retries would have sent again comes back as a
+	// *RetryLaterError. A host sweep uses it to ask such hosts again at the end
+	// instead of holding a worker through the backoff.
+	DeferRetry bool
 	// RetryTimeouts lets a request that was written and then timed out be
 	// retried. Off by default: a written request that timed out may
 	// have been processed, and re-sending a payload or a write duplicates it.
@@ -195,6 +204,13 @@ type Requester struct {
 	// via httptrace. Pointer field so WithContext copies and anonymous views share
 	// one scan-wide instance. Always non-nil after NewRequester.
 	poolStats *poolStats
+	// connects, set on the sweep profile, is what each send waits at before its
+	// connect (network.ConnectGate), ahead of the request timeout.
+	connects *network.ConnectGate
+	// tlsObserver reports the sweep transport's handshakes (SetTLSObserver).
+	tlsObserver *tlsObserver
+	// maxBody caps how much of a response body is read.
+	maxBody int64
 	// sent counts requests that actually reached the network on this requester
 	// (and every WithContext clone of it — pointer field, one instance per scan).
 	// It is the numerator of the machine event stream's phase.progress: a
@@ -904,6 +920,16 @@ func NewRequester(options *types.Options, services *services.Services) (*Request
 	// (see poolStats.connDialed for why that distinction matters).
 	poolStats := newPoolStats()
 
+	dial, dialTLS := dialer.Dial, network.DialTLSFor(dialer, options.TLSImpersonate)
+	var connects *network.ConnectGate
+	maxBody := MaxBodyRead
+	tlsSink := &tlsObserver{}
+	if sweep {
+		connects = network.SweepConnects
+		maxBody = SweepMaxBodyRead
+		dial, dialTLS = connects.Dial(dial), connects.Dial(tlsSink.wrap(dialTLS))
+	}
+
 	// Transport factory
 	makeTransport := func() *http.Transport {
 		t := &http.Transport{
@@ -919,8 +945,8 @@ func NewRequester(options *types.Options, services *services.Services) (*Request
 			ForceAttemptHTTP2: options.ForceAttemptHTTP2 && !sweep,
 			// Wrapped so every real connection establishment is tallied — httptrace
 			// cannot see them reliably (see poolStats.connDialed).
-			DialContext:            poolStats.countDials(dialer.Dial),
-			DialTLSContext:         poolStats.countDials(network.DialTLSFor(dialer, options.TLSImpersonate)),
+			DialContext:            poolStats.countDials(dial),
+			DialTLSContext:         poolStats.countDials(dialTLS),
 			TLSClientConfig:        tlsConfig,
 			DisableKeepAlives:      sweep,
 			MaxIdleConns:           maxIdleConns,
@@ -1039,6 +1065,9 @@ func NewRequester(options *types.Options, services *services.Services) (*Request
 		respObserver:  &responseObserver{},
 		edgePacer:     &edgePacer{},
 		poolStats:     poolStats,
+		connects:      connects,
+		maxBody:       maxBody,
+		tlsObserver:   tlsSink,
 		sent:          sent,
 		gate:          gate,
 		retries:       max(options.Retries, 0),
@@ -1489,7 +1518,7 @@ func (r *Requester) executeDirectly(ctx context.Context, input *httpmsg.HttpRequ
 		Backoff:       r.retryBackoff,
 		IgnoreTimeout: opts.IgnoreTimeoutTracking,
 	}
-	if !opts.RawRequest && !opts.NoRetry {
+	if !opts.RawRequest && !opts.NoRetry && !opts.DeferRetry {
 		policy.MaxRetries = r.retries
 	}
 
@@ -1516,6 +1545,15 @@ func (r *Requester) executeDirectly(ctx context.Context, input *httpmsg.HttpRequ
 	for throttleRetry := 0; ; throttleRetry++ {
 		probedBaseline := false
 		attempts, err := r.gate.Do(ctx, hostPort, r.lane, policy, func(_ int, isProbe bool) error {
+			sendCtx := ctx
+			if r.connects != nil && !opts.RawRequest && !network.PortAnswers(ctx) {
+				slot, err := r.connects.Acquire(ctx, dialAddrs(host))
+				if err != nil {
+					return err
+				}
+				defer slot.Release()
+				sendCtx = network.WithConnectSlot(ctx, slot)
+			}
 			if isProbe && probeBaseline != nil {
 				probedBaseline = true
 				probeBaseline = nil // once per call
@@ -1539,9 +1577,9 @@ func (r *Requester) executeDirectly(ctx context.Context, input *httpmsg.HttpRequ
 			// credentials and its response is attributed to their generation.
 			creds = r.live.Credentials()
 			wrote.Store(false)
-			attemptCtx := ctx
+			attemptCtx := sendCtx
 			if !opts.RawRequest {
-				attemptCtx = r.poolStats.traceContext(ctx, func(httptrace.WroteRequestInfo) { wrote.Store(true) })
+				attemptCtx = r.poolStats.traceContext(sendCtx, func(httptrace.WroteRequestInfo) { wrote.Store(true) })
 			}
 			var sendErr error
 			resp, sendErr = r.doRequest(attemptCtx, input, opts, creds)
@@ -1581,6 +1619,9 @@ func (r *Requester) executeDirectly(ctx context.Context, input *httpmsg.HttpRequ
 			}
 			if errors.Is(err, egress.ErrBudgetExhausted) {
 				r.noteStat(func(c *CallStats) { c.BudgetRefused.Add(1) })
+			}
+			if opts.DeferRetry && attempts > 0 && policy.Retryable(ctx, err) && (r.retries > 0 || network.IsShortConnect(err)) {
+				err = &RetryLaterError{Err: err}
 			}
 			return nil, elapsed, err
 		}
@@ -1717,6 +1758,64 @@ func responseRetryAfter(resp *httpUtils.ResponseChain) time.Duration {
 	}
 	d, _ := httpmsg.ParseRetryAfter(hr.Header.Get("Retry-After"), time.Now())
 	return d
+}
+
+// RetryLaterError is a failure the caller may send again (Options.DeferRetry).
+type RetryLaterError struct{ Err error }
+
+func (e *RetryLaterError) Error() string { return e.Err.Error() }
+func (e *RetryLaterError) Unwrap() error { return e.Err }
+
+// dialAddrs is how many addresses a dial of host connects to at once, as far as
+// the dialer's cache knows.
+func dialAddrs(host string) int {
+	dialer := network.CurrentDialer()
+	if dialer == nil || net.ParseIP(host) != nil {
+		return 1
+	}
+	data, err := dialer.GetDNSDataFromCache(host)
+	if err != nil || data == nil {
+		return 1
+	}
+	return len(data.A) + len(data.AAAA)
+}
+
+// SetTLSObserver installs sink to receive the TLS state of every connection this
+// requester opens to a target with Go's own handshake; nil removes it. Only the
+// sweep transport reports: it opens one connection per request, so each request
+// has a handshake to report.
+func (r *Requester) SetTLSObserver(sink func(host string, port int, state tls.ConnectionState)) {
+	if r == nil || r.tlsObserver == nil {
+		return
+	}
+	if sink == nil {
+		r.tlsObserver.Store(nil)
+		return
+	}
+	r.tlsObserver.Store(&sink)
+}
+
+// tlsObserver is SetTLSObserver's sink, shared by every clone of a requester.
+type tlsObserver struct {
+	atomic.Pointer[func(host string, port int, state tls.ConnectionState)]
+}
+
+func (o *tlsObserver) wrap(dial func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		sink := o.Load()
+		if err != nil || sink == nil {
+			return conn, err
+		}
+		if tconn, ok := conn.(*tls.Conn); ok {
+			if host, port, err := net.SplitHostPort(addr); err == nil {
+				if n, err := strconv.Atoi(port); err == nil {
+					(*sink)(host, n, tconn.ConnectionState())
+				}
+			}
+		}
+		return conn, nil
+	}
 }
 
 // requestLabel is "METHOD url" for error messages.
@@ -2127,7 +2226,16 @@ func (r *Requester) doRequest(ctx context.Context, input *httpmsg.HttpRequestRes
 		dumpTraffic(req.Request, resp, time.Since(start))
 	}
 
-	respChain := httpUtils.NewResponseChain(resp, MaxBodyRead)
+	maxBody := r.maxBody
+	if maxBody <= 0 {
+		maxBody = MaxBodyRead
+	}
+	if r.connects != nil && resp.Body != nil {
+		// Nothing past the cap is wanted, and there is no connection to drain
+		// for reuse.
+		resp.Body = &cappedBody{Reader: io.LimitReader(resp.Body, maxBody+1), Closer: resp.Body}
+	}
+	respChain := httpUtils.NewResponseChain(resp, maxBody)
 	// Fill ONCE, at the response the chain starts on — the FINAL response, i.e.
 	// the one this request actually ended up at.
 	//
@@ -2151,6 +2259,12 @@ func (r *Requester) doRequest(ctx context.Context, input *httpmsg.HttpRequestRes
 		return nil, errors.Wrap(err, "could not generate response chain")
 	}
 	return respChain, nil
+}
+
+// cappedBody is a response body that ends early.
+type cappedBody struct {
+	io.Reader
+	io.Closer
 }
 
 // dropConnectionClose removes a Connection header whose only token is

@@ -14,12 +14,17 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `run probe` is faster: it starts requesting while names and schemes are still being resolved, uses 512 workers by default (100 behind a proxy; `-c`, a config or a profile still decide), asks failed hosts again at the end, and reads the certificate for `--tls-probe` off the request itself. At most 24 connects wait for an answer at once.
+- `run probe` keeps a host whose WAF refused the request, with the remark `blocked:<reason>`, and counts it as answered.
+- `run probe` exits 1 with `no_targets_reachable` when no target answers.
+- `run probe` reads at most 4 MiB of a response body.
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
 - `-h` prints at most 10 examples and points to `vigolium man` for the rest.
 - `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.
 
 ### Fixed
 
+- A scan of many hosts no longer queries the stored sessions once per host before it starts.
 - The Wayback Machine is no longer asked again after it refuses a domain with a 403.
 - AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result.
 
