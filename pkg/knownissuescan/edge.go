@@ -26,11 +26,10 @@ import (
 // indistinguishable from a clean target, so a consumer could not tell "there was
 // nothing here" from "we were blocked in the first ten seconds".
 //
-// nuclei's SDK exposes no response hook and no runtime-adjustable limiter, so
-// the fix is not a transport port. It is an edge sentinel that runs alongside
-// the scan on the SHARED requester — the same object every other phase pages
-// through, and therefore the same block detector, the same notifier and the same
-// host limiter:
+// nuclei's SDK exposes no response hook to classify blocks with, so the fix is
+// not a transport port. It is an edge sentinel that runs alongside the scan on
+// the SHARED requester — the same object every other phase pages through, and
+// therefore the same block detector, the same notifier and the same host limiter:
 //
 //   - Before the engine is built, every target host is probed once. Real
 //     traffic through the real requester, so a block notice and a pre-arm fire
@@ -40,7 +39,8 @@ import (
 //     yields nothing but noise and rate-limit pressure.
 //   - The post-probe per-host verdict drives nuclei's own concurrency and rate
 //     knobs, so a pre-armed CDN host makes the phase open narrow instead of at
-//     the flat default.
+//     the flat default. A rate narrowed only by a local target's slow start is
+//     raised again as the scan's own requests come back clean (see rateRamp).
 //   - While the scan runs, the sentinel re-probes on a ticker. A host that
 //     starts filtering mid-run produces a block notice (and a waf.block event)
 //     that the operator and a consumer both see, and consecutive blocks across
@@ -64,6 +64,10 @@ type Edge struct {
 	Probe        HostProbe
 	HostLimit    HostLimitReader
 	SentinelTick time.Duration
+	// Cautioned reports whether a host was seen behind a CDN/WAF edge or has
+	// blocked or throttled a request. Only without such a host is a narrowed
+	// rate raised again while the scan runs (see rateRamp).
+	Cautioned func(host string) bool
 }
 
 // sentinelInterval is how often the running scan re-probes its hosts.

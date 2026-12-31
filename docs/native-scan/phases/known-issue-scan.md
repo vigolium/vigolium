@@ -46,6 +46,13 @@ known_issue_scan:
 | `enrich_targets` | Run templates on discovered path prefixes, not only host roots |
 | `severity_overrides` | Remap recorded severity by template ID |
 
+When every target is one loopback or private host, the phase starts at a quarter
+of its request rate, as the other phases do, and doubles it every 10 seconds up
+to the configured rate while the answers and a probe stay clean. A block or a
+throttle returns it to the starting rate for the rest of the phase. A host behind
+a CDN, or one that blocked or throttled an earlier phase, stays at the reduced
+rate. `--no-waf-pacing` starts at the configured rate.
+
 When known-issue scan is the only requested phase, Vigolium widens the default
 severity selection to all levels. An explicit
 `--known-issue-scan-severities` value still wins.

@@ -639,3 +639,53 @@ func TestPreArmLocalTarget(t *testing.T) {
 		t.Errorf("--no-waf-pacing disables the pre-arm, armed %q", got)
 	}
 }
+
+func TestCautioned(t *testing.T) {
+	const host = "10.0.0.5"
+	outcome := func(o FeedbackOutcome) func(*HostRateLimiter) {
+		return func(h *HostRateLimiter) { h.Feedback(host, o) }
+	}
+	reset := FeedbackOutcome{Err: errors.New("read: connection reset by peer")}
+	for _, tc := range []struct {
+		name string
+		do   func(*HostRateLimiter)
+		want bool
+	}{
+		{"slow start only", func(*HostRateLimiter) {}, false},
+		{"clean answers", outcome(FeedbackOutcome{Status: 200}), false},
+		{"ordinary 403", outcome(FeedbackOutcome{Status: 403}), false},
+		{"one timeout", outcome(FeedbackOutcome{Err: context.DeadlineExceeded}), false},
+		{"block", outcome(FeedbackOutcome{Status: 403, WAFBlocked: true}), true},
+		{"429", outcome(FeedbackOutcome{Status: 429}), true},
+		{"expected 429", outcome(FeedbackOutcome{Status: 429, ExpectedThrottle: true}), true},
+		{"503", outcome(FeedbackOutcome{Status: 503}), true},
+		{"reset storm", func(h *HostRateLimiter) {
+			for range resetStormThreshold {
+				h.Feedback(host, reset)
+			}
+		}, true},
+		{"CDN edge after the slow start", func(h *HostRateLimiter) { h.PreArm(host, "cloudfront") }, true},
+		{"block, then clean answers", func(h *HostRateLimiter) {
+			h.Feedback(host, FeedbackOutcome{Status: 403, WAFBlocked: true})
+			for range 500 {
+				h.Feedback(host, FeedbackOutcome{Status: 200})
+			}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHostRateLimiter(HostRateLimiterConfig{MaxPerHost: 16, WafAutoArm: true, EvictInterval: time.Hour})
+			defer func() { _ = h.Close() }()
+			if h.PreArmLocalTarget([]string{"http://" + host + ":8080/"}) != host {
+				t.Fatal("local target not pre-armed")
+			}
+			tc.do(h)
+			if got := h.Cautioned(host); got != tc.want {
+				t.Fatalf("Cautioned = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	var none *HostRateLimiter
+	if none.Cautioned(host) {
+		t.Fatal("nil limiter cautioned a host")
+	}
+}
