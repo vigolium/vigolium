@@ -8,12 +8,17 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+
+	"github.com/miekg/dns"
 )
 
 const (
 	dnsOK       = 0
 	dnsNXDomain = 3
 )
+
+// dohLimit is how many queries are in flight at once.
+const dohLimit = 16
 
 // dnsAnswer is one DNS answer. Records are the data of the asked type only,
 // without final dots and TXT quoting.
@@ -37,11 +42,11 @@ type dohClient struct {
 func newDoHClient(client *http.Client) *dohClient {
 	return &dohClient{
 		http: client, urls: []string{"https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"},
-		cache: map[string]dnsAnswer{}, sem: make(chan struct{}, 16),
+		cache: map[string]dnsAnswer{}, sem: make(chan struct{}, dohLimit),
 	}
 }
 
-var dnsTypeCodes = map[string]int{"NS": 2, "PTR": 12, "MX": 15, "TXT": 16, "CAA": 257}
+var dnsTypeCodes = map[string]int{"A": 1, "NS": 2, "PTR": 12, "MX": 15, "TXT": 16, "AAAA": 28, "CAA": 257}
 
 // lookup asks for one record type. An error means no resolver gave a verdict; a
 // name or record that does not exist is an answer.
@@ -101,20 +106,8 @@ func cleanRecord(s string) string {
 
 // reverseName is the name a PTR lookup asks for.
 func reverseName(a netip.Addr) string {
-	a = a.Unmap()
-	raw := a.AsSlice()
-	var sb strings.Builder
-	for i := len(raw) - 1; i >= 0; i-- {
-		if a.Is4() {
-			fmt.Fprintf(&sb, "%d.", raw[i])
-		} else {
-			fmt.Fprintf(&sb, "%x.%x.", raw[i]&0xf, raw[i]>>4)
-		}
-	}
-	if a.Is4() {
-		return sb.String() + "in-addr.arpa"
-	}
-	return sb.String() + "ip6.arpa"
+	name, _ := dns.ReverseAddr(a.WithZone("").String())
+	return strings.TrimSuffix(name, ".")
 }
 
 // PTRRecord is a hostname an address points back to.
@@ -130,30 +123,22 @@ func ReverseDNS(ctx context.Context, client *http.Client, addrs []netip.Addr, on
 }
 
 func (c *dohClient) reverse(ctx context.Context, addrs []netip.Addr, onHit func(PTRRecord)) *Result[PTRRecord] {
-	found := make([][]PTRRecord, len(addrs))
 	var mu sync.Mutex
-	tasks := make([]task, len(addrs))
-	for i, a := range addrs {
-		tasks[i] = task{"doh", a.String(), func(ctx context.Context) error {
-			ans, err := c.lookup(ctx, reverseName(a), "PTR")
-			if err != nil {
-				return err
+	return lookupEach(ctx, "doh", dohLimit, addrStrings(addrs), func(ctx context.Context, i int) ([]PTRRecord, error) {
+		ans, err := c.lookup(ctx, reverseName(addrs[i]), "PTR")
+		if err != nil {
+			return nil, err
+		}
+		var found []PTRRecord
+		mu.Lock()
+		defer mu.Unlock()
+		for _, h := range ans.Records {
+			r := PTRRecord{IP: addrs[i].String(), Hostname: strings.ToLower(h)}
+			found = append(found, r)
+			if onHit != nil {
+				onHit(r)
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			for _, h := range ans.Records {
-				r := PTRRecord{IP: a.String(), Hostname: strings.ToLower(h)}
-				found[i] = append(found[i], r)
-				if onHit != nil {
-					onHit(r)
-				}
-			}
-			return nil
-		}}
-	}
-	res := &Result[PTRRecord]{Items: []PTRRecord{}, Sources: []string{"doh"}, Errors: runTasks(ctx, tasks, newRedactor(nil))}
-	for _, f := range found {
-		res.Items = append(res.Items, f...)
-	}
-	return res
+		}
+		return found, nil
+	})
 }

@@ -199,6 +199,8 @@ var machineContractRows = map[string]contractRow{
 	// Kit.
 	"kit harvest":     {skip: "needs the network: queries public URL archives (wayback, commoncrawl, …)"},
 	"recon apps":      {skip: "needs the network: queries Digital Asset Links"},
+	"recon cdn":       {skip: "resolves names in public DNS"},
+	"recon cluster":   {skip: "needs the network: downloads the AS table"},
 	"recon dns":       {skip: "needs the network: queries public DNS resolvers"},
 	"recon ptr":       {skip: "needs the network: queries public DNS resolvers"},
 	"recon tenant":    {skip: "needs the network: queries identity providers"},

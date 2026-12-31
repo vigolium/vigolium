@@ -39,24 +39,6 @@ type Host struct {
 	Sources []string `json:"sources"`
 }
 
-// SourceError is one source's failure, with any API key removed.
-type SourceError struct {
-	Source string `json:"source"`
-	// Query is the domain, address or search it was asked about.
-	Query string `json:"query,omitempty"`
-	Error string `json:"error"`
-}
-
-// SubdomainResult is the outcome for every domain asked about.
-type SubdomainResult struct {
-	Hosts []Host
-	// Ran are the sources that sent a query; NoKey those that need a key and
-	// have none.
-	Ran    []string
-	NoKey  []string
-	Errors []SourceError
-}
-
 // subfinderRateLimits mirrors the per-source limits subfinder's CLI applies by
 // default; its library applies none.
 var subfinderRateLimits = map[string]struct {
@@ -173,7 +155,7 @@ func planSubdomains(sources, exclude []string, all bool, keys map[string][]strin
 // passive sources. onHost, when set, is called once per host as it is first
 // seen, from one goroutine at a time. A failing source is reported in Errors;
 // the returned error is only for a run that could not start.
-func Subdomains(ctx context.Context, cfg *ToolConfig, domains []string, o SubdomainOptions, onHost func(Host)) (*SubdomainResult, error) {
+func Subdomains(ctx context.Context, cfg *ToolConfig, domains []string, o SubdomainOptions, onHost func(Host)) (*Result[Host], error) {
 	o = o.withConfig(cfg)
 	keys := SubfinderKeys(cfg)
 	plan := planSubdomains(o.Sources, o.Exclude, o.All, keys)
@@ -210,18 +192,8 @@ func (o SubdomainOptions) withConfig(cfg *ToolConfig) SubdomainOptions {
 	if o.Proxy == "" {
 		o.Proxy = cfg.flagString("proxy")
 	}
-	if o.Timeout <= 0 {
-		o.Timeout = time.Duration(cfg.flagInt("timeout")) * time.Second
-	}
-	if o.Timeout <= 0 {
-		o.Timeout = 30 * time.Second
-	}
-	if o.MaxTime <= 0 {
-		o.MaxTime = time.Duration(cfg.flagInt("max-time")) * time.Minute
-	}
-	if o.MaxTime <= 0 {
-		o.MaxTime = 3 * time.Minute
-	}
+	o.Timeout = firstPositive(o.Timeout, time.Duration(cfg.flagInt("timeout"))*time.Second, 30*time.Second)
+	o.MaxTime = firstPositive(o.MaxTime, time.Duration(cfg.flagInt("max-time"))*time.Minute, 3*time.Minute)
 	return o
 }
 
@@ -245,7 +217,7 @@ func runDomain(ctx context.Context, domain string, plan subdomainPlan, keys map[
 		wg.Go(func() {
 			agent := passive.NewWithProviderConfig(plan.subfinder, nil, false, false, keys)
 			results := agent.EnumerateSubdomainsWithCtx(ctx, domain, o.Proxy, 0, int(o.Timeout.Seconds()), o.MaxTime,
-				passive.WithCustomRateLimit(rateLimits()), passive.WithMaxResponseBodySize(ctMaxBody))
+				passive.WithCustomRateLimit(rateLimits()), passive.WithMaxResponseBodySize(maxBody))
 			for r := range results {
 				if r.Type == subscraping.Error {
 					c.fail(domain, r.Source, r.Error)
@@ -310,21 +282,19 @@ func (c *hostCollector) fail(domain, source string, err error) {
 	c.errs = append(c.errs, SourceError{Source: source, Query: domain, Error: c.redact.text(err.Error())})
 }
 
-func (c *hostCollector) result(plan subdomainPlan) *SubdomainResult {
-	res := &SubdomainResult{
-		Hosts:  []Host{},
-		Ran:    slices.Sorted(slices.Values(append(slices.Clone(plan.native), plan.subfinder...))),
-		NoKey:  append([]string{}, plan.noKey...),
-		Errors: append([]SourceError{}, c.errs...),
+func (c *hostCollector) result(plan subdomainPlan) *Result[Host] {
+	res := &Result[Host]{
+		Items:   []Host{},
+		Sources: slices.Sorted(slices.Values(append(slices.Clone(plan.native), plan.subfinder...))),
+		NoKey:   append([]string{}, plan.noKey...),
+		Errors:  append([]SourceError{}, c.errs...),
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.seen)) {
 		h := *c.seen[name]
 		slices.Sort(h.Sources)
-		res.Hosts = append(res.Hosts, h)
+		res.Items = append(res.Items, h)
 	}
-	slices.SortFunc(res.Errors, func(a, b SourceError) int {
-		return strings.Compare(a.Source+"\x00"+a.Query, b.Source+"\x00"+b.Query)
-	})
+	sortErrors(res.Errors)
 	return res
 }
 

@@ -1,7 +1,7 @@
 # Recon: look a target up without touching it
 
 `vigolium recon` asks third parties what they already know about a target. It
-sends nothing to the target and stores nothing: no database, no project.
+sends nothing to the target and stores nothing about it: no database, no project.
 
 | Command | Answers | Sources |
 |---|---|---|
@@ -9,9 +9,11 @@ sends nothing to the target and stores nothing: no database, no project.
 | `recon search <query>` | exposed hosts | uncover's engines: Shodan, Censys, FOFA and others |
 | `recon urls <domain>` | known URLs | Wayback, Common Crawl, OTX, Arquivo, GhostArchive, urlscan, VirusTotal, IntelX |
 | `recon ports <ip\|cidr>` | open ports, software, CVE ids | Shodan InternetDB |
-| `recon asn <asn\|ip\|org>` | address ranges | RIPEstat, bgp.he.net, asnlookup.com, ipinfo.io |
+| `recon asn <asn\|ip\|org>` | address ranges | RIPEstat, bgp.he.net, asnlookup.com, ipinfo.io, iptoasn.com |
 | `recon ptr <ip\|cidr>` | hostnames addresses point back to | public DNS |
-| `recon related <domain\|org>` | domains with a possible common owner, graded | Cert Spotter, crt.sh, BuiltWith, ViewDNS; checked in DNS and RDAP |
+| `recon cdn <ip\|cidr\|domain>` | which addresses are a CDN, web firewall or cloud | provider ranges built in; public DNS for names |
+| `recon cluster <ip\|cidr\|domain>` | addresses grouped by the AS announcing them | iptoasn.com table; public DNS for names |
+| `recon related <domain\|org\|tracking-id>` | domains with a possible common owner, graded | Cert Spotter, crt.sh, BuiltWith, ViewDNS; checked in DNS and RDAP |
 | `recon tenant <domain>` | sign-in tenants | Microsoft, Okta, Auth0 |
 | `recon dns <domain>` | mail spoofing protection, mail and SaaS vendors | public DNS |
 | `recon apps <domain>` | Android apps the site vouches for | Google Digital Asset Links |
@@ -19,11 +21,12 @@ sends nothing to the target and stores nothing: no database, no project.
 | `recon keys` | which API keys were found | local config files |
 
 Input is arguments, `-T` files, or one per line on stdin. Output is one value per
-line (tab-separated for `dns` and `tenant`), so commands chain:
+line (tab-separated for `cdn`, `cluster`, `dns` and `tenant`), so commands chain:
 
 ```bash
 vigolium recon subs example.com | vigolium recon urls -
 vigolium recon asn AS64500 | vigolium recon ports -
+vigolium recon subs example.com | vigolium recon cdn - --exclude-cdn   # possible origin servers
 ```
 
 `--format tsv` prints columns, and `-j` every field.
@@ -54,6 +57,19 @@ collects candidate domains, then checks each in DNS and RDAP.
 
 `confirmed` needs two strong signals, `likely` one strong or two supporting ones,
 `possible` one supporting signal. `lapsed` domains have no nameservers.
+
+## Tracking ids
+
+`recon related` also takes an analytics or ad identifier, such as `UA-12345678` or
+`GTM-ABC123`, and lists the domains BuiltWith has seen it on. The `tag:` evidence
+of a domain lookup shows which identifiers to follow.
+
+## The AS table
+
+`recon cluster`, and `recon asn` for a company name, read iptoasn.com's public
+domain table. It is about 11 MB, downloaded once a week and kept in
+`~/.cache/vigolium` (or under `$VIGOLIUM_STATE_DIR/cache`). When a download fails,
+the older copy is used.
 
 ## API keys
 

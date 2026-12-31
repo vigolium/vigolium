@@ -1,6 +1,8 @@
 package osint
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -135,7 +137,7 @@ func TestSubdomainsFromCertificateLogs(t *testing.T) {
 		SubdomainOptions{Sources: []string{"crtsh", "certspotter"}, ct: ct}, func(h Host) { streamed = append(streamed, h.Host) })
 	require.NoError(t, err)
 	var hosts []string
-	for _, h := range res.Hosts {
+	for _, h := range res.Items {
 		hosts = append(hosts, h.Host)
 		assert.Equal(t, []string{"crtsh"}, h.Sources)
 	}
@@ -201,9 +203,10 @@ func TestInternetDB(t *testing.T) {
 	db.baseURL, db.retryWait = srv.URL+"/", time.Millisecond
 	addrs, err := PortTargets([]string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"})
 	require.NoError(t, err)
-	hosts, errs := db.Lookup(context.Background(), addrs, nil)
-	require.Len(t, hosts, 1)
-	assert.Equal(t, []int{80, 443}, hosts[0].Ports)
+	res := db.Lookup(context.Background(), addrs, nil)
+	require.Len(t, res.Items, 1)
+	assert.Equal(t, []int{80, 443}, res.Items[0].Ports)
+	errs := res.Errors
 	require.Len(t, errs, 2) // unknown address 192.0.2.2 is not a failure
 	assert.Contains(t, errs[0].Error, "rate limited")
 	assert.Contains(t, errs[1].Error, "500")
@@ -248,6 +251,7 @@ func TestNetworks(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewNetworkClient(srv.Client(), plainPages(srv))
+	c.table = testASNTable(t)
 	c.ripestatURL, c.bgpheURL, c.asnlookupURL, c.ipinfoURL = srv.URL+"/data", srv.URL, srv.URL, srv.URL
 	ctx := context.Background()
 
@@ -273,7 +277,7 @@ func TestNetworks(t *testing.T) {
 	for _, n := range res.Items {
 		values = append(values, n.Value())
 	}
-	assert.ElementsMatch(t, []string{"203.0.113.0/24", "AS64500"}, values)
+	assert.ElementsMatch(t, []string{"203.0.113.0/24", "AS64500", "192.0.2.0/25", "192.0.2.128/26"}, values, "bgp.he.net's and the AS table's")
 
 	_, err = c.Networks(ctx, []string{"Example"}, []string{"ipinfo"})
 	require.Error(t, err)
@@ -345,6 +349,8 @@ func TestRelated(t *testing.T) {
 			_, _ = fmt.Fprint(w, `[{"id":6,"issuer_name":"O=Let's Encrypt"},{"id":7,"issuer_name":"CN=Some CA"},{"id":8,"issuer_name":"CN=DigiCert EV RSA CA G2"}]`)
 		case r.URL.Path == "/crt" && q.Get("O") == "Example, Inc.":
 			_, _ = fmt.Fprint(w, `[{"common_name":"www.org.net"},{"common_name":"shop.org.net"},{"common_name":"dead.org"},{"common_name":"printer.internal"}]`)
+		case r.URL.Path == "/bw/tag/UA-111111":
+			_, _ = fmt.Fprint(w, `<h1>UA-111111</h1>Connected Domains<table><tr><td><a href="/relationships/www.other.com">www.other.com</a></td></tr></table>`)
 		case strings.HasPrefix(r.URL.Path, "/bw/"):
 			_, _ = fmt.Fprint(w, builtwithPage)
 		case r.URL.Path == "/viewdns":
@@ -405,6 +411,15 @@ func TestRelated(t *testing.T) {
 
 	_, err = c.Related(ctx, []string{"Example Inc"}, RelatedOptions{Sources: []string{"builtwith"}})
 	require.Error(t, err)
+
+	// A tracking id is only looked up on BuiltWith.
+	res, err = c.Related(ctx, []string{"ua-111111"}, RelatedOptions{NoVerify: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"builtwith"}, res.Sources)
+	require.Len(t, res.Items, 1)
+	assert.Equal(t, []string{"tag:UA-111111"}, res.Items[0].Evidence)
+	assert.False(t, tagPattern.MatchString("ACME-1"))
+	assert.True(t, tagPattern.MatchString("GTM-KLQXL8V"))
 }
 
 func TestDNSFacts(t *testing.T) {
@@ -624,4 +639,87 @@ func TestPrefixesIn(t *testing.T) {
 	assert.Equal(t, []string{"192.0.2.0/24", "2001:db8::/32"}, prefixesIn(`["192.0.2.0/24","2001:db8::/32","x/99","1.2.3/8"]`))
 	_, err := netip.ParsePrefix("192.0.2.0/24")
 	require.NoError(t, err)
+}
+
+// testASNTable serves a small table, and fails the test if it is downloaded
+// more than once.
+func testASNTable(t *testing.T) *asnTable {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write([]byte("192.0.2.0\t192.0.2.191\t64500\tNL\tEXAMPLE - Example, Inc.\n" +
+		"192.0.2.192\t192.0.2.255\t0\tNone\tNot routed\n" +
+		"198.51.100.0\t198.51.100.255\t64501\tUS\tOTHER\n" +
+		"2001:db8::\t2001:db8::ffff\t64501\tUS\tOTHER\n"))
+	require.NoError(t, zw.Close())
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		assert.EqualValues(t, 1, hits.Add(1), "the table is downloaded once")
+		_, _ = w.Write(buf.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+	return &asnTable{http: srv.Client(), url: srv.URL, path: filepath.Join(t.TempDir(), "cache", asnTableFile)}
+}
+
+func TestClusterAndEdges(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fakeDNS(w, r, map[string][]string{"A www.example.com": {"192.0.2.7", "198.51.100.1"}, "A cdn.example.com": {"104.16.0.1"}})
+	}))
+	defer srv.Close()
+	doh := newDoHClient(srv.Client())
+	doh.urls = []string{srv.URL}
+	ctx := context.Background()
+
+	table := testASNTable(t)
+	in := []string{"192.0.2.0/30", "192.0.2.7", "192.0.2.200", "www.example.com", "gone.example.com"}
+	res, err := cluster(ctx, doh, table, in)
+	require.NoError(t, err)
+	require.Empty(t, res.Errors)
+	require.Len(t, res.Items, 3, "%+v", res.Items)
+	assert.Equal(t, AddressCluster{ASN: "AS64500", Org: "EXAMPLE - Example, Inc.", Country: "NL", Count: 5, Hosts: []string{"www.example.com"},
+		IPs: []string{"192.0.2.0", "192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.7"}}, res.Items[0])
+	assert.Equal(t, []string{"192.0.2.200"}, res.Items[1].IPs)
+	assert.Empty(t, res.Items[1].ASN, "nobody announces it")
+	assert.Equal(t, "AS64501", res.Items[2].ASN)
+
+	// A second run reads the copy on disk; one too old is replaced, and still
+	// serves when the download fails.
+	again := &asnTable{http: table.http, url: "http://127.0.0.1:1", path: table.path}
+	ranges, err := again.load(ctx)
+	require.NoError(t, err)
+	assert.Len(t, ranges, 3)
+	old := time.Now().Add(-2 * asnTableMaxAge)
+	require.NoError(t, os.Chtimes(table.path, old, old))
+	again.ranges = nil
+	_, err = again.load(ctx)
+	require.NoError(t, err)
+	_, err = (&asnTable{http: table.http, url: "http://127.0.0.1:1"}).load(ctx)
+	require.Error(t, err)
+
+	edge, err := edges(ctx, doh, []string{"cdn.example.com", "192.0.2.7"})
+	require.NoError(t, err)
+	assert.Equal(t, []EdgeAddr{
+		{Query: "cdn.example.com", IP: "104.16.0.1", Kind: edge.Items[0].Kind, Provider: "cloudflare"},
+		{Query: "192.0.2.7", IP: "192.0.2.7", Kind: "none"},
+	}, edge.Items)
+	assert.True(t, edge.Items[0].Fronted())
+	_, err = edges(ctx, doh, []string{"10.0.0.0/8"})
+	require.ErrorContains(t, err, "smaller ranges")
+	_, err = edges(ctx, doh, []string{"not a host"})
+	require.Error(t, err)
+}
+
+func TestRangePrefixes(t *testing.T) {
+	for _, tc := range [][]string{
+		{"192.0.2.0", "192.0.2.255", "192.0.2.0/24"},
+		{"192.0.2.1", "192.0.2.4", "192.0.2.1/32", "192.0.2.2/31", "192.0.2.4/32"},
+		{"0.0.0.0", "255.255.255.255", "0.0.0.0/0"},
+		{"2001:db8::", "2001:db8::ffff", "2001:db8::/112"},
+	} {
+		var got []string
+		for _, p := range rangePrefixes(netip.MustParseAddr(tc[0]), netip.MustParseAddr(tc[1])) {
+			got = append(got, p.String())
+		}
+		assert.Equal(t, tc[2:], got)
+	}
 }

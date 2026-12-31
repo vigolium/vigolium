@@ -65,22 +65,15 @@ func runReconSubs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	stream := !globalJSON && format != "tsv"
+	line := reconPrinter(format)
 	res, err := osint.Subdomains(cmdContext(cmd), cfg, domains, osint.SubdomainOptions{
 		Sources: reconSources, Exclude: reconExclude, All: reconAll,
 		Timeout: reconTimeout, MaxTime: reconMaxTime, Proxy: globalProxy,
-	}, func(h osint.Host) {
-		if stream {
-			fmt.Println(h.Host)
-		}
-	})
+	}, func(h osint.Host) { line(h.Host) })
 	if err != nil {
 		return err
 	}
-	return reconOutput[osint.Host]{
-		shaping: reconSubsShaping, format: format, items: res.Hosts, streamed: true,
-		extras: reconExtras{Queries: domains, Sources: res.Ran, SkippedNoKey: res.NoKey, SourceErrors: res.Errors},
-	}.emit(cmd)
+	return reconResult(reconSubsShaping, format, domains, res, nil).emit(cmd)
 }
 
 // --- search ---
@@ -119,23 +112,14 @@ func runReconSearch(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return usageErrorf("%v; see `vigolium recon keys`", err)
 	}
-	stream := !globalJSON && format != "tsv"
-	printed := map[string]bool{}
+	line := reconPrinter(format)
 	res, err := osint.Search(cmdContext(cmd), cfg, engines, queries, osint.SearchOptions{
 		Limit: reconLimit, Timeout: reconTimeout, Proxy: globalProxy,
-	}, func(e osint.Exposure) {
-		if v := e.Value(); stream && !printed[v] {
-			printed[v] = true
-			fmt.Println(v)
-		}
-	})
+	}, func(e osint.Exposure) { line(e.Value()) })
 	if err != nil {
 		return err
 	}
-	return reconOutput[osint.Exposure]{
-		shaping: reconSearchShaping, format: format, items: res.Exposures, streamed: true,
-		extras: reconExtras{Queries: queries, Sources: res.Engines, SourceErrors: res.Errors},
-	}.emit(cmd)
+	return reconResult(reconSearchShaping, format, queries, res, nil).emit(cmd)
 }
 
 // --- ports ---
@@ -171,29 +155,24 @@ func runReconPorts(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
-	stream := !globalJSON && format != "tsv"
-	db := osint.NewInternetDB(reconClient())
-	hosts, errs := db.Lookup(cmdContext(cmd), addrs, func(h osint.HostPorts) {
-		if !stream {
-			return
-		}
+	line := reconPrinter(format)
+	res := osint.NewInternetDB(reconClient()).Lookup(cmdContext(cmd), addrs, func(h osint.HostPorts) {
 		if reconHosts {
 			for _, n := range h.Hostnames {
-				fmt.Println(n)
+				line(n)
 			}
 			return
 		}
 		for _, p := range h.Ports {
 			// AddrPort brackets IPv6, so the line is always host:port.
 			if a, err := netip.ParseAddr(h.IP); err == nil && p > 0 && p < 65536 {
-				fmt.Println(netip.AddrPortFrom(a, uint16(p)))
+				line(netip.AddrPortFrom(a, uint16(p)).String())
 			}
 		}
 	})
-	return reconOutput[osint.HostPorts]{
-		shaping: reconPortsShaping, format: format, items: hosts, streamed: true,
-		extras: reconExtras{Queries: queries, Sources: []string{"internetdb"}, SourceErrors: errs, asked: len(addrs)},
-	}.emit(cmd)
+	out := reconResult(reconPortsShaping, format, queries, res, nil)
+	out.extras.asked = len(addrs)
+	return out.emit(cmd)
 }
 
 // --- asn ---
@@ -205,9 +184,11 @@ var reconASNCmd = &cobra.Command{
 
   AS13335            every prefix the AS announces (RIPEstat, bgp.he.net, asnlookup.com)
   1.1.1.1, 1.1.1.0/24  the announced prefix it is in, with its AS and owner (RIPEstat, ipinfo.io)
-  "Example Inc"      AS numbers and prefixes registered under that name (bgp.he.net search)
+  "Example Inc"      AS numbers and prefixes registered under that name (iptoasn.com's
+                     table, bgp.he.net search)
 
-A name search matches loosely; check the org column before scanning a range.`,
+A name search matches loosely; check the org column before scanning a range. The
+iptoasn.com table (11 MB) is downloaded once a week and kept in ~/.cache/vigolium.`,
 	Example: "  vigolium recon asn AS13335\n" +
 		"  vigolium recon asn 1.1.1.1 -j\n" +
 		"  vigolium recon asn 'Example Inc' --format tsv",
@@ -232,23 +213,21 @@ func runReconASN(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
-	return reconOutput[osint.Network]{
-		shaping: reconASNShaping, format: format, items: res.Items, value: osint.Network.Value,
-		extras: reconExtras{Queries: queries, Sources: res.Sources, SourceErrors: res.Errors},
-	}.emit(cmd)
+	return reconResult(reconASNShaping, format, queries, res, osint.Network.Value).emit(cmd)
 }
 
 // --- related ---
 
 var reconRelatedCmd = &cobra.Command{
-	Use:   "related [domain|org...|-]",
+	Use:   "related [domain|org|tracking-id...|-]",
 	Short: "Find and grade other domains that may have the same owner",
 	Long: `Look for domains connected to a domain or an organization name:
 
   certs      certificates issued to the company, whose name is read from the domain's
              own certificates or given with --name; and names sharing a certificate
   whois      reverse WHOIS on ViewDNS.info; also takes a registrant email
-  builtwith  domains that carried the same analytics or ad identifiers
+  builtwith  domains that carried the same analytics or ad identifiers; also takes
+             one identifier, such as UA-12345678 or GTM-ABC123
 
 Each domain is then checked in public DNS and RDAP and graded:
 
@@ -266,6 +245,7 @@ minutes; --name saves most of that. ViewDNS often refuses automated visitors. Se
 ` + osint.ViewDNSKeyEnv + ` to use its API.`,
 	Example: "  vigolium recon related example.com -j\n" +
 		"  vigolium recon related example.com --name 'Example, Inc.' --min-grade likely\n" +
+		"  vigolium recon related UA-12345678 --no-verify\n" +
 		"  vigolium recon related 'Example Inc' --sources certs --no-verify",
 	RunE: withInterruptContext(runReconRelated),
 }
@@ -320,11 +300,9 @@ func runReconRelated(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(os.Stderr, "%s similar registered names, for --name if they are yours: %s\n", terminal.InfoSymbol(), strings.Join(res.SimilarNames, "; "))
 		}
 	}
-	return reconOutput[osint.RelatedDomain]{
-		shaping: reconRelatedShaping, format: format, items: res.Items, value: func(r osint.RelatedDomain) string { return r.Domain },
-		extras: reconExtras{Queries: queries, Sources: res.Sources, SourceErrors: res.Errors},
-		more:   []envOpt{withExtra("names", append([]string{}, res.Names...)), withExtra("similar_names", append([]string{}, res.SimilarNames...))},
-	}.emit(cmd)
+	out := reconResult(reconRelatedShaping, format, queries, &res.Result, func(r osint.RelatedDomain) string { return r.Domain })
+	out.more = []envOpt{withExtra("names", append([]string{}, res.Names...)), withExtra("similar_names", append([]string{}, res.SimilarNames...))}
+	return out.emit(cmd)
 }
 
 // --- code ---
@@ -359,25 +337,14 @@ func runReconCode(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	tokens := osint.SubfinderKeys(cfg)["github"]
-	if t := os.Getenv("GITHUB_TOKEN"); t != "" {
-		tokens = []string{t}
-	}
-	sources, skipped := reconSources, []string(nil)
-	if len(sources) == 0 && len(tokens) == 0 {
-		sources, skipped = []string{"grepapp", "sourcegraph"}, []string{"github"}
-	}
 	pages, client := reconPages()
 	defer pages.Close()
-	res, err := osint.NewCodeClient(client, pages, tokens).
-		CodeSearch(cmdContext(cmd), queries, sources, reconPagesMax)
+	res, err := osint.NewCodeClient(client, pages, osint.GitHubTokens(cfg)).
+		CodeSearch(cmdContext(cmd), queries, reconSources, reconPagesMax)
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
-	return reconOutput[osint.CodeMatch]{
-		shaping: reconCodeShaping, format: format, items: res.Items, value: func(m osint.CodeMatch) string { return m.URL },
-		extras: reconExtras{Queries: queries, Sources: res.Sources, SkippedNoKey: skipped, SourceErrors: res.Errors},
-	}.emit(cmd)
+	return reconResult(reconCodeShaping, format, queries, res, func(m osint.CodeMatch) string { return m.URL }).emit(cmd)
 }
 
 // --- keys ---
@@ -478,44 +445,34 @@ func runReconKeys(cmd *cobra.Command, _ []string) error {
 func init() {
 	reconCmd.AddCommand(reconSubsCmd, reconSearchCmd, reconPortsCmd, reconASNCmd, reconRelatedCmd, reconCodeCmd, reconKeysCmd)
 
-	registerReconFlags(reconSubsCmd, "domains")
+	registerReconFlags(reconSubsCmd, "domains", "Time to wait for one request (default subfinder's config, else 30s)")
 	f := reconSubsCmd.Flags()
 	f.StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated)")
 	f.StringSliceVar(&reconExclude, "exclude-sources", nil, "Leave these sources out (comma-separated)")
 	f.BoolVar(&reconAll, "all", false, "Also use the sources subfinder leaves out by default as slow")
 	f.StringVar(&reconProviderConfig, "provider-config", "", "subfinder "+providerConfigUsage)
-	f.DurationVar(&reconTimeout, "timeout", 0, "Time to wait for one request (default subfinder's config, else 30s)")
 	f.DurationVar(&reconMaxTime, "max-time", 0, "Time to spend on one domain (default subfinder's config, else 3m)")
 
-	registerReconFlags(reconSearchCmd, "queries")
+	registerReconFlags(reconSearchCmd, "queries", "Time to wait for one request (default uncover's config, else 30s)")
 	f = reconSearchCmd.Flags()
 	f.StringSliceVarP(&reconEngines, "engine", "e", nil, "Engines to ask (comma-separated), or all for every one with a key: "+strings.Join(osint.Engines(), ", "))
 	f.IntVar(&reconLimit, "limit", 0, "Results per engine and query (default uncover's config, else 100)")
 	f.StringVar(&reconProviderConfig, "provider-config", "", "uncover "+providerConfigUsage)
-	f.DurationVar(&reconTimeout, "timeout", 0, "Time to wait for one request (default uncover's config, else 30s)")
 
-	registerReconFlags(reconPortsCmd, "addresses or CIDR ranges")
-	f = reconPortsCmd.Flags()
-	f.BoolVar(&reconHosts, "hostnames", false, "Print the hostnames seen on the addresses instead of ip:port")
-	f.DurationVar(&reconTimeout, "timeout", 0, "Time to wait for one request (default 30s)")
+	registerReconFlags(reconPortsCmd, "addresses or CIDR ranges", reconRequestTimeout)
+	reconPortsCmd.Flags().BoolVar(&reconHosts, "hostnames", false, "Print the hostnames seen on the addresses instead of ip:port")
 
-	registerReconFlags(reconASNCmd, "AS numbers, addresses or organization names")
-	registerReconPageFlags(reconASNCmd)
-	reconASNCmd.Flags().StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated): "+strings.Join(osint.NetworkSources, ", "))
+	registerReconPageFlags(reconASNCmd, "AS numbers, addresses or organization names", osint.NetworkSources)
 
-	registerReconFlags(reconRelatedCmd, "domains or organization names")
-	registerReconPageFlags(reconRelatedCmd)
-	reconRelatedCmd.Flags().StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated): "+strings.Join(osint.RelatedSources, ", "))
+	registerReconPageFlags(reconRelatedCmd, "domains, organization names or tracking ids", osint.RelatedSources)
 	f = reconRelatedCmd.Flags()
 	f.StringArrayVar(&reconNames, "name", nil, "Company name to search certificates for, instead of the one on the domain's certificates (repeatable)")
 	f.BoolVar(&reconNoVerify, "no-verify", false, "Skip the DNS and RDAP checks")
 	f.StringVar(&reconMinGrade, "min-grade", osint.GradeLapsed, "Leave out domains graded below this: "+strings.Join(osint.Grades, ", "))
 	f.IntVar(&reconMaxDomains, "max-domains", 200, "Check at most this many domains in DNS and RDAP, best supported first")
 
-	registerReconFlags(reconCodeCmd, "texts")
-	registerReconPageFlags(reconCodeCmd)
+	registerReconPageFlags(reconCodeCmd, "texts", osint.CodeSources)
 	f = reconCodeCmd.Flags()
-	f.StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated): "+strings.Join(osint.CodeSources, ", "))
 	f.IntVar(&reconPagesMax, "max-pages", 3, "Result pages to read per source and text")
 	f.StringVar(&reconProviderConfig, "provider-config", "", "subfinder "+providerConfigUsage)
 

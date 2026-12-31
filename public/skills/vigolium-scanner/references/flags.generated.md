@@ -128,6 +128,8 @@ run `vigolium <command> -h`.
 - [vigolium recon](#vigolium-recon)
 - [vigolium recon apps](#vigolium-recon-apps)
 - [vigolium recon asn](#vigolium-recon-asn)
+- [vigolium recon cdn](#vigolium-recon-cdn)
+- [vigolium recon cluster](#vigolium-recon-cluster)
 - [vigolium recon code](#vigolium-recon-code)
 - [vigolium recon dns](#vigolium-recon-dns)
 - [vigolium recon keys](#vigolium-recon-keys)
@@ -2362,9 +2364,41 @@ Find the address ranges of an AS number, address or organization
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--no-browser` | - | bool | `false` | Never open a page in Chrome when the plain request is refused |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
-| `--sources` | - | stringSlice | - | Only these sources (comma-separated): ripestat, bgphe, asnlookup, ipinfo |
+| `--sources` | - | stringSlice | - | Only these sources (comma-separated): ripestat, bgphe, asnlookup, ipinfo, iptoasn |
 | `--target-file` | `-T` | stringArray | - | File of AS numbers, addresses or organization names, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to wait for one page (default 40s) |
+
+## vigolium recon cdn
+
+Usage: `vigolium recon cdn [ip|cidr|domain...|-]`
+
+Tell CDN and web firewall addresses from possible origin servers
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
+| `--exclude-cdn` | - | bool | `false` | Leave CDN and web firewall addresses out: possible origin servers |
+| `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--only-cdn` | - | bool | `false` | Keep only CDN and web firewall addresses |
+| `--target-file` | `-T` | stringArray | - | File of addresses, CIDR ranges or domains, one per line (repeatable) |
+| `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
+
+## vigolium recon cluster
+
+Usage: `vigolium recon cluster [ip|cidr|domain...|-]`
+
+Group addresses by the network that announces them
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
+| `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--target-file` | `-T` | stringArray | - | File of addresses, CIDR ranges or domains, one per line (repeatable) |
+| `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
 
 ## vigolium recon code
 
@@ -2446,7 +2480,7 @@ List the hostnames addresses point back to
 
 ## vigolium recon related
 
-Usage: `vigolium recon related [domain|org...|-]`
+Usage: `vigolium recon related [domain|org|tracking-id...|-]`
 
 Find and grade other domains that may have the same owner
 
@@ -2462,7 +2496,7 @@ Find and grade other domains that may have the same owner
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--no-verify` | - | bool | `false` | Skip the DNS and RDAP checks |
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated): certs, whois, builtwith |
-| `--target-file` | `-T` | stringArray | - | File of domains or organization names, one per line (repeatable) |
+| `--target-file` | `-T` | stringArray | - | File of domains, organization names or tracking ids, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to wait for one page (default 40s) |
 
 ## vigolium recon search
@@ -2533,7 +2567,7 @@ Collect known URLs from archives and indexes
 | `--full` | - | bool | `false` | Return everything: no shape thinning, no per-domain cap, all Common Crawl indexes |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
-| `--sources` | - | stringSlice | - | Only these sources (comma-separated): wayback, commoncrawl, alienvault, arquivo, ghostarchive, urlscan, virustotal, intelx |
+| `--sources` | - | stringSlice | - | Only these sources (comma-separated): wayback, commoncrawl, alienvault, arquivo, urlscan, virustotal, ghostarchive, intelx |
 | `--target-file` | `-T` | stringArray | - | File of domains, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to spend on the whole harvest (default 5m) |
 

@@ -476,6 +476,10 @@ func init() {
 		Description: "One row per fact (type email, spf, spf-dead-include, mail, dkim, caa, saas) with the DNS record it was read from."})
 	registerCommandSchema(contract.Command{Name: "recon ptr", Item: osint.PTRRecord{}, Extras: reconExtras{},
 		Description: "One row per hostname an address points back to; addresses without one have no row."})
+	registerCommandSchema(contract.Command{Name: "recon cdn", Item: osint.EdgeAddr{}, Extras: reconExtras{},
+		Description: "One row per address and what it was given as; kind is cdn, waf, cloud or none."})
+	registerCommandSchema(contract.Command{Name: "recon cluster", Item: osint.AddressCluster{}, Extras: reconExtras{},
+		Description: "One row per AS announcing some of the addresses, the largest first; no asn when nobody announces them."})
 	registerCommandSchema(contract.Command{Name: "recon apps", Item: osint.LinkedApp{}, Extras: reconExtras{},
 		Description: "One row per Android app or site a host declares in its Digital Asset Links."})
 	registerCommandSchema(contract.Command{Name: "recon code", Item: osint.CodeMatch{}, Extras: reconExtras{},

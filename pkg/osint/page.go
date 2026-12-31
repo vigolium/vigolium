@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/vigolium/vigolium/internal/scratch"
 	"github.com/vigolium/vigolium/pkg/cftbrowser"
 	"github.com/vigolium/vigolium/pkg/harvester"
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 )
 
 // errBotCheck is a page that never got past the site's bot check. It is an error
@@ -27,8 +27,6 @@ var errBotCheck = errors.New("blocked by the site's bot check")
 const (
 	pageMaxBody = 32 << 20
 	pagePoll    = 500 * time.Millisecond
-	// Several sites refuse Go's default User-Agent outright.
-	pageUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 )
 
 // PageFetcher reads pages of sites that have no API. It asks with a plain HTTP
@@ -74,35 +72,22 @@ func NewPageFetcher(timeout time.Duration, proxy string, useBrowser bool, browse
 // of the plain request, then the browser's HTML (or, for a JSON document, its
 // text).
 func (f *PageFetcher) Get(ctx context.Context, rawURL string, ready func(string) bool) (string, error) {
-	body, status, err := f.plain(ctx, rawURL)
-	if err == nil && status == http.StatusOK && ready(body) {
-		return body, nil
+	// Several sites refuse Go's default User-Agent outright.
+	body, err := get(ctx, f.client, rawURL, map[string]string{"User-Agent": httpmsg.BuiltinUserAgent}, pageMaxBody)
+	if err == nil && ready(string(body)) {
+		return string(body), nil
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if f.browserPath == "" {
-		if err != nil {
+		status := statusCode(err)
+		if status == 0 {
 			return "", err
 		}
 		return "", fmt.Errorf("%w (HTTP %d, and no browser to retry with)", errBotCheck, status)
 	}
 	return f.viaBrowser(ctx, rawURL, ready)
-}
-
-func (f *PageFetcher) plain(ctx context.Context, rawURL string) (string, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return "", 0, err
-	}
-	req.Header.Set("User-Agent", pageUserAgent)
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return "", 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, pageMaxBody))
-	return string(raw), resp.StatusCode, err
 }
 
 func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready func(string) bool) (string, error) {

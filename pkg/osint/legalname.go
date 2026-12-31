@@ -6,7 +6,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -105,19 +104,7 @@ func (c *ctClient) legalNames(ctx context.Context, domain string) ([]string, err
 func (c *ctClient) subjectOrg(ctx context.Context, id int64) (string, error) {
 	c.crtShMu.Lock()
 	defer c.crtShMu.Unlock()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s?d=%d", c.crtShURL, id), nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", statusError{req.URL.Host, resp.StatusCode}
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := get(ctx, c.http, fmt.Sprintf("%s?d=%d", c.crtShURL, id), nil, 1<<20)
 	if err != nil {
 		return "", err
 	}

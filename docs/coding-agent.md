@@ -504,7 +504,7 @@ row name, or flattens a single object back to the top level, for one release.
 | `skills get` | read | `[{name, description, embed_path, content, references?}]`; `--ref <file>` (or `<skill>/references/<file>.md`): `[{name, path, content}]` per reference; `--list-refs`: `[{name, path, bytes, lines}]` | — | — (was raw markdown; still is without `-j`) |
 | `kit secret-scan` | read | matches | `files_scanned`, `count` | `matches` |
 | `kit harvest` | read | urls | `domains`, `sources`, `count`, `stats`, `limits`, `source_errors` | `urls` |
-| `recon subs` / `search` / `ports` / `asn` / `ptr` / `related` / `tenant` / `dns` / `apps` / `code` | read | one row per host, exposure, address, range, hostname, domain, tenant, DNS fact, app or file, each with its source(s) | `queries`, `sources`, `skipped_no_key`, `source_errors` (`[{source, query?, error}]`); `related` adds `names`, `similar_names` | — |
+| `recon subs` / `search` / `ports` / `asn` / `ptr` / `cdn` / `cluster` / `related` / `tenant` / `dns` / `apps` / `code` | read | one row per host, exposure, address, range, hostname, network, domain, tenant, DNS fact, app or file, each with its source(s) | `queries`, `sources`, `skipped_no_key`, `source_errors` (`[{source, query?, error}]`); `related` adds `names`, `similar_names` | — |
 | `recon urls` | read | `[{url}]` | as the other `recon` lookups, plus `stats`, `limits` | — |
 | `recon keys` | read | `[{tool, provider, keys, from}]`, `keys` being a count; never a key | `files`, `searched_dirs` | — |
 | `kit oast new` / `poll` | read | urls / interactions | `server`, `session`, `count` | `urls` / `interactions` |

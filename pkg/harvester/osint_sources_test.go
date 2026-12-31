@@ -119,3 +119,14 @@ func TestSelectCollections(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, selectCollections(idx, 2, 2026))
 	assert.Equal(t, []string{"a", "b", "c"}, selectCollections(idx, -1, 2026))
 }
+
+// OnlyDomain drops foreign URLs before the caps, so they never use up a
+// domain's share.
+func TestOnlyDomain(t *testing.T) {
+	sh := newShaper(Options{MaxURLs: 1, OnlyDomain: true}.resolve())
+	_, ok := sh.admit("example.com", "https://notexample.com/a")
+	assert.False(t, ok)
+	_, ok = sh.admit("example.com", "https://API.example.com:8443/x")
+	assert.True(t, ok)
+	assert.Equal(t, 1, sh.stats.Invalid)
+}

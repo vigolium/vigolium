@@ -384,6 +384,8 @@ var nextOffsetExempt = map[string]string{
 	"dns":             "sends DNS queries: a second page would resolve again",
 	"recon apps":      reconUnpaged,
 	"recon asn":       reconUnpaged,
+	"recon cdn":       reconUnpaged,
+	"recon cluster":   reconUnpaged,
 	"recon dns":       reconUnpaged,
 	"recon ptr":       reconUnpaged,
 	"recon tenant":    reconUnpaged,

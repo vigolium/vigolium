@@ -28,7 +28,6 @@ const engineInternetDB = "shodan-idb"
 // SearchOptions configures Search. Zero values fall back to uncover's
 // config.yaml, then to the built-in defaults.
 type SearchOptions struct {
-	Engines []string
 	// Limit bounds the results per engine and query.
 	Limit   int
 	Timeout time.Duration
@@ -59,13 +58,6 @@ func (e Exposure) Value() string {
 		return h
 	}
 	return net.JoinHostPort(h, strconv.Itoa(e.Port))
-}
-
-// SearchResult is the outcome of every query on every engine.
-type SearchResult struct {
-	Exposures []Exposure
-	Engines   []string
-	Errors    []SourceError
 }
 
 // Engines lists every engine name Search accepts.
@@ -151,20 +143,10 @@ func ResolveEngines(cfg *ToolConfig, requested []string) ([]string, error) {
 // Search runs each query on each engine from ResolveEngines. onHit, when set, is
 // called once per distinct exposure, from one goroutine at a time. An engine
 // that fails is reported in Errors.
-func Search(ctx context.Context, cfg *ToolConfig, engines, queries []string, o SearchOptions, onHit func(Exposure)) (*SearchResult, error) {
+func Search(ctx context.Context, cfg *ToolConfig, engines, queries []string, o SearchOptions, onHit func(Exposure)) (*Result[Exposure], error) {
 	quietProjectDiscovery()
-	if o.Limit <= 0 {
-		o.Limit = cfg.flagInt("limit", "l")
-	}
-	if o.Limit <= 0 {
-		o.Limit = 100
-	}
-	if o.Timeout <= 0 {
-		o.Timeout = time.Duration(cfg.flagInt("timeout")) * time.Second
-	}
-	if o.Timeout <= 0 {
-		o.Timeout = 30 * time.Second
-	}
+	o.Limit = firstPositive(o.Limit, cfg.flagInt("limit", "l"), 100)
+	o.Timeout = firstPositive(o.Timeout, time.Duration(cfg.flagInt("timeout"))*time.Second, 30*time.Second)
 	if o.Proxy == "" {
 		o.Proxy = cfg.flagString("proxy")
 	}
@@ -197,7 +179,7 @@ func Search(ctx context.Context, cfg *ToolConfig, engines, queries []string, o S
 		wg     sync.WaitGroup
 		seen   = map[Exposure]bool{}
 		redact = newRedactor(keys)
-		res    = &SearchResult{Exposures: []Exposure{}, Engines: engines, Errors: []SourceError{}}
+		res    = &Result[Exposure]{Items: []Exposure{}, Sources: engines, Errors: []SourceError{}}
 	)
 	fail := func(engine string, err error) {
 		mu.Lock()
@@ -236,7 +218,7 @@ func Search(ctx context.Context, cfg *ToolConfig, engines, queries []string, o S
 					if !seen[e] {
 						seen[e] = true
 						count++
-						res.Exposures = append(res.Exposures, e)
+						res.Items = append(res.Items, e)
 						if onHit != nil {
 							onHit(e)
 						}
@@ -247,13 +229,13 @@ func Search(ctx context.Context, cfg *ToolConfig, engines, queries []string, o S
 		})
 	}
 	wg.Wait()
-	slices.SortFunc(res.Exposures, func(a, b Exposure) int {
+	slices.SortFunc(res.Items, func(a, b Exposure) int {
 		if c := strings.Compare(a.Value(), b.Value()); c != 0 {
 			return c
 		}
 		return strings.Compare(a.Source+a.Query, b.Source+b.Query)
 	})
-	slices.SortFunc(res.Errors, func(a, b SourceError) int { return strings.Compare(a.Source, b.Source) })
+	sortErrors(res.Errors)
 	return res, nil
 }
 

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -55,9 +53,9 @@ func Tenants(ctx context.Context, client *http.Client, domains, sources []string
 }
 
 func (c *tenantClient) tenants(ctx context.Context, domains, sources []string) (*Result[Tenant], error) {
-	selected, unknown := pick(TenantSources, sources)
-	if unknown != "" {
-		return nil, fmt.Errorf("unknown source %q (want %s)", unknown, strings.Join(TenantSources, ", "))
+	selected, err := pick(TenantSources, sources)
+	if err != nil {
+		return nil, err
 	}
 	var (
 		mu    sync.Mutex
@@ -92,7 +90,7 @@ func (c *tenantClient) tenants(ctx context.Context, domains, sources []string) (
 			}})
 		}
 	}
-	errs := runTasks(ctx, tasks, newRedactor(nil))
+	errs := runTasks(ctx, taskLimit, tasks, newRedactor(nil))
 	return &Result[Tenant]{Items: mergeTenants(items), Sources: taskSources(tasks), Errors: errs}, nil
 }
 
@@ -114,24 +112,15 @@ type oidcConfig struct {
 	Error  string `json:"error"`
 }
 
-func (c *tenantClient) oidc(ctx context.Context, base string) (oidcConfig, int, error) {
-	var cfg oidcConfig
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/.well-known/openid-configuration", nil)
-	if err != nil {
-		return cfg, 0, err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return cfg, 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
+// oidc reads a tenant's public sign-in configuration, and the status it came with.
+func (c *tenantClient) oidc(ctx context.Context, base string) (cfg oidcConfig, status int, err error) {
+	raw, err := get(ctx, c.http, base+"/.well-known/openid-configuration", nil, 1<<20)
+	if status = statusCode(err); status == 0 {
 		return cfg, 0, err
 	}
 	// Refusals are not always JSON; the status decides then.
 	_ = json.Unmarshal(raw, &cfg)
-	return cfg, resp.StatusCode, nil
+	return cfg, status, nil
 }
 
 func (c *tenantClient) microsoft(ctx context.Context, domain string, emit func(Tenant)) error {
@@ -164,7 +153,7 @@ func (c *tenantClient) microsoft(ctx context.Context, domain string, emit func(T
 		}
 		t.Region = cfg.Region
 	case cfg.Error != "invalid_tenant":
-		err = statusError{"login.microsoftonline.com", status}
+		err = statusError{host: "login.microsoftonline.com", code: status}
 	}
 	emit(t)
 	return err
@@ -172,22 +161,26 @@ func (c *tenantClient) microsoft(ctx context.Context, domain string, emit func(T
 
 // byName checks whether tenants with the domain's name exist.
 func (c *tenantClient) byName(ctx context.Context, domain, provider string, hosts []string, emit func(Tenant)) error {
-	var errs []error
-	for _, h := range hosts {
-		cfg, status, err := c.oidc(ctx, c.hostURL(h))
-		switch {
-		case err != nil:
-			errs = append(errs, err)
-		case status == http.StatusOK:
-			// A tenant answers with its own name; a catch-all page does not.
-			if u, perr := url.Parse(cfg.Issuer); perr == nil && strings.EqualFold(u.Hostname(), h) {
-				emit(Tenant{Domain: domain, Provider: provider, Tenant: h, Confidence: tenantNameMatch})
+	errs := make([]error, len(hosts))
+	var wg sync.WaitGroup
+	for i, h := range hosts {
+		wg.Go(func() {
+			cfg, status, err := c.oidc(ctx, c.hostURL(h))
+			switch {
+			case err != nil:
+				errs[i] = err
+			case status == http.StatusOK:
+				// A tenant answers with its own name; a catch-all page does not.
+				if u, perr := url.Parse(cfg.Issuer); perr == nil && strings.EqualFold(u.Hostname(), h) {
+					emit(Tenant{Domain: domain, Provider: provider, Tenant: h, Confidence: tenantNameMatch})
+				}
+			case status == http.StatusForbidden, status == http.StatusNotFound:
+				// How Okta and Auth0 say there is no such tenant.
+			default:
+				errs[i] = statusError{host: h, code: status}
 			}
-		case status == http.StatusForbidden, status == http.StatusNotFound:
-			// How Okta and Auth0 say there is no such tenant.
-		default:
-			errs = append(errs, statusError{h, status})
-		}
+		})
 	}
+	wg.Wait()
 	return errors.Join(errs...)
 }

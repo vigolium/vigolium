@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -28,8 +26,8 @@ var reconCmd = &cobra.Command{
 	Use:   "recon",
 	Short: "Look a target up in public sources, without touching it",
 	Long: `recon asks public and keyed third-party sources what they already know about a
-target. It sends nothing to the target, and it stores nothing: no database, no
-project.
+target. It sends nothing to the target, and it stores nothing about it: no
+database, no project.
 
   vigolium recon subs <domain...>          subdomains (subfinder's sources, certificate logs)
   vigolium recon search <query...>         exposed hosts from search engines (uncover)
@@ -37,6 +35,8 @@ project.
   vigolium recon ports <ip|cidr...>        open ports Shodan's InternetDB has seen
   vigolium recon asn <asn|ip|org...>       address ranges of an AS, an address or an organization
   vigolium recon ptr <ip|cidr...>          hostnames addresses point back to
+  vigolium recon cdn <ip|domain...>        which addresses are a CDN, web firewall or cloud
+  vigolium recon cluster <ip|domain...>    addresses grouped by the AS that announces them
   vigolium recon related <domain|org...>   other domains that may have the same owner, graded
   vigolium recon tenant <domain...>        Microsoft 365, Okta and Auth0 tenants
   vigolium recon dns <domain...>           mail spoofing protection, mail and SaaS vendors
@@ -45,7 +45,7 @@ project.
   vigolium recon keys                      which subfinder and uncover keys were found
 
 Input is arguments, -T files, or one per line on stdin. Output is one value per
-line (dns and tenant: tab-separated), ready to pipe; -j has every field and which source said it. A source that
+line (cdn, cluster, dns and tenant: tab-separated), ready to pipe; -j has every field and which source said it. A source that
 fails is reported on stderr and in source_errors.
 
 API keys come from the config files subfinder and uncover already use.`,
@@ -67,18 +67,28 @@ func init() {
 // reconUnpaged is why a recon result has no --offset.
 const reconUnpaged = "asks third parties: a second page would ask them again"
 
+// reconRequestTimeout is the --timeout help of commands that send small requests.
+const reconRequestTimeout = "Time to wait for one request (default 30s)"
+
 // registerReconFlags adds the flags every recon lookup takes.
-func registerReconFlags(cmd *cobra.Command, input string) {
+func registerReconFlags(cmd *cobra.Command, input, timeoutUsage string) {
 	f := cmd.Flags()
 	f.StringArrayVarP(&globalTargetFiles, "target-file", "T", nil, "File of "+input+", one per line (repeatable)")
+	f.DurationVar(&reconTimeout, "timeout", 0, timeoutUsage)
 	registerRowShapingFlags(f)
 	registerTSVFlags(f)
 }
 
-func registerReconPageFlags(cmd *cobra.Command) {
-	f := cmd.Flags()
-	f.DurationVar(&reconTimeout, "timeout", 0, "Time to wait for one page (default 40s)")
-	f.BoolVar(&reconNoBrowser, "no-browser", false, "Never open a page in Chrome when the plain request is refused")
+func registerReconSources(cmd *cobra.Command, known []string) {
+	cmd.Flags().StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated): "+strings.Join(known, ", "))
+}
+
+// registerReconPageFlags is registerReconFlags for a command that also reads
+// sites without an API.
+func registerReconPageFlags(cmd *cobra.Command, input string, sources []string) {
+	registerReconFlags(cmd, input, "Time to wait for one page (default 40s)")
+	registerReconSources(cmd, sources)
+	cmd.Flags().BoolVar(&reconNoBrowser, "no-browser", false, "Never open a page in Chrome when the plain request is refused")
 }
 
 // reconExtras are the top-level keys of every `recon -j` document.
@@ -117,19 +127,13 @@ func reconInput(args []string, normalize func(string) string) ([]string, error) 
 		if err != nil {
 			return nil, fmt.Errorf("reading stdin: %w", err)
 		}
-		sc := kitLineScanner(bytes.NewReader(data))
-		for sc.Scan() {
-			if line := strings.TrimSpace(sc.Text()); isTargetLine(line) {
-				raw = append(raw, line)
-			}
-		}
-		if err := sc.Err(); err != nil {
-			return nil, fmt.Errorf("reading stdin: %w", err)
-		}
+		raw = append(raw, targetLinesFrom(string(data))...)
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, r := range raw {
-		if v := normalize(strings.TrimSpace(r)); v != "" && !slices.Contains(out, v) {
+		if v := normalize(strings.TrimSpace(r)); v != "" && !seen[v] {
+			seen[v] = true
 			out = append(out, v)
 		}
 	}
@@ -162,14 +166,38 @@ type reconOutput[T any] struct {
 	shaping rowShaping
 	format  string
 	items   []T
-	value   func(T) string // the plain line
-	// streamed: the plain lines were printed as they arrived.
-	streamed bool
+	// value is the plain line; nil when the lines were printed as they arrived.
+	value func(T) string
 	// count is the number of results when items were streamed and not kept.
 	count      int
 	extras     reconExtras
 	more       []envOpt // further top-level keys
 	limitsNote []string // limits hit, for stderr
+}
+
+// reconResult is the output of a lookup. value is nil when the plain lines were
+// printed as they arrived.
+func reconResult[T any](shaping rowShaping, format string, queries []string, res *osint.Result[T], value func(T) string) reconOutput[T] {
+	return reconOutput[T]{
+		shaping: shaping, format: format, items: res.Items, value: value,
+		extras: reconExtras{Queries: queries, Sources: res.Sources, SkippedNoKey: res.NoKey, SourceErrors: res.Errors},
+	}
+}
+
+// reconStreams reports whether output is plain lines, which can be printed as
+// they arrive.
+func reconStreams(format string) bool { return !globalJSON && format != "tsv" }
+
+// reconPrinter prints each distinct plain line once, and nothing in the other
+// formats.
+func reconPrinter(format string) func(string) {
+	seen := map[string]bool{}
+	return func(v string) {
+		if v != "" && !seen[v] && reconStreams(format) {
+			seen[v] = true
+			fmt.Println(v)
+		}
+	}
 }
 
 func (o reconOutput[T]) emit(cmd *cobra.Command) error {
@@ -200,13 +228,10 @@ func (o reconOutput[T]) emit(cmd *cobra.Command) error {
 		if err := o.shaping.emitTSV(o.items); err != nil {
 			return err
 		}
-	case !o.streamed:
-		seen := map[string]bool{}
+	case o.value != nil:
+		line := reconPrinter(o.format)
 		for _, it := range o.items {
-			if v := o.value(it); v != "" && !seen[v] {
-				seen[v] = true
-				fmt.Println(v)
-			}
+			line(o.value(it))
 		}
 	}
 	if !globalJSON && !globalSilent {
@@ -279,4 +304,11 @@ func reconReach(hosts bool) reachTrait {
 		r.Targets = []targetSpec{{Positional: positionalEach, Kind: targetHost}, {Flag: "target-file", Kind: targetFile}}
 	}
 	return r
+}
+
+// reconTrait is a networked recon command whose rows are item's; drop names the
+// fields left out of the default -j listing.
+func reconTrait(item any, drop ...string) commandTrait {
+	return commandTrait{Kind: kindRead, DB: dbNone, SendsTraffic: true,
+		Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(item).drop(drop...)}
 }

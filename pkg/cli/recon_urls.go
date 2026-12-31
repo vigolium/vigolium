@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -42,7 +41,7 @@ func newHarvestRun(requested []string, wide bool) (*harvestRun, error) {
 			names = config.DefaultExternalHarvesterConfig().Sources
 		}
 		if wide {
-			names = append(names, "ghostarchive", "urlscan", "virustotal", "intelx")
+			names = append(names, harvester.SourceNames()...)
 		}
 	}
 	for i, n := range names {
@@ -55,14 +54,7 @@ func newHarvestRun(requested []string, wide bool) (*harvestRun, error) {
 		if err != nil {
 			return nil, err
 		}
-		found := osint.SubfinderKeys(cfg)
-		for name, dst := range map[string]*string{
-			"urlscan": &keys.URLScan, "virustotal": &keys.VirusTotal, "alienvault": &keys.AlienVault, "intelx": &keys.IntelX,
-		} {
-			if *dst == "" && len(found[name]) > 0 {
-				*dst = found[name][0]
-			}
-		}
+		keys.FillFrom(osint.SubfinderKeys(cfg))
 		keys.AnonymousURLScan = true
 	}
 	r := &harvestRun{sources: harvester.BuildSources(names, keys, globalProxy), options: settings.ExternalHarvester.HarvesterOptions()}
@@ -79,8 +71,6 @@ func newHarvestRun(requested []string, wide bool) (*harvestRun, error) {
 	}
 	return r, nil
 }
-
-var reconURLSources = []string{"wayback", "commoncrawl", "alienvault", "arquivo", "ghostarchive", "urlscan", "virustotal", "intelx"}
 
 var reconURLsCmd = &cobra.Command{
 	Use:   "urls [domain...|-]",
@@ -121,8 +111,8 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	for _, s := range reconSources {
-		if !slices.Contains(reconURLSources, strings.ToLower(strings.TrimSpace(s))) {
-			return usageErrorf("unknown source %q (want one of %s)", s, strings.Join(reconURLSources, ", "))
+		if !slices.Contains(harvester.SourceNames(), strings.ToLower(strings.TrimSpace(s))) {
+			return usageErrorf("unknown source %q (want one of %s)", s, strings.Join(harvester.SourceNames(), ", "))
 		}
 	}
 	domains, err := reconInput(args, hostOfNameOrURL)
@@ -133,21 +123,16 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	run.options.OnlyDomain = true
 	if reconURLsFull {
 		run.options.PerShape, run.options.MaxURLs = -1, -1
 		run.options.CDXMaxRows, run.options.CCCollections = -1, -1
 	}
 	h := harvester.New(run.sources, cmp.Or(reconTimeout, 5*time.Minute)).WithOptions(run.options)
-	stream := !globalJSON && format != "tsv"
+	stream := reconStreams(format)
 	items := []reconURL{}
-	n, foreign := 0, 0
+	n := 0
 	for u := range h.Harvest(cmdContext(cmd), domains) {
-		// urlscan and archived redirects also name the page that led to the
-		// domain, or that it led to.
-		if !reconURLInDomains(u, domains) {
-			foreign++
-			continue
-		}
 		n++
 		if stream {
 			// A full harvest can be millions of lines: print, do not keep.
@@ -158,34 +143,22 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 	}
 	slices.SortFunc(items, func(a, b reconURL) int { return strings.Compare(a.URL, b.URL) })
 	st := h.Stats()
-	st.Kept -= foreign
-	st.Invalid += foreign
 	limits := st.Limits
 	if limits == nil {
 		limits = []string{}
 	}
 	return reconOutput[reconURL]{
-		shaping: reconURLsShaping, format: format, items: items, count: n, streamed: true,
+		shaping: reconURLsShaping, format: format, items: items, count: n,
 		extras:     reconExtras{Queries: domains, Sources: run.names, SkippedNoKey: run.noKey, SourceErrors: harvestErrors(st.SourceErrors)},
 		more:       []envOpt{withExtra("stats", newKitHarvestStats(st)), withExtra("limits", limits)},
 		limitsNote: limits,
 	}.emit(cmd)
 }
 
-func reconURLInDomains(rawURL string, domains []string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return slices.ContainsFunc(domains, func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) })
-}
-
 func init() {
 	reconCmd.AddCommand(reconURLsCmd)
-	registerReconFlags(reconURLsCmd, "domains")
+	registerReconFlags(reconURLsCmd, "domains", "Time to spend on the whole harvest (default 5m)")
+	registerReconSources(reconURLsCmd, harvester.SourceNames())
 	f := reconURLsCmd.Flags()
-	f.StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated): "+strings.Join(reconURLSources, ", "))
 	f.BoolVar(&reconURLsFull, "full", false, "Return everything: no shape thinning, no per-domain cap, all Common Crawl indexes")
-	f.DurationVar(&reconTimeout, "timeout", 0, "Time to spend on the whole harvest (default 5m)")
 }

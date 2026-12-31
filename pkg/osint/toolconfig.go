@@ -43,7 +43,6 @@ type ConfigFile struct {
 
 // ToolConfig is the merged configuration of one tool.
 type ToolConfig struct {
-	Tool string
 	// Files are the files that were read, newest first.
 	Files []ConfigFile
 	// Providers maps a lowercase provider name to its keys, exactly as the tool
@@ -92,7 +91,6 @@ func ConfigDirs(tool string) []string {
 // is an error rather than a silent absence of keys.
 func LoadToolConfig(tool, providerFile string) (*ToolConfig, error) {
 	cfg := &ToolConfig{
-		Tool:         tool,
 		Providers:    map[string][]string{},
 		ProviderFrom: map[string]string{},
 		flags:        map[string]any{},

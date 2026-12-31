@@ -2,13 +2,9 @@ package osint
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -38,36 +34,33 @@ type HostPorts struct {
 func PortTargets(in []string) ([]netip.Addr, error) {
 	var out []netip.Addr
 	seen := map[netip.Addr]bool{}
-	add := func(a netip.Addr) error {
-		if seen[a] {
-			return nil
-		}
-		if len(out) == MaxPortTargets {
-			return fmt.Errorf("more than %d addresses; pass smaller ranges", MaxPortTargets)
-		}
-		seen[a] = true
-		out = append(out, a)
-		return nil
-	}
 	for _, s := range in {
-		if a, err := netip.ParseAddr(s); err == nil {
-			if err := add(a.Unmap()); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
+		p, ok := parseRange(s)
+		if !ok {
 			return nil, fmt.Errorf("%q is not an IP address or CIDR range", s)
 		}
-		p = p.Masked()
 		for a := p.Addr(); a.IsValid() && p.Contains(a); a = a.Next() {
-			if err := add(a); err != nil {
-				return nil, err
+			if seen[a] {
+				continue
 			}
+			if len(out) == MaxPortTargets {
+				return nil, fmt.Errorf("more than %d addresses; pass smaller ranges", MaxPortTargets)
+			}
+			seen[a] = true
+			out = append(out, a)
 		}
 	}
 	return out, nil
+}
+
+// parseRange reads an address, as a range of one, or a CIDR range.
+func parseRange(s string) (netip.Prefix, bool) {
+	if a, err := netip.ParseAddr(s); err == nil {
+		a = a.Unmap().WithZone("")
+		return netip.PrefixFrom(a, a.BitLen()), true
+	}
+	p, err := netip.ParsePrefix(s)
+	return p.Masked(), err == nil
 }
 
 // InternetDB looks addresses up in Shodan's InternetDB, a free keyless service
@@ -86,91 +79,30 @@ func NewInternetDB(client *http.Client) *InternetDB {
 // Lookup asks about each address. Those InternetDB has no data for are left out
 // of the result. onHost, when set, is called per host from one goroutine at a
 // time.
-func (d *InternetDB) Lookup(ctx context.Context, addrs []netip.Addr, onHost func(HostPorts)) ([]HostPorts, []SourceError) {
-	var (
-		mu    sync.Mutex
-		wg    sync.WaitGroup
-		found = make([]*HostPorts, len(addrs))
-		errs  = make([]error, len(addrs))
-		next  = make(chan int)
-	)
-	for range internetDBWorkers {
-		wg.Go(func() {
-			for i := range next {
-				h, err := d.one(ctx, addrs[i])
-				found[i], errs[i] = h, err
-				if h != nil && onHost != nil {
-					mu.Lock()
-					onHost(*h)
-					mu.Unlock()
-				}
-			}
-		})
-	}
-	for i := range addrs {
-		next <- i
-	}
-	close(next)
-	wg.Wait()
-
-	hosts, failures := []HostPorts{}, []SourceError{}
-	for i := range addrs {
-		if found[i] != nil {
-			hosts = append(hosts, *found[i])
+func (d *InternetDB) Lookup(ctx context.Context, addrs []netip.Addr, onHost func(HostPorts)) *Result[HostPorts] {
+	var mu sync.Mutex
+	return lookupEach(ctx, "internetdb", internetDBWorkers, addrStrings(addrs), func(ctx context.Context, i int) ([]HostPorts, error) {
+		var h HostPorts
+		err := getJSONRetry(ctx, d.client, d.baseURL+addrs[i].String(), nil, &h, retryPolicy{attempts: internetDBAttempts, limitWait: d.retryWait})
+		if statusCode(err) == http.StatusNotFound {
+			return nil, nil
 		}
-		if errs[i] != nil {
-			failures = append(failures, SourceError{Source: "internetdb", Query: addrs[i].String(), Error: errs[i].Error()})
-		}
-	}
-	return hosts, failures
-}
-
-func (d *InternetDB) one(ctx context.Context, a netip.Addr) (*HostPorts, error) {
-	for attempt := 1; ; attempt++ {
-		if err := ctx.Err(); err != nil {
+		if err != nil {
 			return nil, err
 		}
-		h, wait, err := d.try(ctx, a)
-		if wait == 0 {
-			return h, err
+		if onHost != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			onHost(h)
 		}
-		if attempt == internetDBAttempts {
-			return nil, errors.New("rate limited by InternetDB")
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait * time.Duration(attempt)):
-		}
-	}
+		return []HostPorts{h}, nil
+	})
 }
 
-// try sends one request. A non-zero wait means it was rate limited.
-func (d *InternetDB) try(ctx context.Context, a netip.Addr) (*HostPorts, time.Duration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+a.String(), nil)
-	if err != nil {
-		return nil, 0, err
+func addrStrings(addrs []netip.Addr) []string {
+	out := make([]string, len(addrs))
+	for i, a := range addrs {
+		out[i] = a.String()
 	}
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		h := &HostPorts{}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(h); err != nil {
-			return nil, 0, err
-		}
-		return h, 0, nil
-	case http.StatusNotFound:
-		return nil, 0, nil
-	case http.StatusTooManyRequests:
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 && s <= 60 {
-			return nil, time.Duration(s) * time.Second, nil
-		}
-		return nil, d.retryWait, nil
-	default:
-		return nil, 0, statusError{req.URL.Host, resp.StatusCode}
-	}
+	return out
 }

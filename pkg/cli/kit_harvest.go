@@ -44,7 +44,7 @@ JSON object under -j).`,
 
 func init() {
 	f := kitHarvestCmd.Flags()
-	f.StringSliceVar(&kitHarvestSources, "source", nil, "Override sources (comma-separated): wayback, commoncrawl, alienvault, arquivo, urlscan, virustotal, ghostarchive, intelx")
+	f.StringSliceVar(&kitHarvestSources, "source", nil, "Override sources (comma-separated): "+strings.Join(harvester.SourceNames(), ", "))
 	f.DurationVar(&kitHarvestTimeout, "timeout", 5*time.Minute, "Overall harvest timeout")
 	kitCmd.AddCommand(kitHarvestCmd)
 }

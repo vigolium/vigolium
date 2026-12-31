@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -96,6 +97,7 @@ type RelatedClient struct {
 	pages      *PageFetcher
 	http       *http.Client
 	viewdnsKey string
+	companies  memo[companyFacts]
 
 	viewdnsAPIURL, viewdnsURL, builtwithURL, gleifURL string
 }
@@ -161,13 +163,13 @@ func registrable(host string) string {
 	return apex
 }
 
-// Related finds domains connected to each query, a domain or an organization
-// name (builtwith only knows domains; whois also takes a registrant email), then
-// checks each in DNS and RDAP and grades it.
+// Related finds domains connected to each query, a domain, an organization name
+// (not for builtwith; whois also takes a registrant email) or a tracking id
+// (builtwith only), then checks each in DNS and RDAP and grades it.
 func (c *RelatedClient) Related(ctx context.Context, queries []string, o RelatedOptions) (*RelatedResult, error) {
-	selected, unknown := pick(RelatedSources, o.Sources)
-	if unknown != "" {
-		return nil, fmt.Errorf("unknown source %q (want %s)", unknown, strings.Join(RelatedSources, ", "))
+	selected, err := pick(RelatedSources, o.Sources)
+	if err != nil {
+		return nil, err
 	}
 	if o.Max <= 0 {
 		o.Max = 200
@@ -177,7 +179,7 @@ func (c *RelatedClient) Related(ctx context.Context, queries []string, o Related
 	for _, q := range queries {
 		isDomain := registrable(normalizeHost(q)) != ""
 		for _, s := range selected {
-			if s == "builtwith" && !isDomain {
+			if isTag := tagPattern.MatchString(q); (s == "builtwith") != isTag && (isTag || !isDomain) {
 				continue
 			}
 			tasks = append(tasks, task{s, q, func(ctx context.Context) error {
@@ -187,7 +189,7 @@ func (c *RelatedClient) Related(ctx context.Context, queries []string, o Related
 				case "whois":
 					return c.reverseWhois(ctx, q, func(n string) { col.add(q, s, n, evWhois) })
 				default:
-					return c.builtwith(ctx, normalizeHost(q), func(name, tag string) {
+					return c.builtwith(ctx, q, func(name, tag string) {
 						if tag != "" {
 							tag = evTag + tag
 						}
@@ -198,10 +200,10 @@ func (c *RelatedClient) Related(ctx context.Context, queries []string, o Related
 		}
 	}
 	if len(tasks) == 0 {
-		return nil, fmt.Errorf("none of the selected sources takes an organization name")
+		return nil, fmt.Errorf("none of the selected sources can look this up: builtwith takes domains and tracking ids, the others domains and organization names")
 	}
 	redact := newRedactor(map[string][]string{"viewdns": {c.viewdnsKey}})
-	errs := runTasks(ctx, tasks, redact)
+	errs := runTasks(ctx, taskLimit, tasks, redact)
 
 	items := make([]*RelatedDomain, 0, len(col.byKey))
 	for _, r := range col.byKey {
@@ -214,21 +216,16 @@ func (c *RelatedClient) Related(ctx context.Context, queries []string, o Related
 		}
 		return strings.Compare(a.Query+"\x00"+a.Domain, b.Query+"\x00"+b.Domain)
 	})
-	lapsed := map[*RelatedDomain]bool{}
+	var lapsed map[string]bool
 	if !o.NoVerify {
-		var gone []bool
 		var verr []SourceError
-		checked := items[:min(len(items), o.Max)]
-		gone, verr = c.verify(ctx, checked, col.names)
-		for i, g := range gone {
-			lapsed[checked[i]] = g
-		}
+		lapsed, verr = c.verify(ctx, items[:min(len(items), o.Max)], col.names)
 		errs = append(errs, verr...)
 	}
 	res := &RelatedResult{Names: col.names, SimilarNames: col.similarNames}
 	res.Items = make([]RelatedDomain, 0, len(items))
 	for _, r := range items {
-		r.Grade = grade(r.Evidence, lapsed[r])
+		r.Grade = grade(r.Evidence, lapsed[r.Domain])
 		slices.Sort(r.Sources)
 		slices.Sort(r.Evidence)
 		slices.Sort(r.Hosts)
@@ -263,19 +260,40 @@ func (c *RelatedClient) certs(ctx context.Context, query string, isDomain bool, 
 	}
 	col.addNames(names)
 	for _, n := range names {
-		errs = append(errs, c.ct.crtShOrg(ctx, n, func(host string) { col.add(query, "certs", host, evOrgCert) }))
-		similar, err := similarNames(ctx, c.http, c.gleifURL, n)
-		if err == nil {
-			col.mu.Lock()
-			for _, s := range similar {
-				if !slices.Contains(names, s) {
-					col.similarNames = addUnique(col.similarNames, s)
-				}
-			}
-			col.mu.Unlock()
+		found := c.companies.get(n, func() companyFacts { return c.company(ctx, n) })
+		errs = append(errs, found.err)
+		for _, h := range found.hosts {
+			col.add(query, "certs", h, evOrgCert)
 		}
+		col.mu.Lock()
+		for _, s := range found.similar {
+			if !slices.Contains(names, s) {
+				col.similarNames = addUnique(col.similarNames, s)
+			}
+		}
+		col.mu.Unlock()
 	}
 	return errors.Join(errs...)
+}
+
+// companyFacts is what is looked up once per company name, however many of the
+// queried domains are its.
+type companyFacts struct {
+	hosts   []string // on certificates issued to it
+	similar []string
+	err     error
+}
+
+func (c *RelatedClient) company(ctx context.Context, name string) companyFacts {
+	var f companyFacts
+	rows, err := c.ct.crtShSearch(ctx, url.Values{"O": {name}, "output": {"json"}})
+	for _, r := range rows {
+		f.hosts = append(f.hosts, r.CommonName)
+	}
+	f.err = err
+	// Only suggestions: a failure costs nothing else.
+	f.similar, _ = similarNames(ctx, c.http, c.gleifURL, name)
+	return f
 }
 
 // siteFacts is what verify compares between two domains.
@@ -283,28 +301,40 @@ type siteFacts struct {
 	ns, mx, tokens []string
 	spf            string
 	reg            *registration
+	// lapsed: the domain has no nameservers.
+	lapsed bool
 }
 
-func (c *RelatedClient) siteFacts(ctx context.Context, domain string) (f siteFacts, gone bool, dnsErr, rdapErr error) {
+// siteFacts returns what could be learned, with the DNS and RDAP failures apart.
+func (c *RelatedClient) siteFacts(ctx context.Context, domain string) (f siteFacts, dnsErr, rdapErr error) {
 	// A name under a hosting platform ("app.vercel.app") is not registered on its
 	// own: it has no nameservers or registration, and that says nothing.
 	if _, icann := publicsuffix.PublicSuffix(domain); !icann {
-		return f, false, nil, nil
+		return f, nil, nil
 	}
 	ns, err := c.doh.lookup(ctx, domain, "NS")
 	if err != nil {
-		return f, false, err, nil
+		return f, err, nil
 	}
 	if len(ns.Records) == 0 {
-		return f, true, nil, nil
+		f.lapsed = true
+		return f, nil, nil
 	}
 	for _, n := range ns.Records {
 		f.ns = append(f.ns, strings.ToLower(n))
 	}
 	slices.Sort(f.ns)
-	mx, mxErr := c.doh.lookup(ctx, domain, "MX")
+
+	var (
+		wg            sync.WaitGroup
+		mx, txt       dnsAnswer
+		mxErr, txtErr error
+	)
+	wg.Go(func() { mx, mxErr = c.doh.lookup(ctx, domain, "MX") })
+	wg.Go(func() { txt, txtErr = c.doh.lookup(ctx, domain, "TXT") })
+	wg.Go(func() { f.reg, rdapErr = c.rdap.lookup(ctx, domain) })
+	wg.Wait()
 	f.mx = mxHosts(mx.Records)
-	txt, txtErr := c.doh.lookup(ctx, domain, "TXT")
 	for _, r := range txt.Records {
 		if isSPF(r) {
 			f.spf = strings.ToLower(r)
@@ -312,19 +342,24 @@ func (c *RelatedClient) siteFacts(ctx context.Context, domain string) (f siteFac
 			f.tokens = append(f.tokens, r)
 		}
 	}
-	f.reg, rdapErr = c.rdap.lookup(ctx, domain)
-	return f, false, errors.Join(mxErr, txtErr), rdapErr
+	return f, errors.Join(mxErr, txtErr), rdapErr
 }
 
 // verify adds the evidence DNS and the registries give for each domain, and
 // reports which domains have lapsed.
-func (c *RelatedClient) verify(ctx context.Context, items []*RelatedDomain, names []string) ([]bool, []SourceError) {
-	gone := make([]bool, len(items))
+func (c *RelatedClient) verify(ctx context.Context, items []*RelatedDomain, names []string) (map[string]bool, []SourceError) {
+	apexOf := func(r *RelatedDomain) string { return registrable(normalizeHost(r.Query)) }
+	facts := map[string]*siteFacts{}
+	for _, r := range items {
+		facts[r.Domain] = &siteFacts{}
+		if q := apexOf(r); q != "" {
+			facts[q] = &siteFacts{}
+		}
+	}
 	var (
-		mu   sync.Mutex
-		errs []SourceError
-		base = map[string]siteFacts{}
-		pre  []task
+		mu    sync.Mutex
+		errs  []SourceError
+		tasks []task
 	)
 	fail := func(source, domain string, err error) {
 		if err != nil {
@@ -333,45 +368,34 @@ func (c *RelatedClient) verify(ctx context.Context, items []*RelatedDomain, name
 			errs = append(errs, SourceError{Source: source, Query: domain, Error: newRedactor(nil).text(err.Error())})
 		}
 	}
-	queries := map[string]bool{}
-	for _, r := range items {
-		q := registrable(normalizeHost(r.Query))
-		if q == "" || queries[q] {
-			continue
-		}
-		queries[q] = true
-		pre = append(pre, task{"verify", q, func(ctx context.Context) error {
-			f, _, dnsErr, rdapErr := c.siteFacts(ctx, q)
-			fail("doh", q, dnsErr)
-			fail("rdap", q, rdapErr)
-			mu.Lock()
-			defer mu.Unlock()
-			base[q] = f
-			return nil
-		}})
-	}
-	runTasks(ctx, pre, newRedactor(nil))
-
-	var tasks []task
-	for i, r := range items {
-		tasks = append(tasks, task{"verify", r.Domain, func(ctx context.Context) error {
-			f, lapsed, dnsErr, rdapErr := c.siteFacts(ctx, r.Domain)
-			fail("doh", r.Domain, dnsErr)
-			fail("rdap", r.Domain, rdapErr)
-			gone[i] = lapsed
-			q := registrable(normalizeHost(r.Query))
-			for _, e := range compareSites(q, base[q], f, names) {
-				r.Evidence = addUnique(r.Evidence, e)
-			}
-			if f.reg != nil {
-				r.Registrar, r.Registrant = f.reg.Registrar, f.reg.Registrant
-			}
+	for domain, f := range facts {
+		tasks = append(tasks, task{"verify", domain, func(ctx context.Context) error {
+			var dnsErr, rdapErr error
+			*f, dnsErr, rdapErr = c.siteFacts(ctx, domain)
+			fail("doh", domain, dnsErr)
+			fail("rdap", domain, rdapErr)
 			return nil
 		}})
 	}
 	// Only a cancelled run leaves tasks undone, and its context says so.
-	runTasks(ctx, tasks, newRedactor(nil))
-	return gone, errs
+	runTasks(ctx, taskLimit, tasks, newRedactor(nil))
+	sortErrors(errs)
+
+	lapsed := map[string]bool{}
+	for _, r := range items {
+		f, q, base := facts[r.Domain], apexOf(r), siteFacts{}
+		if q != "" {
+			base = *facts[q]
+		}
+		lapsed[r.Domain] = f.lapsed
+		for _, e := range compareSites(q, base, *f, names) {
+			r.Evidence = addUnique(r.Evidence, e)
+		}
+		if f.reg != nil {
+			r.Registrar, r.Registrant = f.reg.Registrar, f.reg.Registrant
+		}
+	}
+	return lapsed, errs
 }
 
 // compareSites lists the evidence that a domain with facts f belongs to the
@@ -486,19 +510,34 @@ func (c *RelatedClient) reverseWhois(ctx context.Context, query string, emit fun
 	return nil
 }
 
-// builtwith reads the domain's relationship page: the domains that have carried
-// the same analytics, tag-manager or ad identifiers. BuiltWith already crawled
-// them, so the target itself is never fetched.
-func (c *RelatedClient) builtwith(ctx context.Context, domain string, emit func(name, evidence string)) error {
-	body, err := c.pages.Get(ctx, c.builtwithURL+url.PathEscape(domain), func(s string) bool {
-		return strings.Contains(s, "Website Relationship Profile")
-	})
+// tagPattern matches the tracking identifiers BuiltWith has pages for: Google
+// Analytics, Tag Manager, Ads and AdSense, New Relic, Optimizely, Marketo and
+// Facebook. A company name such as "ACME-1" does not match.
+var tagPattern = regexp.MustCompile(`(?i)^(UA-\d{4,}(-\d+)?|(G|GT|GTM|AW|DC|OP|NR|MK|FB)-[A-Z0-9-]*\d[A-Z0-9-]*|(CA-)?PUB-\d{10,})$`)
+
+// builtwith reads the relationship page of a domain, the domains that have
+// carried the same analytics, tag-manager or ad identifiers, or the page of one
+// identifier. BuiltWith already crawled them, so the target itself is never
+// fetched.
+func (c *RelatedClient) builtwith(ctx context.Context, query string, emit func(name, evidence string)) error {
+	page, marker := url.PathEscape(normalizeHost(query)), "Website Relationship Profile"
+	isTag := tagPattern.MatchString(query)
+	if isTag {
+		page, marker = "tag/"+url.PathEscape(strings.ToUpper(query)), "Connected Domains"
+	}
+	body, err := c.pages.Get(ctx, c.builtwithURL+page, func(s string) bool { return strings.Contains(s, marker) })
 	if err != nil {
 		return err
 	}
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(body))
 	if err != nil {
 		return err
+	}
+	if isTag {
+		doc.Find(`table td a[href^="/relationships/"]`).Each(func(_ int, a *goquery.Selection) {
+			emit(strings.TrimSpace(a.Text()), strings.ToUpper(query))
+		})
+		return nil
 	}
 	// Each related domain is a row "related-<domain>"; the next row nests the
 	// table of identifiers the two share.
@@ -510,15 +549,6 @@ func (c *RelatedClient) builtwith(ctx context.Context, domain string, emit func(
 		})
 	})
 	return nil
-}
-
-// crtShOrg lists the common names of certificates issued to an organization.
-func (c *ctClient) crtShOrg(ctx context.Context, org string, emit func(string)) error {
-	rows, err := c.crtShSearch(ctx, url.Values{"O": {org}, "output": {"json"}})
-	for _, r := range rows {
-		emit(r.CommonName)
-	}
-	return err
 }
 
 func jsonDocument(s string) bool { return json.Valid([]byte(s)) }

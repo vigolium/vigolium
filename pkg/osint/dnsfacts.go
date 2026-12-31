@@ -1,6 +1,7 @@
 package osint
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -114,19 +115,9 @@ func DNSFacts(ctx context.Context, client *http.Client, domains []string) *Resul
 }
 
 func (c *dohClient) facts(ctx context.Context, domains []string) *Result[DNSFact] {
-	found := make([][]DNSFact, len(domains))
-	tasks := make([]task, len(domains))
-	for i, d := range domains {
-		tasks[i] = task{"doh", d, func(ctx context.Context) (err error) {
-			found[i], err = c.domainFacts(ctx, d)
-			return err
-		}}
-	}
-	res := &Result[DNSFact]{Items: []DNSFact{}, Sources: []string{"doh"}, Errors: runTasks(ctx, tasks, newRedactor(nil))}
-	for _, f := range found {
-		res.Items = append(res.Items, f...)
-	}
-	return res
+	return lookupEach(ctx, "doh", taskLimit, domains, func(ctx context.Context, i int) ([]DNSFact, error) {
+		return c.domainFacts(ctx, domains[i])
+	})
 }
 
 // domainFacts returns what could be learned, with the failures of the rest.
@@ -143,10 +134,21 @@ func (c *dohClient) domainFacts(ctx context.Context, domain string) ([]DNSFact, 
 	if err != nil {
 		apex = domain
 	}
-	mx, mxErr := c.lookup(ctx, domain, "MX")
-	txt, txtErr := c.lookup(ctx, domain, "TXT")
-	dmarcRecord, inherited, dmarcErr := c.dmarc(ctx, domain, apex)
-	errs = append(errs, mxErr, txtErr, dmarcErr)
+	var (
+		wg                                       sync.WaitGroup
+		mx, txt, caa                             dnsAnswer
+		dkim                                     []DNSFact
+		dmarcRecord                              string
+		inherited                                bool
+		mxErr, txtErr, caaErr, dkimErr, dmarcErr error
+	)
+	wg.Go(func() { mx, mxErr = c.lookup(ctx, domain, "MX") })
+	wg.Go(func() { txt, txtErr = c.lookup(ctx, domain, "TXT") })
+	wg.Go(func() { caa, caaErr = c.lookup(ctx, domain, "CAA") })
+	wg.Go(func() { dkim, dkimErr = c.dkim(ctx, domain) })
+	wg.Go(func() { dmarcRecord, inherited, dmarcErr = c.dmarc(ctx, domain, apex) })
+	wg.Wait()
+	errs = append(errs, mxErr, txtErr, dmarcErr, dkimErr, caaErr)
 
 	spf := ""
 	for _, r := range txt.Records {
@@ -181,12 +183,8 @@ func (c *dohClient) domainFacts(ctx context.Context, domain string) ([]DNSFact, 
 			add("mail", v, "", h)
 		}
 	}
-	dkim, err := c.dkim(ctx, domain)
-	errs = append(errs, err)
 	facts = append(facts, dkim...)
 
-	caa, err := c.lookup(ctx, domain, "CAA")
-	errs = append(errs, err)
 	for _, r := range caa.Records {
 		if ca := caaIssuer(r); ca != "" {
 			add("caa", ca, "", r)
@@ -242,18 +240,11 @@ func emailVerdict(receivesMail bool, spf, dmarc string, inherited bool) (verdict
 	case strings.HasSuffix(strings.ToLower(strings.TrimSpace(spf)), "+all"):
 		return emailSpoofable, "SPF allows every sender (+all)"
 	case policy != "quarantine" && policy != "reject":
-		return emailSpoofable, "DMARC p=" + orNone(policy)
+		return emailSpoofable, "DMARC p=" + cmp.Or(policy, "none")
 	case sub != "quarantine" && sub != "reject":
-		return emailSubdomainsOnly, "DMARC p=" + policy + ", sp=" + orNone(sub)
+		return emailSubdomainsOnly, "DMARC p=" + policy + ", sp=" + cmp.Or(sub, "none")
 	}
 	return emailProtected, "DMARC p=" + policy
-}
-
-func orNone(s string) string {
-	if s == "" {
-		return "none"
-	}
-	return s
 }
 
 func dmarcTag(record, tag string) string {

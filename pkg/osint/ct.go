@@ -2,10 +2,7 @@ package osint
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,7 +19,6 @@ const (
 )
 
 const (
-	ctMaxBody = 64 << 20
 	// certSpotterMaxPages bounds the anonymous paging; the free tier allows
 	// only a handful of requests an hour.
 	certSpotterMaxPages = 5
@@ -47,33 +43,6 @@ func newCTClient(c *http.Client) *ctClient {
 	}
 }
 
-type statusError struct {
-	host string
-	code int
-}
-
-func (e statusError) Error() string { return fmt.Sprintf("%s answered HTTP %d", e.host, e.code) }
-
-// getJSON fetches rawURL with the given headers and decodes a 200 answer.
-func getJSON(ctx context.Context, client *http.Client, rawURL string, headers map[string]string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return statusError{req.URL.Host, resp.StatusCode}
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, ctMaxBody)).Decode(out)
-}
-
 type crtShRow struct {
 	ID         int64  `json:"id"`
 	Issuer     string `json:"issuer_name"`
@@ -87,24 +56,10 @@ type crtShRow struct {
 func (c *ctClient) crtShSearch(ctx context.Context, q url.Values) ([]crtShRow, error) {
 	c.crtShMu.Lock()
 	defer c.crtShMu.Unlock()
-	for attempt := 1; ; attempt++ {
-		var rows []crtShRow
-		err := getJSON(ctx, c.http, c.crtShURL+"?"+q.Encode(), nil, &rows)
-		if err == nil {
-			return rows, nil
-		}
-		var se statusError
-		if attempt == crtShAttempts || !errors.As(err, &se) || (se.code < 500 && se.code != http.StatusTooManyRequests) {
-			return nil, err
-		}
-		wait := time.Duration(attempt) * c.retryWait
-		if se.code == http.StatusTooManyRequests {
-			wait *= 5
-		}
-		if !sleep(ctx, wait) {
-			return nil, ctx.Err()
-		}
-	}
+	var rows []crtShRow
+	err := getJSONRetry(ctx, c.http, c.crtShURL+"?"+q.Encode(), nil, &rows,
+		retryPolicy{attempts: crtShAttempts, limitWait: 5 * c.retryWait, errorWait: c.retryWait})
+	return rows, err
 }
 
 // crtSh lists the certificate names under domain.

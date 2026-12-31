@@ -180,6 +180,8 @@ var commandReach = map[string]reachTrait{
 		Note:    "asks URL archives about the domains; nothing is sent to them",
 	},
 	"recon apps":    reconReach(true),
+	"recon cdn":     reconReach(true),
+	"recon cluster": reconReach(true),
 	"recon dns":     reconReach(true),
 	"recon ptr":     reconReach(true),
 	"recon tenant":  reconReach(true),

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,15 @@ type CodeMatch struct {
 	Snippet string `json:"snippet"`
 	Source  string `json:"source"`
 	Query   string `json:"query"`
+}
+
+// GitHubTokens returns the tokens for GitHub's code search: GITHUB_TOKEN, else
+// the github entry of subfinder's config.
+func GitHubTokens(cfg *ToolConfig) []string {
+	if t := os.Getenv("GITHUB_TOKEN"); t != "" {
+		return []string{t}
+	}
+	return SubfinderKeys(cfg)["github"]
 }
 
 // CodeClient answers CodeSearch. The URLs are overridable for tests.
@@ -51,11 +61,16 @@ func NewCodeClient(client *http.Client, pages *PageFetcher, githubTokens []strin
 var errNoGitHubToken = errors.New("needs a token: set GITHUB_TOKEN, or `github` in subfinder's provider-config.yaml")
 
 // CodeSearch looks for each query in public repositories, reading up to maxPages
-// result pages per source.
+// result pages per source. Without a token, GitHub is asked only when named.
 func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, maxPages int) (*Result[CodeMatch], error) {
-	selected, unknown := pick(CodeSources, sources)
-	if unknown != "" {
-		return nil, fmt.Errorf("unknown source %q (want %s)", unknown, strings.Join(CodeSources, ", "))
+	selected, err := pick(CodeSources, sources)
+	if err != nil {
+		return nil, err
+	}
+	var noKey []string
+	if len(sources) == 0 && len(c.tokens) == 0 {
+		noKey = []string{"github"}
+		selected = slices.DeleteFunc(slices.Clone(selected), func(s string) bool { return s == "github" })
 	}
 	var (
 		mu   sync.Mutex
@@ -93,11 +108,11 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 			return nil
 		}})
 	}
-	errs := runTasks(ctx, tasks, newRedactor(map[string][]string{"github": c.tokens}))
+	errs := runTasks(ctx, taskLimit, tasks, newRedactor(map[string][]string{"github": c.tokens}))
 	slices.SortStableFunc(out, func(a, b CodeMatch) int {
 		return strings.Compare(a.Query+"\x00"+a.Repo+"\x00"+a.Path+a.Source, b.Query+"\x00"+b.Repo+"\x00"+b.Path+b.Source)
 	})
-	return &Result[CodeMatch]{Items: out, Sources: taskSources(tasks), Errors: errs}, nil
+	return &Result[CodeMatch]{Items: out, Sources: taskSources(tasks), Errors: errs, NoKey: noKey}, nil
 }
 
 func (c *CodeClient) grepapp(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
@@ -250,7 +265,7 @@ func (c *CodeClient) sourcegraph(ctx context.Context, query string, maxPages int
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return statusError{req.URL.Host, resp.StatusCode}
+		return statusError{host: req.URL.Host, code: resp.StatusCode}
 	}
 
 	var event string
@@ -328,14 +343,4 @@ func (c *CodeClient) sourcegraph(ctx context.Context, query string, maxPages int
 		return errors.New("partial results: " + strings.Join(problems, "; "))
 	}
 	return nil
-}
-
-// sleep waits d, or reports false when ctx ends first.
-func sleep(ctx context.Context, d time.Duration) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(d):
-		return true
-	}
 }

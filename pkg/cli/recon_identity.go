@@ -1,8 +1,10 @@
 package cli
 
 import (
-	"fmt"
+	"cmp"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,6 +20,8 @@ var (
 	reconNoVerify   bool
 	reconMinGrade   string
 	reconMaxDomains int
+	reconOnlyCDN    bool
+	reconExcludeCDN bool
 )
 
 // --- tenant ---
@@ -54,11 +58,11 @@ func runReconTenant(cmd *cobra.Command, args []string) error {
 	if reconConfirmed {
 		res.Items = slices.DeleteFunc(res.Items, func(t osint.Tenant) bool { return t.Confidence != "confirmed" })
 	}
-	return reconOutput[osint.Tenant]{
-		shaping: reconTenantShaping, format: format, items: res.Items,
-		value:  func(t osint.Tenant) string { return strings.Join([]string{t.Domain, t.Provider, t.Tenant}, "\t") },
-		extras: reconExtras{Queries: domains, Sources: res.Sources, SourceErrors: res.Errors, asked: len(domains) * len(res.Sources)},
-	}.emit(cmd)
+	out := reconResult(reconTenantShaping, format, domains, res, func(t osint.Tenant) string {
+		return strings.Join([]string{t.Domain, t.Provider, t.Tenant}, "\t")
+	})
+	out.extras.asked = len(domains) * len(res.Sources)
+	return out.emit(cmd)
 }
 
 // --- dns ---
@@ -106,11 +110,11 @@ func runReconDNS(cmd *cobra.Command, args []string) error {
 	if len(reconOnly) > 0 {
 		res.Items = slices.DeleteFunc(res.Items, func(f osint.DNSFact) bool { return !slices.Contains(reconOnly, f.Type) })
 	}
-	return reconOutput[osint.DNSFact]{
-		shaping: reconDNSShaping, format: format, items: res.Items,
-		value:  func(f osint.DNSFact) string { return strings.Join([]string{f.Domain, f.Type, f.Value}, "\t") },
-		extras: reconExtras{Queries: domains, Sources: res.Sources, SourceErrors: res.Errors, asked: len(domains)},
-	}.emit(cmd)
+	out := reconResult(reconDNSShaping, format, domains, res, func(f osint.DNSFact) string {
+		return strings.Join([]string{f.Domain, f.Type, f.Value}, "\t")
+	})
+	out.extras.asked = len(domains)
+	return out.emit(cmd)
 }
 
 // --- ptr ---
@@ -146,18 +150,11 @@ func runReconPTR(cmd *cobra.Command, args []string) error {
 	if len(addrs) > reconMax {
 		return usageErrorf("%d addresses to look up, over --max %d", len(addrs), reconMax)
 	}
-	stream := !globalJSON && format != "tsv"
-	printed := map[string]bool{}
-	res := osint.ReverseDNS(cmdContext(cmd), reconClient(), addrs, func(r osint.PTRRecord) {
-		if stream && !printed[r.Hostname] {
-			printed[r.Hostname] = true
-			fmt.Println(r.Hostname)
-		}
-	})
-	return reconOutput[osint.PTRRecord]{
-		shaping: reconPTRShaping, format: format, items: res.Items, streamed: true,
-		extras: reconExtras{Queries: queries, Sources: res.Sources, SourceErrors: res.Errors, asked: len(addrs)},
-	}.emit(cmd)
+	line := reconPrinter(format)
+	res := osint.ReverseDNS(cmdContext(cmd), reconClient(), addrs, func(r osint.PTRRecord) { line(r.Hostname) })
+	out := reconResult(reconPTRShaping, format, queries, res, nil)
+	out.extras.asked = len(addrs)
+	return out.emit(cmd)
 }
 
 // --- apps ---
@@ -187,32 +184,120 @@ func runReconApps(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	res := osint.LinkedApps(cmdContext(cmd), reconClient(), domains)
-	return reconOutput[osint.LinkedApp]{
-		shaping: reconAppsShaping, format: format, items: res.Items, value: func(a osint.LinkedApp) string { return a.App },
-		extras: reconExtras{Queries: domains, Sources: res.Sources, SourceErrors: res.Errors, asked: len(domains)},
-	}.emit(cmd)
+	out := reconResult(reconAppsShaping, format, domains, res, func(a osint.LinkedApp) string { return a.App })
+	out.extras.asked = len(domains)
+	return out.emit(cmd)
+}
+
+// --- cdn, cluster ---
+
+// reconAddrOrHost keeps an address or CIDR range and reduces anything else (a
+// URL, host:port, ip:port) to its host.
+func reconAddrOrHost(s string) string {
+	if a, err := netip.ParseAddrPort(s); err == nil {
+		return a.Addr().String()
+	}
+	if _, err := netip.ParsePrefix(s); err == nil {
+		return s
+	}
+	return hostOfNameOrURL(s)
+}
+
+var reconCDNCmd = &cobra.Command{
+	Use:   "cdn [ip|cidr|domain...|-]",
+	Short: "Tell CDN and web firewall addresses from possible origin servers",
+	Long: `Say whose network each address is in: cdn, waf (web firewall), cloud (hosting, so
+the address can be the origin itself) or none. The providers' published ranges
+are built in, so an address is checked offline; a domain or URL is resolved in
+public DNS first. Nothing is sent to the target.
+
+Plain output is ip, kind, provider and what it was given as, separated by tabs.
+With --only-cdn or --exclude-cdn it is the addresses alone.`,
+	Example: "  vigolium recon cdn 1.1.1.1 www.example.com\n" +
+		"  vigolium recon subs example.com | vigolium recon cdn - --exclude-cdn > origins.txt",
+	RunE: withInterruptContext(runReconCDN),
+}
+
+var reconCDNShaping = rowShaping{path: "recon cdn", defaultTSV: []string{"ip", "kind", "provider", "query"}}
+
+func runReconCDN(cmd *cobra.Command, args []string) error {
+	format, err := reconCDNShaping.prepare(cmd)
+	if err != nil {
+		return err
+	}
+	if reconOnlyCDN && reconExcludeCDN {
+		return usageErrorf("--only-cdn and --exclude-cdn cannot be used together")
+	}
+	queries, err := reconInput(args, reconAddrOrHost)
+	if err != nil {
+		return err
+	}
+	res, err := osint.Edges(cmdContext(cmd), reconClient(), queries)
+	if err != nil {
+		return usageErrorf("%v", err)
+	}
+	value := func(e osint.EdgeAddr) string { return strings.Join([]string{e.IP, e.Kind, e.Provider, e.Query}, "\t") }
+	if reconOnlyCDN || reconExcludeCDN {
+		res.Items = slices.DeleteFunc(res.Items, func(e osint.EdgeAddr) bool { return e.Fronted() != reconOnlyCDN })
+		value = func(e osint.EdgeAddr) string { return e.IP }
+	}
+	return reconResult(reconCDNShaping, format, queries, res, value).emit(cmd)
+}
+
+var reconClusterCmd = &cobra.Command{
+	Use:   "cluster [ip|cidr|domain...|-]",
+	Short: "Group addresses by the network that announces them",
+	Long: `Group addresses by AS, the largest group first, to see which hosting providers and
+own networks a target uses. A domain or URL is resolved in public DNS first.
+
+The AS table (11 MB, iptoasn.com) is downloaded once a week and kept in
+~/.cache/vigolium. Addresses are looked up in it offline.
+
+Plain output is AS number, address count and organization, separated by tabs; -j
+lists the addresses and domains of each group.`,
+	Example: "  vigolium recon cluster 1.1.1.1 8.8.8.8\n" +
+		"  vigolium recon subs example.com | vigolium recon cluster - -j",
+	RunE: withInterruptContext(runReconCluster),
+}
+
+var reconClusterShaping = rowShaping{path: "recon cluster", defaultTSV: []string{"asn", "count", "org", "country"}}
+
+func runReconCluster(cmd *cobra.Command, args []string) error {
+	format, err := reconClusterShaping.prepare(cmd)
+	if err != nil {
+		return err
+	}
+	queries, err := reconInput(args, reconAddrOrHost)
+	if err != nil {
+		return err
+	}
+	res, err := osint.Cluster(cmdContext(cmd), reconClient(), queries)
+	if err != nil {
+		return usageErrorf("%v", err)
+	}
+	return reconResult(reconClusterShaping, format, queries, res, func(c osint.AddressCluster) string {
+		return strings.Join([]string{cmp.Or(c.ASN, "-"), strconv.Itoa(c.Count), cmp.Or(c.Org, "not announced")}, "\t")
+	}).emit(cmd)
 }
 
 func init() {
-	reconCmd.AddCommand(reconTenantCmd, reconDNSCmd, reconPTRCmd, reconAppsCmd)
-	const timeoutUsage = "Time to wait for one request (default 30s)"
+	reconCmd.AddCommand(reconTenantCmd, reconDNSCmd, reconPTRCmd, reconAppsCmd, reconCDNCmd, reconClusterCmd)
 
-	registerReconFlags(reconTenantCmd, "domains")
-	f := reconTenantCmd.Flags()
-	f.StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated): "+strings.Join(osint.TenantSources, ", "))
-	f.BoolVar(&reconConfirmed, "confirmed", false, "Leave out tenants matched by name only")
-	f.DurationVar(&reconTimeout, "timeout", 0, timeoutUsage)
+	registerReconFlags(reconTenantCmd, "domains", reconRequestTimeout)
+	registerReconSources(reconTenantCmd, osint.TenantSources)
+	reconTenantCmd.Flags().BoolVar(&reconConfirmed, "confirmed", false, "Leave out tenants matched by name only")
 
-	registerReconFlags(reconDNSCmd, "domains")
-	f = reconDNSCmd.Flags()
-	f.StringSliceVar(&reconOnly, "only", nil, "Only these types (comma-separated): "+strings.Join(osint.DNSFactTypes, ", "))
-	f.DurationVar(&reconTimeout, "timeout", 0, timeoutUsage)
+	registerReconFlags(reconDNSCmd, "domains", reconRequestTimeout)
+	reconDNSCmd.Flags().StringSliceVar(&reconOnly, "only", nil, "Only these types (comma-separated): "+strings.Join(osint.DNSFactTypes, ", "))
 
-	registerReconFlags(reconPTRCmd, "addresses or CIDR ranges")
-	f = reconPTRCmd.Flags()
-	f.IntVar(&reconMax, "max", 4096, "Refuse to look up more addresses than this")
-	f.DurationVar(&reconTimeout, "timeout", 0, timeoutUsage)
+	registerReconFlags(reconPTRCmd, "addresses or CIDR ranges", reconRequestTimeout)
+	reconPTRCmd.Flags().IntVar(&reconMax, "max", 4096, "Refuse to look up more addresses than this")
 
-	registerReconFlags(reconAppsCmd, "domains")
-	reconAppsCmd.Flags().DurationVar(&reconTimeout, "timeout", 0, timeoutUsage)
+	registerReconFlags(reconAppsCmd, "domains", reconRequestTimeout)
+
+	registerReconFlags(reconCDNCmd, "addresses, CIDR ranges or domains", reconRequestTimeout)
+	reconCDNCmd.Flags().BoolVar(&reconOnlyCDN, "only-cdn", false, "Keep only CDN and web firewall addresses")
+	reconCDNCmd.Flags().BoolVar(&reconExcludeCDN, "exclude-cdn", false, "Leave CDN and web firewall addresses out: possible origin servers")
+
+	registerReconFlags(reconClusterCmd, "addresses, CIDR ranges or domains", reconRequestTimeout)
 }

@@ -3,7 +3,6 @@ package osint
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -75,21 +74,13 @@ func (c *rdapClient) lookup(ctx context.Context, domain string) (*registration, 
 			VCard json.RawMessage `json:"vcardArray"`
 		} `json:"entities"`
 	}
-	for attempt := 1; ; attempt++ {
-		err := getJSON(ctx, c.http, base+"/domain/"+domain, map[string]string{"Accept": "application/rdap+json"}, &d)
-		var se statusError
-		if errors.As(err, &se) {
-			if se.code == http.StatusNotFound {
-				return nil, nil
-			}
-			if se.code == http.StatusTooManyRequests && attempt < 3 && sleep(ctx, time.Duration(attempt)*c.retryWait) {
-				continue
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-		break
+	err := getJSONRetry(ctx, c.http, base+"/domain/"+domain, map[string]string{"Accept": "application/rdap+json"}, &d,
+		retryPolicy{attempts: 3, limitWait: c.retryWait})
+	if statusCode(err) == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	r := &registration{}
 	for _, e := range d.Entities {

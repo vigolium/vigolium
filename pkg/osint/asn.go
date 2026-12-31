@@ -17,7 +17,7 @@ import (
 
 // NetworkSources are the sources Networks asks, by default all that can answer
 // the kind of query given.
-var NetworkSources = []string{"ripestat", "bgphe", "asnlookup", "ipinfo"}
+var NetworkSources = []string{"ripestat", "bgphe", "asnlookup", "ipinfo", "iptoasn"}
 
 // Network is an address range, or an AS number an organization search returned
 // (CIDR is then empty).
@@ -45,6 +45,8 @@ var asnPattern = regexp.MustCompile(`(?i)^AS\d{1,10}$`)
 type NetworkClient struct {
 	http  *http.Client
 	pages *PageFetcher
+	table *asnTable
+	names memo[string] // AS number to holder
 
 	ripestatURL, bgpheURL, asnlookupURL, ipinfoURL string
 }
@@ -52,7 +54,7 @@ type NetworkClient struct {
 // NewNetworkClient returns a client for the public services.
 func NewNetworkClient(client *http.Client, pages *PageFetcher) *NetworkClient {
 	return &NetworkClient{
-		http: client, pages: pages,
+		http: client, pages: pages, table: newASNTable(client),
 		ripestatURL:  "https://stat.ripe.net/data",
 		bgpheURL:     "https://bgp.he.net",
 		asnlookupURL: "https://asnlookup.com",
@@ -64,9 +66,9 @@ func NewNetworkClient(client *http.Client, pages *PageFetcher) *NetworkClient {
 // announces, the announced prefix and owner of an address or range, or the AS
 // numbers and prefixes registered under an organization name or domain.
 func (c *NetworkClient) Networks(ctx context.Context, queries, sources []string) (*Result[Network], error) {
-	selected, unknown := pick(NetworkSources, sources)
-	if unknown != "" {
-		return nil, fmt.Errorf("unknown source %q (want %s)", unknown, strings.Join(NetworkSources, ", "))
+	selected, err := pick(NetworkSources, sources)
+	if err != nil {
+		return nil, err
 	}
 	col := &networkCollector{byKey: map[string]*Network{}}
 	var tasks []task
@@ -84,7 +86,9 @@ func (c *NetworkClient) Networks(ctx context.Context, queries, sources []string)
 				"ripestat": c.ripestatIP, "ipinfo": c.ipinfo,
 			}
 		} else {
-			by = map[string]func(context.Context, string, func(Network)) error{"bgphe": c.bgpheSearch}
+			by = map[string]func(context.Context, string, func(Network)) error{
+				"bgphe": c.bgpheSearch, "iptoasn": c.table.search,
+			}
 		}
 		asked := false
 		for _, s := range selected {
@@ -99,7 +103,7 @@ func (c *NetworkClient) Networks(ctx context.Context, queries, sources []string)
 			return nil, fmt.Errorf("none of the selected sources can look up %q", q)
 		}
 	}
-	errs := runTasks(ctx, tasks, newRedactor(nil))
+	errs := runTasks(ctx, taskLimit, tasks, newRedactor(nil))
 	return &Result[Network]{Items: col.result(), Sources: taskSources(tasks), Errors: errs}, nil
 }
 
@@ -183,11 +187,13 @@ func (c *NetworkClient) ripestat(ctx context.Context, call, resource string, dat
 
 // holder names an AS. Failure only costs the name.
 func (c *NetworkClient) holder(ctx context.Context, asn string) string {
-	var d struct {
-		Holder string `json:"holder"`
-	}
-	_ = c.ripestat(ctx, "as-overview", asn, &d)
-	return d.Holder
+	return c.names.get(asn, func() string {
+		var d struct {
+			Holder string `json:"holder"`
+		}
+		_ = c.ripestat(ctx, "as-overview", asn, &d)
+		return d.Holder
+	})
 }
 
 func (c *NetworkClient) ripestatASN(ctx context.Context, asn string, emit func(Network)) error {

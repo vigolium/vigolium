@@ -41,6 +41,10 @@ type Options struct {
 	// newest first. Zero keeps the default (the newest of each recent year); a
 	// negative value searches every collection back to 2008.
 	CCCollections int
+	// OnlyDomain drops URLs outside the domain asked about and its subdomains,
+	// before any cap: archived redirects and urlscan also name the page that led
+	// to the domain, or that it led to. A scan leaves this to its own scope.
+	OnlyDomain bool
 }
 
 // resolve turns the zero/negative convention into concrete bounds, where 0
@@ -62,6 +66,7 @@ func (o Options) resolve() Options {
 		CDXMaxRows:  pick(o.CDXMaxRows, DefaultCDXMaxRows),
 		// Passed through: its zero is a selection rule, not a bound.
 		CCCollections: o.CCCollections,
+		OnlyDomain:    o.OnlyDomain,
 	}
 }
 
@@ -287,6 +292,11 @@ func (s *shaper) admit(domain, raw string) (string, bool) {
 		return "", false
 	case dropStatic:
 		s.stats.Static++
+		return "", false
+	}
+
+	if s.opts.OnlyDomain && !underDomain(u.Hostname(), domain) {
+		s.stats.Invalid++
 		return "", false
 	}
 

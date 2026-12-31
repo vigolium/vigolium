@@ -39,13 +39,6 @@ func TestReconOutcome(t *testing.T) {
 	}
 }
 
-func TestReconURLInDomains(t *testing.T) {
-	d := []string{"example.com"}
-	assert.True(t, reconURLInDomains("https://API.example.com:8443/x", d))
-	assert.False(t, reconURLInDomains("https://notexample.com/", d))
-	assert.False(t, reconURLInDomains("mailto:a@example.com", d))
-}
-
 // recon keys names the providers it found and never prints a key, in any form.
 func TestReconKeysNeverPrintsAKey(t *testing.T) {
 	e := newB5Env(t)
@@ -78,6 +71,8 @@ func TestReconUsageErrors(t *testing.T) {
 		{"recon", "asn", "AS1", "--sources", "nope"},
 		{"recon", "related", "Example Inc", "--sources", "builtwith"},
 		{"recon", "code", "x", "--max-pages", "0"},
+		{"recon", "cdn", "10.0.0.0/8"},
+		{"recon", "cdn", "1.1.1.1", "--only-cdn", "--exclude-cdn"},
 	} {
 		code, out, errOut := e.run(t, nil, append(args, "-j")...)
 		assert.Equal(t, 2, code, "%v\n%s\n%s", args, out, errOut)
@@ -88,4 +83,17 @@ func TestReconUsageErrors(t *testing.T) {
 	doc := oneDoc(t, out, errOut)
 	validateRegisteredMap(t, doc)
 	assert.Len(t, doc["source_errors"], 1)
+}
+
+// An address is classified offline; a URL or port around it does not matter.
+func TestReconCDN(t *testing.T) {
+	e := newB5Env(t)
+	code, out, errOut := e.run(t, nil, "recon", "cdn", "104.16.0.1:443", "https://192.0.2.1/x")
+	require.Equal(t, 0, code, "%s\n%s", out, errOut)
+	assert.Contains(t, out, "\tcloudflare\t104.16.0.1\n")
+	assert.Contains(t, out, "192.0.2.1\tnone\t\t192.0.2.1\n")
+	_, out, _ = e.run(t, nil, "recon", "cdn", "104.16.0.1", "192.0.2.1", "--exclude-cdn")
+	assert.Equal(t, "192.0.2.1\n", out)
+	_, out, errOut = e.run(t, nil, "recon", "cdn", "104.16.0.1", "-j")
+	validateRegisteredMap(t, oneDoc(t, out, errOut))
 }

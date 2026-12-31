@@ -43,19 +43,9 @@ func linkedApps(ctx context.Context, client *http.Client, api string, hosts []st
 			sites = addUnique(sites, "www."+h)
 		}
 	}
-	found := make([][]LinkedApp, len(sites))
-	tasks := make([]task, len(sites))
-	for i, s := range sites {
-		tasks[i] = task{"assetlinks", s, func(ctx context.Context) (err error) {
-			found[i], err = siteApps(ctx, client, api, s)
-			return err
-		}}
-	}
-	res := &Result[LinkedApp]{Items: []LinkedApp{}, Sources: []string{"assetlinks"}, Errors: runTasks(ctx, tasks, newRedactor(nil))}
-	for _, f := range found {
-		res.Items = append(res.Items, f...)
-	}
-	return res
+	return lookupEach(ctx, "assetlinks", taskLimit, sites, func(ctx context.Context, i int) ([]LinkedApp, error) {
+		return siteApps(ctx, client, api, sites[i])
+	})
 }
 
 func siteApps(ctx context.Context, client *http.Client, api, site string) ([]LinkedApp, error) {

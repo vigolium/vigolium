@@ -366,6 +366,18 @@
     "description": "One row per address range, or per AS number (no cidr) from an organization search or an address lookup."
   },
   {
+    "name": "recon cdn",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per address and what it was given as; kind is cdn, waf, cloud or none."
+  },
+  {
+    "name": "recon cluster",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per AS announcing some of the addresses, the largest first; no asn when nobody announces them."
+  },
+  {
     "name": "recon code",
     "kind": "command",
     "envelope_kind": "read",

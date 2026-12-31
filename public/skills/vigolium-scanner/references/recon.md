@@ -1,7 +1,7 @@
 # Passive recon: `vigolium recon`
 
 Asks third parties what they already know about a target. This machine sends
-nothing to the target, and nothing is stored: no database, no project. Input is
+nothing to the target, and stores nothing about it: no database, no project. Input is
 arguments, `-T` files, or stdin (`-`).
 
 - [Pick a lookup](#pick-a-lookup)
@@ -20,6 +20,9 @@ arguments, `-T` files, or stdin (`-`).
 | Which address ranges belong to an AS, address or company? | `vigolium recon asn AS64500` |
 | What hostnames sit in a range? | `vigolium recon ptr 192.0.2.0/24` |
 | Which ports are open, as seen by Shodan InternetDB? | `vigolium recon ports 192.0.2.0/24` |
+| Which addresses are a CDN or firewall, and which may be the origin? | `vigolium recon cdn target.example` (`--exclude-cdn` keeps possible origins) |
+| Which networks and hosting providers does it use? | `vigolium recon cluster -T hosts.txt` |
+| Which other sites carry this analytics id? | `vigolium recon related UA-12345678` |
 | What do Shodan, Censys or FOFA show? (needs a key) | `vigolium recon search 'ssl:"Example Inc"'` |
 | Can mail from the domain be forged? Which vendors does it use? | `vigolium recon dns target.example` |
 | Which Microsoft 365, Okta or Auth0 tenant? | `vigolium recon tenant target.example` |
@@ -32,8 +35,8 @@ records, use `vigolium dns`.
 
 ## Read the result
 
-- Plain output is one value per line; `dns` and `tenant` print tab-separated
-  columns. Use `-j`, or `--format tsv` for a cheaper table. `--fields` and
+- Plain output is one value per line; `cdn`, `cluster`, `dns` and
+  `tenant` print tab-separated columns. Use `-j`, or `--format tsv` for a cheaper table. `--fields` and
   `--compact` work as elsewhere.
 - `-j` items name what they came from. The envelope adds `queries`, `sources`,
   `skipped_no_key` and `source_errors` (`[{source, query?, error}]`).
@@ -59,6 +62,7 @@ Lookups chain, still without touching the target:
 
 ```bash
 vigolium recon subs target.example | vigolium recon urls -
+vigolium recon subs target.example | vigolium recon cluster -
 vigolium recon asn AS64500 --sources ripestat | vigolium recon ptr - --max 20000
 ```
 
@@ -73,6 +77,9 @@ vigolium recon asn AS64500 --sources ripestat | vigolium recon ptr - --max 20000
   rest, such as `org-cert`, `shared-ns` and `tag:…`, also occur between unrelated
   customers of one agency or host.
 - **asn**: a company name search matches loosely; check `org`.
+- **cdn**: `kind` is `cdn`, `waf`, `cloud` (hosting: can be the origin) or `none`,
+  from the providers' published ranges. `none` means not in a known range.
+- **cluster**: the first run in a week downloads an 11 MB AS table to `~/.cache`.
 - **dns**: `email` is `protected`, `subdomains-spoofable`, `spoofable` or
   `no-mail`, and `detail` says why. `spf-dead-include` names a domain that does
   not exist: check whether it can be registered before reporting it.
