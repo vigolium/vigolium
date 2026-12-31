@@ -3,6 +3,7 @@ package output
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -181,17 +182,25 @@ func patchReportTail(tail string) string {
 // to "Vigolium Scan Report".
 //
 // Each item should be a ready-to-marshal envelope (e.g. struct with
-// Type and Data fields). It is GenerateHTMLReportStreaming over a
-// slice the caller already holds.
+// Type and Data fields). The report is written in place, so a symlink or a device
+// at outputPath is written through; GenerateHTMLReportStreaming replaces it.
 func GenerateHTMLReport(items []any, outputPath string, meta HTMLReportMeta) error {
-	return GenerateHTMLReportStreaming(func(emit func(any) error) error {
+	produce := func(emit func(any) error) error {
 		for _, item := range items {
 			if err := emit(item); err != nil {
 				return err
 			}
 		}
 		return nil
-	}, outputPath, meta)
+	}
+	return renderHTMLReport(produce, meta, func(write func(*bufio.Writer) error) error {
+		f, err := os.Create(outputPath)
+		if err != nil {
+			return err
+		}
+		w := bufio.NewWriter(f)
+		return errors.Join(write(w), w.Flush(), f.Close())
+	})
 }
 
 // ReportItemProducer streams export envelopes to emit, one at a time, in the
@@ -207,6 +216,17 @@ type ReportItemProducer func(emit func(any) error) error
 // renamed into place on success, so a mid-stream error never leaves a
 // half-written report behind.
 func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, meta HTMLReportMeta) error {
+	return renderHTMLReport(produce, meta, func(write func(*bufio.Writer) error) error {
+		if meta.FileMode != 0 {
+			return atomicfile.WriteFile(outputPath, meta.FileMode, write)
+		}
+		return atomicfile.Write(outputPath, write)
+	})
+}
+
+// renderHTMLReport fills the template with the items of produce. save opens the
+// destination and calls the function it is given once to write the page.
+func renderHTMLReport(produce ReportItemProducer, meta HTMLReportMeta, save func(write func(*bufio.Writer) error) error) error {
 	title := meta.Title
 	if title == "" {
 		title = "Vigolium Scan Report"
@@ -237,9 +257,9 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 	// instead of silently rendering its demo data.
 	before := fillReportHead(head, title, generatedAt, meta)
 
-	// The writer is bound to the file's buffer once atomicfile opens it.
+	// The writer is bound to the file's buffer once save opens it.
 	aw := newReportArrayWriter(nil, meta)
-	write := func(w *bufio.Writer) error {
+	err = save(func(w *bufio.Writer) error {
 		aw.w = w
 		if _, err := w.WriteString(before); err != nil {
 			return err
@@ -252,12 +272,7 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 		}
 		_, err := w.WriteString(patchReportTail(tail))
 		return err
-	}
-	if meta.FileMode != 0 {
-		err = atomicfile.WriteFile(outputPath, meta.FileMode, write)
-	} else {
-		err = atomicfile.Write(outputPath, write)
-	}
+	})
 	if err != nil {
 		return err
 	}
