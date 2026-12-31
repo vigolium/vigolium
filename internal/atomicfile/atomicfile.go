@@ -16,9 +16,9 @@
 // The staging file has to live in the destination directory for the rename to
 // be atomic, so a process killed between creating one and renaming it leaves a
 // dot-prefixed ".tmp" file behind — strictly better than the truncated
-// destination the non-atomic write left, but still litter. SweepStale, called
-// on the way in by every entry point here, collects it the next time something
-// writes to the same destination.
+// destination the non-atomic write left, but still litter. Every entry point here
+// sweeps on the way in, so it is collected the next time something writes to the
+// same destination.
 package atomicfile
 
 import (
@@ -30,6 +30,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -127,8 +129,8 @@ const StaleAge = 24 * time.Hour
 // nuisance, a refused export is an outage.
 //
 // pattern must be specific enough to name only this package's own staging
-// shapes (see writeAtomic and pkg/cli's fs-export generations); it is applied
-// to names within dir, never recursively.
+// shapes (see pkg/cli's fs-export generations); it is applied to names within
+// dir, never recursively.
 func SweepStale(dir, pattern string) int {
 	matches, err := filepath.Glob(filepath.Join(dir, pattern))
 	if err != nil {
@@ -148,21 +150,110 @@ func SweepStale(dir, pattern string) int {
 	return removed
 }
 
-// sweptDestinations records the (dir, pattern) pairs writeAtomic has already
-// swept in this process. Bounded by the number of distinct destinations a
-// process writes to.
-var sweptDestinations sync.Map
+// maxTrackedDirs bounds stagedLitter, which a long-lived process (the server's
+// --mirror-fs) would otherwise grow by one entry per directory it ever writes to.
+// Dropping an entry costs one more readdir, never a missed sweep.
+const maxTrackedDirs = 4096
 
-// sweepOncePerDestination runs SweepStale the first time this process writes to
-// a given destination shape, and skips it thereafter. Exposed as a helper rather
-// than folded into SweepStale because the explicit callers (pkg/cli's fs-export
-// generations) sweep a destination they are about to replace wholesale and want
-// the readdir every time they stage.
-func sweepOncePerDestination(dir, pattern string) {
-	if _, seen := sweptDestinations.LoadOrStore(dir+"\x00"+pattern, struct{}{}); seen {
+// dirLitter is one directory's staging-shaped names as of the last listing.
+// Usually empty: a name lands here only if a writer was killed, or was mid-write
+// when the listing ran.
+type dirLitter struct {
+	mu       sync.Mutex
+	listedAt time.Time // zero until a listing succeeds
+	names    []string
+}
+
+var (
+	stagedLitterMu sync.Mutex
+	stagedLitter   = map[string]*dirLitter{}
+
+	// listNames is swapped by tests to count directory listings.
+	listNames = readDirNames
+)
+
+// litterFor returns dir's entry, creating it on first use. A full map evicts an
+// arbitrary entry rather than the oldest: a writer cycling through more
+// directories than the cap would miss on every lookup under strict LRU.
+func litterFor(dir string) *dirLitter {
+	stagedLitterMu.Lock()
+	defer stagedLitterMu.Unlock()
+	if d, ok := stagedLitter[dir]; ok {
+		return d
+	}
+	if len(stagedLitter) >= maxTrackedDirs {
+		for k := range stagedLitter {
+			delete(stagedLitter, k)
+			break
+		}
+	}
+	d := &dirLitter{}
+	stagedLitter[dir] = d
+	return d
+}
+
+// sweepDestination removes what SweepStale(dir, "."+base+".*.tmp") would, without
+// listing dir on every call. The listing is a full readdir of a directory that
+// grows as the caller fills it, so a caller writing N new files into one
+// directory (the server's --mirror-fs, kit beautify) paid O(N²) for it.
+//
+// One listing per StaleAge misses nothing: an entry that appeared after the
+// listing is younger than the listing, so it cannot be stale before the listing
+// is itself StaleAge old and gets redone. Ages are checked at sweep time, not at
+// listing time, so a corpse listed while young is still collected later.
+func sweepDestination(dir, base string) {
+	d := litterFor(dir)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	// Round(0) strips the monotonic reading, which stops while a laptop sleeps;
+	// file mtimes are wall-clock. A negative age means the clock was set back.
+	now := time.Now().Round(0)
+	if age := now.Sub(d.listedAt); d.listedAt.IsZero() || age < 0 || age >= StaleAge {
+		names, err := listNames(dir)
+		if err != nil {
+			return
+		}
+		d.names = nil
+		for _, name := range names {
+			if strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") {
+				d.names = append(d.names, name)
+			}
+		}
+		d.listedAt = now
+	}
+	if len(d.names) == 0 {
 		return
 	}
-	SweepStale(dir, pattern)
+
+	prefix := "." + base + "."
+	cutoff := now.Add(-StaleAge)
+	d.names = slices.DeleteFunc(d.names, func(name string) bool {
+		if len(name) < len(prefix)+len(".tmp") || !strings.HasPrefix(name, prefix) {
+			return false
+		}
+		return removeIfStale(filepath.Join(dir, name), cutoff)
+	})
+}
+
+// readDirNames lists dir unsorted.
+func readDirNames(dir string) ([]string, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Readdirnames(-1)
+}
+
+// removeIfStale removes path if it was last modified before cutoff, and reports
+// whether it is gone (including when its writer finished and renamed it away).
+func removeIfStale(path string, cutoff time.Time) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return info.ModTime().Before(cutoff) && os.RemoveAll(path) == nil
 }
 
 // writeAtomic is the shared body. perm 0 means "whatever a temp file gets"
@@ -172,15 +263,7 @@ func writeAtomic(path string, perm os.FileMode, write func(w *bufio.Writer) erro
 	// Collect anything a previous kill -9 left staged for this same
 	// destination. Scoped to this base name so a directory full of unrelated
 	// dotfiles is untouched.
-	//
-	// Once per destination per process, not once per write: the sweep is a
-	// filepath.Glob, i.e. a full readdir of a directory that grows as the caller
-	// fills it, and a caller writing N artifacts into one directory (kit beautify
-	// does, one file per recovered module) paid N of them to collect litter only
-	// another process could have left. A corpse that appears mid-process is one
-	// StaleAge old by definition, so a second look cannot find anything the first
-	// one could not.
-	sweepOncePerDestination(dir, "."+filepath.Base(path)+".*.tmp")
+	sweepDestination(dir, filepath.Base(path))
 	tmp, err := createStaging(dir, filepath.Base(path), perm)
 	if err != nil {
 		return err
