@@ -169,14 +169,59 @@ func Subdomains(ctx context.Context, cfg *ToolConfig, domains []string, o Subdom
 		ct = newCTClient(harvester.NewHTTPClient(max(o.Timeout, 60*time.Second), o.Proxy))
 	}
 	c := &hostCollector{seen: map[string]*Host{}, onHost: onHost, redact: newRedactor(keys)}
+	var agent *subfinderAgent
+	if len(plan.subfinder) > 0 {
+		var err error
+		if agent, err = newSubfinderAgent(ctx, plan.subfinder, keys, o); err != nil {
+			return nil, err
+		}
+		defer agent.close()
+	}
+	sem := make(chan struct{}, domainLimit)
+	var wg sync.WaitGroup
 	for _, domain := range domains {
+		sem <- struct{}{}
 		if ctx.Err() != nil {
 			break
 		}
-		runDomain(ctx, domain, plan, keys, ct, o, c)
+		wg.Go(func() {
+			defer func() { <-sem }()
+			runDomain(ctx, domain, plan, agent, ct, o, c)
+		})
 	}
+	wg.Wait()
 	return c.result(plan), nil
 }
+
+// domainLimit is how many domains are looked up at once. The per-source rate
+// limits are shared between them, so a source is not asked any faster.
+const domainLimit = 4
+
+// subfinderAgent runs subfinder's sources for a batch of domains, all within one
+// set of rate limits.
+type subfinderAgent struct {
+	*passive.Agent
+	limiter *passive.RateLimiter
+	proxy   string
+	timeout time.Duration
+	maxTime time.Duration
+}
+
+func newSubfinderAgent(ctx context.Context, sources []string, keys map[string][]string, o SubdomainOptions) (*subfinderAgent, error) {
+	a := passive.NewWithProviderConfig(sources, nil, false, false, keys)
+	limiter, err := a.NewRateLimiter(ctx, 0, rateLimits())
+	if err != nil {
+		return nil, fmt.Errorf("subfinder rate limits: %w", err)
+	}
+	return &subfinderAgent{Agent: a, limiter: limiter, proxy: o.Proxy, timeout: o.Timeout, maxTime: o.MaxTime}, nil
+}
+
+func (a *subfinderAgent) enumerate(ctx context.Context, domain string) <-chan subscraping.Result {
+	return a.EnumerateSubdomainsWithCtx(ctx, domain, a.proxy, 0, int(a.timeout.Seconds()), a.maxTime,
+		passive.WithRateLimiter(a.limiter), passive.WithMaxResponseBodySize(maxBody))
+}
+
+func (a *subfinderAgent) close() { _ = a.limiter.Close() }
 
 func (o SubdomainOptions) withConfig(cfg *ToolConfig) SubdomainOptions {
 	if len(o.Sources) == 0 && !o.All {
@@ -197,13 +242,16 @@ func (o SubdomainOptions) withConfig(cfg *ToolConfig) SubdomainOptions {
 	return o
 }
 
-func runDomain(ctx context.Context, domain string, plan subdomainPlan, keys map[string][]string, ct *ctClient, o SubdomainOptions, c *hostCollector) {
+func runDomain(ctx context.Context, domain string, plan subdomainPlan, agent *subfinderAgent, ct *ctClient, o SubdomainOptions, c *hostCollector) {
+	batch := ctx
 	ctx, cancel := context.WithTimeout(ctx, o.MaxTime)
 	defer cancel()
 
 	var wg sync.WaitGroup
 	for _, name := range plan.native {
-		fetch := ct.crtSh
+		fetch := func(_ context.Context, domain string, emit func(string)) error {
+			return ct.crtSh(batch, domain, o.MaxTime, emit)
+		}
 		if name == sourceCertSpotter {
 			fetch = ct.certSpotter
 		}
@@ -213,12 +261,9 @@ func runDomain(ctx context.Context, domain string, plan subdomainPlan, keys map[
 			}
 		})
 	}
-	if len(plan.subfinder) > 0 {
+	if agent != nil {
 		wg.Go(func() {
-			agent := passive.NewWithProviderConfig(plan.subfinder, nil, false, false, keys)
-			results := agent.EnumerateSubdomainsWithCtx(ctx, domain, o.Proxy, 0, int(o.Timeout.Seconds()), o.MaxTime,
-				passive.WithCustomRateLimit(rateLimits()), passive.WithMaxResponseBodySize(maxBody))
-			for r := range results {
+			for r := range agent.enumerate(ctx, domain) {
 				if r.Type == subscraping.Error {
 					c.fail(domain, r.Source, r.Error)
 					continue

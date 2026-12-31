@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -26,7 +27,11 @@ var errBotCheck = errors.New("blocked by the site's bot check")
 
 const (
 	pageMaxBody = 32 << 20
-	pagePoll    = 500 * time.Millisecond
+	pagePoll    = 250 * time.Millisecond
+	// pageSettle is how long a page that has loaded may take to show what was
+	// asked for. A bot check that lets a browser through does so in a few
+	// seconds.
+	pageSettle = 10 * time.Second
 )
 
 // PageFetcher reads pages of sites that have no API. It asks with a plain HTTP
@@ -44,6 +49,9 @@ type PageFetcher struct {
 	browser *rod.Browser
 	launch  *launcher.Launcher
 	dataDir string
+	// blocked are the hosts whose bot check refused the browser: the next page
+	// would only wait for the same refusal.
+	blocked map[string]bool
 }
 
 // NewPageFetcher returns a fetcher; useBrowser allows the Chrome fallback, with
@@ -93,6 +101,13 @@ func (f *PageFetcher) Get(ctx context.Context, rawURL string, ready func(string)
 func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready func(string) bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	host := ""
+	if u, err := url.Parse(rawURL); err == nil {
+		host = u.Host
+	}
+	if f.blocked[host] {
+		return "", fmt.Errorf("%w (as on an earlier page)", errBotCheck)
+	}
 	if err := f.start(); err != nil {
 		return "", err
 	}
@@ -104,6 +119,8 @@ func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready func(
 
 	page = page.Timeout(f.timeout)
 	navErr := page.Navigate(rawURL)
+	// Navigate returns once the server has answered.
+	opened := time.Now()
 	for {
 		// Chrome shows a JSON document as text inside a <pre>.
 		if res, err := page.Eval(`() => {
@@ -114,16 +131,21 @@ func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready func(
 				return body, nil
 			}
 		}
-		select {
-		case <-page.GetContext().Done():
+		if navErr != nil && ctx.Err() == nil {
+			return "", fmt.Errorf("open page in browser: %w", navErr)
+		}
+		if waited := time.Since(opened); waited > pageSettle {
+			if f.blocked == nil {
+				f.blocked = map[string]bool{}
+			}
+			f.blocked[host] = true
+			return "", fmt.Errorf("%w (also in a browser, after %s)", errBotCheck, waited.Round(time.Second))
+		}
+		if !sleep(page.GetContext(), pagePoll) {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			if navErr != nil {
-				return "", fmt.Errorf("open page in browser: %w", navErr)
-			}
 			return "", fmt.Errorf("%w (also in a browser, after %s)", errBotCheck, f.timeout)
-		case <-time.After(pagePoll):
 		}
 	}
 }

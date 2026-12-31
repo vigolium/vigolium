@@ -15,7 +15,7 @@ const MaxPortTargets = 65536
 
 const (
 	internetDBURL      = "https://internetdb.shodan.io/"
-	internetDBWorkers  = 4
+	internetDBWorkers  = 16
 	internetDBAttempts = 5
 )
 

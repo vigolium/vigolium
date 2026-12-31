@@ -23,6 +23,9 @@ const (
 	// only a handful of requests an hour.
 	certSpotterMaxPages = 5
 	crtShAttempts       = 3
+	// crtShWhole is a row count below which a search is sure to be complete: the
+	// site stops reading at 10,000 log entries, which leaves over 5,000 rows.
+	crtShWhole = 4000
 )
 
 type ctClient struct {
@@ -32,6 +35,10 @@ type ctClient struct {
 	retryWait      time.Duration
 	// crtShMu keeps crt.sh requests one at a time: it refuses parallel ones.
 	crtShMu sync.Mutex
+	// crtShFailing is set while its last search failed after every attempt. The
+	// next one then waits less: a batch would otherwise sit out the same outage
+	// once per domain.
+	crtShFailing bool
 }
 
 func newCTClient(c *http.Client) *ctClient {
@@ -51,35 +58,53 @@ type crtShRow struct {
 	NameValue  string `json:"name_value"`
 }
 
-// crtShSearch runs one crt.sh JSON search. The site sheds load with 502s that
-// clear within seconds, so server errors are retried.
+// crtShSearch runs one crt.sh JSON search when its turn comes.
 func (c *ctClient) crtShSearch(ctx context.Context, q url.Values) ([]crtShRow, error) {
 	c.crtShMu.Lock()
 	defer c.crtShMu.Unlock()
+	return c.crtShQuery(ctx, q)
+}
+
+// crtShQuery is crtShSearch for a caller that holds crtShMu. The site sheds load
+// with 502s that clear within seconds, so server errors are retried.
+func (c *ctClient) crtShQuery(ctx context.Context, q url.Values) ([]crtShRow, error) {
+	attempts := crtShAttempts
+	if c.crtShFailing {
+		attempts--
+	}
 	var rows []crtShRow
 	err := getJSONRetry(ctx, c.http, c.crtShURL+"?"+q.Encode(), nil, &rows,
-		retryPolicy{attempts: crtShAttempts, limitWait: 5 * c.retryWait, errorWait: c.retryWait})
+		retryPolicy{attempts: attempts, limitWait: 5 * c.retryWait, errorWait: c.retryWait})
+	c.crtShFailing = err != nil
 	return rows, err
 }
 
-// crtSh lists the certificate names under domain.
-func (c *ctClient) crtSh(ctx context.Context, domain string, emit func(string)) error {
-	// For a domain with many certificates the full search stops at old ones, so
-	// the unexpired ones are asked for as well.
-	var errs []error
-	for _, q := range []url.Values{
-		{"q": {"%." + domain}, "output": {"json"}, "exclude": {"expired"}, "deduplicate": {"Y"}},
-		{"q": {"%." + domain}, "output": {"json"}},
-	} {
-		rows, err := c.crtShSearch(ctx, q)
-		errs = append(errs, err)
+// crtSh lists the certificate names under domain within maxTime, which starts
+// when the other domains' turns are over.
+func (c *ctClient) crtSh(ctx context.Context, domain string, maxTime time.Duration, emit func(string)) error {
+	c.crtShMu.Lock()
+	defer c.crtShMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, maxTime)
+	defer cancel()
+	search := func(q url.Values) (int, error) {
+		q.Set("q", "%."+domain)
+		q.Set("output", "json")
+		rows, err := c.crtShQuery(ctx, q)
 		for _, r := range rows {
 			for name := range strings.SplitSeq(r.NameValue, "\n") {
 				emit(name)
 			}
 		}
+		return len(rows), err
 	}
-	return errors.Join(errs...)
+	// For a domain with many certificates the search stops at old ones, or fails
+	// altogether, so the unexpired ones are then asked for as well.
+	n, err := search(url.Values{})
+	if err == nil && n < crtShWhole {
+		return nil
+	}
+	_, errCurrent := search(url.Values{"exclude": {"expired"}, "deduplicate": {"Y"}})
+	return errors.Join(err, errCurrent)
 }
 
 // certSpotter reads Cert Spotter's anonymous issuance API.

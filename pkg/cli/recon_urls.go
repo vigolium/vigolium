@@ -33,7 +33,10 @@ func newHarvestRun(requested []string, wide bool) (*harvestRun, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
-	keys := settings.ExternalHarvester.SourceKeys()
+	keys, err := reconHarvestKeys(settings, wide)
+	if err != nil {
+		return nil, err
+	}
 	names := slices.Clone(requested)
 	if len(names) == 0 {
 		names = slices.Clone(settings.ExternalHarvester.Sources)
@@ -49,14 +52,6 @@ func newHarvestRun(requested []string, wide bool) (*harvestRun, error) {
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)
-	if wide {
-		cfg, err := osint.LoadToolConfig(osint.ToolSubfinder, "")
-		if err != nil {
-			return nil, err
-		}
-		keys.FillFrom(osint.SubfinderKeys(cfg))
-		keys.AnonymousURLScan = true
-	}
 	r := &harvestRun{sources: harvester.BuildSources(names, keys, globalProxy), options: settings.ExternalHarvester.HarvesterOptions()}
 	for _, s := range r.sources {
 		r.names = append(r.names, s.Name())
@@ -70,6 +65,22 @@ func newHarvestRun(requested []string, wide bool) (*harvestRun, error) {
 		return nil, fmt.Errorf("no usable sources from %v (keyed sources need an API key in config)", names)
 	}
 	return r, nil
+}
+
+// reconHarvestKeys returns the config's keys; wide also takes subfinder's for
+// the sources the config has none for, and lets urlscan run without one.
+func reconHarvestKeys(settings *config.Settings, wide bool) (harvester.SourceKeys, error) {
+	keys := settings.ExternalHarvester.SourceKeys()
+	if !wide {
+		return keys, nil
+	}
+	cfg, err := osint.LoadToolConfig(osint.ToolSubfinder, "")
+	if err != nil {
+		return keys, err
+	}
+	keys.FillFrom(osint.SubfinderKeys(cfg))
+	keys.AnonymousURLScan = true
+	return keys, nil
 }
 
 var reconURLsCmd = &cobra.Command{

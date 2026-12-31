@@ -18,7 +18,7 @@ const (
 )
 
 // dohLimit is how many queries are in flight at once.
-const dohLimit = 16
+const dohLimit = 32
 
 // dnsAnswer is one DNS answer. Records are the data of the asked type only,
 // without final dots and TXT quoting.

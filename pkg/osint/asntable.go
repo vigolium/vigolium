@@ -1,10 +1,8 @@
 package osint
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -13,11 +11,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
 
 	"github.com/vigolium/vigolium/internal/paths"
 )
@@ -110,44 +111,96 @@ func (t *asnTable) save(raw []byte) {
 }
 
 // parseASNTable reads "first <tab> last <tab> AS number <tab> country <tab>
-// description" lines, leaving out ranges nobody announces.
+// description" lines, leaving out ranges nobody announces. Blocks of lines are
+// parsed side by side while the next ones are decompressed: every run that needs
+// the table waits for this.
 func parseASNTable(r io.Reader) ([]asnRange, error) {
 	zr, err := gzip.NewReader(r)
 	if err != nil {
 		return nil, err
 	}
-	var out []asnRange
-	// Few distinct AS lines cover many ranges: keep each string once.
-	intern := map[string]string{}
-	keep := func(s string) string {
-		if v, ok := intern[s]; ok {
-			return v
+	var (
+		wg     sync.WaitGroup
+		parts  []*[]asnRange
+		sem    = make(chan struct{}, runtime.GOMAXPROCS(0))
+		rest   []byte
+		intern sync.Map // few distinct AS lines cover many ranges
+	)
+	for err == nil {
+		block := make([]byte, len(rest)+asnTableBlock)
+		n := copy(block, rest)
+		var read int
+		read, err = io.ReadFull(zr, block[n:])
+		block = block[:n+read]
+		if err == nil {
+			// The last line continues in the next block.
+			end := bytes.LastIndexByte(block, '\n') + 1
+			block, rest = block[:end], block[end:]
 		}
-		s = strings.Clone(s)
-		intern[s] = s
-		return s
+		part := new([]asnRange)
+		parts = append(parts, part)
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			*part = parseASNLines(block, &intern)
+		})
 	}
-	sc := bufio.NewScanner(zr)
-	for sc.Scan() {
-		f := strings.SplitN(sc.Text(), "\t", 5)
-		if len(f) < 5 || f[2] == "0" {
-			continue
-		}
-		from, errFrom := netip.ParseAddr(f[0])
-		to, errTo := netip.ParseAddr(f[1])
-		if _, err := strconv.ParseUint(f[2], 10, 32); err != nil || errFrom != nil || errTo != nil {
-			continue
-		}
-		out = append(out, asnRange{from: from, to: to, asn: keep("AS" + f[2]), country: keep(f[3]), org: keep(f[4])})
-	}
-	if err := sc.Err(); err != nil {
+	wg.Wait()
+	if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
-	if len(out) == 0 {
+	// ReadFull reports a cut-off stream and a short last block alike; only the
+	// next read tells them apart.
+	if _, err := zr.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		return nil, cmp.Or(err, io.ErrUnexpectedEOF)
+	}
+	size := 0
+	for _, p := range parts {
+		size += len(*p)
+	}
+	if size == 0 {
 		return nil, errors.New("the AS table is empty")
 	}
-	slices.SortFunc(out, func(a, b asnRange) int { return a.from.Compare(b.from) })
+	out := make([]asnRange, 0, size)
+	for _, p := range parts {
+		out = append(out, *p...)
+	}
+	byFrom := func(a, b asnRange) int { return a.from.Compare(b.from) }
+	if !slices.IsSortedFunc(out, byFrom) {
+		slices.SortFunc(out, byFrom)
+	}
 	return out, nil
+}
+
+// asnTableBlock is how much of the table one goroutine parses at a time.
+const asnTableBlock = 2 << 20
+
+func parseASNLines(block []byte, intern *sync.Map) []asnRange {
+	out := make([]asnRange, 0, bytes.Count(block, []byte{'\n'})+1)
+	// The shared map settles which copy is kept; this one saves going there for
+	// every line.
+	local := map[string]string{}
+	keep := func(b []byte, prefix string) string {
+		if v, ok := local[string(b)]; ok {
+			return v
+		}
+		v, _ := intern.LoadOrStore(prefix+string(b), prefix+string(b))
+		local[string(b)] = v.(string)
+		return v.(string)
+	}
+	for line := range bytes.Lines(block) {
+		f := bytes.SplitN(bytes.TrimRight(line, "\r\n"), []byte{'\t'}, 5)
+		if len(f) < 5 || string(f[2]) == "0" {
+			continue
+		}
+		from, errFrom := netip.ParseAddr(string(f[0]))
+		to, errTo := netip.ParseAddr(string(f[1]))
+		if _, err := strconv.ParseUint(string(f[2]), 10, 32); err != nil || errFrom != nil || errTo != nil {
+			continue
+		}
+		out = append(out, asnRange{from: from, to: to, asn: keep(f[2], "AS"), country: keep(f[3], ""), org: keep(f[4], "")})
+	}
+	return out
 }
 
 // find returns the range a is in.
@@ -230,6 +283,10 @@ func Cluster(ctx context.Context, client *http.Client, inputs []string) (*Result
 }
 
 func cluster(ctx context.Context, doh *dohClient, table *asnTable, inputs []string) (*Result[AddressCluster], error) {
+	// The table is read while the names resolve; load shares the one read.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { _, _ = table.load(ctx) }()
 	found, err := doh.addresses(ctx, inputs)
 	if err != nil {
 		return nil, err

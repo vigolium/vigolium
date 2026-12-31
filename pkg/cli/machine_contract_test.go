@@ -15,7 +15,7 @@ var interactiveAllowed = map[string]string{
 	"":                 "root: prints help",
 	"help":             "cobra help",
 	"kit":              "group: prints help",
-	"recon":            "group: prints help",
+	"recon":            "group: prints help and its sources",
 	"kit oast":         "group: prints help",
 	"oast":             "group: prints help",
 	"auth":             "group: prints help (usage error under -j)",

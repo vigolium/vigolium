@@ -45,10 +45,12 @@ database, no project.
   vigolium recon keys                      which subfinder and uncover keys were found
 
 Input is arguments, -T files, or one per line on stdin. Output is one value per
-line (cdn, cluster, dns and tenant: tab-separated), ready to pipe; -j has every field and which source said it. A source that
-fails is reported on stderr and in source_errors.
+line (cdn, cluster, dns and tenant: tab-separated), ready to pipe; -j has every
+field and which source said it. A source that fails is reported on stderr and in
+source_errors.
 
-API keys come from the config files subfinder and uncover already use.`,
+API keys come from the config files subfinder and uncover already use. Plain
+` + "`vigolium recon`" + ` lists every source and whether it has the key it needs.`,
 	Example: "  vigolium recon subs example.com\n" +
 		"  vigolium recon asn AS13335 -j\n" +
 		"  vigolium recon subs example.com | vigolium recon urls -",
@@ -61,6 +63,8 @@ var (
 )
 
 func init() {
+	// RunE is set here, not in the literal: the help it prints walks the tree.
+	reconCmd.RunE = runRecon
 	rootCmd.AddCommand(reconCmd)
 }
 
