@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -tags jstangle_stub \
     -o /out/vigolium ./cmd/vigolium
 
 # Runtime: Debian with system chromium (no embedded browser)
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 

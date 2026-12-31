@@ -4,73 +4,76 @@ go 1.27.5
 
 require (
 	charm.land/bubbles/v2 v2.2.2
-	charm.land/bubbletea/v2 v2.1.2
-	charm.land/lipgloss/v2 v2.1.1
+	charm.land/bubbletea/v2 v2.4.2
+	charm.land/lipgloss/v2 v2.1.2
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/andybalholm/brotli v1.3.0
 	github.com/andybalholm/cascadia v1.3.5
-	github.com/antchfx/htmlquery v1.3.7
+	github.com/antchfx/htmlquery v1.4.0
 	github.com/bluele/gcache v0.0.2
 	github.com/browserutils/kooky v0.2.10
 	github.com/coregx/ahocorasick v0.3.1
 	github.com/dustin/go-humanize v1.1.0
 	github.com/evanw/esbuild v0.28.2
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/gabriel-vasile/mimetype v1.4.16
-	github.com/getkin/kin-openapi v0.153.0
+	github.com/gabriel-vasile/mimetype v1.4.17
+	github.com/getkin/kin-openapi v0.154.0
 	github.com/go-rod/rod v0.116.2
 	github.com/go-shiori/dom v0.0.0-20230515143342-73569d674e1c
-	github.com/gofiber/contrib/v3/swaggerui v1.0.19
-	github.com/gofiber/fiber/v3 v3.7.0
+	github.com/gofiber/contrib/v3/swaggerui v1.1.1
+	github.com/gofiber/fiber/v3 v3.8.0
 	github.com/gogs/chardet v0.0.0-20211120154057-b7413eaefb8f
 	github.com/google/uuid v1.6.0
-	github.com/grafana/sobek v0.0.0-20261119094010-6eceb967bb5b
+	github.com/grafana/sobek v0.0.0-20261214135830-32fe722227d3
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/invopop/jsonschema v0.14.0
 	github.com/invopop/yaml v0.3.1
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.21
 	github.com/json-iterator/go v1.1.12
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/lucasjones/reggen v0.0.0-20200904144131-37ba4fa293bb
 	github.com/mattn/go-isatty v0.0.24
-	github.com/mattn/go-runewidth v0.0.31
-	github.com/miekg/dns v1.1.73
+	github.com/mattn/go-runewidth v0.0.34
+	github.com/miekg/dns v1.1.75
 	github.com/minio/minio-go/v7 v7.4.1
-	github.com/moby/moby/api v1.57.0
+	github.com/moby/moby/api v1.57.1
 	github.com/olekukonko/tablewriter v1.1.5
 	github.com/pkg/errors v0.9.1
 	github.com/pquerna/otp v1.5.0
 	github.com/projectdiscovery/cdncheck v1.4.0
-	github.com/projectdiscovery/fastdialer v0.6.4
-	github.com/projectdiscovery/gologger v1.1.77
+	github.com/projectdiscovery/fastdialer v0.6.6
+	github.com/projectdiscovery/gologger v1.1.78
 	github.com/projectdiscovery/interactsh v1.4.1
-	github.com/projectdiscovery/networkpolicy v0.1.60
+	github.com/projectdiscovery/networkpolicy v0.1.61
 	github.com/projectdiscovery/nuclei/v3 v3.11.1
-	github.com/projectdiscovery/ratelimit v0.1.0
-	github.com/projectdiscovery/rawhttp v0.3.2
-	github.com/projectdiscovery/retryablehttp-go v1.3.36
+	github.com/projectdiscovery/ratelimit v0.1.2
+	github.com/projectdiscovery/rawhttp v0.3.5
+	github.com/projectdiscovery/retryablehttp-go v1.3.39
 	github.com/projectdiscovery/subfinder/v2 v2.17.0
 	github.com/projectdiscovery/uncover v1.2.1
 	github.com/projectdiscovery/useragent v0.0.110
-	github.com/projectdiscovery/utils v0.11.16
+	// Held below v0.12, which links an LLM SDK and adds about 23 MB to the binary.
+	// fastdialer, gologger, networkpolicy, ratelimit, rawhttp and retryablehttp-go
+	// are held at the newest releases that still accept it.
+	github.com/projectdiscovery/utils v0.11.17
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/prometheus/common v0.74.0
-	github.com/quic-go/quic-go v0.66.0
-	github.com/redis/go-redis/v9 v9.23.0
+	github.com/prometheus/common v0.75.0
+	github.com/quic-go/quic-go v0.67.0
+	github.com/redis/go-redis/v9 v9.24.1
 	github.com/refraction-networking/utls v1.8.2
 	github.com/rs/xid v1.6.0
 	github.com/samber/lo v1.53.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/shirou/gopsutil/v4 v4.26.10
+	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/sourcegraph/conc v0.3.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
 	github.com/syndtr/goleveldb v1.0.0
 	github.com/testcontainers/testcontainers-go v0.45.0
-	github.com/ulikunitz/xz v0.5.17
+	github.com/ulikunitz/xz v0.5.18
 	github.com/uptrace/bun v1.3.0
 	github.com/uptrace/bun/dialect/pgdialect v1.3.0
 	github.com/uptrace/bun/dialect/sqlitedialect v1.3.0
@@ -78,23 +81,23 @@ require (
 	github.com/uptrace/bun/driver/sqliteshim v1.3.0
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	github.com/wasilibs/go-re2 v1.13.0
-	github.com/weppos/publicsuffix-go v0.50.4-0.20261109160800-8c84761b913c
+	github.com/weppos/publicsuffix-go v0.50.4
 	github.com/ysmood/gson v0.7.3
-	github.com/yuin/goldmark v1.8.7
+	github.com/yuin/goldmark v1.8.8
 	go.uber.org/goleak v1.3.0
 	go.uber.org/zap v1.28.0
-	golang.org/x/crypto v0.60.0
-	golang.org/x/mod v0.43.0
-	golang.org/x/net v0.64.0
+	golang.org/x/crypto v0.62.0
+	golang.org/x/mod v0.44.0
+	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
 	gopkg.in/telebot.v3 v3.3.8
 	gopkg.in/yaml.v3 v3.0.1
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -131,7 +134,7 @@ require (
 	github.com/alitto/pond v1.9.2 // indirect
 	github.com/andygrunwald/go-jira v1.17.0 // indirect
 	github.com/antchfx/xmlquery v1.5.2 // indirect
-	github.com/antchfx/xpath v1.3.9 // indirect
+	github.com/antchfx/xpath v1.4.0 // indirect
 	github.com/apache/arrow-go/v18 v18.9.0 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
@@ -180,8 +183,8 @@ require (
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/glamour v1.0.0 // indirect
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834 // indirect
-	github.com/charmbracelet/ultraviolet v0.0.0-20261119151026-8ecbcf0e188c // indirect
-	github.com/charmbracelet/x/ansi v0.11.10 // indirect
+	github.com/charmbracelet/ultraviolet v0.0.0-20261229025949-248a43a2084f // indirect
+	github.com/charmbracelet/x/ansi v0.12.0 // indirect
 	github.com/charmbracelet/x/cellbuf v0.0.15 // indirect
 	github.com/charmbracelet/x/exp/slice v0.1.0 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
@@ -227,7 +230,7 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/free5gc/util v1.4.0 // indirect
 	github.com/fullstorydev/grpcurl v1.9.4 // indirect
-	github.com/gaissmai/bart v0.30.0 // indirect
+	github.com/gaissmai/bart v0.31.2 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/gin-contrib/sse v1.2.1 // indirect
 	github.com/gin-gonic/gin v1.12.0 // indirect
@@ -242,7 +245,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-openapi/jsonpointer v1.0.3 // indirect
-	github.com/go-openapi/runtime/server-middleware v0.33.5 // indirect
+	github.com/go-openapi/runtime/server-middleware v0.36.0 // indirect
 	github.com/go-pdf/fpdf v0.9.0 // indirect
 	github.com/go-pg/pg/v10 v10.15.1 // indirect
 	github.com/go-pg/zerochecker v0.2.0 // indirect
@@ -257,10 +260,10 @@ require (
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
-	github.com/gofiber/schema v1.10.0 // indirect
-	github.com/gofiber/utils/v2 v2.6.5 // indirect
+	github.com/gofiber/schema v1.11.4 // indirect
+	github.com/gofiber/utils/v2 v2.6.7 // indirect
 	github.com/golang-jwt/jwt/v4 v4.5.2 // indirect
-	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
+	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9 // indirect
 	github.com/golang-sql/sqlexp v0.1.0 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
@@ -344,7 +347,7 @@ require (
 	github.com/moby/term v0.5.2 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
-	github.com/molecule-man/go-brrr v1.3.1 // indirect
+	github.com/molecule-man/go-brrr v1.3.2-0.20261101111244-7f3bd1ff320b // indirect
 	github.com/montanaflynn/stats v0.14.0 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/muesli/reflow v0.3.0 // indirect
@@ -389,7 +392,7 @@ require (
 	github.com/projectdiscovery/gostruct v0.0.2 // indirect
 	github.com/projectdiscovery/govaluate v0.0.0-20261116133832-457ab919e307 // indirect
 	github.com/projectdiscovery/gozero v0.1.1 // indirect
-	github.com/projectdiscovery/hmap v0.0.106 // indirect
+	github.com/projectdiscovery/hmap v0.0.108 // indirect
 	github.com/projectdiscovery/httpx v1.12.0 // indirect
 	github.com/projectdiscovery/jarm-go v0.0.0-20261024230946-287503242a0b // indirect
 	github.com/projectdiscovery/ldapserver v1.0.2-0.20240219154113-dcc758ebc0cb // indirect
@@ -397,7 +400,7 @@ require (
 	github.com/projectdiscovery/mapcidr v1.1.97 // indirect
 	github.com/projectdiscovery/n3iwf v0.0.0-20230523120440-b8cd232ff1f5 // indirect
 	github.com/projectdiscovery/rdap v0.9.0 // indirect
-	github.com/projectdiscovery/retryabledns v1.0.120 // indirect
+	github.com/projectdiscovery/retryabledns v1.1.0 // indirect
 	github.com/projectdiscovery/sarif v0.1.0 // indirect
 	github.com/projectdiscovery/tlsx v1.5.0 // indirect
 	github.com/projectdiscovery/wappalyzergo v0.3.11 // indirect
@@ -443,7 +446,7 @@ require (
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.2 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
-	github.com/valyala/fasthttp v1.80.0 // indirect
+	github.com/valyala/fasthttp v1.84.0 // indirect
 	github.com/vmihailenco/bufpool v0.1.11 // indirect
 	github.com/vmihailenco/tagparser v0.1.2 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect

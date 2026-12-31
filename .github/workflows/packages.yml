@@ -31,8 +31,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Validate requested tag
@@ -44,7 +44,7 @@ jobs:
           assert re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', os.environ['RELEASE_TAG']), 'stable tag required'
           PY
       - name: Check out notices from the release source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
           path: release-source
@@ -77,14 +77,14 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write('version=' + json.load(open('build/dist-packages/release.json'))['version'] + '\n')
           PY
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install pinned nFPM and build Linux packages
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0
           make packages-linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vigolium-packages
           path: build/dist-packages/native/*
@@ -101,7 +101,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vigolium-packages
           path: packages
@@ -126,7 +126,7 @@ jobs:
     needs: prepare
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vigolium-packages
           path: packages
@@ -167,11 +167,11 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vigolium-packages
           path: packages
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
       - name: Build and smoke test Nix wrapper
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -194,7 +194,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vigolium-packages
           path: packages
@@ -214,7 +214,7 @@ jobs:
           /snap/bin/vigolium version
           /snap/bin/vigolium --help
           sudo snap remove vigolium
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vigolium-snap-${{ matrix.arch }}
           path: ${{ steps.snapcraft.outputs.snap }}
@@ -226,7 +226,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vigolium-packages
           path: packages

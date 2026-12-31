@@ -8,7 +8,7 @@
 //   "@typescript/native": "npm:typescript@^7…"     — TS 7, which owns `tsc`.
 //
 // Drop the alias and depend on plain `typescript@^7` once typescript-eslint's
-// peer range admits 7 (it is `>=4.8.4 <6.1.0` as of 8.72.0).
+// peer range admits 7 (it is `>=4.8.4 <6.1.0` as of 8.79.0).
 //
 // ESLint 10 works because eslint-config-next (>=16.4) wraps its bundled plugins
 // in its own fixupPluginRules, which restores the context.getFilename() and

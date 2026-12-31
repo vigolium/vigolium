@@ -43,7 +43,7 @@ runs:
     # modules and the build cache are cached separately below.
     - name: Set up Go
       id: go
-      uses: actions/setup-go@v6
+      uses: actions/setup-go@v7
       with:
         go-version-file: go.mod
         cache: false
@@ -63,7 +63,7 @@ runs:
     # Module downloads depend only on go.sum, so one entry serves every job.
     - name: Cache Go modules
       id: go-mod
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ${{ steps.go-dirs.outputs.mod }}
         key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
@@ -82,7 +82,7 @@ runs:
     # branch starts from.
     - name: Restore and save Go build cache
       if: inputs.save-build-cache == 'true' && github.ref_name == github.event.repository.default_branch
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ${{ steps.go-dirs.outputs.build }}
         key: ${{ steps.go-dirs.outputs.build-key }}${{ hashFiles('go.sum') }}-${{ github.sha }}
@@ -92,7 +92,7 @@ runs:
 
     - name: Restore Go build cache
       if: inputs.save-build-cache != 'true' || github.ref_name != github.event.repository.default_branch
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ steps.go-dirs.outputs.build }}
         key: ${{ steps.go-dirs.outputs.build-key }}${{ hashFiles('go.sum') }}-${{ github.sha }}
@@ -145,7 +145,7 @@ runs:
     - name: Restore jstangle helper
       id: cache
       if: steps.target.outputs.available == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ${{ steps.target.outputs.path }}

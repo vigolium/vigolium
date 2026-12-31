@@ -42,7 +42,7 @@ jobs:
     name: Lint & vet
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         id: setup
@@ -67,15 +67,15 @@ jobs:
         run: go vet $(go list ./... | grep -Ev '/platform/|/node_modules/')
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
-          version: v2.15.0
+          version: v2.16.0
 
   unit:
     name: Unit tests & coverage floor
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -120,7 +120,7 @@ jobs:
       matrix:
         group: [cli, modules, rest]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -176,7 +176,7 @@ jobs:
           --health-timeout 5s
           --health-retries 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -232,7 +232,7 @@ jobs:
     # macOS minutes cost 10x, so this runs only when the run asks for it.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.macos }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -276,7 +276,7 @@ jobs:
           - goos: windows
             goarch: amd64
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       # The target platform's jstangle binary must exist for its go:embed to
       # resolve. Only that one is staged; the other four are irrelevant here.
@@ -300,7 +300,7 @@ jobs:
           go build -o vigolium-${{ matrix.goos }}-${{ matrix.goarch }}.exe ./cmd/vigolium
 
       - name: Upload binary for the runtime smoke test
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vigolium-${{ matrix.goos }}-${{ matrix.goarch }}
           path: vigolium-${{ matrix.goos }}-${{ matrix.goarch }}.exe
@@ -318,7 +318,7 @@ jobs:
     # deliberately downloads the cross-built exe rather than rebuilding, so the
     # runner needs neither Go nor Bun.
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vigolium-windows-amd64
 
@@ -353,7 +353,7 @@ jobs:
     # per-package unit coverage can't credit. No Docker required.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -365,7 +365,7 @@ jobs:
 
       - name: Upload combined coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-combined
           path: |
@@ -381,7 +381,7 @@ jobs:
     # here should prompt a triage rather than hard-fail every unrelated PR.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -405,7 +405,7 @@ jobs:
     # directly, so this needs neither a build nor the embedded jstangle binaries.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@v0
@@ -436,7 +436,7 @@ jobs:
           - app: other
             skip: DVWA|JuiceShop|OnlyKnownIssueScan
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -458,7 +458,7 @@ jobs:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -482,7 +482,7 @@ jobs:
 
       - name: Upload benchmark results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-results-whitebox-${{ github.sha }}
           path: ${{ runner.temp }}/benchmark-whitebox.jsonl
@@ -498,7 +498,7 @@ jobs:
     continue-on-error: true
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
@@ -512,7 +512,7 @@ jobs:
 
       - name: Upload benchmark results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-results-blackbox-${{ github.sha }}
           path: ${{ runner.temp }}/benchmark-blackbox.jsonl
@@ -529,7 +529,7 @@ jobs:
     # for triage rather than hard-failing unrelated PRs.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Review dependency changes
         uses: actions/dependency-review-action@v5

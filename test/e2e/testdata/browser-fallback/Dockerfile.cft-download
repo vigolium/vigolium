@@ -19,7 +19,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags jstangle_stub \
     -o /out/vigolium ./cmd/vigolium
 
 # Runtime: Debian WITHOUT chromium — CfT will be downloaded at runtime
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
