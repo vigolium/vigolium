@@ -53,6 +53,9 @@ require (
 	github.com/projectdiscovery/subfinder/v2 v2.17.0
 	github.com/projectdiscovery/uncover v1.2.1
 	github.com/projectdiscovery/useragent v0.0.110
+	// Held below v0.12, which links an LLM SDK and adds about 23 MB to the binary.
+	// fastdialer, gologger, networkpolicy, ratelimit, rawhttp and retryablehttp-go
+	// are held at the newest releases that still accept it.
 	github.com/projectdiscovery/utils v0.11.17
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
