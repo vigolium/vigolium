@@ -63,6 +63,7 @@ type HostLimitReader func(host string) (limit int, ceiling int)
 type Edge struct {
 	Probe        HostProbe
 	HostLimit    HostLimitReader
+	Fetch        PageFetch // reads one page for the wordlist gate
 	SentinelTick time.Duration
 	// Cautioned reports whether a host was seen behind a CDN/WAF edge or has
 	// blocked or throttled a request. Only without such a host is a narrowed

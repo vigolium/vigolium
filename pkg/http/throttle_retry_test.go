@@ -100,3 +100,36 @@ func TestThrottle_PersistentMarksCall(t *testing.T) {
 		t.Errorf("Throttled = %d, want 1", n)
 	}
 }
+
+// A throttle the transparent retry recovers leaves Throttled at zero but counts
+// as distress, and so do a bare 503 and a dropped connection.
+func TestCallStats_Distress(t *testing.T) {
+	var n atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.URL.Path == "/429" && n.Add(1) == 1:
+			w.WriteHeader(http.StatusTooManyRequests)
+		case req.URL.Path == "/503":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case req.URL.Path == "/drop":
+			panic(http.ErrAbortHandler)
+		case req.URL.Path == "/500":
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	root := newLimitedRequester(t)
+	for path, distressed := range map[string]bool{"/ok": false, "/500": false, "/429": true, "/503": true, "/drop": true} {
+		r := root.WithCall(nil, nil)
+		rr, _ := httpmsg.GetRawRequestFromURL(srv.URL + path)
+		if resp, _, err := r.Execute(rr, Options{}); err == nil {
+			resp.Close()
+		}
+		if got := r.CallStats().Distress.Load() > 0; got != distressed {
+			t.Errorf("%s: distressed = %v, want %v", path, got, distressed)
+		}
+		if got := r.CallStats().Throttled.Load(); got != 0 {
+			t.Errorf("%s: throttled = %d, want 0", path, got)
+		}
+	}
+}

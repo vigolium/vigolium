@@ -311,6 +311,10 @@ type ScanContext struct {
 	endpointMemoOnce   sync.Once
 	endpointMemoCache  *lru.Cache[string, memoEntry]
 	endpointMemoFlight singleflight.Group
+
+	// Path-probe fan-out state per host (host → *probeLanes), shared by all
+	// module calls against it. See FanOutProbes.
+	probeLanes sync.Map
 }
 
 func (sc *ScanContext) cookiePolicies() *CookiePolicyRegistry {

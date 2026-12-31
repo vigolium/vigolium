@@ -43,8 +43,21 @@ known_issue_scan:
 | `severities` | Nuclei severity filter; the balanced default is critical/high |
 | `templates_dir` | Custom Nuclei template directory (CLI `--known-issue-scan-templates-dir`, repeatable) |
 | `templates` | When set, the only template sources run: files, directories, or paths relative to `templates_dir` (CLI `--known-issue-scan-templates`, repeatable; nuclei's `-t file.yaml`) |
-| `enrich_targets` | Run templates on discovered path prefixes, not only host roots |
+| `enrich_targets` | Run templates on discovered path prefixes, not only host roots. A directory known only from the fingerprint phase's guesses, all answered 404 or 410, is skipped unless a `-t` target names it |
 | `severity_overrides` | Remap recorded severity by template ID |
+| `tech_selection` | `auto` (default) leaves out templates that cannot match the detected stack; `off` runs every template |
+
+`wordpress-plugins-detect` and `wordpress-themes-detect` request about 125,000
+wordlist paths per target. With `tech_selection: auto` they run only on targets
+that may be WordPress. Up to nine requests per target decide: the target's page,
+and files every WordPress install ships compared with random paths. They are
+skipped only when every one of those files is plainly missing and nothing stored
+in the project for the target (paths, responses, detected technology, findings)
+points at WordPress. An error, a block, a login wall, a 403 or a check that used
+a tenth of the phase's time runs them. Each sub-path target is checked on its
+own, and the phase output names what was skipped.
+`tech_selection: off`, `--known-issue-scan-tags` and
+`--known-issue-scan-templates` run them without the check.
 
 When every target is one loopback or private host, the phase starts at a quarter
 of its request rate, as the other phases do, and doubles it every 10 seconds up

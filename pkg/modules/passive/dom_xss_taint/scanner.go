@@ -15,6 +15,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -30,8 +31,8 @@ var (
 	// Cheap presence gates: only spawn the (subprocess) taint analyzer when the
 	// JS plausibly contains both a source and a sink. The analyzer then decides
 	// whether they are actually connected.
-	gateSourceRe = regexp.MustCompile(`(?i)(location\.(hash|search|href|pathname)|document\.(URL|documentURI|baseURI|cookie|referrer)|window\.name|(local|session)Storage|MessageEvent|addEventListener\s*\(\s*['"]message|\bpostMessage\b|\b[a-z_$][\w$]*\.data\b)`)
-	gateSinkRe   = regexp.MustCompile(`(?i)(innerHTML|outerHTML|srcdoc|createContextualFragment|DOMParser|dangerouslySetInnerHTML|\.(append|prepend|before|after|replaceWith)\s*\(|\beval\b|\bsetTimeout\b|\bsetInterval\b|document\.write|insertAdjacentHTML|setAttribute\s*\(\s*['"]src|\.src\s*=|location\.(href|assign|replace)|\bFunction\b)`)
+	gateSourceRe = regexgate.MustCompile(`(?i)(location\.(hash|search|href|pathname)|document\.(URL|documentURI|baseURI|cookie|referrer)|window\.name|(local|session)Storage|MessageEvent|addEventListener\s*\(\s*['"]message|\bpostMessage\b|\b[a-z_$][\w$]*\.data\b)`)
+	gateSinkRe   = regexgate.MustCompile(`(?i)(innerHTML|outerHTML|srcdoc|createContextualFragment|DOMParser|dangerouslySetInnerHTML|\.(append|prepend|before|after|replaceWith)\s*\(|\beval\b|\bsetTimeout\b|\bsetInterval\b|document\.write|insertAdjacentHTML|setAttribute\s*\(\s*['"]src|\.src\s*=|location\.(href|assign|replace)|\bFunction\b)`)
 )
 
 type Module struct {
@@ -105,7 +106,11 @@ func (m *Module) ScanPerRequestContext(runCtx context.Context, ctx *httpmsg.Http
 	}
 
 	js := extractJS(ctx, urlx)
-	if js == "" || !gateSourceRe.MatchString(js) || !gateSinkRe.MatchString(js) {
+	if js == "" {
+		return nil, nil
+	}
+	gateText := regexgate.NewText(js)
+	if !gateSourceRe.MatchText(gateText) || !gateSinkRe.MatchText(gateText) {
 		return nil, nil
 	}
 

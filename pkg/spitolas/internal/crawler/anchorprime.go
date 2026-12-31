@@ -64,7 +64,7 @@ func (c *Crawler) primeAnchorLinks(ctx context.Context, page *browser.Page) {
 		return
 	}
 
-	raw, err := page.Eval(anchorLinkDiscoverScript)
+	raw, err := page.EvalReadOnly(anchorLinkDiscoverScript)
 	if err != nil {
 		zap.L().Debug("Anchor-link discovery failed", zap.Error(err))
 		return

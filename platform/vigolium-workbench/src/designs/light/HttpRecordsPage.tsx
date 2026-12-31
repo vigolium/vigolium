@@ -12,6 +12,7 @@ import type { HTTPRecord, HttpRecordsQueryParams } from '@/api/types';
 
 import { registerAgGrid } from '@/lib/ag-grid-register';
 import { formatDate, formatBytes } from '@/lib/formatters';
+import { useTypingDebounce } from '@/lib/useTypingDebounce';
 import { METHOD_COLORS, STATUS_COLORS, AG_GRID_THEME } from './theme';
 import PageShell from './PageShell';
 import HttpRecordDetailPanel from './HttpRecordDetailPanel';
@@ -20,6 +21,7 @@ import ColumnChooser from './ColumnChooser';
 
 registerAgGrid();
 
+const TYPED_FILTERS = ['search', 'hostname'] as const;
 const PAGE_SIZE = 100;
 
 function MethodRenderer({ value }: { value: string }) {
@@ -225,7 +227,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
     gridRef.current?.api?.deselectAll();
   }, [selectedRows, deleteRecord, toast]);
 
-  const queryParams = useMemo(
+  const liveParams = useMemo(
     () => ({
       ...params,
       method: methodFilter || undefined,
@@ -236,6 +238,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
     [params, methodFilter, searchInput, hostnameFilter, sourceFilter]
   );
 
+  const [queryParams, searchNow] = useTypingDebounce(liveParams, TYPED_FILTERS);
   const { data, isLoading, refetch, isFetching } = useHttpRecords(queryParams);
 
   // Accumulate the distinct `source` values seen across loaded record pages so
@@ -473,7 +476,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
               />
               <div className="flex items-center border border-[#bbc3c4] bg-[#f6edda] focus-within:border-[#0078c8]/50">
                 <Globe className="w-3 h-3 text-[#708e8e] ml-1.5 shrink-0" />
-                <input type="text" value={hostnameFilter} onChange={(e) => { setHostnameFilter(e.target.value); resetOffset(); }} placeholder="host..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
+                <input type="text" value={hostnameFilter} onChange={(e) => { setHostnameFilter(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="host..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
               </div>
               <Dropdown
                 value={sourceFilter}
@@ -505,7 +508,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
               </div>
               <div className="flex items-center border border-[#bbc3c4] bg-[#f6edda] focus-within:border-[#0078c8]/50">
                 <Search className="w-3 h-3 text-[#708e8e] ml-1.5 shrink-0" />
-                <input type="text" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); resetOffset(); }} placeholder="search..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-36 focus:outline-none" />
+                <input type="text" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="search..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-36 focus:outline-none" />
               </div>
               <div className="flex items-center gap-0.5">
                 <button

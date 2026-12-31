@@ -527,10 +527,18 @@ func (c *Crawler) followPath(ctx context.Context, w *tabWorker, path []*action.E
 	// may have changed server-side, so stored XPaths would now fire against a
 	// different DOM. Compare the live stripped DOM with the target's.
 	if len(path) > 0 && target.StrippedDOM != "" {
-		if html, err := page.HTMLWithFramesFiltered(c.config.CrawlFrames, c.config.ExcludeFrames); err == nil {
-			if !state.SameStructure(c.comparator.PrepareForComparison(html), target) {
-				return fmt.Errorf("%w: replay reached a page that is not state %s", errPathDiverged, target.Name)
-			}
+		diverged := func() bool {
+			html, err := page.HTMLWithFramesFiltered(c.config.CrawlFrames, c.config.ExcludeFrames)
+			return err == nil && !state.SameStructure(c.comparator.PrepareForComparison(html), target)
+		}
+		mismatch := diverged()
+		// The last step may still be waiting for its data.
+		if mismatch && page.WaitInFlight(ctx) {
+			_ = page.WaitStable(c.config.DOMStableTime)
+			mismatch = diverged()
+		}
+		if mismatch {
+			return fmt.Errorf("%w: replay reached a page that is not state %s", errPathDiverged, target.Name)
 		}
 	}
 

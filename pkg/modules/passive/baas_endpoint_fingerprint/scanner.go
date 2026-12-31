@@ -53,12 +53,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	if n := len(ctx.Response().Body()); n == 0 || n > maxBody {
 		return nil, nil
 	}
-	body := ctx.Response().BodyToString()
-	// Cheap catalog-wide pre-filter: skip the 22-regex sweep when no provider
-	// token is present (the common case for bodies with no backend references).
-	if !providerGate.MatchString(body) {
-		return nil, nil
-	}
+	body := ctx.Response().BodyText()
 
 	pageHost := ""
 	source := ""
@@ -72,7 +67,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	var results []*output.ResultEvent
 	for i := range catalog {
 		p := &catalog[i]
-		matches := p.re.FindAllStringSubmatch(body, maxMatchesPerProvider)
+		matches := p.re.FindAllTextSubmatch(body, maxMatchesPerProvider)
 		for _, m := range matches {
 			matched := m[0]
 			endpointHost := reconsig.HostOf(matched)
