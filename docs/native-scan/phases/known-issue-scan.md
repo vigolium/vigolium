@@ -43,7 +43,7 @@ known_issue_scan:
 | `severities` | Nuclei severity filter; the balanced default is critical/high |
 | `templates_dir` | Custom Nuclei template directory (CLI `--known-issue-scan-templates-dir`, repeatable) |
 | `templates` | When set, the only template sources run: files, directories, or paths relative to `templates_dir` (CLI `--known-issue-scan-templates`, repeatable; nuclei's `-t file.yaml`) |
-| `enrich_targets` | Run templates on discovered path prefixes, not only host roots. A directory whose stored paths, and everything below it, only ever answered 404 or 410 is skipped, unless a `-t` target names it |
+| `enrich_targets` | Run templates on discovered path prefixes, not only host roots. A directory known only from the fingerprint phase's guesses, all answered 404 or 410, is skipped unless a `-t` target names it |
 | `severity_overrides` | Remap recorded severity by template ID |
 
 When known-issue scan is the only requested phase, Vigolium widens the default

@@ -93,14 +93,9 @@ func TestKnownIssueScanTechSelectionConfig(t *testing.T) {
 	}
 }
 
-func TestCollapseDeadDirectories(t *testing.T) {
-	path := func(host, p string, notFound bool) database.PathAnswer {
-		return database.PathAnswer{PathTarget: database.PathTarget{Scheme: "https", Hostname: host, Port: 443, Path: p}, NotFound: notFound}
-	}
-	canary := func(p string) database.PathAnswer {
-		a := path("app.test", p, false) // a catch-all site answers it 200
-		a.FingerprintOnly = true
-		return a
+func TestCollapseGuessedDirectories(t *testing.T) {
+	path := func(host, p string, missedGuess bool) database.PathAnswer {
+		return database.PathAnswer{PathTarget: database.PathTarget{Scheme: "https", Hostname: host, Port: 443, Path: p}, MissedGuess: missedGuess}
 	}
 	answers := []database.PathAnswer{
 		path("app.test", "/", false),
@@ -108,73 +103,85 @@ func TestCollapseDeadDirectories(t *testing.T) {
 		path("app.test", "/actuator/env", true),
 		path("app.test", "/actuator/health", true),
 		path("app.test", "/api/v1/", true), // named by the operator
-		path("app.test", "/api/gone", true),
-		path("app.test", "/mixed/dead", true),
-		path("app.test", "/mixed/live", false),
-		path("app.test", "/portal/", true), // only a descendant is live
-		path("app.test", "/portal/js/app.js", false),
-		path("app.test", "/portal/old/x", true),
-		canary("/f113a74dbe53/217abad2"),
-		path("app.test", "/a113a74dbe53/217abad2", false), // same shape, real traffic
-		path("dead.test", "/x/y", true),                   // an origin with no live path at all
-		path("dead.test", "/mixed/live", true),            // live on another origin only
+		path("app.test", "/api/graphql", true),
+		path("app.test", "/docs/swagger.json", true),
+		path("app.test", "/docs/intro", false),
+		path("app.test", "/swagger/v1/swagger.json", true),
+		path("app.test", "/user/login", true), // only a descendant is known
+		path("app.test", "/user/js/app.js", false),
+		path("app.test", "/user/old/x", true),
+		path("guessed.test", "/v1/graphql", true),        // an origin with nothing but guesses
+		path("guessed.test", "/docs/swagger.json", true), // known on another origin only
 	}
-	got := collapseDeadDirectories(answers, []string{"https://app.test/api/v1/?a=b"})
+	got := collapseGuessedDirectories(answers, []string{"https://app.test/api/v1/?a=b"})
 	origins, prefixes := buildKnownIssueScanTargetSets(got, kisMaxPrefixesPerHost)
-	if want := []string{"https://app.test", "https://dead.test"}; !slices.Equal(origins, want) {
+	if want := []string{"https://app.test", "https://guessed.test"}; !slices.Equal(origins, want) {
 		t.Errorf("origins = %v, want %v", origins, want)
 	}
 	slices.Sort(prefixes)
-	want := []string{"https://app.test/a113a74dbe53", "https://app.test/api", "https://app.test/api/v1",
-		"https://app.test/mixed", "https://app.test/portal", "https://app.test/portal/js"}
+	want := []string{"https://app.test/api", "https://app.test/api/v1", "https://app.test/docs",
+		"https://app.test/user", "https://app.test/user/js"}
 	if !slices.Equal(prefixes, want) {
 		t.Errorf("prefixes = %v, want %v", prefixes, want)
 	}
 }
 
-// Dropping dead directories must never cost a live one its place under the
-// per-origin cap: every live prefix probed before is still probed.
-func TestCollapseDeadDirectories_KeepsEveryLivePrefix(t *testing.T) {
+// Dropping guessed directories must never cost another one its place under the
+// per-origin cap: every other prefix probed before is still probed.
+func TestCollapseGuessedDirectories_KeepsEveryOtherPrefix(t *testing.T) {
 	var answers []database.PathAnswer
 	var all []database.PathTarget
-	isLive := map[string]bool{}
+	known := map[string]bool{}
 	for d := range 60 {
 		for f := range d%7 + 1 {
 			a := database.PathAnswer{PathTarget: database.PathTarget{Scheme: "https", Hostname: "app.test", Port: 443,
-				Path: fmt.Sprintf("/d%02d/f%d", d, f)}, NotFound: d%3 == 0 || f > 0}
+				Path: fmt.Sprintf("/d%02d/f%d", d, f)}, MissedGuess: d%3 == 0 || f > 0}
 			answers = append(answers, a)
 			all = append(all, a.PathTarget)
-			isLive[fmt.Sprintf("https://app.test/d%02d", d)] = d%3 != 0
+			known[fmt.Sprintf("https://app.test/d%02d", d)] = d%3 != 0
 		}
 	}
 	_, before := buildKnownIssueScanTargetSets(all, kisMaxPrefixesPerHost)
-	_, after := buildKnownIssueScanTargetSets(collapseDeadDirectories(answers, nil), kisMaxPrefixesPerHost)
+	_, after := buildKnownIssueScanTargetSets(collapseGuessedDirectories(answers, nil), kisMaxPrefixesPerHost)
 	if len(after) != kisMaxPrefixesPerHost {
 		t.Fatalf("prefixes = %d, want the cap filled", len(after))
 	}
 	for _, p := range before {
-		if isLive[p] && !slices.Contains(after, p) {
-			t.Errorf("live prefix %s was probed before and is not now", p)
+		if known[p] && !slices.Contains(after, p) {
+			t.Errorf("prefix %s was probed before and is not now", p)
 		}
 	}
 	for _, p := range after {
-		if !isLive[p] {
-			t.Errorf("dead prefix %s survived", p)
+		if !known[p] {
+			t.Errorf("guessed prefix %s survived", p)
 		}
 	}
 }
 
+// Only the fingerprint phase's own 404s drop a prefix. The same answers from a
+// crawl or an import, however few, keep theirs.
 func TestKnownIssueScanPaths(t *testing.T) {
 	repo, _ := newHarvestTestRepo(t)
 	ctx := t.Context()
 	const project = database.DefaultProjectUUID
 	for i, rec := range []struct {
-		path   string
-		status int
-	}{{"/", 200}, {"/actuator/env", 404}, {"/shop/cart", 200}, {"/pending/x", 0}} {
+		path, source string
+		status       int
+	}{
+		{"/", "spidering", 200},
+		{"/shop/cart", "spidering", 200},
+		{"/wp-admin/", "fingerprint", 404},
+		{"/actuator/env", "fingerprint", 410},
+		{"/manager/html", "fingerprint", 401},
+		{"/debug/pprof/", "fingerprint", 0},
+		{"/orders/v2/17", "ingest-cli", 404},
+		{"/blog/gone", "spidering", 404},
+		{"/api/swagger.json", "fingerprint", 404}, // guessed, and captured below
+		{"/api/users/9", "burp", 404},
+	} {
 		_, err := repo.DB().NewInsert().Model(&database.HTTPRecord{UUID: fmt.Sprintf("r%d", i), ProjectUUID: project,
 			Scheme: "https", Hostname: "app.test", Port: 443, Method: "GET", Path: rec.path, URL: "https://app.test" + rec.path,
-			HTTPVersion: "HTTP/1.1", RequestHash: fmt.Sprint(i), StatusCode: rec.status}).Exec(ctx)
+			HTTPVersion: "HTTP/1.1", RequestHash: fmt.Sprint(i), StatusCode: rec.status, Source: rec.source}).Exec(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,12 +193,14 @@ func TestKnownIssueScanPaths(t *testing.T) {
 	}
 	_, prefixes := buildKnownIssueScanTargetSets(paths, kisMaxPrefixesPerHost)
 	slices.Sort(prefixes)
-	if want := []string{"https://app.test/pending", "https://app.test/shop"}; !slices.Equal(prefixes, want) {
+	want := []string{"https://app.test/api", "https://app.test/api/users", "https://app.test/blog", "https://app.test/debug/pprof",
+		"https://app.test/manager", "https://app.test/orders/v2", "https://app.test/shop"}
+	if !slices.Equal(prefixes, want) {
 		t.Errorf("prefixes = %v, want %v", prefixes, want)
 	}
 	// Without enrichment the stored paths pass through unchanged.
 	paths, err = r.knownIssueScanPaths(ctx, nil, false)
-	if err != nil || len(paths) != 4 || !slices.ContainsFunc(paths, func(p database.PathTarget) bool { return p.Path == "/actuator/env" }) {
+	if err != nil || len(paths) != 10 || !slices.ContainsFunc(paths, func(p database.PathTarget) bool { return p.Path == "/actuator/env" }) {
 		t.Errorf("unenriched paths = %v, %v", paths, err)
 	}
 }

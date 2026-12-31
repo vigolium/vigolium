@@ -29,36 +29,34 @@ func scenarioDistinctPathAnswers(t *testing.T, db *DB) {
 		project, host, path, source string
 		status                      int
 	}{
-		{project, "a.test", "/gone", "spidering", 404},
-		{project, "a.test", "/gone", "fingerprint", 410},
-		{project, "a.test", "/once", "spidering", 404},
-		{project, "a.test", "/once", "spidering", 200},
-		{project, "a.test", "/pending", "ingest-cli", 0},
-		{project, "a.test", "/pending", "ingest-cli", 404},
+		{project, "a.test", "/guess", "fingerprint", 404},
+		{project, "a.test", "/guess", "fingerprint", 410},
+		{project, "a.test", "/crawled", "spidering", 404},
+		{project, "a.test", "/both", "fingerprint", 404},
+		{project, "a.test", "/both", "ingest-cli", 404},
+		{project, "a.test", "/once", "fingerprint", 404},
+		{project, "a.test", "/once", "fingerprint", 200},
+		{project, "a.test", "/pending", "fingerprint", 0},
 		{project, "a.test", "/denied", "fingerprint", 403},
-		{project, "a.test", "/error", "", 500},
 		{project, "b.test", "/once", "fingerprint", 404},
-		{other, "a.test", "/gone", "spidering", 200}, // must not revive the path in project
+		{other, "a.test", "/guess", "spidering", 200}, // must not count in project
+		{project, "a.test", "/null-status", "fingerprint", 404},
+		{project, "a.test", "/null-source", "fingerprint", 404},
 	} {
 		insertPathAnswer(t, db, r.project, r.host, r.path, r.source, r.status)
 	}
-	// A NULL status or source is unknown, never "not found" or "fingerprint".
-	insertPathAnswer(t, db, project, "a.test", "/null", "fingerprint", 404)
-	if _, err := db.ExecContext(ctx, "UPDATE http_records SET status_code = NULL, source = NULL WHERE path = '/null'"); err != nil {
-		t.Fatal(err)
+	// A NULL status or source is unknown, never a missed guess.
+	for path, column := range map[string]string{"/null-status": "status_code", "/null-source": "source"} {
+		if _, err := db.ExecContext(ctx, "UPDATE http_records SET "+column+" = NULL WHERE path = ?", path); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	type answer struct{ notFound, fingerprintOnly bool }
-	want := map[string]answer{
-		"a.test/gone":    {notFound: true},
-		"a.test/once":    {},
-		"a.test/pending": {},
-		"a.test/denied":  {fingerprintOnly: true},
-		"a.test/error":   {},
-		"a.test/null":    {},
-		"b.test/once":    {notFound: true, fingerprintOnly: true},
+	want := map[string]bool{ // path -> MissedGuess
+		"a.test/guess": true, "a.test/crawled": false, "a.test/both": false, "a.test/once": false, "a.test/pending": false,
+		"a.test/denied": false, "a.test/null-status": false, "a.test/null-source": false, "b.test/once": true,
 	}
-	check := func(label string, want map[string]answer, hosts ...HostTarget) {
+	check := func(label string, want map[string]bool, hosts ...HostTarget) {
 		t.Helper()
 		got, err := repo.GetDistinctPathAnswers(ctx, project, hosts...)
 		if err != nil {
@@ -72,13 +70,13 @@ func scenarioDistinctPathAnswers(t *testing.T, db *DB) {
 			t.Errorf("%s: %d answers and %d paths, want %d", label, len(got), len(plain), len(want))
 		}
 		for _, p := range got {
-			if a := (answer{p.NotFound, p.FingerprintOnly}); a != want[p.Hostname+p.Path] || p.Scheme != "https" || p.Port != 443 {
+			if p.MissedGuess != want[p.Hostname+p.Path] || p.Scheme != "https" || p.Port != 443 {
 				t.Errorf("%s: %+v, want %+v", label, p, want[p.Hostname+p.Path])
 			}
 		}
 	}
 	check("project", want)
-	check("host scope", map[string]answer{"b.test/once": want["b.test/once"]}, HostTarget{Scheme: "https", Hostname: "b.test", Port: 443})
+	check("host scope", map[string]bool{"b.test/once": true}, HostTarget{Scheme: "https", Hostname: "b.test", Port: 443})
 }
 
 // The query reads the project's records through an index, once: no per-path

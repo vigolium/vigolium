@@ -80,10 +80,10 @@ func buildKnownIssueScanTargetSets(paths []database.PathTarget, maxPerHost int) 
 }
 
 // knownIssueScanPaths returns the stored paths the known-issue scan builds its
-// targets from. With enrich on, a directory in which nothing was ever found
-// contributes its origin only: every prefix repeats the path-dependent
-// templates, and a guessed directory (a fingerprint read, a broken link) that
-// answered 404 repeats them for nothing.
+// targets from. With enrich on, a directory known only from the fingerprint
+// phase's guesses, all answered 404, contributes its origin only: every prefix
+// repeats the path-dependent templates, and nothing but the guess suggests that
+// directory exists.
 func (r *Runner) knownIssueScanPaths(ctx context.Context, hosts []database.HostTarget, enrich bool) ([]database.PathTarget, error) {
 	if !enrich {
 		return r.repository.GetDistinctPaths(ctx, r.options.ProjectUUID, hosts...)
@@ -92,49 +92,51 @@ func (r *Runner) knownIssueScanPaths(ctx context.Context, hosts []database.HostT
 	if err != nil {
 		return nil, err
 	}
-	return collapseDeadDirectories(answers, r.options.Targets), nil
+	return collapseGuessedDirectories(answers, r.options.Targets), nil
 }
 
-// collapseDeadDirectories maps each path of a dead directory to "/", which
-// keeps the origin and drops the prefix. A directory is dead when every path
-// stored in or below it only ever answered 404/410, or is the fingerprint
-// phase's random path. A directory named by one of targets is kept on every
-// origin, whatever it answered: an API base often answers 404 itself. The other
-// paths are returned untouched, dead siblings included, so the surviving
-// prefixes keep their relative rank.
-func collapseDeadDirectories(answers []database.PathAnswer, targets []string) []database.PathTarget {
+// collapseGuessedDirectories maps each path of a guessed directory to "/",
+// which keeps the origin and drops the prefix. A directory is guessed when
+// every path stored in or below it is a MissedGuess. Any path another source
+// stored keeps it, 404 included: a crawled link or a captured request is
+// evidence, and an API base often answers 404 itself. So does a directory named
+// by one of targets, on every origin. The other paths are returned untouched,
+// so the surviving prefixes keep their relative rank.
+func collapseGuessedDirectories(answers []database.PathAnswer, targets []string) []database.PathTarget {
 	type directory struct{ origin, dir string }
-	live := make(map[directory]struct{})
-	// markLive marks dir and its ancestors.
-	markLive := func(origin, dir string) {
+	known := make(map[directory]struct{})
+	// markKnown marks dir and its ancestors.
+	markKnown := func(origin, dir string) {
 		for dir != "" {
 			key := directory{origin, dir}
-			if _, done := live[key]; done {
+			if _, done := known[key]; done {
 				return
 			}
-			live[key] = struct{}{}
+			known[key] = struct{}{}
 			dir = dir[:strings.LastIndex(strings.TrimSuffix(dir, "/"), "/")+1]
 		}
 	}
 	const anyOrigin = ""
 	for _, t := range targets {
 		if u, err := url.Parse(t); err == nil {
-			markLive(anyOrigin, directoryOf(u.EscapedPath()))
+			markKnown(anyOrigin, directoryOf(u.EscapedPath()))
 		}
 	}
 	for _, a := range answers {
-		randomPath := a.FingerprintOnly && recon.IsRandomNotFoundDirPath(a.Path)
-		if !a.NotFound && !randomPath {
-			markLive(buildOriginURL(a.Scheme, a.Hostname, a.Port), directoryOf(a.Path))
+		if !a.MissedGuess {
+			markKnown(buildOriginURL(a.Scheme, a.Hostname, a.Port), directoryOf(a.Path))
 		}
 	}
 	paths := make([]database.PathTarget, len(answers))
 	for i, a := range answers {
 		paths[i] = a.PathTarget
+		if !a.MissedGuess {
+			continue
+		}
 		dir := directoryOf(a.Path)
-		_, found := live[directory{buildOriginURL(a.Scheme, a.Hostname, a.Port), dir}]
-		_, named := live[directory{anyOrigin, dir}]
-		if !found && !named {
+		_, seen := known[directory{buildOriginURL(a.Scheme, a.Hostname, a.Port), dir}]
+		_, named := known[directory{anyOrigin, dir}]
+		if !seen && !named {
 			paths[i].Path = "/"
 		}
 	}
