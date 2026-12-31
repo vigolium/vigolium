@@ -117,7 +117,7 @@ func (r *Runner) runKnownIssueScanPhase(ctx context.Context, infra *phaseInfra) 
 
 	r.printTargetDetail(r.formatTargetCounts(ctx, len(r.options.Targets)))
 	if r.repository != nil && r.options.Verbose {
-		paths, _ := r.repository.GetDistinctPaths(ctx, r.options.ProjectUUID, inScopeHosts...)
+		paths, _ := r.knownIssueScanPaths(ctx, inScopeHosts, enrichTargets)
 		if len(paths) > 0 {
 			var knownIssueScanTargets []string
 			if enrichTargets {
@@ -246,18 +246,17 @@ func (r *Runner) runKnownIssueScan(ctx context.Context, infra *phaseInfra, onRes
 	}
 
 	// Query distinct paths from DB (scoped to in-scope origins) and build targets
-	paths, err := r.repository.GetDistinctPaths(ctx, r.options.ProjectUUID, inScopeHosts...)
+	enrichTargets := true
+	if r.settings != nil {
+		enrichTargets = r.settings.KnownIssueScan.EnrichTargets
+	}
+	paths, err := r.knownIssueScanPaths(ctx, inScopeHosts, enrichTargets)
 	if err != nil {
 		return fmt.Errorf("known-issue-scan: failed to query paths: %w", err)
 	}
 	if len(paths) == 0 {
 		zap.L().Info("KnownIssueScan: no hosts in database, skipping")
 		return nil
-	}
-
-	enrichTargets := true
-	if r.settings != nil {
-		enrichTargets = r.settings.KnownIssueScan.EnrichTargets
 	}
 
 	// Origins get every template; with enrich_targets the ranked directory
