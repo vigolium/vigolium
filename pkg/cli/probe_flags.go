@@ -9,6 +9,7 @@ import (
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/internal/runner"
 	vighttp "github.com/vigolium/vigolium/pkg/http"
+	"github.com/vigolium/vigolium/pkg/portsweep"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"github.com/vigolium/vigolium/pkg/types"
 )
@@ -27,6 +28,17 @@ func applyProbeFlags(opts *types.Options, cmd *cobra.Command) error {
 		return err
 	}
 	opts.RecordRedirectChainSet = cmd.Flags().Changed("record-redirect-chain")
+	if strings.TrimSpace(opts.ProbePorts) != "" {
+		if _, err := portsweep.ParsePorts(opts.ProbePorts); err != nil {
+			return usageErrorf("--ports: %v", err)
+		}
+	} else if cmd.Flags().Changed("ports") {
+		return usageErrorf("--ports needs a port list, such as 80,443,8000-8010 or web")
+	}
+	if opts.ProbeDeepTop < 0 {
+		return usageErrorf("--deep-top must be 0 or more")
+	}
+	opts.ProbeBothSchemesSet = cmd.Flags().Changed("both-schemes")
 	opts.NoWafPacingSet = cmd.Flags().Changed("no-waf-pacing")
 	return nil
 }
@@ -82,8 +94,8 @@ func applyExportScope(opts *types.Options) error {
 // warnInertProbeFlags reports probe-phase flags the operator typed on a run that
 // will not execute the probe phase.
 //
-// Each of these flags is silent about doing nothing otherwise: --tls-probe and
-// --favicon are read only by runProbePhase, and RecordRedirectChain reaches
+// Each of these flags is silent about doing nothing otherwise: --tls-probe,
+// --favicon and the rest are read only by runProbePhase, and RecordRedirectChain reaches
 // only the probe phase's ExecutorConfig. The repo already settled this shape for the pace qualifiers —
 // a qualifier naming a skipped phase "warns loudly rather than failing, but it
 // must not be silent, since that is a cap the operator believes is in force and
@@ -98,6 +110,11 @@ func warnInertProbeFlags(opts *types.Options, cmd *cobra.Command) {
 	for _, f := range []struct{ name, effect string }{
 		{"tls-probe", "no TLS handshake is performed"},
 		{"favicon", "no icon is fetched"},
+		{"ports", "no port is asked"},
+		{"both-schemes", "the other scheme is not asked"},
+		{"http2", "no HTTP/2 check is made"},
+		{"probe-names", "no name is probed"},
+		{"deep-top", "no origin is read further"},
 		{"record-redirect-chain", "redirect hops are not recorded"},
 	} {
 		// flagOn, not Changed: `--tls-probe=false` is an operator saying they do

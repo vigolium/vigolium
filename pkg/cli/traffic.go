@@ -691,7 +691,7 @@ var defaultTrafficTSVColumns = []string{"uuid_short", "status_code", "method", "
 // request/response rather than read from a column.
 func trafficTSVNeedsRaw(columns []string) bool {
 	return wantsField(columns, "response_headers") || wantsField(columns, "request") || wantsField(columns, "response") ||
-		wantsField(columns, "matches_not_found")
+		wantsField(columns, "matches_not_found") || wantsField(columns, "hash") || wantsField(columns, "response_lines")
 }
 
 // renderTrafficTSV prints records as TSV through the same view -j uses.

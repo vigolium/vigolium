@@ -522,6 +522,9 @@ func ApplyNativePhaseSelection(opts *types.Options, setExtensions func(enabled b
 	}
 
 	applyProbeOnlyDefaults(opts)
+	if opts.ProbeEnabled && (opts.ProbeNames || opts.ProbeHTTP2) {
+		opts.TLSProbe = true // the certificates are where half the names come from
+	}
 
 	if len(opts.SkipPhases) > 0 {
 		for _, phase := range opts.SkipPhases {
@@ -656,6 +659,12 @@ func applyProbeOnlyDefaults(opts *types.Options) {
 	// would carry the original URL against the final hop's body.
 	if !opts.RecordRedirectChainSet {
 		opts.RecordRedirectChain = true
+	}
+	// An http page that does not lead to https says nothing about the https
+	// side, which is often another application (a default server page on 80, the
+	// product on 443). Asked only for those hosts; see probe_extras.go.
+	if !opts.ProbeBothSchemesSet {
+		opts.ProbeBothSchemes = true
 	}
 	// A host list is full of apex -> www and http -> https hops that are the
 	// same application, while a hop to a different registrable domain is a

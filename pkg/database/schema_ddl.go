@@ -591,6 +591,9 @@ var schemaTables = []string{
 		fingerprint {{JSON}},
 		not_found {{JSON}},
 		favicon {{JSON}},
+		cdn_name TEXT,
+		cdn_type TEXT,
+		csp {{JSON}},
 		complete {{BOOL}} NOT NULL DEFAULT {{FALSE}},
 		created_at {{TIMESTAMP}} NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(scan_uuid, hostname, port)
@@ -1008,6 +1011,11 @@ var columnMigrations = []columnMigration{
 	// Schema v5: the origin's icon as the probe phase's --favicon hashed it.
 	// Nullable, no default: NULL means "not fetched".
 	{"host_observations", "favicon", "{{JSON}}"},
+	// The provider in front of the host and the hosts its CSP names (additive,
+	// no version bump: nullable, no backfill). NULL means "none known".
+	{"host_observations", "cdn_name", "TEXT"},
+	{"host_observations", "cdn_type", "TEXT"},
+	{"host_observations", "csp", "{{JSON}}"},
 	// Schema v6: finding identity v2. last_seen_at is set on every re-detection;
 	// NULL means no v6 binary has re-detected the row.
 	{"findings", "last_seen_at", "{{TIMESTAMP}}"},

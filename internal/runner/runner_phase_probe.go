@@ -14,6 +14,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/core"
 	hostlimit "github.com/vigolium/vigolium/pkg/core/ratelimit"
 	"github.com/vigolium/vigolium/pkg/database"
+	"github.com/vigolium/vigolium/pkg/edgenet"
 	vighttp "github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules"
@@ -144,18 +145,10 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	// the first record for each host is written before its answer arrives, which
 	// on a one-request-per-host sweep is EVERY record. Resolving a target before
 	// it is sent is what makes the columns populated rather than empty.
-	sweep := r.newProbeSweep(ctx, infra.scanUUID, pace.Concurrency)
-	if r.options.TLSProbe {
-		infra.httpRequester.SetTLSObserver(sweep.ObserveTLS)
-		defer infra.httpRequester.SetTLSObserver(nil)
-	}
-
-	// A dedicated writer so the phase's rows are flushed and counted on its own
-	// boundary, mirroring the discovery phase. Closed before the processed-count
-	// update so that count reflects rows that actually landed.
-	var probeRecordWriter *database.RecordWriter
-	if r.repository != nil {
-		probeRecordWriter = r.newScanRecordWriter()
+	extras := newProbeExtras()
+	list, err := r.probeSweepTargets(ctx, infra, pace.Concurrency, extras)
+	if err != nil {
+		return err
 	}
 
 	authWalls := newAuthWallCollector()
@@ -172,7 +165,6 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		Services:      infra.svc,
 		HTTPRequester: infra.httpRequester,
 		Repository:    r.repository,
-		RecordWriter:  probeRecordWriter,
 		ScanUUID:      infra.scanUUID,
 		ProjectUUID:   r.options.ProjectUUID,
 		ScopeMatcher:  infra.scopeMatcher,
@@ -204,8 +196,6 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 			}
 			favicons.Observe(item, rr) // keeps nothing without --favicon
 		},
-		RetryLater:   sweep.RetryLater,
-		OnUnanswered: sweep.Unanswered,
 		OnResult: func(result *output.ResultEvent) {
 			if err := r.output.Write(result); err != nil {
 				zap.L().Error("Failed to write result", zap.Error(err))
@@ -215,22 +205,14 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 
 	// The CLI target list directly — no deparos source, which is the whole
 	// difference from the discovery phase.
-	executor := core.NewExecutor(executorCfg, sweep, nil, passive)
-	_, err := executor.Execute(ctx)
-	r.currentPhase.Load().noteExecution(executor.Report())
-	r.shutdownWriters("probe", probeRecordWriter)
-	sweep.finish(pace.Concurrency)
-	sweep.printDetails()
+	round := probeRound{infra, executorCfg, passive, pace.Concurrency}
+	swept, err := r.runProbeRound(ctx, round, list, extras)
 	if err != nil {
 		return err
 	}
-
-	// An item put off and sent again was processed twice.
-	processed := executor.Processed() - sweep.deferred
-	if r.repository != nil && processed > 0 {
-		if err := r.repository.IncrementProcessedCount(ctx, infra.scanUUID, processed); err != nil {
-			zap.L().Warn("Probe: failed to increment processed count", zap.Error(err))
-		}
+	more, err := r.runProbeFollowUps(ctx, round, swept.targets, extras)
+	if err != nil {
+		return err
 	}
 
 	elapsed := time.Since(phaseStart)
@@ -239,16 +221,16 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	// on a sweep of a stale host list it would report every dead host as a target
 	// that answered. Both are printed when they disagree, because "700 attempted,
 	// 300 answered" is itself the result of a liveness sweep.
-	answered := executor.Responded()
+	answered := swept.answered + more.answered
 	// Targets the sweep found nothing to request on (no open port, no address) never
 	// reached the executor, so its counter cannot see them. They were still
 	// attempted — a TCP connect is an attempt, and a shorter one than the
 	// request would have been — and they did not respond, which is exactly the
 	// bucket the summary's second number names.
-	attempted := processed + int64(sweep.skipped)
+	attempted := swept.attempted + more.attempted
 	summary := fmt.Sprintf("completed — %s of %s targets answered in %s",
 		terminal.Orange(fmt.Sprintf("%d", answered)),
-		terminal.HiTeal(fmt.Sprintf("%d", len(r.options.Targets))),
+		terminal.HiTeal(fmt.Sprintf("%d", swept.total+more.total)),
 		terminal.HiPurple(fmtDuration(elapsed)))
 	if n := blocked.Load(); n > 0 {
 		summary += fmt.Sprintf(" (%s blocked by a WAF/CDN)", terminal.Orange(fmt.Sprintf("%d", n)))
@@ -265,6 +247,9 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 			r.printPhaseDetail(probeFaviconSummary(asked, found))
 		}
 	}
+	if err := r.runProbeDeepTop(ctx, infra, pace.Concurrency); err != nil {
+		return err
+	}
 	r.printPhaseComplete("Probe", summary)
 	r.reportAuthWalls("Probe", authWalls)
 	zap.L().Info("Probe: completed",
@@ -275,21 +260,21 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 
 	if !r.options.Silent {
 		r.printPhaseFeedback("Probe", fmt.Sprintf("rank the sweep with %s",
-			terminal.HiCyan("vigolium traffic --source probe --sort surface_score")))
+			terminal.HiCyan("vigolium traffic --source probe --sort surface_score --unique")))
 	}
-	return r.probeUnreachable(ctx, answered, sweep.dead)
+	return r.probeUnreachable(ctx, answered, swept)
 }
 
 // probeUnreachable ends a standalone sweep that no target answered the way the
 // preflight ends any other run (a sweep has no preflight): failed, with
 // no_targets_reachable. Only when every target was asked and none answered; a
 // sweep cut short, or one whose requests a budget refused, says less than that.
-func (r *Runner) probeUnreachable(ctx context.Context, answered int64, dead []database.TargetIssue) error {
-	if answered > 0 || ctx.Err() != nil || !IsProbeOnlyRun(r.options) || len(dead) < len(r.options.Targets) {
+func (r *Runner) probeUnreachable(ctx context.Context, answered int64, swept probeTally) error {
+	if answered > 0 || ctx.Err() != nil || !IsProbeOnlyRun(r.options) || len(swept.dead) < swept.total {
 		return nil
 	}
 	r.scanOutcome.setStopReason(database.ReasonNoTargetsReachable)
-	return &TargetsUnreachableError{Unreachable: dead, Hint: ProxyUnreachableHint(r.options.ProxyURL, dead)}
+	return &TargetsUnreachableError{Unreachable: swept.dead, Hint: ProxyUnreachableHint(r.options.ProxyURL, swept.dead)}
 }
 
 // probePace resolves the phase's speed dials.
@@ -534,6 +519,9 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 		obs.A, obs.AAAA, obs.CNAME = database.ResolveHostnameNow(ctx, t.host)
 		if len(obs.A)+len(obs.AAAA) > 0 {
 			resolved.Add(1)
+		}
+		if edge := edgenet.OfHost(obs.A, obs.AAAA, obs.CNAME); edge.Name != "" {
+			obs.CDNName, obs.CDNType = edge.Name, edge.Kind
 		}
 		// Complete means the lookup ran to an answer, not that the answer was
 		// positive: a host that genuinely resolves to nothing is a complete

@@ -149,21 +149,7 @@ func Sweep(ctx context.Context, host string, opts Options) Result {
 	}
 
 	dialer := &net.Dialer{Timeout: opts.DialTimeout}
-	var transport http.RoundTripper = &http.Transport{
-		Proxy:               proxyFunc(opts.ProxyURL),
-		DialContext:         dialer.DialContext,
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true, ClientSessionCache: network.TLSSessionCache()}, //nolint:gosec // sweep confirmation only; we never trust these endpoints
-		TLSHandshakeTimeout: opts.HTTPTimeout,
-		DisableKeepAlives:   true,
-	}
-	if opts.WrapTransport != nil {
-		transport = opts.WrapTransport(transport)
-	}
-	client := &http.Client{
-		Timeout:       opts.HTTPTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     transport,
-	}
+	client := newConfirmClient(opts)
 
 	var (
 		mu      sync.Mutex
@@ -212,6 +198,18 @@ func Sweep(ctx context.Context, host string, opts Options) Result {
 	wg.Wait()
 
 	return finalize(res, open, tcpOpen, opts.HoneypotRatio)
+}
+
+// confirmTransport is the confirm step's own transport, before the scan's
+// egress gate wraps it.
+func confirmTransport(opts Options) *http.Transport {
+	return &http.Transport{
+		Proxy:               proxyFunc(opts.ProxyURL),
+		DialContext:         (&net.Dialer{Timeout: opts.DialTimeout}).DialContext,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true, ClientSessionCache: network.TLSSessionCache()}, //nolint:gosec // sweep confirmation only; we never trust these endpoints
+		TLSHandshakeTimeout: opts.HTTPTimeout,
+		DisableKeepAlives:   true,
+	}
 }
 
 // proxyFunc returns the transport Proxy func for the confirm step: raw

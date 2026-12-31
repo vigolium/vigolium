@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 
-	"github.com/projectdiscovery/cdncheck"
+	"github.com/vigolium/vigolium/pkg/edgenet"
 )
 
 // EdgeAddr says whose network an address is in.
@@ -21,7 +21,7 @@ type EdgeAddr struct {
 
 // Fronted reports whether a CDN or web firewall answers on the address, so that
 // the site itself is elsewhere.
-func (e EdgeAddr) Fronted() bool { return e.Kind == "cdn" || e.Kind == "waf" }
+func (e EdgeAddr) Fronted() bool { return edgenet.Provider{Kind: e.Kind}.Fronted() }
 
 // Edges classifies addresses, CIDR ranges and hostnames by the published ranges
 // of CDN, web firewall and cloud providers, which are built in. Hostnames are
@@ -31,8 +31,7 @@ func Edges(ctx context.Context, client *http.Client, inputs []string) (*Result[E
 }
 
 func edges(ctx context.Context, doh *dohClient, inputs []string) (*Result[EdgeAddr], error) {
-	check, err := cdncheck.NewWithOpts(1, nil)
-	if err != nil {
+	if err := edgenet.Load(); err != nil {
 		return nil, err
 	}
 	found, err := doh.addresses(ctx, inputs)
@@ -45,13 +44,8 @@ func edges(ctx context.Context, doh *dohClient, inputs []string) (*Result[EdgeAd
 		if e.Query == "" {
 			e.Query = a.input
 		}
-		ok, provider, kind, err := check.Check(a.addr.AsSlice())
-		if err != nil {
-			res.Errors = append(res.Errors, SourceError{Source: "cdncheck", Query: e.IP, Error: err.Error()})
-			continue
-		}
-		if ok {
-			e.Kind, e.Provider = kind, provider
+		if p := edgenet.OfAddr(a.addr); p.Name != "" {
+			e.Kind, e.Provider = p.Kind, p.Name
 		}
 		res.Items = append(res.Items, e)
 	}

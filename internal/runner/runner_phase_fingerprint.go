@@ -420,6 +420,48 @@ func notFoundBaselineFrom(obs []recon.Observation) *database.NotFoundBaseline {
 	return nf
 }
 
+// fingerprintOriginsAt sends the reads of a depth to every origin and stores
+// each report as a host fact. It returns how many origins answered and how many
+// of those answer 2xx/3xx to a missing path.
+func (r *Runner) fingerprintOriginsAt(ctx context.Context, infra *phaseInfra, workers int, depth recon.Depth, origins []fingerprintOrigin) (answered, soft int, err error) {
+	started := time.Now()
+	first, err := r.sendFingerprintRound(ctx, infra, workers, origins, func(fingerprintOrigin) []recon.ProbeRequest {
+		return recon.Plan(depth)
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	second, err := r.sendFingerprintRound(ctx, infra, workers, origins, func(o fingerprintOrigin) []recon.ProbeRequest {
+		return recon.PlanFollowUp(o.baseURL, depth, first[o.baseURL])
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+
+	inputs := make([]database.HostObservationInput, 0, len(origins))
+	for _, o := range origins {
+		a, b := first[o.baseURL], second[o.baseURL]
+		all := make([]recon.Observation, 0, len(a)+len(b))
+		all = append(append(all, a...), b...)
+		report := recon.Analyze(o.baseURL, all)
+		report.Depth = string(depth)
+		report.GeneratedAt = time.Now().UTC()
+		report.Duration = time.Since(started)
+		nf := notFoundBaselineFrom(all)
+		if report.ProbeCount > report.ProbeErrors {
+			answered++
+		}
+		if nf != nil && nf.SoftNotFound {
+			soft++
+		}
+		inputs = append(inputs, database.HostObservationInput{
+			Hostname: o.host, Port: o.port, Fingerprint: report, NotFound: nf, Complete: ctx.Err() == nil,
+		})
+	}
+	r.persistHostObservations(ctx, infra.scanUUID, inputs, "Fingerprint: failed to persist host facts")
+	return answered, soft, nil
+}
+
 func (r *Runner) runFingerprintPhase(ctx context.Context, infra *phaseInfra) error {
 	started := time.Now()
 	r.printPhaseStart("Fingerprint", "per-origin reads: well-known paths, favicon, CORS, OPTIONS, vhosts, not-found baseline")
@@ -444,41 +486,10 @@ func (r *Runner) runFingerprintPhase(ctx context.Context, infra *phaseInfra) err
 		return nil
 	}
 
-	first, err := r.sendFingerprintRound(ctx, infra, workers, origins, func(fingerprintOrigin) []recon.ProbeRequest {
-		return recon.Plan(depth)
-	})
+	answered, soft, err := r.fingerprintOriginsAt(ctx, infra, workers, depth, origins)
 	if err != nil {
 		return err
 	}
-	second, err := r.sendFingerprintRound(ctx, infra, workers, origins, func(o fingerprintOrigin) []recon.ProbeRequest {
-		return recon.PlanFollowUp(o.baseURL, depth, first[o.baseURL])
-	})
-	if err != nil {
-		return err
-	}
-
-	inputs := make([]database.HostObservationInput, 0, len(origins))
-	answered, soft := 0, 0
-	for _, o := range origins {
-		a, b := first[o.baseURL], second[o.baseURL]
-		all := make([]recon.Observation, 0, len(a)+len(b))
-		all = append(append(all, a...), b...)
-		report := recon.Analyze(o.baseURL, all)
-		report.Depth = string(depth)
-		report.GeneratedAt = time.Now().UTC()
-		report.Duration = time.Since(started)
-		nf := notFoundBaselineFrom(all)
-		if report.ProbeCount > report.ProbeErrors {
-			answered++
-		}
-		if nf != nil && nf.SoftNotFound {
-			soft++
-		}
-		inputs = append(inputs, database.HostObservationInput{
-			Hostname: o.host, Port: o.port, Fingerprint: report, NotFound: nf, Complete: ctx.Err() == nil,
-		})
-	}
-	r.persistHostObservations(ctx, infra.scanUUID, inputs, "Fingerprint: failed to persist host facts")
 
 	summary := fmt.Sprintf("completed — %s of %s origins answered",
 		terminal.Orange(strconv.Itoa(answered)), terminal.HiTeal(strconv.Itoa(len(origins))))

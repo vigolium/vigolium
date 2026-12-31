@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/core"
 	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/database"
+	"github.com/vigolium/vigolium/pkg/edgenet"
 	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
@@ -53,6 +55,7 @@ type probeSweep struct {
 	proxied  bool
 	retries  int
 	ports    *portsweep.PortMemo
+	targets  probeTargets
 	start    time.Time
 
 	ready chan preparedTarget // closed when all targets are prepared
@@ -68,6 +71,10 @@ type probeSweep struct {
 	wake     chan struct{}
 	retry    []probeRetry
 	deferred int64
+	// asides are targets added while the sweep runs (Also), also how many.
+	asides []string
+	also   int
+	aside  sync.WaitGroup
 
 	// What the preparation found, for the phase's header lines.
 	schemes              map[sweepOutcome]int
@@ -98,9 +105,9 @@ type probeRetry struct {
 	at   time.Time
 }
 
-func (r *Runner) newProbeSweep(ctx context.Context, scanUUID string, concurrency int) *probeSweep {
+func (r *Runner) newProbeSweep(ctx context.Context, scanUUID string, concurrency int, list probeTargets) *probeSweep {
 	s := &probeSweep{
-		r: r, ctx: ctx, scanUUID: scanUUID,
+		r: r, ctx: ctx, scanUUID: scanUUID, targets: list,
 		tlsProbe:  r.options.TLSProbe,
 		proxied:   proxyenv.FromEnvironment(r.options.ProxyURL).Any(),
 		retries:   max(r.options.Retries, 1),
@@ -110,7 +117,7 @@ func (r *Runner) newProbeSweep(ctx context.Context, scanUUID string, concurrency
 		done:      make(chan struct{}),
 		wake:      make(chan struct{}, 1),
 		schemes:   make(map[sweepOutcome]int),
-		endpoints: make(map[hostPort]*probeEndpoint, len(r.options.Targets)),
+		endpoints: make(map[hostPort]*probeEndpoint, len(list.urls)),
 		unsaved:   make(map[hostPort]*database.HostObservationInput),
 	}
 	s.prep, s.stopPrep = context.WithCancel(ctx)
@@ -119,7 +126,7 @@ func (r *Runner) newProbeSweep(ctx context.Context, scanUUID string, concurrency
 		defer close(s.ready)
 		// As wide as the requests, since a port silent to a TLS handshake holds
 		// a worker for seconds; lookups and connects wait at their own bounds.
-		sweepFanOutWorkers(s.prep, max(sweepFanOutWidth(concurrency), concurrency), r.options.Targets, s.prepare)
+		sweepFanOutWorkers(s.prep, max(sweepFanOutWidth(concurrency), concurrency), list.urls, s.prepare)
 		s.mu.Lock()
 		s.prepared = time.Since(s.start)
 		s.mu.Unlock()
@@ -142,7 +149,7 @@ func (s *probeSweep) prepare(target string) {
 
 	send := target
 	outcome := sweepOpen
-	_, guessed := s.r.options.TargetsSchemeAssumed[target]
+	_, guessed := s.targets.guessed[target]
 	switch {
 	case guessed:
 		res := sweepScheme{outcome: sweepUnresolved}
@@ -242,6 +249,16 @@ func (s *probeSweep) Next(ctx context.Context) (*work.WorkItem, error) {
 		s.mu.Lock()
 		var pause <-chan time.Time
 		switch {
+		case len(s.asides) > 0:
+			target := s.asides[0]
+			s.asides = s.asides[1:]
+			s.mu.Unlock()
+			rr, err := httpmsg.GetRawRequestFromURL(target)
+			if err != nil {
+				zap.L().Warn("Probe: could not build request", zap.String("target", target), zap.Error(err))
+				continue
+			}
+			return s.item(rr, target, 0), nil
 		case len(s.retry) > 0:
 			next := s.retry[0]
 			wait := time.Until(next.at)
@@ -279,6 +296,53 @@ func (s *probeSweep) item(rr *httpmsg.HttpRequestResponse, target string, attemp
 	return item
 }
 
+// Also adds target to the sweep if listening says its port accepts a connect. It
+// is sent once every target of the list has been, ahead of the retries. Call it
+// while an item is still open, so that the source has not ended.
+func (s *probeSweep) Also(target string, listening func(context.Context) bool) {
+	s.mu.Lock()
+	s.open++
+	s.mu.Unlock()
+	s.aside.Add(1)
+	go func() {
+		defer s.aside.Done()
+		accepted := listening(s.prep)
+		if accepted {
+			if host, _, _ := hostPortScheme(target); host != "" {
+				a, aaaa, cname := sweepLookup(s.prep, host) // cached: its http side was sent
+				s.observeDNS(target, a, aaaa, cname, "")
+			}
+		}
+		s.mu.Lock()
+		s.open--
+		if accepted {
+			s.asides = append(s.asides, target)
+			s.also++
+		}
+		s.mu.Unlock()
+		s.signal()
+	}()
+}
+
+// requested lists an URL per endpoint the sweep sent a request to. Call after
+// finish.
+func (s *probeSweep) requested() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.endpoints))
+	for ep, known := range s.endpoints {
+		if known.looked {
+			scheme := "http"
+			if known.https {
+				scheme = "https"
+			}
+			out = append(out, endpointURL(scheme, ep.host, ep.port, ""))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func (s *probeSweep) signal() {
 	select {
 	case s.wake <- struct{}{}:
@@ -291,7 +355,7 @@ func (s *probeSweep) Close() error { return nil }
 
 // Count is how many targets there are, before any is found to have nothing to
 // request.
-func (s *probeSweep) Count() int64 { return int64(len(s.r.options.Targets)) }
+func (s *probeSweep) Count() int64 { return int64(len(s.targets.urls)) }
 
 // RetryLater is the executor's ExecutorConfig.RetryLater. Asking at the end
 // costs no worker a backoff, puts the live hosts' answers first, and gives a
@@ -353,6 +417,9 @@ func (s *probeSweep) observeDNS(target string, a, aaaa, cname []string, failure 
 		}
 		obs := s.observation(ep)
 		obs.A, obs.AAAA, obs.CNAME = a, aaaa, cname
+		if edge := edgenet.OfHost(a, aaaa, cname); edge.Name != "" {
+			obs.CDNName, obs.CDNType = edge.Name, edge.Kind
+		}
 	}
 	known.https = known.https || https
 	full := len(s.unsaved) >= probeObservationBatch
@@ -424,8 +491,12 @@ func (s *probeSweep) save() {
 func (s *probeSweep) finish(concurrency int) {
 	s.stopPrep()
 	<-s.done
+	s.aside.Wait()
 	if s.tlsProbe {
 		s.completeTLS(concurrency)
+		if s.r.options.ProbeHTTP2 {
+			s.completeHTTP2(concurrency)
+		}
 	}
 	s.save()
 }
@@ -460,6 +531,31 @@ func (s *probeSweep) completeTLS(concurrency int) {
 	}
 	sweepFanOutWorkers(s.ctx, min(sweepFanOutWidth(concurrency), probeSchemeConnectWorkers), ask, func(ep hostPort) {
 		s.keepTLS(ep, tlsprobe.Probe(s.ctx, ep.host, ep.port, tlsprobe.DefaultTimeout))
+	})
+}
+
+// completeHTTP2 is --http2: the request's own handshake offers only HTTP/1.1, so
+// every https endpoint that completed it is asked again which protocol it would
+// pick.
+func (s *probeSweep) completeHTTP2(concurrency int) {
+	var ask []hostPort
+	s.mu.Lock()
+	for ep, known := range s.endpoints {
+		if known.hasTLS && known.failure == "" {
+			ask = append(ask, ep)
+		}
+	}
+	s.mu.Unlock()
+	sweepFanOutWorkers(s.ctx, concurrency, ask, func(ep hostPort) {
+		had := tlsprobe.Cached(ep.host, ep.port)
+		if had == nil || !had.ProbeStatus || had.ALPN != "" {
+			return
+		}
+		if info := tlsprobe.ProbeALPN(s.ctx, had, ep.host, ep.port, tlsprobe.DefaultTimeout); info != had {
+			s.mu.Lock()
+			s.observation(ep).TLS = info
+			s.mu.Unlock()
+		}
 	})
 }
 

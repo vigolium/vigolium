@@ -20,7 +20,7 @@ func testProbeSweep(t *testing.T, targets ...string) *probeSweep {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	r := &Runner{options: &types.Options{Targets: targets}}
-	return r.newProbeSweep(ctx, "scan", 4)
+	return r.newProbeSweep(ctx, "scan", 4, probeTargets{urls: targets})
 }
 
 func nextItem(t *testing.T, s *probeSweep) *work.WorkItem {
@@ -90,7 +90,7 @@ func TestProbeSweepSkipsSchemelessTargetWithoutPort(t *testing.T) {
 		Targets:              []string{live, dead},
 		TargetsSchemeAssumed: map[string]struct{}{live: {}, dead: {}},
 	}}
-	sweep := s.newProbeSweep(t.Context(), "scan", 1)
+	sweep := s.newProbeSweep(t.Context(), "scan", 1, probeTargets{urls: s.options.Targets, guessed: s.options.TargetsSchemeAssumed})
 	item := nextItem(t, sweep)
 	if item.Target != srv.URL {
 		t.Errorf("target = %q, want %q", item.Target, srv.URL)
@@ -142,5 +142,26 @@ func TestProbeOnlyConcurrency(t *testing.T) {
 		if name != "-c 25" && shown != got {
 			t.Errorf("%s: the plan shows %d, the phase uses %d", name, shown, got)
 		}
+	}
+}
+
+// A target added while the sweep runs is sent in it, and only if it listens.
+func TestProbeSweepAlso(t *testing.T) {
+	s := testProbeSweep(t, "http://127.0.0.1:1/")
+	first := nextItem(t, s)
+	s.Also("https://127.0.0.1:2", func(context.Context) bool { time.Sleep(50 * time.Millisecond); return true })
+	s.Also("https://127.0.0.1:3", func(context.Context) bool { return false })
+	first.Complete()
+	if got := nextItem(t, s); got.Target != "https://127.0.0.1:2" {
+		t.Fatalf("got %s", got.Target)
+	} else {
+		got.Complete()
+	}
+	if _, err := s.Next(s.ctx); !errors.Is(err, io.EOF) {
+		t.Fatalf("err = %v, want EOF", err)
+	}
+	s.finish(1)
+	if got := s.requested(); len(got) != 2 || s.also != 1 {
+		t.Errorf("requested %v, also %d", got, s.also)
 	}
 }
