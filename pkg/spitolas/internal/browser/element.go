@@ -43,6 +43,7 @@ func (e *Element) boundedElem() *rod.Element {
 // element's or the crawl's, so neither Timeout nor cancellation reaches it: on a
 // tab that stops rendering, the op blocks until the tab closes.
 func (e *Element) repaintOp(op string, fn func(*rod.Element) error) error {
+	defer e.page.touched()
 	return runRepaintBounded(e.rodElem.GetContext(),
 		firstPositiveDuration(e.page.config.ElementTimeout, 5*time.Second), op, e.rodElem, fn)
 }
@@ -111,6 +112,7 @@ func (e *Element) Input(text string) error {
 
 // Clear clears the element value.
 func (e *Element) Clear() error {
+	defer e.page.touched()
 	return e.repaintOp("Clear", (*rod.Element).SelectAllText)
 }
 
@@ -128,6 +130,7 @@ func (e *Element) Select(values []string) error {
 
 // SetFiles sets files for a file input element.
 func (e *Element) SetFiles(paths []string) error {
+	defer e.page.touched()
 	return e.boundedElem().SetFiles(paths)
 }
 
@@ -331,12 +334,14 @@ func (e *Element) Matches(selector string) bool {
 
 // Eval evaluates JavaScript on the element without returning the result.
 func (e *Element) Eval(script string) error {
+	defer e.page.touched()
 	_, err := e.boundedElem().Eval(script)
 	return err
 }
 
 // EvalWithResult evaluates JavaScript on the element and returns the result.
 func (e *Element) EvalWithResult(script string) (interface{}, error) {
+	defer e.page.touched()
 	result, err := e.boundedElem().Eval(script)
 	if err != nil {
 		return nil, err

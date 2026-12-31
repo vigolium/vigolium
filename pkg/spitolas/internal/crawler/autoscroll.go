@@ -116,7 +116,7 @@ func (c *Crawler) settleNewState(ctx context.Context, page *browser.Page, alread
 	if !c.config.AutoScroll || ctx.Err() != nil {
 		return
 	}
-	val, err := page.Eval(pageBelowFoldScript)
+	val, err := page.EvalReadOnly(pageBelowFoldScript)
 	if err != nil {
 		return
 	}

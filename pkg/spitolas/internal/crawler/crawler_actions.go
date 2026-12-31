@@ -210,7 +210,7 @@ func (c *Crawler) executeActionWithEventable(ctx context.Context, w *tabWorker, 
 
 	// Wait after action
 	zap.L().Debug("Waiting after action", zap.Duration("wait_time", c.config.WaitAfterEvent))
-	if err := sleepWithContext(ctx, c.config.WaitAfterEvent); err != nil {
+	if err := page.Pause(ctx, c.config.WaitAfterEvent); err != nil {
 		return 0, nil, err
 	}
 
