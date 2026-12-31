@@ -30,29 +30,48 @@ import (
 // So the emit sites that KNOW this process did the probing opt in, and everyone
 // else keeps serializing a record as itself.
 type HostFacts struct {
-	A     []string       `json:"a,omitempty"`
-	AAAA  []string       `json:"aaaa,omitempty"`
-	CNAME []string       `json:"cname,omitempty"`
-	TLS   *tlsprobe.Info `json:"tls,omitempty"`
+	A     []string `json:"a,omitempty"`
+	AAAA  []string `json:"aaaa,omitempty"`
+	CNAME []string `json:"cname,omitempty"`
+	// CDNName and CDNType name the network that answers for the host (cdn, waf
+	// or cloud), from its addresses and CNAME chain: see pkg/edgenet.
+	CDNName string         `json:"cdn_name,omitempty"`
+	CDNType string         `json:"cdn_type,omitempty"`
+	TLS     *tlsprobe.Info `json:"tls,omitempty"`
+	// HTTP2 is whether the endpoint chose h2 in that handshake. Derived from
+	// TLS, never stored on its own.
+	HTTP2 *bool `json:"http2,omitempty"`
+	// CSP is the hosts the origin's Content-Security-Policy names. Stored only,
+	// like Favicon.
+	CSP *CSPHosts `json:"csp,omitempty"`
 	// Favicon is the origin's icon (the page's <link rel="icon">, else
 	// /favicon.ico), hashed for search-engine pivots. Stored only: a run that
 	// fetched it wrote it to host_observations, and no process cache holds it.
 	Favicon *recon.FaviconInfo `json:"favicon,omitempty"`
 }
 
+// CSPHosts is what an origin's Content-Security-Policy names, in httpx's csp
+// shape: FQDNs are exact hostnames, Domains the registrable domains behind
+// every host source, wildcards included.
+type CSPHosts struct {
+	Domains []string `json:"domains,omitempty"`
+	FQDNs   []string `json:"fqdns,omitempty"`
+}
+
 // Empty reports whether this process observed nothing for the host. Empty facts
 // are omitted entirely rather than emitted as empty arrays: "not probed" and "no
 // records" are different answers.
 func (h HostFacts) Empty() bool {
-	return len(h.A) == 0 && len(h.AAAA) == 0 && len(h.CNAME) == 0 && h.TLS == nil && h.Favicon == nil
+	return len(h.A) == 0 && len(h.AAAA) == 0 && len(h.CNAME) == 0 && h.CDNName == "" && h.TLS == nil &&
+		h.CSP == nil && h.Favicon == nil
 }
 
 // cacheableEmpty reports whether these facts hold nothing the process caches
-// could also supply. The icon is stored only (LookupHostFacts never returns
-// one), so it is cleared rather than counted - on a copy, so the field list
+// could also supply. The icon and the policy's hosts are stored only
+// (LookupHostFacts never returns them), so they are cleared rather than counted - on a copy, so the field list
 // stays owned by Empty and a new fact joins this answer with it.
 func (h HostFacts) cacheableEmpty() bool {
-	h.Favicon = nil
+	h.Favicon, h.CSP = nil, nil
 	return h.Empty()
 }
 
@@ -62,7 +81,8 @@ func (h HostFacts) cacheableEmpty() bool {
 // for instance).
 func LookupHostFacts(hostname string, port int) HostFacts {
 	a, aaaa, cname := CachedDNS(hostname)
-	return HostFacts{A: a, AAAA: aaaa, CNAME: cname, TLS: tlsprobe.Cached(hostname, port)}
+	info := tlsprobe.Cached(hostname, port)
+	return HostFacts{A: a, AAAA: aaaa, CNAME: cname, TLS: info, HTTP2: info.HTTP2()}
 }
 
 // hostEndpoint identifies one endpoint. A comparable struct rather than a
@@ -193,9 +213,9 @@ func (s *StoredHostFacts) resolve(hostname string, port int) endpointFacts {
 	// is stored only, so a row that holds nothing but the icon (the origin a
 	// redirecting target landed on) still takes its addresses and certificate
 	// from the caches.
-	if icon := facts.Favicon; facts.cacheableEmpty() {
+	if icon, csp := facts.Favicon, facts.CSP; facts.cacheableEmpty() {
 		facts = LookupHostFacts(key.host, port)
-		facts.Favicon = icon
+		facts.Favicon, facts.CSP = icon, csp
 	}
 
 	if facts.Empty() {

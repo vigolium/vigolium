@@ -47,6 +47,9 @@ type Info struct {
 
 	TLSVersion string `json:"tls_version,omitempty"`
 	Cipher     string `json:"cipher,omitempty"`
+	// ALPN is the application protocol the server chose from h2 and http/1.1,
+	// empty when it negotiated none. Not part of httpx's object; see HTTP2.
+	ALPN string `json:"alpn,omitempty"`
 
 	NotBefore time.Time `json:"not_before,omitempty"`
 	NotAfter  time.Time `json:"not_after,omitempty"`
@@ -74,6 +77,17 @@ type Info struct {
 	// of httpx's object; cheap to derive here and the single most useful bit
 	// when triaging a sweep's certificates.
 	SelfSigned bool `json:"self_signed,omitempty"`
+}
+
+// HTTP2 is httpx's http2: whether the endpoint chose h2 in the handshake. Nil
+// when it chose no protocol at all, which is also what a result stored by a
+// version that did not ask reads as.
+func (i *Info) HTTP2() *bool {
+	if i == nil || i.ALPN == "" {
+		return nil
+	}
+	h2 := i.ALPN == "h2"
+	return &h2
 }
 
 // Fingerprints holds the leaf certificate's DER digests. MD5 and SHA-1 are
@@ -172,13 +186,22 @@ func handshake(ctx context.Context, host string, port int, timeout time.Duration
 			InsecureSkipVerify: true, //nolint:gosec // intentional: we inspect untrusted certs
 			MinVersion:         tls.VersionTLS10,
 			ServerName:         info.SNI,
+			NextProtos:         []string{"h2", "http/1.1"},
 		},
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	conn, err := dialer.DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	conn, err := dialer.DialContext(dctx, "tcp", addr)
+	// A server that speaks neither protocol may refuse the offer instead of
+	// ignoring it. Its certificate is still the answer wanted, so ask again
+	// without one.
+	if err != nil && strings.Contains(err.Error(), "no application protocol") {
+		dialer.Config.NextProtos = nil
+		conn, err = dialer.DialContext(dctx, "tcp", addr)
+	}
 	if err != nil {
 		info.Error = err.Error()
 		return info
@@ -193,6 +216,7 @@ func handshake(ctx context.Context, host string, port int, timeout time.Duration
 	state := tconn.ConnectionState()
 	info.TLSVersion = versionName(state.Version)
 	info.Cipher = tls.CipherSuiteName(state.CipherSuite)
+	info.ALPN = state.NegotiatedProtocol
 	if len(state.PeerCertificates) == 0 {
 		info.Error = "server presented no certificate"
 		return info

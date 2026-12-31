@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key.
 - `kit harvest -j` lists which sources failed and why (`source_errors`).
 - `vigolium skills setup`, `status`, `remove` and `show` set up Claude Code and Codex with a skill that reads its guide from the CLI and a session-start hook that gives the agent the current database, project, scope and running scans. `skills install`, `uninstall`, `get` and `list` still work.
+- `run probe --ports 80,443,8000-8010,https:8443` (or `web`) asks each port with one connect and sweeps every open one.
+- `run probe` also asks https on a host whose http page does not lead there (`--both-schemes=false` turns it off).
+- `run probe --probe-names` probes the in-scope names found in certificates and Content-Security-Policies; `--deep-top N` runs the fingerprint reads on the N highest-scoring origins.
+- Host facts `cdn_name`, `cdn_type`, `http2` and `csp` in `hosts -j`, `traffic -j` and jsonl; `hosts --has cdn` and `--has csp`. `traffic --fields hash,response_lines` gives a body's hashes and line count.
 - `vigolium man [command]` prints a command's full page: every example, and each subcommand with its examples. `-j` prints it as data.
 
 ### Changed

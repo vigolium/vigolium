@@ -662,6 +662,9 @@ var (
 		// 8-character prefix (record_ref.go), response_headers the response's
 		// header block without its body.
 		"uuid_short", "response_headers", "matches_not_found",
+		// hash is httpx's body hash object; response_lines the body's line
+		// count. Both are computed from the stored body, so they are opt-in too.
+		"hash", "response_lines",
 		// Present on a record carrying record_tags labels (`import --tag`).
 		"tags",
 	}, database.HostFactsFieldNames...)
@@ -831,6 +834,17 @@ func compactRecordView(rec *database.HTTPRecord, opts agentViewOptions) map[stri
 	if wantsField(opts.fields, "response_headers") && rec.HasResponse && len(rec.RawResponse) > 0 {
 		headers, _ := splitHeadersBody(rec.RawResponse)
 		m["response_headers"] = redactRaw(opts.redact, headers)
+	}
+
+	if hash, lines := wantsField(opts.fields, "hash"), wantsField(opts.fields, "response_lines"); (hash || lines) &&
+		rec.HasResponse && len(rec.RawResponse) > 0 && rec.BodyCompaction == nil {
+		_, body := splitHeadersBody(rec.RawResponse)
+		if hash {
+			m["hash"] = newBodyHashes(body)
+		}
+		if lines {
+			m["response_lines"] = bodyLines(body)
+		}
 	}
 
 	if !opts.noBodies {

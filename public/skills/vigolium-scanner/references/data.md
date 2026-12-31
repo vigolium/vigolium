@@ -1289,16 +1289,16 @@ fingerprint report and the not-found baseline. Never sends a request.
 |---|---|
 | `--host <pattern>` | Hostname or `*` wildcard (same as the positional) |
 | `--scan-uuid <uuid>` | Only one run's observations |
-| `--has dns\|tls\|favicon\|fingerprint\|not-found` | Only hosts carrying that fact (`favicon`: the probe's `--favicon` read) |
+| `--has dns\|tls\|cdn\|csp\|favicon\|fingerprint\|not-found` | Only hosts carrying that fact (`favicon`: the probe's `--favicon` read) |
 | `--soft-404` | Only origins answering 2xx/3xx to a missing path |
 | `--sans` | Distinct certificate DNS names, one per line (wildcards dropped) |
 | `--fields`, `--compact`, `--format tsv`, `-n`, `--offset` | Shaping and paging |
 
 Rows lift the survey facts to the top — `title`, `server`, `status_code`,
-`technology`, `favicon_mmh3`, `soft_not_found`, `tls_version`, `cert_not_after`,
-`sans` — beside `a`/`aaaa`/`cname`/`mx`/`ns`/`txt`/`soa`/`caa`, `favicon`
+`technology`, `favicon_mmh3`, `soft_not_found`, `tls_version`, `http2`, `cert_not_after`,
+`sans`, `cdn_name`, `cdn_type` — beside `a`/`aaaa`/`cname`/`mx`/`ns`/`txt`/`soa`/`caa`, `favicon`
 (`url`, `mmh3`, `md5`, `sha256`, `size`; the probe's read, else the fingerprint
-report's) and the nested `tls`, `fingerprint` and `not_found` documents
+report's), `csp` and the nested `tls`, `fingerprint` and `not_found` documents
 (`--compact` drops the nested ones).
 
 ```bash

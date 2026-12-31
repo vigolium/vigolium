@@ -86,6 +86,9 @@ type hostView struct {
 	SOA   []string `json:"soa,omitempty"`
 	CAA   []string `json:"caa,omitempty"`
 
+	CDNName string `json:"cdn_name,omitempty"`
+	CDNType string `json:"cdn_type,omitempty"`
+
 	// Survey facts, lifted from the nested documents below.
 	Title        string   `json:"title,omitempty"`
 	Server       string   `json:"server,omitempty"`
@@ -94,6 +97,7 @@ type hostView struct {
 	FaviconMMH3  *int32   `json:"favicon_mmh3,omitempty"`
 	SoftNotFound *bool    `json:"soft_not_found,omitempty"`
 	TLSVersion   string   `json:"tls_version,omitempty"`
+	HTTP2        *bool    `json:"http2,omitempty"`
 	CertNotAfter string   `json:"cert_not_after,omitempty"`
 	SANs         []string `json:"sans,omitempty"`
 
@@ -101,6 +105,7 @@ type hostView struct {
 	// fingerprint report's. FaviconMMH3 lifts its mmh3.
 	Favicon     *recon.FaviconInfo         `json:"favicon,omitempty"`
 	TLS         *tlsprobe.Info             `json:"tls,omitempty"`
+	CSP         *database.CSPHosts         `json:"csp,omitempty"`
 	Fingerprint *recon.TechStackReport     `json:"fingerprint,omitempty"`
 	NotFound    *database.NotFoundBaseline `json:"not_found,omitempty"`
 }
@@ -114,6 +119,7 @@ func newHostView(o *database.HostObservation) hostView {
 		Hostname: o.Hostname, Port: o.Port, ObservedAt: o.ObservedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		ScanUUID: o.ScanUUID, Complete: o.Complete,
 		A: o.DNSA, AAAA: o.DNSAAAA, CNAME: o.DNSCNAME, MX: o.DNSMX, NS: o.DNSNS, TXT: o.DNSTXT, SOA: o.DNSSOA, CAA: o.DNSCAA,
+		CDNName: o.CDNName, CDNType: o.CDNType, CSP: o.CSP, HTTP2: o.TLS.HTTP2(),
 		TLS: o.TLS, Fingerprint: o.Fingerprint, NotFound: o.NotFound,
 	}
 	if o.Port != 0 {
@@ -277,8 +283,14 @@ func printHostsTable(views []hostView, total int) {
 		if len(v.A) > 0 {
 			parts = append(parts, strings.Join(v.A, ","))
 		}
+		if v.CDNName != "" {
+			parts = append(parts, v.CDNType+" "+v.CDNName)
+		}
 		if v.TLSVersion != "" {
 			parts = append(parts, v.TLSVersion)
+		}
+		if v.HTTP2 != nil && *v.HTTP2 {
+			parts = append(parts, "h2")
 		}
 		if v.FaviconMMH3 != nil {
 			parts = append(parts, "favicon "+strconv.Itoa(int(*v.FaviconMMH3)))

@@ -13,12 +13,15 @@ import (
 	"github.com/vigolium/vigolium/pkg/core"
 	hostlimit "github.com/vigolium/vigolium/pkg/core/ratelimit"
 	"github.com/vigolium/vigolium/pkg/database"
+	"github.com/vigolium/vigolium/pkg/edgenet"
 	vighttp "github.com/vigolium/vigolium/pkg/http"
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/input/source"
 	"github.com/vigolium/vigolium/pkg/modules"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"github.com/vigolium/vigolium/pkg/tlsprobe"
+	"github.com/vigolium/vigolium/pkg/work"
 	"go.uber.org/zap"
 )
 
@@ -150,8 +153,12 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	// Scheme resolution runs FIRST so every stage below operates on the endpoint
 	// the sweep will actually contact. Resolving it afterwards would prefetch
 	// DNS and TLS for :80 and then send the request to :443.
-	sweepTargets, unreachable := applyResolvedSchemes(r.options.Targets,
-		r.resolveProbeSchemes(ctx, pace.Concurrency))
+	extras := newProbeExtras()
+	sweep, err := r.probeSweepTargets(ctx, infra, pace.Concurrency, extras)
+	if err != nil {
+		return err
+	}
+	sweepTargets, unreachable := sweep.targets, sweep.unreachable
 	r.prefetchProbeTargets(ctx, pace.Concurrency, infra.scanUUID, sweepTargets, r.options.TLSProbe)
 
 	// A dedicated writer so the phase's rows are flushed and counted on its own
@@ -197,7 +204,10 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		// Collected and reported once per wall below.
 		OnAuthWall: authWalls.Observe,
 		// A nil collector (no --favicon) keeps nothing; Observe is nil-receiver safe.
-		OnResponse: favicons.Observe,
+		OnResponse: func(item *work.WorkItem, rr *httpmsg.HttpRequestResponse) {
+			favicons.Observe(item, rr)
+			extras.Observe(item, rr)
+		},
 		OnResult: func(result *output.ResultEvent) {
 			if err := r.output.Write(result); err != nil {
 				zap.L().Error("Failed to write result", zap.Error(err))
@@ -212,7 +222,7 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	src := source.NewTargetSource(sweepTargets, nil)
 
 	executor := core.NewExecutor(executorCfg, src, nil, passive)
-	_, err := executor.Execute(ctx)
+	_, err = executor.Execute(ctx)
 	r.currentPhase.Load().noteExecution(executor.Report())
 	r.shutdownWriters("probe", probeRecordWriter)
 	if err != nil {
@@ -225,22 +235,27 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		}
 	}
 
+	more, err := r.runProbeFollowUps(ctx, probeRound{infra, executorCfg, passive, pace.Concurrency}, sweepTargets, extras)
+	if err != nil {
+		return err
+	}
+
 	elapsed := time.Since(phaseStart)
 	// Responded(), not Processed(): the executor's processed counter ticks once
 	// per item it took off the queue, including the ones whose fetch failed, so
 	// on a sweep of a stale host list it would report every dead host as a target
 	// that answered. Both are printed when they disagree, because "700 attempted,
 	// 300 answered" is itself the result of a liveness sweep.
-	answered := executor.Responded()
+	answered := executor.Responded() + more.answered
 	// Endpoints the prefetch stage found closed on every candidate port never
 	// reached the executor, so its counter cannot see them. They were still
 	// attempted — a TCP connect is an attempt, and a shorter one than the
 	// request would have been — and they did not respond, which is exactly the
 	// bucket the summary's second number names.
-	attempted := executor.Processed() + int64(unreachable)
+	attempted := executor.Processed() + int64(unreachable) + more.attempted
 	summary := fmt.Sprintf("completed — %s of %s targets answered in %s",
 		terminal.Orange(fmt.Sprintf("%d", answered)),
-		terminal.HiTeal(fmt.Sprintf("%d", len(r.options.Targets))),
+		terminal.HiTeal(fmt.Sprintf("%d", sweep.total+more.added)),
 		terminal.HiPurple(fmtDuration(elapsed)))
 	if attempted > answered {
 		summary += terminal.Gray(fmt.Sprintf(" (%d attempted, %d did not respond)",
@@ -253,6 +268,9 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		} else if asked > 0 {
 			r.printPhaseDetail(probeFaviconSummary(asked, found))
 		}
+	}
+	if err := r.runProbeDeepTop(ctx, infra, pace.Concurrency); err != nil {
+		return err
 	}
 	r.printPhaseComplete("Probe", summary)
 	r.reportAuthWalls("Probe", authWalls)
@@ -510,6 +528,9 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 		obs.A, obs.AAAA, obs.CNAME = database.ResolveHostnameNow(ctx, t.host)
 		if len(obs.A)+len(obs.AAAA) > 0 {
 			resolved.Add(1)
+		}
+		if edge := edgenet.OfHost(obs.A, obs.AAAA, obs.CNAME); edge.Name != "" {
+			obs.CDNName, obs.CDNType = edge.Name, edge.Kind
 		}
 		// Complete means the lookup ran to an answer, not that the answer was
 		// positive: a host that genuinely resolves to nothing is a complete

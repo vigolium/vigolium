@@ -329,6 +329,22 @@ type Options struct {
 	// store it as a host observation (host_observations.favicon). --favicon.
 	ProbeFavicon bool
 
+	// ProbePorts is the port list the probe phase asks on every target host
+	// (portsweep.ParsePorts); each open port becomes a sweep target. Empty
+	// probes the targets as given. --ports.
+	ProbePorts string
+	// ProbeBothSchemes also asks https on a host whose schemeless target
+	// answered over http without leading to https. A probe-only run turns it on
+	// unless ProbeBothSchemesSet says the operator chose. --both-schemes.
+	ProbeBothSchemes    bool
+	ProbeBothSchemesSet bool
+	// ProbeNames sweeps, once, the in-scope names the sweep's certificates and
+	// Content-Security-Policies mention. Implies TLSProbe. --probe-names.
+	ProbeNames bool
+	// ProbeDeepTop runs the fingerprint phase's reads on the N origins with the
+	// highest surface_score after the sweep; 0 is off. --deep-top.
+	ProbeDeepTop int
+
 	// FingerprintEnabled runs the fingerprint phase: per origin, a bounded set
 	// of reads (well-known paths, favicon, CORS preflight, OPTIONS, vhost
 	// variants, a not-found baseline) whose conclusions are stored as host facts.

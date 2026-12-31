@@ -484,6 +484,12 @@ type HostObservation struct {
 	// icon. (The fingerprint phase keeps its own copy inside Fingerprint.)
 	Favicon *recon.FaviconInfo `bun:"favicon,type:jsonb,nullzero" json:"favicon,omitempty"`
 
+	// CDNName and CDNType are the network in front of (or hosting) the host,
+	// and CSP the hosts its Content-Security-Policy names. See HostFacts.
+	CDNName string    `bun:"cdn_name,nullzero" json:"cdn_name,omitempty"`
+	CDNType string    `bun:"cdn_type,nullzero" json:"cdn_type,omitempty"`
+	CSP     *CSPHosts `bun:"csp,type:jsonb,nullzero" json:"csp,omitempty"`
+
 	// Complete reports that the lookup actually ran to an answer. False marks an
 	// observation the run never finished - a cancelled or budget-limited
 	// prefetch - which is a different fact from a host that genuinely resolves to

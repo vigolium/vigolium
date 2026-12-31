@@ -25,6 +25,22 @@
         "ignored"
       ]
     },
+    "cli.bodyHashes": {
+      "properties": {
+        "body_md5": {
+          "type": "string"
+        },
+        "body_sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "body_md5",
+        "body_sha256"
+      ]
+    },
     "cli.bodyViewSchema": {
       "properties": {
         "raw_headers": {
@@ -305,6 +321,12 @@
           },
           "type": "array"
         },
+        "cdn_name": {
+          "type": "string"
+        },
+        "cdn_type": {
+          "type": "string"
+        },
         "title": {
           "type": "string"
         },
@@ -329,6 +351,9 @@
         "tls_version": {
           "type": "string"
         },
+        "http2": {
+          "type": "boolean"
+        },
         "cert_not_after": {
           "type": "string"
         },
@@ -343,6 +368,9 @@
         },
         "tls": {
           "$ref": "#/$defs/tlsprobe.Info"
+        },
+        "csp": {
+          "$ref": "#/$defs/database.CSPHosts"
         },
         "fingerprint": {
           "$ref": "#/$defs/recon.TechStackReport"
@@ -431,8 +459,20 @@
           },
           "type": "array"
         },
+        "cdn_name": {
+          "type": "string"
+        },
+        "cdn_type": {
+          "type": "string"
+        },
         "tls": {
           "$ref": "#/$defs/tlsprobe.Info"
+        },
+        "http2": {
+          "type": "boolean"
+        },
+        "csp": {
+          "$ref": "#/$defs/database.CSPHosts"
         },
         "favicon": {
           "$ref": "#/$defs/recon.FaviconInfo"
@@ -469,6 +509,12 @@
         },
         "matches_not_found": {
           "type": "boolean"
+        },
+        "hash": {
+          "$ref": "#/$defs/cli.bodyHashes"
+        },
+        "response_lines": {
+          "type": "integer"
         },
         "tags": {
           "additionalProperties": {
@@ -907,6 +953,24 @@
         "compacted_at",
         "keep_head"
       ]
+    },
+    "database.CSPHosts": {
+      "properties": {
+        "domains": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fqdns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "database.Caveat": {
       "properties": {
@@ -3018,6 +3082,9 @@
           "type": "string"
         },
         "cipher": {
+          "type": "string"
+        },
+        "alpn": {
           "type": "string"
         },
         "not_before": {
