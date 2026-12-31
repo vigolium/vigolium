@@ -2,6 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.6.2] - 2026-12-31
+
+### Changed
+
+- Default rate limit is 100 req/s per server, up to 500 in total; a configured rate, including `rate_limit: 100` in an existing config, still caps the whole scan (#64).
+- Known-issue scan of a single private host speeds up from its slow start while answers stay clean (#67).
+- Known-issue scan runs the WordPress wordlists only where WordPress may be, and skips directories only the fingerprint phase guessed (#62, #63).
+- Remote `ingest -s` is no longer rate limited by default when it contacts no target (#59).
+
+### Performance
+
+- Unresponsive hosts in a target list no longer stall the scan (#44).
+- Backup and sensitive file probes run concurrently per host (#45).
+- Browser crawling stops waiting on pages known to be idle (#65).
+- Passive modules and discovery skip regexes that cannot match, and discovery indexes stored pages by URL (#43, #50, #68).
+- Faster record filters, `--header`/`--body` search, duplicate lookups, paging and repeated findings (#41, #51, #54, #55, #69).
+- Faster `db compact --dry-run` and idle `--scan-on-receive` polling (#53, #57).
+- Folder exports are faster, and bundle and HTML exports stream with far less memory (#40, #52, #58).
+- HTML report's Full Report tab stays responsive (#42).
+- Workbench assets are cached and compressed, large JSON responses are gzipped, and search waits for a typing pause (#56, #60, #61).
+- Ingest proxy reuses upstream connections (#70).
+- Release binary is about 6.4 MB smaller (#32).
+
+### Fixed
+
+- Known-issue scan no longer skips templates on hosts that are alive (#66).
+- SQLite record batches keep every column, so answered records are no longer skipped; existing records are not repaired (#71).
+- Queued items are no longer dropped when the input ends (#34).
+- A target that refused a connection is dialed again after a second (#39).
+- Ingest proxy streams server-sent events over plain HTTP instead of holding them back (#70).
+- Autopilot knowledge base applies the `-t` target to API specs only; raw requests keep their captured host (#31, #49).
+- Browser version probe no longer writes to `HOME` (#37).
+
 ## [v0.6.1] - 2026-12-05
 
 ### Added
