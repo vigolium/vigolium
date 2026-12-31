@@ -137,9 +137,9 @@ func (h *Handlers) HandleListRecords(c fiber.Ctx) error {
 
 	var records []*database.HTTPRecord
 	ctx := c.Context()
-	if err := retryRead(ctx, func() error {
-		records = nil
-		return qb.BuildRecordsQuery().Scan(ctx, &records)
+	if err := retryRead(ctx, func() (err error) {
+		records, err = qb.Execute(ctx)
+		return err
 	}); err != nil {
 		return respondQueryError(c, err)
 	}

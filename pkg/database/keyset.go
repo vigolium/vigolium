@@ -201,7 +201,14 @@ func (qb *QueryBuilder) ExecutePage(ctx context.Context, after *Keyset) ([]*HTTP
 	if after == nil && qb.filters.Offset > 0 {
 		query.Offset(int64(qb.filters.Offset))
 	}
-	if err := query.Scan(ctx); err != nil {
+	if qb.fewMatches(ctx) {
+		offset := qb.filters.Offset
+		if after != nil {
+			offset = 0
+		}
+		query = qb.fewMatchesPage(after, limit+1, offset)
+	}
+	if err := query.Scan(ctx, &records); err != nil {
 		return nil, 0, false, err
 	}
 	more := limit > 0 && len(records) > limit

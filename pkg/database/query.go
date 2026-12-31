@@ -428,6 +428,9 @@ func (qb *QueryBuilder) Count(ctx context.Context) (int64, error) {
 func (qb *QueryBuilder) Execute(ctx context.Context) ([]*HTTPRecord, error) {
 	records := make([]*HTTPRecord, 0)
 	query := qb.BuildRecordsQuery()
+	if qb.fewMatches(ctx) {
+		query = qb.fewMatchesPage(nil, qb.filters.Limit, qb.filters.Offset)
+	}
 	if err := query.Scan(ctx, &records); err != nil {
 		return nil, err
 	}
@@ -444,11 +447,28 @@ func (qb *QueryBuilder) Execute(ctx context.Context) ([]*HTTPRecord, error) {
 // CONCURRENTLY, so it occupies two pool connections for its duration. On SQLite
 // that is worth remembering when this runs alongside a busy RecordWriter.
 //
+// A selection of few matches is the exception: it runs its two short queries one
+// after the other (see fewMatches).
+//
 // Still preferable to Execute + Count, which serializes the same two queries.
 // Callers that do not need an exact total on every refresh should use Execute
 // alone rather than paying the count.
 func (qb *QueryBuilder) ExecuteWithCount(ctx context.Context) ([]*HTTPRecord, int64, error) {
 	records := make([]*HTTPRecord, 0)
+	if qb.fewMatches(ctx) {
+		if err := qb.fewMatchesPage(nil, qb.filters.Limit, qb.filters.Offset).Scan(ctx, &records); err != nil {
+			return nil, 0, err
+		}
+		// A page the limit did not cut ends at the last match.
+		if n := len(records); n < qb.filters.Limit && (n > 0 || qb.filters.Offset <= 0) {
+			return records, int64(max(qb.filters.Offset, 0) + n), nil
+		}
+		total, err := qb.Count(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		return records, total, nil
+	}
 	count, err := qb.BuildRecordsQuery().ScanAndCount(ctx, &records)
 	if err != nil {
 		return nil, 0, err
