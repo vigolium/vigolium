@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	stdhttp "net/http"
@@ -384,6 +385,12 @@ func (c *PayloadCoordinator) processSourceMapLeads(
 	}
 	body := rc.BodyBytes()
 	if len(body) > maxJSSize {
+		return
+	}
+	// A catch-all host answers every guessed bundle name with its page. A page
+	// has no map, and registering one per guess spends the asset graph's
+	// per-host budget before the real bundles name their chunks.
+	if isHTMLContentType(resp.Header.Get("Content-Type")) && bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
 		return
 	}
 	candidates := sourcemap.CandidatesFor(assetURL.String(), resp.Header.Get, body)
