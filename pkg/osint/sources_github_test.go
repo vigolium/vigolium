@@ -76,6 +76,7 @@ func (f githubAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestGitHubTokens(t *testing.T) {
 	ask := func(keys []string, f githubAnswer) (hosts []string, err error) {
+		clear(githubTokens)
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		err = fetchGitHub(ctx, &sourceQuery{domain: "example.com", keys: keys, pace: &pacer{}, http: &http.Client{Transport: f},
@@ -120,6 +121,34 @@ func TestGitHubTokens(t *testing.T) {
 		return http.StatusForbidden, `{"message":"Resource not accessible"}`, nil
 	}); statusCode(err) != http.StatusForbidden || !strings.Contains(err.Error(), "not accessible") {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// A token that one domain found used up or revoked is not tried for the next.
+func TestGitHubTokensShared(t *testing.T) {
+	clear(githubTokens)
+	reset := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	sent := map[string]int{}
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		err := fetchGitHub(ctx, &sourceQuery{domain: "example.com", keys: []string{"revoked", "used", "good"}, pace: &pacer{}, emit: func(string) {},
+			http: &http.Client{Transport: githubAnswer(func(token string) (int, string, map[string]string) {
+				sent[token]++
+				switch token {
+				case "revoked":
+					return http.StatusUnauthorized, `{}`, nil
+				case "used":
+					return http.StatusForbidden, `{}`, map[string]string{"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": reset}
+				}
+				return http.StatusOK, `{"total_count":0,"items":[]}`, nil
+			})}})
+		cancel()
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if sent["revoked"] != 1 || sent["used"] != 1 || sent["good"] != 2 {
+		t.Errorf("requests by token = %v", sent)
 	}
 }
 

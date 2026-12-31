@@ -42,23 +42,21 @@ const (
 // inlineTag is markup that can sit inside a name in a result: sub.<b>example.com</b>.
 var inlineTag = regexp.MustCompile(`(?i)</?(?:b|em|strong|wbr|mark)\b[^>]*>`)
 
-// searchPages asks an engine for pages on the domain and pages that mention it.
-// page returns the text of the n-th result page, from 0, and whether another one
-// follows.
-func searchPages(q *sourceQuery, page func(query string, n int) (text string, more bool, err error)) error {
-	for _, query := range []string{"site:" + q.domain, `"` + q.domain + `"`} {
+// searchPages asks an engine for pages on the domain and pages that mention it,
+// parallel queries at a time. page returns the text of the n-th result page, from
+// 0, and whether another one follows.
+func searchPages(q *sourceQuery, parallel int, page func(query string, n int) (text string, more bool, err error)) error {
+	queries := []string{"site:" + q.domain, `"` + q.domain + `"`}
+	return eachOf(q, parallel, queries, anyError, func(q *sourceQuery, query string) error {
 		for n := range searchMaxPages {
 			text, more, err := page(query, n)
 			q.emitHostsIn(inlineTag.ReplaceAllString(text, ""))
-			if err != nil {
+			if err != nil || !more {
 				return err
 			}
-			if !more {
-				break
-			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // searchHit is one result, in the field names of every engine here.
@@ -94,7 +92,7 @@ func errAnswer(detail string) error {
 }
 
 func brave(ctx context.Context, q *sourceQuery) error {
-	return searchPages(q, func(query string, n int) (string, bool, error) {
+	return searchPages(q, 2, func(query string, n int) (string, bool, error) {
 		var d struct {
 			Query *struct {
 				More bool `json:"more_results_available"`
@@ -117,7 +115,7 @@ func brave(ctx context.Context, q *sourceQuery) error {
 
 // searchapi reads Google through searchapi.io.
 func searchapi(ctx context.Context, q *sourceQuery) error {
-	return searchPages(q, func(query string, n int) (string, bool, error) {
+	return searchPages(q, 2, func(query string, n int) (string, bool, error) {
 		var d struct {
 			Metadata json.RawMessage `json:"search_metadata"`
 			Error    string          `json:"error"`
@@ -139,7 +137,7 @@ func searchapi(ctx context.Context, q *sourceQuery) error {
 
 // serply reads Google through serply.io.
 func serply(ctx context.Context, q *sourceQuery) error {
-	return searchPages(q, func(query string, n int) (string, bool, error) {
+	return searchPages(q, 2, func(query string, n int) (string, bool, error) {
 		var d struct {
 			Results []searchHit `json:"results"`
 			Detail  string      `json:"detail"`
@@ -162,7 +160,7 @@ func serply(ctx context.Context, q *sourceQuery) error {
 }
 
 func specstream(ctx context.Context, q *sourceQuery) error {
-	return searchPages(q, func(query string, n int) (string, bool, error) {
+	return searchPages(q, 2, func(query string, n int) (string, bool, error) {
 		var d struct {
 			Data struct {
 				Sources  []searchHit `json:"sources"`
@@ -183,7 +181,7 @@ func specstream(ctx context.Context, q *sourceQuery) error {
 
 // outcrawl has no pages, so it is asked for 20 results at once.
 func outcrawl(ctx context.Context, q *sourceQuery) error {
-	return searchPages(q, func(query string, _ int) (string, bool, error) {
+	return searchPages(q, 2, func(query string, _ int) (string, bool, error) {
 		payload, err := json.Marshal(map[string]any{"query": query, "limit": 20})
 		if err != nil {
 			return "", false, err
@@ -238,7 +236,7 @@ func mojeek(ctx context.Context, q *sourceQuery) error {
 	if q.key() == "" {
 		return mojeekPages.fetch(ctx, q)
 	}
-	return searchPages(q, func(query string, n int) (string, bool, error) {
+	return searchPages(q, 2, func(query string, n int) (string, bool, error) {
 		var d struct {
 			Response struct {
 				Status  string      `json:"status"`
@@ -307,7 +305,8 @@ func (p resultPages) fetch(ctx context.Context, q *sourceQuery) error {
 	direct.http = &client
 
 	seen := map[string]bool{}
-	return searchPages(q, func(query string, n int) (string, bool, error) {
+	// One page at a time, as a person reads them.
+	return searchPages(q, 1, func(query string, n int) (string, bool, error) {
 		body, err := direct.get(ctx, p.url(query, n), map[string]string{"User-Agent": httpmsg.BuiltinUserAgent})
 		if code := statusCode(err); code >= 300 && code < 400 {
 			return "", false, fmt.Errorf("the search was redirected (HTTP %d), usually to a bot check", code)
@@ -341,12 +340,23 @@ func (p resultPages) fetch(ctx context.Context, q *sourceQuery) error {
 // lists a popular name's first 5000 in about 20 seconds.
 const sourcegraphMatches = 50
 
-// sourcegraphHosts reads the names public code mentions.
+// sourcegraphRead ends the reading of one search. Few names arrive later, though
+// asking the service itself for less time than sourcegraphWait brings far fewer.
+const sourcegraphRead = 25 * time.Second
+
+// sourcegraphHosts reads the names public code mentions. The dot before the
+// domain leaves out the files that name only the domain itself.
 func sourcegraphHosts(ctx context.Context, q *sourceQuery) error {
 	if err := q.pace.wait(ctx); err != nil {
 		return err
 	}
-	return NewCodeClient(q.http, nil).sourcegraph(ctx, q.domain, sourcegraphMatches, func(m CodeMatch) {
+	read, cancel := context.WithTimeout(ctx, sourcegraphRead)
+	defer cancel()
+	err := NewCodeClient(q.http, nil).sourcegraph(read, "."+q.domain, sourcegraphMatches, func(m CodeMatch) {
 		q.emitHostsIn(m.Snippet + "\n" + m.Path)
 	})
+	if err != nil && read.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("partial results: stopped after %s", sourcegraphRead)
+	}
+	return err
 }

@@ -2529,7 +2529,7 @@ Find subdomains in passive sources and certificate logs
 | `--exclude-sources` | - | stringSlice | - | Leave these sources out (comma-separated) |
 | `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
-| `--max-time` | - | duration | `0s` | Time to spend on one domain (default subfinder's config, else 3m) |
+| `--max-time` | - | duration | `0s` | Time one source may spend on one domain (default subfinder's config, else 3m) |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--provider-config` | - | string | - | subfinder provider-config.yaml to read keys from, instead of the ones found by default (see 'recon keys') |
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated) |

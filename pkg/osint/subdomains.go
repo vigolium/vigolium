@@ -1,11 +1,13 @@
 package osint
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +27,7 @@ type SubdomainOptions struct {
 	Exclude []string
 	// All also runs the sources subfinder leaves out by default as slow.
 	All bool
-	// Timeout bounds one HTTP request, MaxTime one domain.
+	// Timeout bounds one HTTP request, MaxTime one source's work on one domain.
 	Timeout time.Duration
 	MaxTime time.Duration
 	Proxy   string
@@ -41,25 +43,18 @@ type Host struct {
 	Sources []string `json:"sources"`
 }
 
-// subfinderRateLimits mirrors the per-source limits subfinder's CLI applies by
-// default; its library applies none.
+// subfinderRateLimits are the request limits of the sources that run through
+// subfinder's library, which applies none by itself. intelx is asked for its
+// results in a loop until they are ready.
 var subfinderRateLimits = map[string]struct {
 	max uint
 	per time.Duration
 }{
-	"fullhunt":       {60, time.Minute},
-	"github":         {83, time.Minute},
-	"hackertarget":   {2, time.Second},
-	"hudsonrock":     {5, time.Second},
-	"netlas":         {1, time.Second},
-	"pugrecon":       {10, time.Second},
-	"securitytrails": {2, time.Second},
-	"shodan":         {1, time.Second},
-	"sitedossier":    {8, time.Minute},
-	"urlscan":        {1, time.Second},
-	"virustotal":     {4, time.Minute},
-	"waybackarchive": {15, time.Minute},
-	"whoisxmlapi":    {50, time.Second},
+	"fullhunt":   {60, time.Minute},
+	"hudsonrock": {5, time.Second},
+	"intelx":     {2, time.Second},
+	"pugrecon":   {10, time.Second},
+	"virustotal": {4, time.Minute},
 }
 
 // deadSources stopped answering. They run only when named or with All.
@@ -195,67 +190,175 @@ func Subdomains(ctx context.Context, cfg *ToolConfig, domains []string, o Subdom
 	if ct == nil {
 		ct = newCTClient(harvester.NewHTTPClient(max(o.Timeout, 60*time.Second), o.Proxy))
 	}
-	native := newNativeRun(client, keys)
 	c := &hostCollector{seen: map[string]*Host{}, onHost: onHost, redact: newRedactor(keys)}
-	var agent *subfinderAgent
+	lookups := map[string]sourceLookup{}
+	native := newNativeRun(client, keys)
+	for _, name := range plan.native {
+		switch own := nativeSourceNamed(name); {
+		case own != nil:
+			lookups[name] = native.source(own)
+		case name == sourceCRTSh:
+			lookups[name] = ct.crtSh
+		case name == sourceCertSpotter:
+			lookups[name] = ct.certSpotter
+		}
+	}
 	if len(plan.subfinder) > 0 {
-		var err error
-		if agent, err = newSubfinderAgent(ctx, plan.subfinder, keys); err != nil {
+		run, err := newSubfinderRun(ctx, plan.subfinder, o)
+		if err != nil {
 			return nil, err
 		}
-		defer agent.close()
+		defer run.close()
+		for _, name := range plan.subfinder {
+			lookups[name] = run.source(name, keys[name])
+		}
 	}
 	var wg sync.WaitGroup
-	if slices.Contains(plan.native, sourceCRTSh) {
-		// crt.sh takes one request at a time, so it goes through the domains on its
-		// own instead of holding up the other sources.
-		wg.Go(func() {
-			for _, domain := range domains {
-				if ctx.Err() != nil {
-					return
-				}
-				runCRTSh(ctx, domain, ct, o, c)
-			}
-		})
+	for name, lookup := range lookups {
+		q := &sourceQueue{name: name, lookup: lookup, keys: len(keys[name]), domains: domains, maxTime: o.MaxTime, c: c}
+		limit, ok := domainLimits[name]
+		if !ok {
+			limit = domainLimit
+		}
+		for range min(limit, len(domains)) {
+			wg.Go(func() { q.work(ctx) })
+		}
 	}
-	tasks := make([]task, len(domains))
-	for i, domain := range domains {
-		tasks[i] = task{query: domain, run: func(ctx context.Context) error {
-			runDomain(ctx, domain, plan, agent, ct, native, o, c)
-			return nil // c has the failures, by source
-		}}
-	}
-	runTasks(ctx, domainLimit, tasks, c.redact)
 	wg.Wait()
 	return c.result(plan), nil
 }
 
-// domainLimit is how many domains are looked up at once. The per-source rate
-// limits are shared between them, so a source is not asked any faster.
+// domainLimit is how many domains one source is asked about at once. Each source
+// goes through the domains on its own, so a slow one holds up no other, and its
+// rate limit is shared between the domains.
 const domainLimit = 4
 
-// subfinderAgent runs subfinder's sources for a batch of domains, all within one
-// set of rate limits.
-type subfinderAgent struct {
-	*passive.Agent
-	limiter *passive.RateLimiter
+// domainLimits is domainLimit for the sources that refuse parallel requests.
+// Censys allows one on its free and starter plans.
+var domainLimits = map[string]int{sourceCRTSh: 1, "commoncrawl": 1, "censys": 1}
+
+// sourceLookup asks one source about one domain.
+type sourceLookup func(ctx context.Context, domain string, emit func(string)) error
+
+// sourceQueue is one source going through the domains.
+type sourceQueue struct {
+	name    string
+	lookup  sourceLookup
+	keys    int // number of configured keys
+	domains []string
+	maxTime time.Duration // for one domain
+	c       *hostCollector
+
+	mu       sync.Mutex
+	next     int
+	badKeys  int   // lookups in a row that ended in a refused key
+	finished error // why no more domains are asked about
 }
 
-func newSubfinderAgent(ctx context.Context, sources []string, keys map[string][]string) (*subfinderAgent, error) {
-	a := passive.NewWithProviderConfig(sources, nil, false, false, keys)
-	limiter, err := a.NewRateLimiter(ctx, 0, rateLimits())
+// maxBadKeys is how many refusals of its only key in a row end a source.
+const maxBadKeys = 3
+
+func (q *sourceQueue) work(ctx context.Context) {
+	for ctx.Err() == nil {
+		q.mu.Lock()
+		i, finished := q.next, q.finished
+		q.next++
+		q.mu.Unlock()
+		if i >= len(q.domains) {
+			return
+		}
+		domain := q.domains[i]
+		if finished != nil {
+			q.c.fail(domain, q.name, fmt.Errorf("not asked, the source refused earlier: %w", finished))
+			continue
+		}
+		dctx, cancel := context.WithTimeout(ctx, q.maxTime)
+		err := q.lookup(dctx, domain, func(h string) { q.c.add(domain, q.name, h) })
+		cancel()
+		if err != nil {
+			q.c.fail(domain, q.name, err)
+		}
+		q.note(err)
+	}
+}
+
+// note ends the queue when asking on is pointless: a refused key stays refused.
+func (q *sourceQueue) note(err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if statusCode(err) == http.StatusUnauthorized && q.keys <= 1 {
+		q.badKeys++
+	} else {
+		q.badKeys = 0
+	}
+	if q.badKeys >= maxBadKeys {
+		q.finished = err
+	}
+}
+
+// subfinderRun is what the library's sources share over all domains of one run:
+// the connections and the rate limits.
+type subfinderRun struct {
+	client  *http.Client
+	limiter *passive.RateLimiter
+	o       SubdomainOptions
+}
+
+func newSubfinderRun(ctx context.Context, sources []string, o SubdomainOptions) (*subfinderRun, error) {
+	limiter, err := passive.NewWithProviderConfig(sources, nil, false, false, nil).NewRateLimiter(ctx, 0, rateLimits())
 	if err != nil {
 		return nil, fmt.Errorf("subfinder rate limits: %w", err)
 	}
-	return &subfinderAgent{Agent: a, limiter: limiter}, nil
+	r := &subfinderRun{limiter: limiter, o: o}
+	s, err := r.session("")
+	if err != nil {
+		return nil, err
+	}
+	r.client = s.Client
+	return r, nil
 }
 
-func (a *subfinderAgent) enumerate(ctx context.Context, domain string, o SubdomainOptions) <-chan subscraping.Result {
-	return a.EnumerateSubdomainsWithCtx(ctx, domain, o.Proxy, 0, int(o.Timeout.Seconds()), o.MaxTime,
-		passive.WithRateLimiter(a.limiter), passive.WithMaxResponseBodySize(maxBody))
+// session is the library's state for one domain.
+func (r *subfinderRun) session(domain string) (*subscraping.Session, error) {
+	s, err := subscraping.NewSession(domain, r.o.Proxy, nil, int(r.o.Timeout.Seconds()))
+	if err != nil {
+		return nil, err
+	}
+	s.RequestLimiter, s.MaxResponseBodySize = r.limiter, maxBody
+	if r.client != nil {
+		s.Client = r.client
+	}
+	return s, nil
 }
 
-func (a *subfinderAgent) close() { _ = a.limiter.Close() }
+func (r *subfinderRun) close() {
+	r.client.CloseIdleConnections()
+	_ = r.limiter.Close()
+}
+
+// source runs a source of its own, not the shared one in the index: a source
+// keeps its keys and counts. The first error stands for all of them.
+func (r *subfinderRun) source(name string, keys []string) sourceLookup {
+	src := reflect.New(reflect.TypeOf(subfinderIndex()[name]).Elem()).Interface().(subscraping.Source)
+	src.AddApiKeys(slices.Clone(keys))
+	return func(ctx context.Context, domain string, emit func(string)) error {
+		s, err := r.session(domain)
+		if err != nil {
+			return err
+		}
+		// Reading goes on after ctx ends: the source may be blocked on a send.
+		for res := range src.Run(context.WithValue(ctx, subscraping.CtxSourceArg, src.Name()), domain, s) {
+			switch {
+			case res.Type != subscraping.Error:
+				emit(res.Value)
+			case err == nil:
+				err = res.Error
+			}
+		}
+		// Most sources stop without a word when their time is up.
+		return cmp.Or(err, ctx.Err())
+	}
+}
 
 func (o SubdomainOptions) withConfig(cfg *ToolConfig) SubdomainOptions {
 	if len(o.Sources) == 0 && !o.All {
@@ -274,50 +377,6 @@ func (o SubdomainOptions) withConfig(cfg *ToolConfig) SubdomainOptions {
 	o.Timeout = firstPositive(o.Timeout, time.Duration(cfg.flagInt("timeout"))*time.Second, 30*time.Second)
 	o.MaxTime = firstPositive(o.MaxTime, time.Duration(cfg.flagInt("max-time"))*time.Minute, 3*time.Minute)
 	return o
-}
-
-func runCRTSh(ctx context.Context, domain string, ct *ctClient, o SubdomainOptions, c *hostCollector) {
-	ctx, cancel := context.WithTimeout(ctx, o.MaxTime)
-	defer cancel()
-	if err := ct.crtSh(ctx, domain, func(h string) { c.add(domain, sourceCRTSh, h) }); err != nil {
-		c.fail(domain, sourceCRTSh, err)
-	}
-}
-
-// runDomain asks every source but crt.sh about domain.
-func runDomain(ctx context.Context, domain string, plan subdomainPlan, agent *subfinderAgent, ct *ctClient, native nativeRun, o SubdomainOptions, c *hostCollector) {
-	ctx, cancel := context.WithTimeout(ctx, o.MaxTime)
-	defer cancel()
-
-	var wg sync.WaitGroup
-	for _, name := range plan.native {
-		var fetch func(ctx context.Context, domain string, emit func(string)) error
-		switch own := nativeSourceNamed(name); {
-		case own != nil:
-			fetch = native.source(own)
-		case name == sourceCertSpotter:
-			fetch = ct.certSpotter
-		default:
-			continue // crt.sh, see runCRTSh
-		}
-		wg.Go(func() {
-			if err := fetch(ctx, domain, func(h string) { c.add(domain, name, h) }); err != nil {
-				c.fail(domain, name, err)
-			}
-		})
-	}
-	if agent != nil {
-		wg.Go(func() {
-			for r := range agent.enumerate(ctx, domain, o) {
-				if r.Type == subscraping.Error {
-					c.fail(domain, r.Source, r.Error)
-					continue
-				}
-				c.add(domain, r.Source, r.Value)
-			}
-		})
-	}
-	wg.Wait()
 }
 
 func rateLimits() *subscraping.CustomRateLimit {
@@ -354,6 +413,8 @@ func (c *hostCollector) add(domain, source, raw string) {
 		}
 		return
 	}
+	// A copy: the name may be a piece of a page of many megabytes.
+	host = strings.Clone(host)
 	h := &Host{Host: host, Domain: domain, Sources: []string{source}}
 	c.seen[host] = h
 	if c.onHost != nil {
@@ -393,15 +454,24 @@ func (c *hostCollector) result(plan subdomainPlan) *Result[Host] {
 func normalizeHost(s string) string {
 	s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
 	s = strings.TrimPrefix(s, "*.")
-	for label := range strings.SplitSeq(s, ".") {
-		if label == "" || len(label) > 63 {
-			return ""
-		}
-		for _, r := range label {
-			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+	label := 0
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c == '.':
+			if label == 0 {
 				return ""
 			}
+			label = 0
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
+			if label++; label > 63 {
+				return ""
+			}
+		default:
+			return ""
 		}
+	}
+	if label == 0 {
+		return ""
 	}
 	return s
 }

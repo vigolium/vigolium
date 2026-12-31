@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,11 +25,16 @@ func askSource(t *testing.T, name string, keys []string, answer roundTrip) ([]st
 	if s == nil {
 		t.Fatalf("no native source %q", name)
 	}
-	var hosts []string
+	var (
+		mu    sync.Mutex
+		hosts []string
+	)
 	err := s.fetch(t.Context(), &sourceQuery{
 		domain: "example.com", keys: keys, pace: &pacer{}, http: &http.Client{Transport: answer},
 		emit: func(h string) {
 			if h = normalizeHost(h); strings.HasSuffix(h, ".example.com") {
+				mu.Lock()
+				defer mu.Unlock()
 				hosts = append(hosts, h)
 			}
 		},

@@ -710,7 +710,7 @@ func pagingClient(srvURL string, c *http.Client, pageSize, maxRows int) *wayback
 func collect(t *testing.T, client *waybackClient) (urls, limits []string, err error) {
 	t.Helper()
 	results := make(chan Result, 10000)
-	_, err = client.fetchIndex(context.Background(), "example.com", results, "wayback")
+	_, err = client.fetchIndex(context.Background(), "example.com", results, "wayback", func(cdxRow) {})
 	close(results)
 	for r := range results {
 		switch {

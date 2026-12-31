@@ -83,107 +83,109 @@ func (s *URLScanSource) setFilter(f CaptureFilter) { s.filter = f }
 
 // Run fetches URLs for the domain from URLScan.io.
 func (s *URLScanSource) Run(ctx context.Context, domain string) <-chan Result {
-	results := make(chan Result)
+	return runGroup(ctx, s, domain)
+}
 
-	go func() {
-		defer close(results)
+func (s *URLScanSource) index(ctx context.Context, g group, results chan<- Result) ([]string, func()) {
+	complete, err := s.search(ctx, g.domain, results)
+	if err != nil {
+		emit(ctx, results, Result{Source: s.Name(), Error: err})
+	}
+	return g.unless(complete), nil
+}
 
-		var searchAfter string
-		read := 0
-		// page.domain, not domain. urlscan's bare `domain:` operator matches every
-		// domain a scan *contacted*, so a scan of an unrelated site that merely
-		// loaded a script from this one is a hit. Those pages are then discarded
-		// downstream for being out of scope, after their pagination has already
-		// been paid for — and against a busy domain that is enough to hit the
-		// 10000-result ceiling before the in-scope results are exhausted.
-		size := urlscanPageSize
-		if s.apiKey == "" {
-			size = urlscanAnonymousPageSize
+// search reads the pages of one search. complete is whether that is every scan of
+// the domain and the names below it.
+func (s *URLScanSource) search(ctx context.Context, domain string, results chan<- Result) (complete bool, err error) {
+	var searchAfter string
+	read := 0
+	// page.domain, not domain. urlscan's bare `domain:` operator matches every
+	// domain a scan *contacted*, so a scan of an unrelated site that merely
+	// loaded a script from this one is a hit. Those pages are then discarded
+	// downstream for being out of scope, after their pagination has already
+	// been paid for — and against a busy domain that is enough to hit the
+	// 10000-result ceiling before the in-scope results are exhausted.
+	size := urlscanPageSize
+	if s.apiKey == "" {
+		size = urlscanAnonymousPageSize
+	}
+	baseURL := fmt.Sprintf("%s?q=page.domain:%s&size=%d", s.baseURL, domain, size)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return false, nil
+		default:
 		}
-		baseURL := fmt.Sprintf("%s?q=page.domain:%s&size=%d", s.baseURL, domain, size)
 
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
+		apiURL := baseURL
+		if searchAfter != "" {
+			apiURL = fmt.Sprintf("%s&search_after=%s", apiURL, searchAfter)
+		}
 
-			apiURL := baseURL
-			if searchAfter != "" {
-				apiURL = fmt.Sprintf("%s&search_after=%s", apiURL, searchAfter)
-			}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+		if err != nil {
+			return false, err
+		}
+		if s.apiKey != "" {
+			req.Header.Set("API-Key", s.apiKey)
+		}
 
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-			if err != nil {
-				results <- Result{Source: s.Name(), Error: err}
-				return
-			}
-			if s.apiKey != "" {
-				req.Header.Set("API-Key", s.apiKey)
-			}
+		resp, err := getRetry(s.client, req)
+		if err != nil {
+			return false, err
+		}
 
-			resp, err := getRetry(s.client, req)
-			if err != nil {
-				results <- Result{Source: s.Name(), Error: err}
-				return
-			}
-
-			if resp.StatusCode == http.StatusTooManyRequests {
-				_ = resp.Body.Close()
-				results <- Result{Source: s.Name(), Error: fmt.Errorf("urlscan rate limited")}
-				return
-			}
-			// A refusal is JSON too, and would decode to "no results".
-			if resp.StatusCode != http.StatusOK {
-				_ = resp.Body.Close()
-				results <- Result{Source: s.Name(), Error: fmt.Errorf("urlscan: unexpected status %d", resp.StatusCode)}
-				return
-			}
-
-			var data urlscanResponse
-			if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-				_ = resp.Body.Close()
-				results <- Result{Source: s.Name(), Error: err}
-				return
-			}
+		if resp.StatusCode == http.StatusTooManyRequests {
 			_ = resp.Body.Close()
-
-			if len(data.Results) == 0 {
-				return
-			}
-			read += len(data.Results)
-
-			for _, r := range data.Results {
-				// Both URLs are taken: the task URL is what was submitted and the
-				// page URL is where it ended up, so a redirect chain contributes
-				// its start as well as its destination.
-				if !s.filter.keeps(r.Task.Time, r.Page.Status, r.Page.MIMEType) {
-					continue
-				}
-				urls := []string{r.Page.URL, r.Task.URL}
-				if s.filter.Active() {
-					urls = urls[:1] // the answer described is the final page's
-				}
-				for _, candidate := range urls {
-					if candidate != "" {
-						emit(ctx, results, Result{Source: s.Name(), URL: candidate})
-					}
-				}
-			}
-
-			// Pagination is cursor-based: the last result's sort values become the
-			// search_after of the next request, preserved exactly as the server
-			// sent them.
-			next := urlscanCursor(data.Results[len(data.Results)-1].Sort)
-			if (!data.HasMore && read >= data.Total) || next == "" || next == searchAfter {
-				return
-			}
-			searchAfter = next
+			return false, fmt.Errorf("urlscan rate limited")
 		}
-	}()
+		// A refusal is JSON too, and would decode to "no results".
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return false, fmt.Errorf("urlscan: unexpected status %d", resp.StatusCode)
+		}
 
-	return results
+		var data urlscanResponse
+		if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+			_ = resp.Body.Close()
+			return false, err
+		}
+		_ = resp.Body.Close()
+
+		read += len(data.Results)
+		complete = !data.HasMore && read >= data.Total
+		if len(data.Results) == 0 {
+			return complete, nil
+		}
+
+		for _, r := range data.Results {
+			// Both URLs are taken: the task URL is what was submitted and the
+			// page URL is where it ended up, so a redirect chain contributes
+			// its start as well as its destination.
+			if !s.filter.keeps(r.Task.Time, r.Page.Status, r.Page.MIMEType) {
+				continue
+			}
+			urls := []string{r.Page.URL, r.Task.URL}
+			if s.filter.Active() {
+				urls = urls[:1] // the answer described is the final page's
+			}
+			for _, candidate := range urls {
+				if candidate != "" {
+					emit(ctx, results, Result{Source: s.Name(), URL: candidate})
+				}
+			}
+		}
+
+		// Pagination is cursor-based: the last result's sort values become the
+		// search_after of the next request, preserved exactly as the server
+		// sent them.
+		next := urlscanCursor(data.Results[len(data.Results)-1].Sort)
+		if complete || next == "" || next == searchAfter {
+			return complete, nil
+		}
+		searchAfter = next
+	}
 }
 
 // urlscanCursor joins urlscan's sort values into a search_after cursor. A string

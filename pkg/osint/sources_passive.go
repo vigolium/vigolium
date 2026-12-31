@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/projectdiscovery/subfinder/v2/pkg/subscraping"
@@ -25,7 +26,8 @@ import (
 // passiveSources are passive DNS, certificate, archive and code sources.
 var passiveSources = []nativeSource{
 	{name: "gitlab", key: subscraping.OptionalKey, every: 1500 * time.Millisecond, fetch: fetchGitLab},
-	{name: "hexawatch", key: subscraping.OptionalKey, every: time.Second, fetch: fetchHexawatch},
+	// The lowest documented rate is 10 requests a second: https://hexawatch.eu/docs
+	{name: "hexawatch", key: subscraping.OptionalKey, every: 200 * time.Millisecond, fetch: fetchHexawatch},
 	{name: "subanalyzer", key: subscraping.RequiredKey, every: 200 * time.Millisecond, fetch: fetchSubAnalyzer},
 	{name: "validin", key: subscraping.RequiredKey, every: time.Second, fetch: fetchValidin},
 	{name: "vantaprism", key: subscraping.OptionalKey, every: 200 * time.Millisecond, fetch: fetchVantaPrism},
@@ -91,9 +93,56 @@ func (q *sourceQuery) postJSON(ctx context.Context, rawURL string, headers map[s
 	return json.Unmarshal(body, out)
 }
 
+// eachOf runs f on every item of in, at most n at a time, and joins the errors
+// in the order of in. After an error for which stop holds, or errDone, it starts
+// no more. Every call has its own copy of q, since withKeys changes it, and they
+// emit one at a time.
+func eachOf[T any](q *sourceQuery, n int, in []T, stop func(error) bool, f func(q *sourceQuery, item T) error) error {
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		stopped atomic.Bool
+		errs    = make([]error, len(in))
+		slots   = make(chan struct{}, n)
+	)
+	emit := func(h string) {
+		mu.Lock()
+		defer mu.Unlock()
+		q.emit(h)
+	}
+	for i, item := range in {
+		slots <- struct{}{}
+		if stopped.Load() {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			own := *q
+			own.emit = emit
+			err := f(&own, item)
+			if err != nil && (errors.Is(err, errDone) || stop(err)) {
+				stopped.Store(true)
+			}
+			if !errors.Is(err, errDone) {
+				errs[i] = err
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// errDone tells eachOf that the remaining items have nothing to add.
+var errDone = errors.New("done")
+
+func anyError(error) bool { return true }
+
+// rateLimited holds for the failure that the next request would meet as well.
+func rateLimited(err error) bool { return statusCode(err) == http.StatusTooManyRequests }
+
 // getWithHeader is get for the services that put paging or rate limits in the
-// answer's headers. It does not wait for the source's turn.
-func (q *sourceQuery) getWithHeader(ctx context.Context, rawURL string, headers map[string]string) ([]byte, http.Header, error) {
+// answer's headers.
+func getWithHeader(ctx context.Context, client *http.Client, rawURL string, headers map[string]string) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, nil, err
@@ -101,7 +150,7 @@ func (q *sourceQuery) getWithHeader(ctx context.Context, rawURL string, headers 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := q.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -113,22 +162,59 @@ func (q *sourceQuery) getWithHeader(ctx context.Context, rawURL string, headers 
 	return body, resp.Header, err
 }
 
-var percentEscape = regexp.MustCompile(`%[0-9a-fA-F]{2}`)
-
 // decodeEscapes undoes up to three layers of URL escapes, leaving malformed
 // ones: url.QueryUnescape gives up on the whole text at the first of those.
 func decodeEscapes(text string) string {
+	if strings.IndexByte(text, '%') < 0 {
+		return text
+	}
+	b := []byte(text)
 	for range 3 {
-		decoded := percentEscape.ReplaceAllStringFunc(text, func(e string) string {
-			b, _ := strconv.ParseUint(e[1:], 16, 8)
-			return string([]byte{byte(b)})
-		})
-		if decoded == text {
+		n := decodeLayer(b)
+		if n == len(b) {
 			break
 		}
-		text = decoded
+		b = b[:n]
 	}
-	return text
+	return string(b)
+}
+
+// decodeLayer undoes one layer of URL escapes in place and returns the new length.
+func decodeLayer(b []byte) int {
+	n := 0
+	for i := 0; i < len(b); {
+		next := bytes.IndexByte(b[i:], '%')
+		if next < 0 {
+			next = len(b) - i
+		}
+		if n != i {
+			copy(b[n:], b[i:i+next])
+		}
+		n, i = n+next, i+next
+		if i == len(b) {
+			break
+		}
+		if i+2 < len(b) && unhex(b[i+1]) >= 0 && unhex(b[i+2]) >= 0 {
+			b[n] = byte(unhex(b[i+1])<<4 | unhex(b[i+2]))
+			i += 3
+		} else {
+			b[n] = '%'
+			i++
+		}
+		n++
+	}
+	return n
+}
+
+// unhex is the value of a hexadecimal digit, or -1.
+func unhex(c byte) int {
+	switch {
+	case '0' <= c && c <= '9':
+		return int(c - '0')
+	case 'a' <= c|0x20 && c|0x20 <= 'f':
+		return int(c|0x20-'a') + 10
+	}
+	return -1
 }
 
 // fetchHexawatch reads Hexawatch's certificate index. Without a key it serves
@@ -146,6 +232,9 @@ func fetchHexawatch(ctx context.Context, q *sourceQuery) error {
 				SAN string `json:"san"`
 			} `json:"hits"`
 			Next string `json:"next_cursor"`
+			Hint struct {
+				Reason string `json:"reason"`
+			} `json:"upgrade_hint"`
 		}
 		if err := q.getJSONKeyed(ctx, "https://api.hexawatch.eu/api/search?"+v.Encode(), "Authorization", "Bearer ", &d); err != nil {
 			return err
@@ -155,6 +244,9 @@ func fetchHexawatch(ctx context.Context, q *sourceQuery) error {
 		}
 		for _, h := range d.Hits {
 			q.emit(h.SAN)
+		}
+		if d.Hint.Reason == "truncated" {
+			return fmt.Errorf("the plan limits the answer to %d names; more exist", len(d.Hits))
 		}
 		if len(d.Hits) == 0 || sent[d.Next] {
 			return nil
@@ -247,7 +339,7 @@ func fetchValidin(ctx context.Context, q *sourceQuery) error {
 // fetchVantaPrism lists the hosts seen in infostealer logs. The second request
 // adds the hosts of the most used login URLs.
 func fetchVantaPrism(ctx context.Context, q *sourceQuery) error {
-	for _, path := range []string{"domain", "domain/urls"} {
+	return eachOf(q, 2, []string{"domain", "domain/urls"}, anyError, func(q *sourceQuery, path string) error {
 		var d struct {
 			Data json.RawMessage `json:"data"`
 		}
@@ -258,12 +350,9 @@ func fetchVantaPrism(ctx context.Context, q *sourceQuery) error {
 		if len(d.Data) == 0 {
 			return errUnexpectedAnswer
 		}
-		if string(d.Data) == "null" {
-			return nil // unknown domain
-		}
-		q.emitHostsIn(string(d.Data))
-	}
-	return nil
+		q.emitHostsIn(string(d.Data)) // null for an unknown domain
+		return nil
+	})
 }
 
 // fetchWhoisFreaks pays credits per page of 100 names. The API takes its key
@@ -272,6 +361,7 @@ func fetchWhoisFreaks(ctx context.Context, q *sourceQuery) error {
 	const (
 		maxPages   = 100
 		maxRetries = 3
+		parallel   = 4
 	)
 	type answer struct {
 		Status     *bool  `json:"status"`
@@ -281,13 +371,13 @@ func fetchWhoisFreaks(ctx context.Context, q *sourceQuery) error {
 			Subdomain string `json:"subdomain"`
 		} `json:"subdomains"`
 	}
-	ask := func(page int) (d answer, wait time.Duration, err error) {
+	ask := func(q *sourceQuery, page int) (d answer, wait time.Duration, err error) {
 		err = q.withKeys(func(key string) error {
 			if err := q.pace.wait(ctx); err != nil {
 				return err
 			}
 			v := url.Values{"apiKey": {key}, "domain": {q.domain}, "page": {strconv.Itoa(page)}}
-			body, h, err := q.getWithHeader(ctx, "https://api.whoisfreaks.com/v1.0/subdomains?"+v.Encode(), nil)
+			body, h, err := getWithHeader(ctx, q.http, "https://api.whoisfreaks.com/v1.0/subdomains?"+v.Encode(), nil)
 			if err != nil {
 				// Nanoseconds until the window resets. A refused request is free.
 				if ns, perr := strconv.ParseInt(h.Get("X-Ratelimit-Remaining-Time"), 10, 64); perr == nil && ns >= 0 {
@@ -299,34 +389,59 @@ func fetchWhoisFreaks(ctx context.Context, q *sourceQuery) error {
 		})
 		return d, wait, err
 	}
-	for page, retries := 1, 0; page <= maxPages; page++ {
-		d, wait, err := ask(page)
-		for ; statusCode(err) == http.StatusTooManyRequests && wait > 0 && wait <= 65*time.Second && retries < maxRetries; retries++ {
+	read := func(q *sourceQuery, page int) (total int, err error) {
+		d, wait, err := ask(q, page)
+		for retries := 0; statusCode(err) == http.StatusTooManyRequests && wait > 0 && wait <= 65*time.Second && retries < maxRetries; retries++ {
 			if !sleep(ctx, wait) {
-				return err
+				return 0, err
 			}
-			d, wait, err = ask(page)
+			d, wait, err = ask(q, page)
 		}
 		if statusCode(err) == http.StatusNotFound {
-			return nil
+			return 0, errDone
 		}
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if d.Status != nil && !*d.Status {
-			return fmt.Errorf("the service refused: %s", cmp.Or(d.Message, "no reason given"))
+			return 0, fmt.Errorf("the service refused: %s", cmp.Or(d.Message, "no reason given"))
 		}
 		if d.Status == nil && d.Subdomains == nil {
-			return errUnexpectedAnswer
+			return 0, errUnexpectedAnswer
 		}
 		for _, s := range d.Subdomains {
 			q.emit(s.Subdomain)
 		}
-		if len(d.Subdomains) == 0 || page >= d.TotalPages {
-			return nil
+		if len(d.Subdomains) == 0 {
+			return 0, errDone
 		}
+		return d.TotalPages, nil
 	}
-	return errMorePages(maxPages)
+	return q.numberedPages(parallel, maxPages, read)
+}
+
+// numberedPages reads the first page, which says how many there are, and then
+// the others, at most n at a time. read returns errDone for one past the end.
+func (q *sourceQuery) numberedPages(n, maxPages int, read func(q *sourceQuery, page int) (total int, err error)) error {
+	total, err := read(q, 1)
+	if errors.Is(err, errDone) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var rest []int
+	for page := 2; page <= min(total, maxPages); page++ {
+		rest = append(rest, page)
+	}
+	err = eachOf(q, n, rest, anyError, func(q *sourceQuery, page int) error {
+		_, err := read(q, page)
+		return err
+	})
+	if err == nil && total > maxPages {
+		err = errMorePages(maxPages)
+	}
+	return err
 }
 
 // fetchGitLab searches gitlab.com. Anyone may search projects, whose
@@ -339,121 +454,131 @@ func fetchGitLab(ctx context.Context, q *sourceQuery) error {
 		maxPages     = 5
 		fileParallel = 5
 	)
-	var (
-		mu    sync.Mutex
-		files = map[string]bool{}
-		// Files have a much higher limit than searches.
-		filePace = &pacer{every: q.pace.every / 10}
-		errs     []error
-	)
-	token := func(key string) map[string]string {
-		if key == "" {
+	token := func(q *sourceQuery) map[string]string {
+		if q.key() == "" {
 			return nil
 		}
-		return map[string]string{"PRIVATE-TOKEN": key}
-	}
-	emitText := func(text string) {
-		mu.Lock()
-		defer mu.Unlock()
-		q.emitHostsIn(decodeEscapes(text))
+		return map[string]string{"PRIVATE-TOKEN": q.key()}
 	}
 	type item struct {
-		// A project of the projects search.
-		ID            int64  `json:"id"`
-		DefaultBranch string `json:"default_branch"`
+		// A project of the projects search. The README is null without one.
+		ID            int64           `json:"id"`
+		DefaultBranch string          `json:"default_branch"`
+		Readme        json.RawMessage `json:"readme_url"`
 		// A file of the code search.
 		ProjectID int64  `json:"project_id"`
 		Path      string `json:"path"`
 		Ref       string `json:"ref"`
 	}
-	readFiles := func(urls []string) error {
-		key := token(q.key())
-		return forEachParallel(fileParallel, urls, func(u string) error {
-			if err := filePace.wait(ctx); err != nil {
-				return err
-			}
-			body, err := get(ctx, q.http, u, key, maxSourceFile)
-			if statusCode(err) == http.StatusNotFound || statusCode(err) == http.StatusForbidden {
-				return nil // no README, or a repository closed to this user
-			}
-			emitText(string(body))
-			return err
-		})
-	}
-	search := func(path, scope string) error {
-		for page := 1; page <= maxPages; page++ {
-			u := fmt.Sprintf("%s%s?%ssearch=%s&per_page=%d&page=%d", api, path, scope, url.QueryEscape(q.domain), perPage, page)
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex // seen and fileErr
+		seen    = map[string]bool{}
+		fileErr error
+		limited atomic.Bool
+		slots   = make(chan struct{}, fileParallel)
+	)
+	// The files are read alongside the searches, which are paced on their own.
+	readFile := func(q *sourceQuery, u string) {
+		slots <- struct{}{}
+		defer func() { <-slots }()
+		if limited.Load() {
+			return
+		}
+		err := gitlabFilePace.wait(ctx)
+		if err == nil {
 			var body []byte
-			if err := q.withKeys(func(key string) (err error) {
-				body, err = q.get(ctx, u, token(key))
+			body, err = get(ctx, q.http, u, token(q), maxSourceFile)
+			if statusCode(err) == http.StatusNotFound || statusCode(err) == http.StatusForbidden {
+				return // gone, or a repository closed to this user
+			}
+			q.emitHostsIn(decodeEscapes(string(body)))
+		}
+		if err != nil {
+			if rateLimited(err) {
+				limited.Store(true)
+			}
+			mu.Lock()
+			fileErr = cmp.Or(fileErr, err)
+			mu.Unlock()
+		}
+	}
+	type scope struct{ name, path, params string }
+	search := func(q *sourceQuery, s scope) error {
+		for page := 1; page <= maxPages; page++ {
+			u := fmt.Sprintf("%s%s?%ssearch=%s&per_page=%d&page=%d", api, s.path, s.params, url.QueryEscape(q.domain), perPage, page)
+			var body []byte
+			if err := q.withKeys(func(string) (err error) {
+				body, err = q.get(ctx, u, token(q))
 				return err
 			}); err != nil {
-				return err
+				return fmt.Errorf("%s: %w", s.name, err)
 			}
 			var items []item
 			if err := json.Unmarshal(body, &items); err != nil {
-				return err
+				return fmt.Errorf("%s: %w", s.name, err)
 			}
-			emitText(string(body))
-			var urls []string
+			q.emitHostsIn(decodeEscapes(string(body)))
 			for _, it := range items {
-				id, file, ref := it.ID, "README.md", it.DefaultBranch
-				if path == "search" {
+				id, file, ref := it.ID, readmeFile(it.Readme, it.DefaultBranch), it.DefaultBranch
+				if s.path == "search" {
 					id, file, ref = it.ProjectID, it.Path, it.Ref
 				}
-				u := fmt.Sprintf("%sprojects/%d/repository/files/%s/raw?ref=%s", api, id, url.PathEscape(file), url.QueryEscape(ref))
-				if path != "users" && id != 0 && file != "" && ref != "" && !files[u] {
-					files[u] = true
-					urls = append(urls, u)
+				if s.path == "users" || id == 0 || file == "" || ref == "" {
+					continue
 				}
-			}
-			if err := readFiles(urls); err != nil {
-				return err
+				u := fmt.Sprintf("%sprojects/%d/repository/files/%s/raw?ref=%s", api, id, url.PathEscape(file), url.QueryEscape(ref))
+				mu.Lock()
+				again := seen[u]
+				seen[u] = true
+				mu.Unlock()
+				if !again {
+					reader := *q
+					wg.Go(func() { readFile(&reader, u) })
+				}
 			}
 			if len(items) < perPage {
 				return nil
 			}
 		}
-		return errMorePages(maxPages)
+		return fmt.Errorf("%s: %w", s.name, errMorePages(maxPages))
 	}
-	if err := search("projects", ""); err != nil {
-		errs = append(errs, fmt.Errorf("projects: %w", err))
-	}
+	scopes := []scope{{"projects", "projects", ""}}
 	if len(q.keys) > 0 {
-		if err := search("users", ""); err != nil {
-			errs = append(errs, fmt.Errorf("users: %w", err))
-		}
-		if err := search("search", "scope=blobs&"); err != nil {
-			errs = append(errs, fmt.Errorf("code search (needs a Premium plan): %w", err))
+		scopes = append(scopes, scope{"users", "users", ""}, scope{"code search (needs a Premium plan)", "search", "scope=blobs&"})
+	}
+	err := eachOf(q, len(scopes), scopes, func(error) bool { return false }, search)
+	wg.Wait()
+	if fileErr != nil {
+		err = errors.Join(err, fmt.Errorf("files: %w", fileErr))
+	}
+	return err
+}
+
+// gitlabFilePace spaces the file reads of all domains. Together with the
+// searches they stay under the 500 requests a minute that gitlab.com allows one
+// address: https://docs.gitlab.com/user/gitlab_com/rate_limits/
+var gitlabFilePace = &pacer{every: 150 * time.Millisecond}
+
+// readmeFile is the path of a project's README, from its page's address
+// https://gitlab.com/<project>/-/blob/<branch>/<path>, or "" if it has none.
+func readmeFile(readmeURL json.RawMessage, branch string) string {
+	if string(readmeURL) == "null" {
+		return ""
+	}
+	var link string
+	if json.Unmarshal(readmeURL, &link) == nil {
+		if u, err := url.Parse(link); err == nil {
+			if _, file, ok := strings.Cut(u.Path, "/-/blob/"+branch+"/"); ok {
+				return file
+			}
 		}
 	}
-	return errors.Join(errs...)
+	return "README.md"
 }
 
 // maxSourceFile bounds one source file read; GitHub indexes files up to 384 KB.
 const maxSourceFile = 4 << 20
-
-// forEachParallel runs f over in, at most n at a time, and returns the first
-// error once all have ended.
-func forEachParallel(n int, in []string, f func(string) error) error {
-	var (
-		wg    sync.WaitGroup
-		once  sync.Once
-		first error
-		slots = make(chan struct{}, n)
-	)
-	for _, s := range in {
-		slots <- struct{}{}
-		wg.Go(func() {
-			defer func() { <-slots }()
-			if err := f(s); err != nil {
-				once.Do(func() { first = err })
-			}
-		})
-	}
-	wg.Wait()
-	return first
-}
 
 // fetchBuiltWith reads the paths BuiltWith knows. The API reports a bad key with
 // status 200, and takes the key only as a parameter.
@@ -503,12 +628,12 @@ func fetchChaos(ctx context.Context, q *sourceQuery) error {
 	return nil
 }
 
-// fetchHackerTarget lists the known hosts, then the PTR records under the domain,
+// fetchHackerTarget lists the known hosts and the PTR records under the domain,
 // as "host,address" lines. A used-up quota is an
 // "API count exceeded" line with status 200.
 func fetchHackerTarget(ctx context.Context, q *sourceQuery) error {
-	for _, path := range []string{"hostsearch", "reversedns"} {
-		err := q.withKeys(func(key string) error {
+	return eachOf(q, 2, []string{"hostsearch", "reversedns"}, anyError, func(q *sourceQuery, path string) error {
+		return q.withKeys(func(key string) error {
 			var headers map[string]string
 			if key != "" {
 				headers = map[string]string{"X-API-Key": key}
@@ -529,11 +654,7 @@ func fetchHackerTarget(ctx context.Context, q *sourceQuery) error {
 			}
 			return nil
 		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 // fetchReconeer needs a key: the service no longer answers without one.
@@ -561,7 +682,7 @@ func fetchRobtex(ctx context.Context, q *sourceQuery) error {
 		Type string `json:"rrtype"`
 		Last int64  `json:"time_last"`
 	}
-	lookup := func(path string) ([]record, error) {
+	lookup := func(q *sourceQuery, path string) ([]record, error) {
 		var body []byte
 		err := q.withKeys(func(key string) (err error) {
 			u := "https://freeapi.robtex.com/pdns/" + path
@@ -589,28 +710,22 @@ func fetchRobtex(ctx context.Context, q *sourceQuery) error {
 		}
 		return out, nil
 	}
-	records, err := lookup("forward/" + url.PathEscape(q.domain))
-	errs := []error{err}
+	records, err := lookup(q, "forward/"+url.PathEscape(q.domain))
 	// The free API answers 10 requests an hour: the newest addresses first.
 	slices.SortStableFunc(records, func(a, b record) int { return cmp.Compare(b.Last, a.Last) })
-	left, asked := 5, map[string]bool{}
+	most, addresses := 5, []string{}
 	if len(q.keys) > 0 {
-		left = 100
+		most = 100
 	}
 	for _, r := range records {
-		if left == 0 || (r.Type != "A" && r.Type != "AAAA") || asked[r.Data] {
-			continue
-		}
-		left--
-		asked[r.Data] = true
-		if _, err := lookup("reverse/" + url.PathEscape(r.Data)); err != nil {
-			errs = append(errs, err)
-			if ctx.Err() != nil || statusCode(err) == http.StatusTooManyRequests {
-				break
-			}
+		if len(addresses) < most && (r.Type == "A" || r.Type == "AAAA") && !slices.Contains(addresses, r.Data) {
+			addresses = append(addresses, r.Data)
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(err, eachOf(q, 5, addresses, rateLimited, func(q *sourceQuery, address string) error {
+		_, err := lookup(q, "reverse/"+url.PathEscape(address))
+		return err
+	}))
 }
 
 // apexOf is the domain a registry sells, skipping private suffixes such as
@@ -638,6 +753,10 @@ func fetchSecurityTrails(ctx context.Context, q *sourceQuery) error {
 		maxPages = 100
 	)
 	apex, scroll := apexOf(q.domain), ""
+	listURL := api + "domain/" + url.PathEscape(apex) + "/subdomains"
+	if !slices.ContainsFunc(q.keys, func(key string) bool { _, no := securityTrailsNoList.Load(key); return !no }) {
+		return securityTrailsList(ctx, q, listURL, apex)
+	}
 	for range maxPages {
 		var d struct {
 			Meta struct {
@@ -657,11 +776,14 @@ func fetchSecurityTrails(ctx context.Context, q *sourceQuery) error {
 				err = q.postJSON(ctx, api+"domains/list?include_ips=false&scroll=true", headers,
 					map[string]string{"query": "apex_domain='" + apex + "'"}, &d)
 			}
-			forbidden = forbidden || statusCode(err) == http.StatusForbidden
+			if statusCode(err) == http.StatusForbidden && scroll == "" {
+				forbidden = true
+				securityTrailsNoList.Store(key, true)
+			}
 			return err
 		})
-		if err != nil && forbidden && scroll == "" {
-			return securityTrailsList(ctx, q, api+"domain/"+url.PathEscape(apex)+"/subdomains", apex)
+		if err != nil && forbidden {
+			return securityTrailsList(ctx, q, listURL, apex)
 		}
 		if err != nil {
 			return err
@@ -676,6 +798,10 @@ func fetchSecurityTrails(ctx context.Context, q *sourceQuery) error {
 	}
 	return errMorePages(maxPages)
 }
+
+// securityTrailsNoList holds the keys whose plan has no domain list, so that the
+// next domain does not ask for it.
+var securityTrailsNoList sync.Map
 
 func securityTrailsList(ctx context.Context, q *sourceQuery, listURL, apex string) error {
 	var d struct {
@@ -779,14 +905,42 @@ func fetchURLScan(ctx context.Context, q *sourceQuery) error {
 	return errMorePages(maxPages)
 }
 
-// emitArchived reports the hosts of an archive's URL list. The body can come
-// with an error that cut it short.
-func (q *sourceQuery) emitArchived(body []byte, err error) error {
-	q.emitHostsIn(decodeEscapes(string(body)))
-	if err == nil && len(body) == maxBody {
-		return errors.New("the answer is too long; more results exist")
+var errTooLong = errors.New("the answer is too long; more results exist")
+
+// emitArchived reports the hosts of an archive's URL list as it arrives, also
+// when an error cuts it short. It returns the end of the list.
+func (q *sourceQuery) emitArchived(ctx context.Context, rawURL string) (tail []byte, err error) {
+	// tailSize is what is held back for the caller: longer than any resume key.
+	const tailSize, chunk = 64 << 10, 128 << 10
+	body, err := q.open(ctx, rawURL)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	defer func() { _ = body.Close() }()
+	emit := func(b []byte) { q.emitHostsIn(decodeEscapes(string(b))) }
+	var buf []byte
+	for read := 0; ; {
+		buf = slices.Grow(buf, chunk)
+		n, err := body.Read(buf[len(buf):cap(buf)])
+		buf, read = buf[:len(buf)+n], read+n
+		if err == nil && read >= maxBody {
+			err = errTooLong
+		}
+		if err != nil {
+			emit(buf)
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
+			return buf, err
+		}
+		if len(buf) < tailSize+chunk {
+			continue
+		}
+		if end := bytes.LastIndexByte(buf[:len(buf)-tailSize], '\n') + 1; end > 0 {
+			emit(buf[:end])
+			buf = append(buf[:0], buf[end:]...)
+		}
+	}
 }
 
 // fetchWaybackArchive pages through the Wayback Machine's index.
@@ -801,17 +955,14 @@ func fetchWaybackArchive(ctx context.Context, q *sourceQuery) error {
 		if key != "" {
 			u += "&resumeKey=" + key // printed URL-encoded, wanted back as printed
 		}
-		body, err := q.get(ctx, u, nil)
-		if statusCode(err) != http.StatusOK && statusCode(err) != 0 {
+		tail, err := q.emitArchived(ctx, u)
+		if err != nil {
 			return err
 		}
 		// The key follows the rows and a blank line.
-		rows, next := body, ""
-		if i := bytes.LastIndex(bytes.TrimSpace(body), []byte("\n\n")); err == nil && i >= 0 {
-			rows, next = body[:i], strings.TrimSpace(string(body[i:]))
-		}
-		if err := q.emitArchived(rows, err); err != nil {
-			return err
+		next := ""
+		if tail = bytes.TrimSpace(tail); bytes.Contains(tail, []byte("\n\n")) {
+			next = string(tail[bytes.LastIndex(tail, []byte("\n\n"))+2:])
 		}
 		if next == "" || next == key {
 			return nil
@@ -821,41 +972,83 @@ func fetchWaybackArchive(ctx context.Context, q *sourceQuery) error {
 	return errMorePages(maxPages)
 }
 
+type commonCrawlIndex struct {
+	ID  string `json:"id"`
+	API string `json:"cdx-api"`
+}
+
+// commonCrawl is what all domains share: the index takes one request at a time,
+// and blocks for hours whoever keeps asking after a refusal.
+var commonCrawl = struct {
+	turn    chan struct{} // holds a value while a request runs
+	indexes []commonCrawlIndex
+	listed  time.Time
+	refusal error
+	refused time.Time
+}{turn: make(chan struct{}, 1)}
+
+// commonCrawlTurn runs ask when no other request runs, unless the index has
+// refused one within the last hour.
+func commonCrawlTurn(ctx context.Context, ask func() error) error {
+	c := &commonCrawl
+	select {
+	case c.turn <- struct{}{}:
+		defer func() { <-c.turn }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if c.refusal != nil && time.Since(c.refused) < time.Hour {
+		return fmt.Errorf("not asked, since the index refused an earlier request: %w", c.refusal)
+	}
+	err := ask()
+	switch code := statusCode(err); {
+	case code == http.StatusForbidden || code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable,
+		code == 0 && !isTimeout(err) && !errors.Is(err, errTooLong) && ctx.Err() == nil:
+		c.refusal, c.refused = err, time.Now()
+		return fmt.Errorf("%w: %w", errRefused, err)
+	}
+	return err
+}
+
+var errRefused = errors.New("the index refused")
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 // fetchCommonCrawl reads the newest index of each of the last five years.
 // One with nothing for the domain answers 404.
 func fetchCommonCrawl(ctx context.Context, q *sourceQuery) error {
-	var indexes []struct {
-		ID  string `json:"id"`
-		API string `json:"cdx-api"`
-	}
-	if err := q.getJSON(ctx, "https://index.commoncrawl.org/collinfo.json", nil, &indexes); err != nil {
+	var indexes []commonCrawlIndex
+	if err := commonCrawlTurn(ctx, func() error {
+		c := &commonCrawl
+		if time.Since(c.listed) > 24*time.Hour {
+			if err := q.getJSON(ctx, "https://index.commoncrawl.org/collinfo.json", nil, &c.indexes); err != nil {
+				return err
+			}
+			c.listed = time.Now()
+		}
+		indexes = c.indexes
+		return nil
+	}); err != nil {
 		return err
 	}
 	var errs []error
-	refused := false
 	for i := range 5 {
 		year := strconv.Itoa(time.Now().Year() - i)
-		for _, idx := range indexes { // newest first
-			if !strings.Contains(idx.ID, year) {
-				continue
-			}
-			body, err := q.get(ctx, idx.API+"?output=json&fl=url&url=*."+q.domain, nil)
-			switch statusCode(err) {
-			case http.StatusNotFound:
-			case http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable:
-				errs, refused = append(errs, err), true
-			case http.StatusOK, 0:
-				var ne net.Error
-				timedOut := errors.As(err, &ne) && ne.Timeout()
-				refused = err != nil && !timedOut
-				errs = append(errs, q.emitArchived(body, err))
-			default:
-				errs = append(errs, err)
-			}
-			break
+		at := slices.IndexFunc(indexes, func(idx commonCrawlIndex) bool { return strings.Contains(idx.ID, year) }) // newest first
+		if at < 0 {
+			continue
 		}
-		// The index blocks for hours whoever keeps asking after a refusal.
-		if refused || ctx.Err() != nil {
+		err := commonCrawlTurn(ctx, func() error {
+			_, err := q.emitArchived(ctx, indexes[at].API+"?output=json&fl=url&url=*."+q.domain)
+			return err
+		})
+		if statusCode(err) != http.StatusNotFound {
+			errs = append(errs, err)
+		}
+		if errors.Is(err, errRefused) || ctx.Err() != nil {
 			break
 		}
 	}
@@ -868,7 +1061,7 @@ func fetchWindvane(ctx context.Context, q *sourceQuery) error {
 		maxPages = 100
 		perPage  = 1000
 	)
-	for page := 1; page <= maxPages; page++ {
+	return q.numberedPages(3, maxPages, func(q *sourceQuery, page int) (int, error) {
 		var d struct {
 			Code int
 			Msg  string
@@ -885,19 +1078,19 @@ func fetchWindvane(ctx context.Context, q *sourceQuery) error {
 				map[string]any{"domain": q.domain, "page_request": map[string]int{"page": page, "count": perPage}}, &d)
 		})
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if d.Code != 0 {
-			return fmt.Errorf("the service refused with code %d: %s", d.Code, d.Msg)
+			return 0, fmt.Errorf("the service refused with code %d: %s", d.Code, d.Msg)
+		}
+		if len(d.Data.List) == 0 {
+			return 0, errDone
 		}
 		for _, r := range d.Data.List {
 			q.emit(r.Domain)
 		}
 		// A number, or one in quotes.
 		total, _ := strconv.Atoi(strings.Trim(string(d.Data.Page.Total), `"`))
-		if len(d.Data.List) == 0 || page*perPage >= total {
-			return nil
-		}
-	}
-	return errMorePages(maxPages)
+		return (total + perPage - 1) / perPage, nil
+	})
 }

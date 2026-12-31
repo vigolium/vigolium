@@ -131,7 +131,10 @@ func digitsPrefix(s string, n int) string {
 // keeps applies f to one record, for sources that cannot filter themselves.
 func (f CaptureFilter) keeps(when, status, mime string) bool {
 	matches := func(values []string, v string) bool {
-		return regexp.MustCompile("^" + alternatives(values)).MatchString(v)
+		return slices.ContainsFunc(values, func(want string) bool {
+			prefix, open := strings.CutSuffix(want, "*")
+			return v == want || (open && strings.HasPrefix(v, prefix))
+		})
 	}
 	return f.inRange(when, when) &&
 		(len(f.MatchStatus) == 0 || matches(f.MatchStatus, status)) &&

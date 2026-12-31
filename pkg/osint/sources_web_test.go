@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -143,15 +144,15 @@ func TestResultPagesStopOnRepeat(t *testing.T) {
 
 // Serply answers a passing failure with an empty list.
 func TestSerplyAsksAgainWhenEmpty(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	got, err := askSource(t, "serply", []string{"k"}, func(*http.Request) (int, string) {
-		if calls++; calls == 1 {
+		if calls.Add(1) == 1 {
 			return 200, `{"results":[]}`
 		}
 		return 200, `{"results":[{"link":"https://a.example.com/"}]}`
 	})
-	if err != nil || calls != 3 || !slices.Equal(got, []string{"a.example.com"}) {
-		t.Errorf("got %v after %d requests, %v", got, calls, err)
+	if err != nil || calls.Load() != 3 || !slices.Equal(got, []string{"a.example.com"}) {
+		t.Errorf("got %v after %d requests, %v", got, calls.Load(), err)
 	}
 }
 
@@ -169,7 +170,7 @@ func TestDuckDuckGo(t *testing.T) {
 
 func TestSourcegraphHosts(t *testing.T) {
 	got, err := askSource(t, "sourcegraph", nil, func(r *http.Request) (int, string) {
-		if q := r.URL.Query().Get("q"); !strings.Contains(q, `"example.com"`) || !strings.Contains(q, "count:5000") {
+		if q := r.URL.Query().Get("q"); !strings.Contains(q, `".example.com"`) || !strings.Contains(q, "count:5000") {
 			t.Errorf("q = %s", q)
 		}
 		return 200, "event: matches\n" +

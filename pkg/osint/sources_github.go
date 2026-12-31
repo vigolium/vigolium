@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,8 +38,26 @@ var errGitHubLimit = errors.New("rate limit reached on every token; more results
 // githubToken is one configured token and when it may search again.
 type githubToken struct {
 	value   string
+	asked   time.Time
 	resting time.Time
 	strikes int // limits in a row that did not say how long to wait
+	refused bool
+}
+
+// githubTokens has the state of every token by value: all domains draw on the
+// same quota. githubMu guards what the tokens hold.
+var (
+	githubMu     sync.Mutex
+	githubTokens = map[string]*githubToken{}
+)
+
+func githubTokenOf(value string) *githubToken {
+	githubMu.Lock()
+	defer githubMu.Unlock()
+	if githubTokens[value] == nil {
+		githubTokens[value] = &githubToken{value: value}
+	}
+	return githubTokens[value]
 }
 
 // githubSearch is one page of one search.
@@ -98,24 +115,18 @@ type githubResults struct {
 type githubClient struct {
 	q      *sourceQuery
 	tokens []*githubToken
-	last   int
 }
 
-// token waits for the next token in turn that may search, or reports that none
-// will before the deadline.
+// token waits for a token that may search, the one that was idle the longest, or
+// reports that none will before the deadline.
 func (c *githubClient) token(ctx context.Context) (*githubToken, error) {
-	for len(c.tokens) > 0 {
-		var wait time.Duration
-		for i := range c.tokens {
-			at := (c.last + 1 + i) % len(c.tokens)
-			rest := time.Until(c.tokens[at].resting)
-			if rest <= 0 {
-				c.last = at
-				return c.tokens[at], nil
-			}
-			if i == 0 || rest < wait {
-				wait = rest
-			}
+	for {
+		t, wait := c.nextToken(time.Now())
+		if t == nil {
+			return nil, errors.New("GitHub refused every token (HTTP 401)")
+		}
+		if wait <= 0 {
+			return t, nil
 		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait {
 			return nil, errGitHubLimit
@@ -124,7 +135,22 @@ func (c *githubClient) token(ctx context.Context) (*githubToken, error) {
 			return nil, ctx.Err()
 		}
 	}
-	return nil, errors.New("GitHub refused every token (HTTP 401)")
+}
+
+// nextToken picks the token that may search first and how long that takes.
+func (c *githubClient) nextToken(now time.Time) (next *githubToken, wait time.Duration) {
+	githubMu.Lock()
+	defer githubMu.Unlock()
+	for _, t := range c.tokens {
+		rest := max(0, t.resting.Sub(now))
+		if !t.refused && (next == nil || rest < wait || rest == wait && t.asked.Before(next.asked)) {
+			next, wait = t, rest
+		}
+	}
+	if next != nil && wait == 0 {
+		next.asked = now
+	}
+	return next, wait
 }
 
 // search asks for one page, moving to another token while one is refused or
@@ -138,7 +164,7 @@ func (c *githubClient) search(ctx context.Context, s githubSearch) (githubResult
 		if err := c.q.pace.wait(ctx); err != nil {
 			return githubResults{}, err
 		}
-		body, h, err := c.q.getWithHeader(ctx, s.url(c.q.domain), map[string]string{
+		body, h, err := getWithHeader(ctx, c.q.http, s.url(c.q.domain), map[string]string{
 			"Accept": "application/vnd.github.text-match+json", "Authorization": "Bearer " + t.value,
 		})
 		var d githubResults
@@ -150,12 +176,12 @@ func (c *githubClient) search(ctx context.Context, s githubSearch) (githubResult
 			limited = h.Get("Retry-After") != "" || h.Get("X-Ratelimit-Remaining") == "0" ||
 				strings.Contains(message, "rate limit") || strings.Contains(message, "abuse")
 		}
+		githubMu.Lock()
 		t.rest(h, limited, time.Now())
+		t.refused = t.refused || code == http.StatusUnauthorized
+		githubMu.Unlock()
 		switch {
-		case limited:
-			continue
-		case code == http.StatusUnauthorized:
-			c.drop(t)
+		case limited, code == http.StatusUnauthorized:
 			continue
 		case code == http.StatusUnprocessableEntity && strings.HasPrefix(d.Message, "Only the first"):
 			return githubResults{}, nil
@@ -164,11 +190,6 @@ func (c *githubClient) search(ctx context.Context, s githubSearch) (githubResult
 		}
 		return d, cmp.Or(err, jsonErr)
 	}
-}
-
-func (c *githubClient) drop(t *githubToken) {
-	c.tokens = slices.DeleteFunc(c.tokens, func(x *githubToken) bool { return x == t })
-	c.last-- // it was the last one asked
 }
 
 // rest applies GitHub's rules for its limits: wait Retry-After, else until the
@@ -194,11 +215,11 @@ func (t *githubToken) rest(h http.Header, limited bool, now time.Time) {
 // taking turns between the configured tokens. The searches run one after another, broadest first, while the files
 // are read alongside, so hosts arrive from the first page on.
 func fetchGitHub(ctx context.Context, q *sourceQuery) error {
-	c := &githubClient{q: q, last: -1}
+	c := &githubClient{q: q}
 	for _, key := range q.keys {
 		for t := range strings.SplitSeq(key, ",") {
 			if t = strings.TrimSpace(t); t != "" {
-				c.tokens = append(c.tokens, &githubToken{value: t})
+				c.tokens = append(c.tokens, githubTokenOf(t))
 			}
 		}
 	}
@@ -265,8 +286,9 @@ func fetchGitHub(ctx context.Context, q *sourceQuery) error {
 				continue
 			}
 			seen[it.HTMLURL], seen[it.SHA] = true, true
-			slots <- struct{}{}
+			// The next search does not wait for the files of this one.
 			wg.Go(func() {
+				slots <- struct{}{}
 				defer func() { <-slots }()
 				readFile(it.HTMLURL)
 			})

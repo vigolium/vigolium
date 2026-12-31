@@ -65,11 +65,14 @@ func runReconSubs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	line := reconPrinter(format)
 	res, err := osint.Subdomains(cmdContext(cmd), cfg, domains, osint.SubdomainOptions{
 		Sources: reconSources, Exclude: reconExclude, All: reconAll,
 		Timeout: reconTimeout, MaxTime: reconMaxTime, Proxy: globalProxy,
-	}, func(h osint.Host) { line(h.Host) })
+	}, func(h osint.Host) { // once per host
+		if reconStreams(format) {
+			fmt.Println(h.Host)
+		}
+	})
 	if err != nil {
 		return err
 	}
@@ -449,7 +452,7 @@ func init() {
 	f.StringSliceVar(&reconExclude, "exclude-sources", nil, "Leave these sources out (comma-separated)")
 	f.BoolVar(&reconAll, "all", false, "Also use the sources subfinder leaves out by default as slow")
 	f.StringVar(&reconProviderConfig, "provider-config", "", "subfinder "+providerConfigUsage)
-	f.DurationVar(&reconMaxTime, "max-time", 0, "Time to spend on one domain (default subfinder's config, else 3m)")
+	f.DurationVar(&reconMaxTime, "max-time", 0, "Time one source may spend on one domain (default subfinder's config, else 3m)")
 
 	registerReconFlags(reconSearchCmd, "queries", "Time to wait for one request (default uncover's config, else 30s)")
 	f = reconSearchCmd.Flags()

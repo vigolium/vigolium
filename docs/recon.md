@@ -140,13 +140,18 @@ failed source after about 10 seconds, once per site and run. `--no-browser` skip
 - **`recon related` gives leads, not scope.** Customers of one agency also share
   tags and certificates. Check the evidence before testing a domain.
 - **crt.sh is slow and refuses parallel requests.** It is asked one request at a
-  time and retried, so `related` can take minutes and may still miss it. `subs` looks
-  up four domains at once, but they take turns at crt.sh; without
-  `--exclude-sources crtsh` it usually sets the pace.
+  time and retried, so `related` can take minutes and may still miss it. In `subs` the
+  other sources go through a list of domains without waiting for it, but it usually
+  finishes last; `--exclude-sources crtsh` skips it.
 - **A run ends with its slowest source.** `subs` and `urls` print each result as it
-  arrives. `--timeout` and, for `subs`, `--max-time` bound the wait.
+  arrives. `--timeout` and, for `subs`, `--max-time` (one source on one domain) bound
+  the wait.
 - **`recon urls` thins its output** as a scan does. `--full` lifts the caps and
-  reads every Common Crawl index.
+  reads every Common Crawl index. Without it, a domain that reached `max_urls` is
+  not asked about any further, and `limits` says so.
+- **`recon urls` asks once for a domain and the names below it** when both are in the
+  input, so keep the parent domain in the list. Wayback Machine queries are spaced to
+  stay within its limits, so a list of unrelated domains takes minutes.
 - **Common Crawl blocks callers that keep asking after a refusal.** After the first
   one it is not asked again in that run, and `source_errors` says so.
 - **Search engines without an API often answer with a bot check.** Baidu, Yahoo and

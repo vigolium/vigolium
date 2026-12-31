@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/httpmsg/pathshape"
-	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 // dropReason says why normalizeURL rejected a harvested URL. The empty value
@@ -35,13 +34,39 @@ var documentExtensions = map[string]bool{"css": true, "pdf": true}
 
 // IsArchivePath reports whether a URL path names a download archive.
 func IsArchivePath(path string) bool {
-	return archiveExtensions[utils.GetExtensionOfPath(path)]
+	return archiveExtensions[pathExtension(path)]
+}
+
+// pathExtension is utils.GetExtensionOfPath without its regular expression, which
+// is most of the cost of normalizing a URL: what follows the first dot that has
+// only letters and digits up to the end, a query or a fragment.
+func pathExtension(path string) string {
+	for i := strings.IndexByte(path, '.'); i >= 0; {
+		start := i + 1
+		end := start
+		for end < len(path) && isAlnum(path[end]) {
+			end++
+		}
+		if end > start && (end == len(path) || path[end] == '?' || path[end] == '#') {
+			return strings.ToLower(path[start:end])
+		}
+		next := strings.IndexByte(path[end:], '.')
+		if next < 0 {
+			break
+		}
+		i = end + next
+	}
+	return ""
+}
+
+func isAlnum(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
 
 // isStaticPath reports whether a URL path names a static asset (archives are
 // not static here; see archiveExtensions).
 func isStaticPath(path string) bool {
-	return junkExtensions[utils.GetExtensionOfPath(path)]
+	return junkExtensions[pathExtension(path)]
 }
 
 // trackingParams are query keys that only carry campaign or click attribution.

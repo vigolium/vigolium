@@ -4,9 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -30,6 +35,7 @@ func TestPassiveSources(t *testing.T) {
 			{"cursor=c2", ok, `{"hits":[{"san":"b.example.com"}],"next_cursor":"c2"}`},
 			{"api.hexawatch.eu", ok, `{"hits":[{"san":"*.a.example.com"},{"san":"example.com"}],"next_cursor":"c2"}`},
 		}, []string{"a.example.com", "b.example.com"}, ""},
+		{"plan limit", "hexawatch", nil, []reply{{"", ok, `{"hits":[{"san":"a.example.com"}],"next_cursor":"","upgrade_hint":{"reason":"truncated"}}`}}, []string{"a.example.com"}, "plan limits"},
 		{"unknown domain", "hexawatch", nil, []reply{{"", ok, `{"hits":[],"next_cursor":""}`}}, nil, ""},
 		{"not an answer", "hexawatch", nil, []reply{{"", ok, `{}`}}, nil, "unexpected answer"},
 
@@ -65,6 +71,15 @@ func TestPassiveSources(t *testing.T) {
 			{"/projects?search=example.com", ok, `[{"id":5,"description":"runs a.example.com","default_branch":"main"}]`},
 			{"/projects/5/repository/files/README.md/raw?ref=main", ok, "see https:%2F%2Fb.example.com"},
 		}, []string{"a.example.com", "b.example.com"}, ""},
+		{"READMEs", "gitlab", nil, []reply{
+			{"/projects?", ok, `[{"id":5,"default_branch":"a/b","readme_url":"https://gitlab.com/g/p/-/blob/a/b/docs/READ%20ME.rst"},
+				{"id":6,"default_branch":"main","readme_url":null}]`},
+			{"/projects/5/repository/files/docs%2FREAD%20ME.rst/raw?ref=a%2Fb", ok, "b.example.com"},
+		}, []string{"b.example.com"}, ""},
+		{"files refused", "gitlab", nil, []reply{
+			{"/projects?", ok, `[{"id":5,"description":"a.example.com","default_branch":"main"}]`},
+			{"/files/", http.StatusTooManyRequests, ""},
+		}, []string{"a.example.com"}, "files: rate limited"},
 		{"code search on a free plan", "gitlab", []string{"k"}, []reply{
 			{"/projects?", ok, `[]`},
 			{"/users?", ok, `[{"id":1,"website_url":"https://me.example.com"}]`},
@@ -103,7 +118,7 @@ func TestPassiveSources(t *testing.T) {
 			{"POST https://api.securitytrails.com/v1/domains/list", ok, `{"meta":{"scroll_id":"s1"},"records":[{"hostname":"a.example.com"}]}`},
 			{"/v1/scroll/s1", ok, `{"meta":{},"records":[{"hostname":"b.example.com"}]}`},
 		}, []string{"a.example.com", "b.example.com"}, ""},
-		{"plan without the list", "securitytrails", []string{"k"}, []reply{
+		{"plan without the list", "securitytrails", []string{"free"}, []reply{
 			{"/domains/list", http.StatusForbidden, ""},
 			{"/domain/example.com/subdomains", ok, `{"meta":{"limit_reached":true},"subdomain_count":9,"subdomains":["a"]}`},
 		}, []string{"a.example.com"}, "1 of 9"},
@@ -153,6 +168,7 @@ func TestPassiveSources(t *testing.T) {
 
 // A year without the domain, or with a failing index, does not end the search.
 func TestCommonCrawlYears(t *testing.T) {
+	resetCommonCrawl(t)
 	n := 0
 	got, err := askSource(t, "commoncrawl", nil, func(r *http.Request) (int, string) {
 		if r.URL.Path == "/collinfo.json" {
@@ -235,7 +251,14 @@ func TestURLScanReadsToTotal(t *testing.T) {
 	}
 }
 
+func resetCommonCrawl(t *testing.T) {
+	reset := func() { commonCrawl.indexes, commonCrawl.listed, commonCrawl.refusal = nil, time.Time{}, nil }
+	reset()
+	t.Cleanup(reset)
+}
+
 func TestCommonCrawlStopsAtRefusal(t *testing.T) {
+	resetCommonCrawl(t)
 	calls := 0
 	year := time.Now().Year()
 	_, err := askSource(t, "commoncrawl", nil, func(r *http.Request) (int, string) {
@@ -248,4 +271,198 @@ func TestCommonCrawlStopsAtRefusal(t *testing.T) {
 	if err == nil || calls != 1 {
 		t.Errorf("err %v after %d index requests, want one", err, calls)
 	}
+}
+
+// The list is reported as it arrives, whole wherever it is cut into parts, and an
+// answer that breaks off keeps its hosts and is an error.
+func TestEmitArchivedStreams(t *testing.T) {
+	var list strings.Builder
+	want := map[string]bool{}
+	for i := 0; list.Len() < 1<<20; i++ {
+		h := fmt.Sprintf("h%d.example.com", i)
+		want[h] = true
+		_, _ = fmt.Fprintf(&list, "https://%s/%s?u=%%2541\n", h, strings.Repeat("x", i%300))
+	}
+	for _, broken := range []error{nil, io.ErrUnexpectedEOF} {
+		pr, pw := io.Pipe()
+		early := make(chan struct{})
+		go func() {
+			half := list.Len() / 2
+			_, _ = io.WriteString(pw, list.String()[:half])
+			select {
+			case <-early:
+			case <-time.After(10 * time.Second):
+				t.Error("nothing was reported before the end of the answer")
+			}
+			_, _ = io.WriteString(pw, list.String()[half:])
+			_ = pw.CloseWithError(broken)
+		}()
+		got := map[string]bool{}
+		q := &sourceQuery{domain: "example.com", pace: &pacer{}, emit: func(h string) {
+			if len(got) == 0 {
+				close(early)
+			}
+			got[h] = true
+		}, http: &http.Client{Transport: bodyOf{pr}}}
+		tail, err := q.emitArchived(t.Context(), "https://archive.example/")
+		if !errors.Is(err, broken) || !maps.Equal(got, want) || !strings.HasSuffix(list.String(), string(tail)) {
+			t.Errorf("broken = %v: %d of %d hosts, error %v", broken, len(got), len(want), err)
+		}
+	}
+}
+
+type bodyOf struct{ io.ReadCloser }
+
+func (b bodyOf) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: b.ReadCloser, Request: r}, nil
+}
+
+func FuzzDecodeEscapes(f *testing.F) {
+	for _, s := range []string{"", "%", "%4", "%zz%41", "%25%32%35%2541%", "a%2Fb%252Fc%25252Fd%2525252F", "%%34%31", "\xff%c3%A9 100%"} {
+		f.Add(s)
+	}
+	escape := regexp.MustCompile(`%[0-9a-fA-F]{2}`)
+	f.Fuzz(func(t *testing.T, text string) {
+		want := text
+		for range 3 {
+			want = escape.ReplaceAllStringFunc(want, func(e string) string {
+				b, _ := strconv.ParseUint(e[1:], 16, 8)
+				return string([]byte{byte(b)})
+			})
+		}
+		if got := decodeEscapes(text); got != want {
+			t.Errorf("decodeEscapes(%q) = %q, want %q", text, got, want)
+		}
+	})
+}
+
+// Common Crawl gets one request at a time, whatever the number of domains, lists
+// its indexes once, and is left alone after a refusal.
+func TestCommonCrawlShared(t *testing.T) {
+	resetCommonCrawl(t)
+	var running, lists, asked atomic.Int32
+	var refuse atomic.Bool
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (int, string) {
+		if running.Add(1) > 1 {
+			t.Error("parallel requests")
+		}
+		defer running.Add(-1)
+		time.Sleep(time.Millisecond)
+		if strings.HasSuffix(r.URL.Path, "collinfo.json") {
+			lists.Add(1)
+			return http.StatusOK, fmt.Sprintf(`[{"id":"CC-MAIN-%d-1","cdx-api":"https://i/a"}]`, time.Now().Year())
+		}
+		asked.Add(1)
+		if refuse.Load() {
+			return http.StatusServiceUnavailable, ""
+		}
+		return http.StatusOK, `{"url":"https://a.example.com/"}`
+	})}
+	run := func() (failed int32) {
+		var wg sync.WaitGroup
+		var n atomic.Int32
+		for range 4 {
+			wg.Go(func() {
+				if err := fetchCommonCrawl(t.Context(), &sourceQuery{domain: "example.com", pace: &pacer{}, http: client, emit: func(string) {}}); err != nil {
+					n.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		return n.Load()
+	}
+	if failed := run(); failed != 0 || lists.Load() != 1 || asked.Load() != 4 {
+		t.Errorf("%d failed, %d lists, %d searches", failed, lists.Load(), asked.Load())
+	}
+	refuse.Store(true)
+	if failed := run(); failed != 4 || asked.Load() != 5 {
+		t.Errorf("after a refusal: %d failed, %d searches", failed, asked.Load()-4)
+	}
+}
+
+func TestNumberedPages(t *testing.T) {
+	read := func(end int) (pages []int, err error) {
+		var mu sync.Mutex
+		err = (&sourceQuery{}).numberedPages(2, 5, func(_ *sourceQuery, page int) (int, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			pages = append(pages, page)
+			if page == end {
+				return 0, errDone
+			}
+			return 9, nil
+		})
+		slices.Sort(pages)
+		return pages, err
+	}
+	if pages, err := read(0); !slices.Equal(pages, []int{1, 2, 3, 4, 5}) || err == nil || !strings.Contains(err.Error(), "more results") {
+		t.Errorf("pages %v, error %v", pages, err)
+	}
+	if pages, err := read(1); len(pages) != 1 || err != nil {
+		t.Errorf("empty first page: pages %v, error %v", pages, err)
+	}
+}
+
+// The next domain does not ask for the list that the key's plan lacks.
+func TestSecurityTrailsRemembersPlan(t *testing.T) {
+	securityTrailsNoList.Clear()
+	lists := 0
+	for range 2 {
+		got, err := askSource(t, "securitytrails", []string{"plan"}, func(r *http.Request) (int, string) {
+			if r.Method == http.MethodPost {
+				lists++
+				return http.StatusForbidden, ""
+			}
+			return http.StatusOK, `{"subdomains":["a"]}`
+		})
+		if err != nil || !slices.Equal(got, []string{"a.example.com"}) {
+			t.Errorf("got %v, %v", got, err)
+		}
+	}
+	if lists != 1 {
+		t.Errorf("asked for the list %d times", lists)
+	}
+}
+
+func BenchmarkDecodeEscapes(b *testing.B) {
+	text := strings.Repeat("https://a.example.com/a/path%20with/some?query=1&u=https%253A%252F%252Fq.example.com\n", 10000)
+	b.SetBytes(int64(len(text)))
+	b.ReportAllocs()
+	for b.Loop() {
+		decodeEscapes(text)
+	}
+}
+
+// One address that times out does not keep the others from being asked.
+func TestRobtexTimeoutGoesOn(t *testing.T) {
+	var asked atomic.Int32
+	client := &http.Client{Timeout: 50 * time.Millisecond, Transport: slowPath{"/reverse/192.0.2.9", roundTrip(func(r *http.Request) (int, string) {
+		if strings.Contains(r.URL.Path, "/forward/") {
+			var b strings.Builder
+			for i := range 10 {
+				_, _ = fmt.Fprintf(&b, `{"rrdata":"192.0.2.%d","rrtype":"A","time_last":%d}`+"\n", i, i)
+			}
+			return http.StatusOK, b.String()
+		}
+		asked.Add(1)
+		return http.StatusOK, "[]"
+	})}}
+	err := fetchRobtex(t.Context(), &sourceQuery{domain: "example.com", keys: []string{"k"}, pace: &pacer{}, http: client, emit: func(string) {}})
+	if asked.Load() != 9 || err == nil {
+		t.Errorf("%d other addresses asked, error %v", asked.Load(), err)
+	}
+}
+
+// slowPath never answers a request for path.
+type slowPath struct {
+	path string
+	next http.RoundTripper
+}
+
+func (s slowPath) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.Contains(r.URL.Path, s.path) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	return s.next.RoundTrip(r)
 }

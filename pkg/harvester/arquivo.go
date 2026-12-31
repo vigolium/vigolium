@@ -2,11 +2,11 @@ package harvester
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -58,7 +58,7 @@ func NewArquivoSource(proxyURL ...string) *ArquivoSource {
 		proxy = proxyURL[0]
 	}
 	return &ArquivoSource{
-		client:  NewHTTPClient(arquivoTimeout, proxy),
+		client:  newStreamClient(arquivoTimeout, proxy),
 		baseURL: arquivoCDXURL,
 	}
 }
@@ -68,24 +68,23 @@ func (s *ArquivoSource) NeedsKey() bool { return false }
 
 // Run fetches URLs for the domain from Arquivo.pt.
 func (s *ArquivoSource) Run(ctx context.Context, domain string) <-chan Result {
-	results := make(chan Result)
-
-	go func() {
-		defer close(results)
-
-		if domain == "" {
-			return
-		}
-		if err := s.stream(ctx, domain, results); err != nil {
-			emit(ctx, results, Result{Source: s.Name(), Error: err})
-		}
-	}()
-
-	return results
+	return runGroup(ctx, s, domain)
 }
 
-// stream queries the CDX index and emits every in-scope URL it reports.
-func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<- Result) error {
+func (s *ArquivoSource) index(ctx context.Context, g group, results chan<- Result) ([]string, func()) {
+	if g.domain == "" {
+		return nil, nil
+	}
+	complete, err := s.query(ctx, g.domain, results)
+	if err != nil {
+		emit(ctx, results, Result{Source: s.Name(), Error: err})
+	}
+	return g.unless(complete), nil
+}
+
+// query reads the CDX index and emits every in-scope URL it reports. complete is
+// whether that is all the archive has.
+func (s *ArquivoSource) query(ctx context.Context, domain string, results chan<- Result) (complete bool, err error) {
 	// The wildcards are written literally rather than escaped: the CDX API infers
 	// its match type from them, so encoding either would turn "this domain and
 	// everything under it" into a literal lookup that matches nothing. A domain
@@ -97,17 +96,17 @@ func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	resp, err := getRetry(s.client, req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("arquivo.pt: unexpected status %d", resp.StatusCode)
+		return false, fmt.Errorf("arquivo.pt: unexpected status %d", resp.StatusCode)
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -116,18 +115,18 @@ func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
-			return nil
+			return false, nil
 		default:
 		}
 
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
 			continue
 		}
 		rows++
 
 		var record arquivoRecord
-		if err := json.Unmarshal([]byte(line), &record); err != nil {
+		if err := json.Unmarshal(line, &record); err != nil {
 			continue
 		}
 		if record.URL == "" {
@@ -143,10 +142,10 @@ func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<
 		emit(ctx, results, Result{Source: s.Name(), URL: record.URL})
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("arquivo.pt: %w", err)
+		return false, fmt.Errorf("arquivo.pt: %w", err)
 	}
 	if rows >= arquivoServerRows {
-		return fmt.Errorf("arquivo.pt: stopped at its limit of %d captures; the results are incomplete", arquivoServerRows)
+		return false, fmt.Errorf("arquivo.pt: stopped at its limit of %d captures; the results are incomplete", arquivoServerRows)
 	}
-	return nil
+	return s.exhaustive || rows < arquivoMaxRows, nil
 }

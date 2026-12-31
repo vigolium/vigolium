@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"cmp"
 	"fmt"
 	"os"
@@ -174,15 +175,23 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 	stream := reconStreams(format)
 	items := []reconURL{}
 	n := 0
-	for u := range h.Harvest(cmdContext(cmd), domains) {
+	out := bufio.NewWriterSize(os.Stdout, 64<<10)
+	urls := h.Harvest(cmdContext(cmd), domains)
+	for u := range urls {
 		n++
-		if stream {
-			// A full harvest can be millions of lines: print, do not keep.
-			fmt.Println(u)
+		if !stream {
+			items = append(items, reconURL{URL: u})
 			continue
 		}
-		items = append(items, reconURL{URL: u})
+		// A full harvest can be millions of lines: print, do not keep, and hold
+		// lines back only while the next one is already there.
+		_, _ = out.WriteString(u)
+		_ = out.WriteByte('\n')
+		if len(urls) == 0 {
+			_ = out.Flush()
+		}
 	}
+	_ = out.Flush()
 	slices.SortFunc(items, func(a, b reconURL) int { return strings.Compare(a.URL, b.URL) })
 	st := h.Stats()
 	limits := st.Limits

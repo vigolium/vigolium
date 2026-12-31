@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/projectdiscovery/subfinder/v2/pkg/subscraping"
@@ -20,20 +23,26 @@ import (
 
 // apiSources are subdomain sources with a JSON API. Where an answer mixes host names with links,
 // addresses and certificates, every name under the domain in it is taken.
+//
+// Documented limits: Arquivo.pt 250 requests a minute (github.com/arquivo/pwa-technologies/wiki/APIs),
+// Censys 25 a second (docs.censys.com/reference/get-started), Hunter 500 a minute
+// (hunter.io/api-documentation/v2), Netlas 60 a minute (docs.netlas.io/automation), SecurityScorecard
+// 5,000 an hour (securityscorecard.readme.io/docs/rate-limits), Shodan one a second (account.shodan.io/billing),
+// Tomba three a second on its smallest paid plan (tomba.io/api), WhoisXML API 30 a second.
 var apiSources = []nativeSource{
 	{name: "apisguru", key: subscraping.NoKey, every: 100 * time.Millisecond, fetch: fetchAPIsGuru},
-	{name: "arquivo", key: subscraping.NoKey, every: 2 * time.Second, fetch: fetchArquivo},
+	{name: "arquivo", key: subscraping.NoKey, every: 300 * time.Millisecond, fetch: fetchArquivo},
 	{name: "criminalip", key: subscraping.RequiredKey, slow: true, every: time.Second, fetch: fetchCriminalIP},
 	{name: "hunter", key: subscraping.RequiredKey, slow: true, every: 200 * time.Millisecond, fetch: fetchHunter},
 	{name: "hunterhow", key: subscraping.RequiredKey, every: 2 * time.Second, fetch: fetchHunterHow},
 	{name: "jsmon", key: subscraping.RequiredKey, every: time.Second, fetch: fetchJSMon},
 	{name: "otilabs", key: subscraping.RequiredKey, every: time.Second, fetch: fetchOTILabs},
-	{name: "securityscorecard", key: subscraping.RequiredKey, every: time.Second, fetch: fetchSecurityScorecard},
+	{name: "securityscorecard", key: subscraping.RequiredKey, every: 750 * time.Millisecond, fetch: fetchSecurityScorecard},
 	{name: "sherlockeye", key: subscraping.RequiredKey, slow: true, every: time.Second, fetch: fetchSherlockeye},
 	{name: "subdomainapi", key: subscraping.NoKey, every: time.Second, fetch: fetchSubdomainAPI},
 	{name: "tomba", key: subscraping.RequiredKey, slow: true, every: time.Second, fetch: fetchTomba},
 
-	{name: "censys", key: subscraping.RequiredKey, every: time.Second, fetch: fetchCensys},
+	{name: "censys", key: subscraping.RequiredKey, every: 100 * time.Millisecond, fetch: fetchCensys},
 	{name: "netlas", key: subscraping.RequiredKey, every: time.Second, fetch: fetchNetlas},
 	{name: "onyphe", key: subscraping.RequiredKey, every: time.Second, fetch: fetchOnyphe},
 	{name: "scanmalware", key: subscraping.NoKey, every: time.Second, fetch: fetchScanMalware},
@@ -71,6 +80,18 @@ func postTo(ctx context.Context, q *sourceQuery, rawURL string, headers map[stri
 		err = nil
 	}
 	return out, err
+}
+
+// inParallel runs independent requests of one source side by side and joins
+// their errors in order.
+func inParallel(asks ...func() error) error {
+	errs := make([]error, len(asks))
+	var wg sync.WaitGroup
+	for i, ask := range asks {
+		wg.Go(func() { errs[i] = ask() })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // errMore is the error of a source that has more than was read.
@@ -115,22 +136,27 @@ func fetchAPIsGuru(ctx context.Context, q *sourceQuery) error {
 		}
 	}
 	slices.Sort(specs)
-	var failed error
-	for i, spec := range slices.Compact(specs) {
-		if i == maxSpecs {
-			return errMore("API specs", maxSpecs)
-		}
-		body, err := q.get(ctx, spec, nil)
+	specs = slices.Compact(specs)
+	var mu sync.Mutex
+	var gone error
+	err = eachPage(q, 0, min(len(specs), maxSpecs)-1, func(i int) (bool, error) {
+		body, err := q.get(ctx, specs[i], nil)
 		switch code := statusCode(err); {
 		case err == nil:
 			q.emitHostsIn(string(body))
 		case code == http.StatusNotFound, code == http.StatusGone:
-			failed = err
+			mu.Lock()
+			gone = err
+			mu.Unlock()
 		default:
-			return err
+			return true, err
 		}
+		return false, nil
+	})
+	if err == nil && len(specs) > maxSpecs {
+		err = errMore("API specs", maxSpecs)
 	}
-	return failed
+	return cmp.Or(err, gone)
 }
 
 // fetchArquivo searches the Portuguese web archive. It ignores an offset and
@@ -142,8 +168,19 @@ func fetchArquivo(ctx context.Context, q *sourceQuery) error {
 		maxRounds = 6
 		attempts  = 3
 		busyWait  = 10 * time.Second
+		// budget is for all rounds: one can take a minute on a domain whose main
+		// host fills the index, and brings few names.
+		budget = time.Minute
 	)
-	q = patient(q, 90*time.Second)
+	q = patient(q, budget)
+	all, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	stopped := func(err error) error {
+		if all.Err() != nil && ctx.Err() == nil {
+			return fmt.Errorf("partial results: stopped after %s", budget)
+		}
+		return err
+	}
 	seen := []string{q.domain}
 	for range maxRounds {
 		alt := make([]string, len(seen))
@@ -154,24 +191,25 @@ func fetchArquivo(ctx context.Context, q *sourceQuery) error {
 			"url": {q.domain}, "matchType": {"domain"}, "output": {"json"}, "fields": {"url"}, "limit": {fmt.Sprint(limit)},
 			"filter": {"!~url:^https?://(" + strings.Join(alt, "|") + ")[/:]"},
 		}
-		body, err := q.get(ctx, "https://arquivo.pt/wayback/cdx?"+v.Encode(), nil)
+		body, err := q.open(all, "https://arquivo.pt/wayback/cdx?"+v.Encode())
 		// "Too busy" clears within seconds.
-		for try := 1; try < attempts && statusCode(err) == http.StatusServiceUnavailable && sleep(ctx, busyWait); try++ {
-			body, err = q.get(ctx, "https://arquivo.pt/wayback/cdx?"+v.Encode(), nil)
+		for try := 1; try < attempts && statusCode(err) == http.StatusServiceUnavailable && sleep(all, busyWait); try++ {
+			body, err = q.open(all, "https://arquivo.pt/wayback/cdx?"+v.Encode())
 		}
 		if err != nil {
-			return err
+			return stopped(err)
 		}
 		rows, known := 0, len(seen)
-		for line := range bytes.Lines(body) {
-			if line = bytes.TrimSpace(line); len(line) == 0 {
-				continue
-			}
+		for dec := json.NewDecoder(body); ; {
 			var row struct {
 				URL string `json:"url"`
 			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return fmt.Errorf("not a capture list: %w", err)
+			if err := dec.Decode(&row); err != nil {
+				_ = body.Close()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				return stopped(fmt.Errorf("not a capture list: %w", err))
 			}
 			rows++
 			q.emitHostsIn(row.URL)
@@ -218,7 +256,7 @@ func fetchCriminalIP(ctx context.Context, q *sourceQuery) error {
 	if err := ask("v1/domain/reports?query="+url.QueryEscape(q.domain), &list); err != nil {
 		return err
 	}
-	read := 0
+	var ids []string
 	for _, raw := range list.Reports {
 		var r struct {
 			ScanID json.RawMessage `json:"scan_id"`
@@ -227,18 +265,14 @@ func fetchCriminalIP(ctx context.Context, q *sourceQuery) error {
 			continue
 		}
 		id := strings.Trim(string(r.ScanID), `"`)
-		if id == "" || id == "null" {
-			continue
-		}
-		var report map[string]json.RawMessage
-		if err := ask("v2/domain/report/"+url.PathEscape(id), &report); err != nil {
-			return err
-		}
-		if read++; read == maxReports {
-			break
+		if id != "" && id != "null" && len(ids) < maxReports {
+			ids = append(ids, id)
 		}
 	}
-	return nil
+	return eachPage(q, 0, len(ids)-1, func(i int) (bool, error) {
+		var report map[string]json.RawMessage
+		return false, ask("v2/domain/report/"+url.PathEscape(ids[i]), &report)
+	})
 }
 
 // fetchHunter and fetchTomba list the pages an email finder saw the domain's
@@ -268,7 +302,8 @@ func fetchEmailFinder(ctx context.Context, q *sourceQuery, headers map[string]st
 		maxPages = 10
 		freeSize = 10
 	)
-	for page := 0; page < maxPages; page++ {
+	first := ""
+	for page := range maxPages {
 		body, err := q.get(ctx, pageURL(size, page), headers)
 		if page == 0 && size > freeSize && statusCode(err) == http.StatusBadRequest {
 			size = freeSize
@@ -291,6 +326,12 @@ func fetchEmailFinder(ctx context.Context, q *sourceQuery, headers map[string]st
 		q.emitHostsIn(string(body))
 		if len(out.Data.Emails) < size {
 			return nil
+		}
+		// Tomba's free plan answers every page with the first one.
+		if top := string(out.Data.Emails[0]); page == 0 {
+			first = top
+		} else if top == first {
+			return errors.New("the service repeats its first page")
 		}
 	}
 	return errMore("pages", maxPages)
@@ -337,33 +378,38 @@ func fetchHunterHow(ctx context.Context, q *sourceQuery) error {
 
 func fetchJSMon(ctx context.Context, q *sourceQuery) error {
 	const maxPages = 200
-	for page := 1; page <= maxPages; page++ {
+	read := func(page int) (pages int, err error) {
 		var out struct {
 			Subdomains []string `json:"subdomains"`
 			TotalPages int      `json:"total_pages"`
 		}
-		err := q.getJSON(ctx, fmt.Sprintf("https://subdomains.jsmon.sh/api/domain/%s?page=%d", q.domain, page),
+		err = q.getJSON(ctx, fmt.Sprintf("https://subdomains.jsmon.sh/api/domain/%s?page=%d", q.domain, page),
 			map[string]string{"Api-Key": q.key()}, &out)
-		if page == 1 && statusCode(err) == http.StatusNotFound {
-			return nil
-		}
 		if statusCode(err) == http.StatusForbidden {
-			return fmt.Errorf("the plan's quota is used up: %w", err)
+			return 0, fmt.Errorf("the plan's quota is used up: %w", err)
 		}
-		if err != nil {
-			return err
-		}
-		if out.Subdomains == nil {
-			return errors.New("no subdomain list in the answer")
+		if err == nil && out.Subdomains == nil {
+			err = errors.New("no subdomain list in the answer")
 		}
 		for _, h := range out.Subdomains {
 			q.emit(h)
 		}
-		if page >= out.TotalPages {
-			return nil
-		}
+		return out.TotalPages, err
 	}
-	return errMore("pages", maxPages)
+	pages, err := read(1)
+	if statusCode(err) == http.StatusNotFound {
+		return nil
+	}
+	if err == nil {
+		err = eachPage(q, 2, min(pages, maxPages), func(page int) (bool, error) {
+			_, err := read(page)
+			return false, err
+		})
+	}
+	if err == nil && pages > maxPages {
+		err = errMore("pages", maxPages)
+	}
+	return err
 }
 
 // fetchOTILabs takes a key of OTI Labs itself ("oti_...") or one of RapidAPI.
@@ -598,40 +644,51 @@ func fetchNetlas(ctx context.Context, q *sourceQuery) error {
 	return nil
 }
 
-// fetchOnyphe searches passive DNS, then the scans with their certificates.
+// fetchOnyphe searches passive DNS and the scans with their certificates.
 func fetchOnyphe(ctx context.Context, q *sourceQuery) error {
 	const maxPages = 10 // the API ends at 10,000 results
-	var errs []error
-	for _, category := range []string{"resolver", "datascan"} {
-		errs = append(errs, func() error {
-			for page := 1; page <= maxPages; page++ {
-				v := url.Values{"q": {"category:" + category + " domain:" + q.domain}, "page": {fmt.Sprint(page)}, "size": {"1000"}}
-				var out struct {
-					Error   int               `json:"error"`
-					Text    string            `json:"text"`
-					Results []json.RawMessage `json:"results"`
-					MaxPage json.RawMessage   `json:"max_page"` // a number or a string
-				}
-				if err := q.getJSON(ctx, "https://www.onyphe.io/api/v2/search/?"+v.Encode(),
-					map[string]string{"Authorization": "bearer " + q.key()}, &out); err != nil {
-					return fmt.Errorf("%s: %w", category, err)
-				}
-				if out.Error != 0 {
-					return fmt.Errorf("%s: error %d: %s", category, out.Error, out.Text)
-				}
-				for _, r := range out.Results {
-					q.emitHostsIn(string(r))
-				}
-				last := 1
-				_, _ = fmt.Sscan(strings.Trim(string(out.MaxPage), `"`), &last)
-				if len(out.Results) == 0 || page >= last {
-					return nil
-				}
-			}
-			return fmt.Errorf("%s: %w", category, errMore("pages", maxPages))
-		}())
+	read := func(category string, page int) (last int, err error) {
+		v := url.Values{"q": {"category:" + category + " domain:" + q.domain}, "page": {fmt.Sprint(page)}, "size": {"1000"}}
+		var out struct {
+			Error   int               `json:"error"`
+			Text    string            `json:"text"`
+			Results []json.RawMessage `json:"results"`
+			MaxPage json.RawMessage   `json:"max_page"` // a number or a string
+		}
+		if err := q.getJSON(ctx, "https://www.onyphe.io/api/v2/search/?"+v.Encode(),
+			map[string]string{"Authorization": "bearer " + q.key()}, &out); err != nil {
+			return 0, err
+		}
+		if out.Error != 0 {
+			return 0, fmt.Errorf("error %d: %s", out.Error, out.Text)
+		}
+		for _, r := range out.Results {
+			q.emitHostsIn(string(r))
+		}
+		last = 1
+		_, _ = fmt.Sscan(strings.Trim(string(out.MaxPage), `"`), &last)
+		if len(out.Results) == 0 {
+			last = 0
+		}
+		return last, nil
 	}
-	return errors.Join(errs...)
+	search := func(category string) error {
+		last, err := read(category, 1)
+		if err == nil {
+			err = eachPage(q, 2, min(last, maxPages), func(page int) (bool, error) {
+				n, err := read(category, page)
+				return n == 0, err
+			})
+		}
+		if err == nil && last > maxPages {
+			err = errMore("pages", maxPages)
+		}
+		if err != nil {
+			err = fmt.Errorf("%s: %w", category, err)
+		}
+		return err
+	}
+	return inParallel(func() error { return search("resolver") }, func() error { return search("datascan") })
 }
 
 // fetchScanMalware reads three separate collections: certificate names, hosts
@@ -773,13 +830,16 @@ func fetchShodan(ctx context.Context, q *sourceQuery) error {
 		}
 		return fmt.Errorf("%s: %w", query, errMore("results", seen))
 	}
+	searches := func() error {
+		return inParallel(func() error { return search("hostname:" + q.domain) }, func() error { return search("ssl:" + q.domain) })
+	}
 	if err := dns(); err != nil {
 		if code := statusCode(err); code == http.StatusUnauthorized || code == http.StatusTooManyRequests {
 			return err
 		}
-		return errors.Join(err, search("hostname:"+q.domain), search("ssl:"+q.domain))
+		return errors.Join(err, searches())
 	}
-	return errors.Join(search("hostname:"+q.domain), search("ssl:"+q.domain))
+	return searches()
 }
 
 // fetchWhoisXML uses the v2 API: v1 ends at 10,000 names.
@@ -823,12 +883,12 @@ func fetchZoomEye(ctx context.Context, q *sourceQuery) error {
 		return errors.New("the key must be <host>:<key>, such as zoomeye.ai:<key>")
 	}
 	query := base64.StdEncoding.EncodeToString([]byte(`domain="` + q.domain + `"`))
-	for page := 1; page <= maxPages; page++ {
+	read := func(page int) (n, total int, err error) {
 		body, err := postTo(ctx, q, "https://api."+host+"/v2/search", map[string]string{"API-KEY": key}, map[string]any{
 			"qbase64": query, "sub_type": "all", "page": page, "pagesize": size, "fields": "domain,hostname,rdns,url,ssl",
 		})
 		if err != nil {
-			return err
+			return 0, 0, err
 		}
 		var out struct {
 			Code    int               `json:"code"`
@@ -837,17 +897,31 @@ func fetchZoomEye(ctx context.Context, q *sourceQuery) error {
 			Data    []json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(body, &out); err != nil {
-			return err
+			return 0, 0, err
 		}
 		if out.Code != 60000 {
-			return fmt.Errorf("code %d: %s", out.Code, out.Message)
+			return 0, 0, fmt.Errorf("code %d: %s", out.Code, out.Message)
 		}
 		for _, r := range out.Data {
 			q.emitHostsIn(string(r))
 		}
-		if len(out.Data) == 0 || page*size >= out.Total {
-			return nil
-		}
+		return len(out.Data), out.Total, nil
 	}
-	return errMore("results", maxPages*size)
+	n, total, err := read(1)
+	if err != nil || n == 0 {
+		return err
+	}
+	pages := (total + size - 1) / size
+	var ended atomic.Bool
+	err = eachPage(q, 2, min(pages, maxPages), func(page int) (bool, error) {
+		n, _, err := read(page)
+		if n == 0 {
+			ended.Store(true)
+		}
+		return n == 0, err
+	})
+	if err == nil && !ended.Load() && pages > maxPages {
+		err = errMore("results", maxPages*size)
+	}
+	return err
 }

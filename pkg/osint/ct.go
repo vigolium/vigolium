@@ -2,6 +2,7 @@ package osint
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -109,7 +110,11 @@ func (c *ctClient) certSpotter(ctx context.Context, domain string, emit func(str
 			ID       string   `json:"id"`
 			DNSNames []string `json:"dns_names"`
 		}
-		if err := getJSON(ctx, c.http, c.certSpotterURL+"?"+q.Encode(), nil, &rows); err != nil {
+		body, h, err := getWithHeader(ctx, c.http, c.certSpotterURL+"?"+q.Encode(), nil)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, &rows); err != nil {
 			return err
 		}
 		if len(rows) == 0 {
@@ -120,8 +125,9 @@ func (c *ctClient) certSpotter(ctx context.Context, domain string, emit func(str
 				emit(n)
 			}
 		}
+		// The link to a next page that is empty so far says so.
 		next := rows[len(rows)-1].ID
-		if next == "" || next == after {
+		if next == "" || next == after || strings.Contains(h.Get("Link"), `results="false"`) {
 			return nil
 		}
 		after = next

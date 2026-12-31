@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestGhostArchiveSource(t *testing.T) {
 }
 
 func TestIntelXSource(t *testing.T) {
-	polls := 0
+	var polls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "secret", r.Header.Get("x-key"))
 		switch {
@@ -65,8 +66,8 @@ func TestIntelXSource(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/search"):
 			_, _ = fmt.Fprint(w, `{"id":"s1"}`)
 		case strings.HasSuffix(r.URL.Path, "/result"):
-			polls++
-			_, _ = fmt.Fprintf(w, `{"status":%d,"selectors":[{"selectorvalue":"www.example.com/%d"},{"selectorvalue":"x@example.com"}]}`, (polls+1)%2, polls)
+			n := polls.Add(1)
+			_, _ = fmt.Fprintf(w, `{"status":%d,"selectors":[{"selectorvalue":"www.example.com/%d"},{"selectorvalue":"x@example.com"}]}`, (n+1)%2, n)
 		}
 	}))
 	defer srv.Close()
@@ -76,7 +77,7 @@ func TestIntelXSource(t *testing.T) {
 	assert.Empty(t, errs)
 	assert.Contains(t, urls, "https://www.example.com/1")
 
-	s.bases = s.bases[:1]
+	s.bases, s.base = s.bases[:1], ""
 	_, errs = drain(s.Run(context.Background(), "example.com"))
 	require.Len(t, errs, 1)
 	assert.Contains(t, errs[0].Error(), "key rejected")

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sourcegraph/conc"
 	"github.com/sourcegraph/conc/pool"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"go.uber.org/zap"
@@ -51,7 +52,21 @@ type waybackClient struct {
 	// exhaustive with no row cap also lists what the filters below leave out.
 	exhaustive bool
 	filter     CaptureFilter
+
+	// queries and replays pace an exhaustive harvest, and mining bounds its
+	// replays in flight. A scan's few targets go without.
+	queries, replays *pacer
+	mining           slots
 }
+
+// The Internet Archive refuses more than 30 index queries or 600 replays a
+// minute, and asks clients to stay at 80% of that:
+// https://github.com/edgi-govdata-archiving/wayback/blob/main/src/wayback/_client.py
+const (
+	cdxPerMinute     = 24
+	replaysPerSecond = 8
+	replaysInFlight  = 10
+)
 
 // errCDXRead is an index page cut off while it was read.
 var errCDXRead = errors.New("read response")
@@ -62,7 +77,7 @@ func newWaybackClient(proxyURL ...string) *waybackClient {
 		proxy = proxyURL[0]
 	}
 	return &waybackClient{
-		httpClient: NewHTTPClient(waybackTimeout, proxy),
+		httpClient: newStreamClient(waybackTimeout, proxy),
 		baseURL:    waybackBaseURL,
 		userAgent:  httpmsg.DefaultUserAgent(),
 		maxRetries: waybackMaxRetries,
@@ -80,26 +95,42 @@ func newWaybackClient(proxyURL ...string) *waybackClient {
 // robots.txt precisely so no crawler would follow it. Both are recoverable,
 // because the archive also serves the captured bodies — see mine.
 func (c *waybackClient) fetch(ctx context.Context, domain string, results chan<- Result, sourceName string) error {
-	if domain == "" {
-		return errors.New("domain cannot be empty")
+	_, mine, err := c.fetchGroup(ctx, group{domain: domain}, results, sourceName)
+	if mine != nil {
+		mine()
 	}
+	return err
+}
 
-	rows, err := c.fetchIndex(ctx, domain, results, sourceName)
+// fetchGroup reads the index for g and returns the mining that is left to do;
+// see wildcardSource.
+func (c *waybackClient) fetchGroup(ctx context.Context, g group, results chan<- Result, sourceName string) (uncovered []string, mine func(), err error) {
+	if g.domain == "" {
+		return nil, nil, errors.New("domain cannot be empty")
+	}
+	m := &waybackMiner{c: c, e: emitter{ctx: ctx, ch: results, source: sourceName}, domain: g.domain,
+		sel: selectFor(g, mineMaxBodies), robots: map[string]bool{}, slots: c.mining, sent: map[capture]bool{}}
+	if m.slots == nil {
+		m.slots = make(slots, mineConcurrency)
+	}
+	complete, err := c.fetchIndex(ctx, g.domain, results, sourceName, m.add)
 	if ctx.Err() != nil {
-		return ctx.Err()
+		m.early.Wait()
+		return nil, nil, ctx.Err()
 	}
-	if err != nil && len(rows) == 0 {
-		return err
+	for _, d := range g.below {
+		if !m.passed(d) && (!complete || m.reached != "") {
+			uncovered = append(uncovered, d)
+		}
 	}
-
 	// URLs written in a body have no date, status or type to filter by.
 	if c.filter.Active() {
-		return err
+		return uncovered, nil, err
 	}
 	// A later index page failing still leaves the rows earlier pages
-	// produced worth mining; the error is reported after.
-	c.mine(ctx, domain, rows, results, sourceName)
-	return err
+	// produced worth mining.
+	m.sel.drop(uncovered)
+	return uncovered, m.mine, err
 }
 
 // cdxMimeExclusion drops index rows whose content cannot carry an endpoint.
@@ -162,7 +193,8 @@ func (c *waybackClient) indexURL(domain string, pageSize int, resumeKey string, 
 }
 
 // fetchIndex streams the CDX index page by page, emitting every URL it reports
-// and returning the mineable rows so the mining pass can choose what to read.
+// and handing the row to keep so the mining pass can choose what to read.
+// complete is false when the archive may hold more.
 //
 // Paging follows the CDX resumption protocol: each page asks for
 // showResumeKey=true&limit=<page_size>, and the server ends a page that has
@@ -174,13 +206,13 @@ func (c *waybackClient) indexURL(domain string, pageSize int, resumeKey string, 
 // no key. That looks exactly like "done", so a first page that came back full
 // without a key is re-read once unpaged — the pre-paging query — skipping the
 // rows already emitted, bounded by the same row cap.
-func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results chan<- Result, sourceName string) ([]cdxRow, error) {
+func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results chan<- Result, sourceName string, keep func(cdxRow)) (complete bool, err error) {
 	pageSize, maxRows := c.cdxBounds()
 
 	var (
-		rows       []cdxRow
 		total      int
 		capHit     bool
+		gaveUp     bool // stopped without knowing that nothing follows
 		resumeKey  string
 		emptyPages int
 		firstPage  map[string]struct{} // URLs of page 1, for the unpaged fallback
@@ -194,13 +226,7 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 			return false, nil
 		}
 		total++
-		// Only mineable rows are retained. The slice exists solely to choose
-		// what to read afterwards, so holding an image or a 404 in it costs
-		// memory for the length of a network-bound phase and can never earn
-		// it back.
-		if mineWorthy(row) && len(rows) < mineMaxRows {
-			rows = append(rows, row)
-		}
+		keep(row)
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
@@ -222,20 +248,20 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 				return emit(row)
 			})
 		}
-		totalBefore, rowsBefore := total, len(rows)
+		totalBefore := total
 		next, n, err := readPage()
 		for try := 0; try < c.maxRetries && errors.Is(err, errCDXRead) && ctx.Err() == nil; try++ {
 			// Its rows are sent again; the harvester drops duplicates.
-			total, rows = totalBefore, rows[:rowsBefore]
+			total = totalBefore
 			next, n, err = readPage()
 		}
 		if err != nil {
 			if page == 1 || ctx.Err() != nil {
-				return rows, err
+				return false, err
 			}
 			// Later pages failing keeps what earlier pages produced: the
 			// error still reaches the harvester, and mining still runs.
-			return rows, fmt.Errorf("cdx page %d: %w", page, err)
+			return false, fmt.Errorf("cdx page %d: %w", page, err)
 		}
 		if capHit || ctx.Err() != nil {
 			break
@@ -243,6 +269,7 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 
 		if next == "" {
 			if page == 1 && n >= pageSize {
+				gaveUp = true
 				zap.L().Debug("Wayback: full first page without a resume key; re-reading unpaged",
 					zap.String("domain", domain), zap.Int("page_size", pageSize))
 				_, _, err := c.readIndexPage(ctx, c.indexURL(domain, 0, "", false), func(row cdxRow) (bool, error) {
@@ -252,10 +279,10 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 					return emit(row)
 				})
 				if err != nil && (ctx.Err() != nil || total == 0) {
-					return rows, err
+					return false, err
 				}
 				if err != nil {
-					return rows, fmt.Errorf("cdx unpaged fallback: %w", err)
+					return false, fmt.Errorf("cdx unpaged fallback: %w", err)
 				}
 			}
 			break
@@ -266,12 +293,14 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 			break
 		}
 		if next == resumeKey {
+			gaveUp = true
 			zap.L().Debug("Wayback: resume key repeated; stopping", zap.String("domain", domain))
 			break
 		}
 		if n == 0 {
 			emptyPages++
 			if emptyPages >= cdxMaxEmptyPages {
+				gaveUp = true
 				zap.L().Debug("Wayback: consecutive empty pages; stopping", zap.String("domain", domain))
 				break
 			}
@@ -287,11 +316,11 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 			zap.String("domain", domain), zap.Int("max_rows", maxRows))
 		select {
 		case <-ctx.Done():
-			return rows, ctx.Err()
+			return false, ctx.Err()
 		case results <- Result{Source: sourceName, Limit: LimitCDXMaxRows}:
 		}
 	}
-	return rows, ctx.Err()
+	return !capHit && !gaveUp, ctx.Err()
 }
 
 // readIndexPage fetches one index page and hands each row to emit, returning
@@ -303,7 +332,7 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 // whitespace or "://", and nothing but blank lines follows it; otherwise it is
 // emitted as an ordinary row (an older server answering with bare URLs).
 func (c *waybackClient) readIndexPage(ctx context.Context, apiURL string, emit func(cdxRow) (bool, error)) (string, int, error) {
-	resp, err := c.fetchWithRetry(ctx, apiURL)
+	resp, err := c.fetchWithRetry(ctx, apiURL, true)
 	if err != nil {
 		return "", 0, err
 	}
@@ -396,33 +425,107 @@ func (c *waybackClient) replayURL(timestamp, target string) string {
 	return fmt.Sprintf("%s/web/%sid_/%s", c.baseURL, timestamp, target)
 }
 
-// mine reads a bounded selection of archived bodies and emits the endpoints
-// found inside them.
-//
-// It is skipped entirely when no row carries a timestamp: a replay is addressed
-// by timestamp, so without one there is nothing to fetch and the index response
-// was not the one this code asked for.
-func (c *waybackClient) mine(ctx context.Context, domain string, rows []cdxRow, results chan<- Result, sourceName string) {
-	if !slices.ContainsFunc(rows, func(row cdxRow) bool { return row.Timestamp != "" }) {
+// waybackMiner reads a bounded selection of the archived bodies of a group and
+// emits the endpoints found inside them.
+type waybackMiner struct {
+	c      *waybackClient
+	e      emitter
+	domain string // the group's; what it covers is emitted
+	sel    *selections
+	slots  slots
+
+	// robots has the hosts with a robots.txt in the index.
+	robots map[string]bool
+	// host is that of the last row, and reached the furthest indexOrder of any.
+	host, reached string
+	// early reads the bodies that are sure to be selected while the index is still
+	// being read; sent are those.
+	early conc.WaitGroup
+	sent  map[capture]bool
+}
+
+// add takes one index row.
+func (m *waybackMiner) add(row cdxRow) {
+	if host := rowHost(row.URL); host != m.host {
+		m.host = host
+		m.reached = max(m.reached, indexOrder(host))
+	}
+	if m.c.filter.Active() {
+		return
+	}
+	if isRobotsURL(row.URL) {
+		if u, err := url.Parse(row.URL); err == nil {
+			m.robots[archiveHost(u.Hostname())] = true
+		}
+	}
+	t := m.sel.add(row)
+	// A scan waits: its caps keep what comes first, and that is to be the index.
+	if !m.c.exhaustive || len(t.domains) == 0 || row.Timestamp == "" || m.sent[row.capture()] {
+		return
+	}
+	m.sent[row.capture()] = true
+	m.early.Go(func() { mineExtracted([]mineTarget{t}, m.body, m.e) })
+}
+
+func (m *waybackMiner) body(row cdxRow) []byte { return m.read(row.capture()) }
+
+func (m *waybackMiner) read(snap capture) []byte {
+	return m.slots.do(m.e.ctx, func() []byte {
+		if m.c.replays.wait(m.e.ctx, false) != nil {
+			return nil
+		}
+		return m.c.mineBody(m.e.ctx, snap)
+	})
+}
+
+// mine does what add has not. It is skipped entirely when no row carries a
+// timestamp: a replay is addressed by timestamp, so without one there is nothing
+// to fetch and the index response was not the one this code asked for.
+func (m *waybackMiner) mine() {
+	defer m.early.Wait()
+	if !slices.ContainsFunc(m.sel.list, func(s *selection) bool { return s.dated }) {
 		return
 	}
 
-	e := emitter{ctx: ctx, ch: results, source: sourceName}
+	// Sitemaps are read by their own parser, so what may be one waits until those
+	// robots.txt names are known.
+	var first, later []mineTarget
+	for _, t := range m.sel.targets(m.sent) {
+		switch {
+		case isRobotsURL(t.URL):
+		case strings.Contains(strings.ToLower(t.URL+t.MIME), "xml"), isSitemapURL(t.URL):
+			later = append(later, t)
+		default:
+			first = append(first, t)
+		}
+	}
+	m.early.Go(func() { mineExtracted(first, m.body, m.e) })
 
-	sitemaps := c.mineRobots(domain, rows, e)
-	read := c.mineSitemaps(domain, sitemaps, e)
+	read := m.mineSitemaps(m.mineRobots())
+	later = slices.DeleteFunc(later, func(t mineTarget) bool { return read[t.URL] })
+	mineExtracted(later, m.body, m.e)
+}
 
-	// Documents already read as sitemaps are skipped: re-fetching one as a
-	// generic body would spend a request and one of the scarce body slots to
-	// parse it a second time, worse — through the link extractor instead of the
-	// sitemap parser.
-	targets := selectMineTargets(rows, mineMaxBodies)
-	targets = slices.DeleteFunc(targets, func(row cdxRow) bool {
-		return read[row.URL] || isRobotsURL(row.URL)
-	})
-	mineExtracted(domain, targets, func(row cdxRow) []byte {
-		return c.mineBody(ctx, row.capture())
-	}, e)
+// passed reports whether the index went on to a later host, and so named all it
+// has of this one. Its end proves nothing: the server also ends an answer, without
+// a resume key, after a number of captures that left too few rows for a page.
+func (m *waybackMiner) passed(host string) bool { return indexOrder(host) < m.reached }
+
+// indexOrder is host as the index sorts it: "com,example,www)" without the "www".
+func indexOrder(host string) string {
+	labels := strings.Split(archiveHost(host), ".")
+	slices.Reverse(labels)
+	return strings.Join(labels, ",") + ")"
+}
+
+// archiveHost is host as the archive files it: without a leading "www.", so both
+// have one history.
+func archiveHost(host string) string {
+	host = cleanHost(host)
+	if first, rest, ok := strings.Cut(host, "."); ok && strings.HasPrefix(first, "www") && strings.Trim(first[3:], "0123456789") == "" {
+		return rest
+	}
+	return host
 }
 
 // mineRobots walks each host's robots.txt history and emits the paths it
@@ -431,46 +534,55 @@ func (c *waybackClient) mine(ctx context.Context, domain string, rows []cdxRow, 
 // The history is the point. A single current robots.txt is a small file; ten
 // years of versions name every admin console, staging path and export endpoint
 // the site ever asked crawlers to leave alone.
-func (c *waybackClient) mineRobots(domain string, rows []cdxRow, e emitter) []capture {
-	hosts := selectRobotsHosts(rows, domain)
-	if len(hosts) == 0 {
-		return nil
+func (m *waybackMiner) mineRobots() []capture {
+	var hosts []string
+	asked := map[string]bool{}
+	for _, s := range m.sel.list {
+		for _, host := range s.hosts {
+			key := archiveHost(host)
+			// An index that went past the host without the file has no history of it.
+			if s.dated && !asked[key] && (m.robots[key] || !m.passed(host)) {
+				asked[key] = true
+				hosts = append(hosts, host)
+			}
+		}
 	}
 
-	// The per-host history lookups are themselves round trips against a slow
-	// endpoint, so they run concurrently rather than one before the next.
-	snapshots := pool.NewWithResults[[]capture]().WithMaxGoroutines(mineConcurrency)
+	found := pool.NewWithResults[[]capture]()
 	for _, host := range hosts {
-		snapshots.Go(func() []capture { return c.robotsSnapshots(e.ctx, host) })
-	}
-
-	found := pool.NewWithResults[[]capture]().WithMaxGoroutines(mineConcurrency)
-	for _, snap := range slices.Concat(snapshots.Wait()...) {
 		found.Go(func() []capture {
-			body := c.mineBody(e.ctx, snap)
-			if len(body) == 0 {
-				return nil
+			snaps := pool.NewWithResults[[]capture]()
+			for _, snap := range m.c.robotsSnapshots(m.e.ctx, host) {
+				snaps.Go(func() []capture { return m.robotsFile(snap) })
 			}
-			base, err := url.Parse(snap.URL)
-			if err != nil {
-				return nil
-			}
-
-			paths, sitemaps := parseRobots(body, base)
-			for _, path := range paths {
-				if minedURLInScope(path, domain) {
-					e.send(path)
-				}
-			}
-
-			refs := make([]capture, 0, len(sitemaps))
-			for _, sitemap := range sitemaps {
-				refs = append(refs, capture{URL: sitemap, Timestamp: snap.Timestamp})
-			}
-			return refs
+			return slices.Concat(snaps.Wait()...)
 		})
 	}
 	return slices.Concat(found.Wait()...)
+}
+
+func (m *waybackMiner) robotsFile(snap capture) []capture {
+	body := m.read(snap)
+	if len(body) == 0 {
+		return nil
+	}
+	base, err := url.Parse(snap.URL)
+	if err != nil {
+		return nil
+	}
+
+	paths, sitemaps := parseRobots(body, base)
+	for _, path := range paths {
+		if minedURLInScope(path, m.domain) {
+			m.e.send(path)
+		}
+	}
+
+	refs := make([]capture, 0, len(sitemaps))
+	for _, sitemap := range sitemaps {
+		refs = append(refs, capture{URL: sitemap, Timestamp: snap.Timestamp})
+	}
+	return refs
 }
 
 // robotsSnapshots asks the index for the distinct versions of one host's
@@ -482,7 +594,7 @@ func (c *waybackClient) robotsSnapshots(ctx context.Context, host string) []capt
 	apiURL := fmt.Sprintf("%s/cdx/search/cdx?url=%s&output=txt&fl=original,timestamp&collapse=digest&filter=statuscode:200&limit=%d",
 		c.baseURL, url.QueryEscape(target), mineMaxRobotsSnaps)
 
-	resp, err := c.fetchWithRetry(ctx, apiURL)
+	resp, err := c.fetchWithRetry(ctx, apiURL, false)
 	if err != nil {
 		zap.L().Debug("Wayback: robots history unavailable", zap.String("host", host), zap.Error(err))
 		return nil
@@ -504,16 +616,17 @@ func (c *waybackClient) robotsSnapshots(ctx context.Context, host string) []capt
 // mineSitemaps follows sitemap documents and emits the URLs they list, returning
 // the set it read. A sitemap index points at further sitemaps, so exactly one
 // level of nesting is followed before the budget stops it.
-func (c *waybackClient) mineSitemaps(domain string, refs []capture, e emitter) map[string]bool {
+func (m *waybackMiner) mineSitemaps(refs []capture) map[string]bool {
 	read := make(map[string]bool)
+	budget := mineMaxSitemaps * len(m.sel.list)
 
 	// pass reads every reference it can still afford and returns the nested
 	// sitemaps they named. It runs sequentially at the top level and once more
 	// for the nested set, which is the whole of the "one level down" rule.
 	pass := func(refs []capture) []capture {
-		p := pool.NewWithResults[[]capture]().WithMaxGoroutines(mineConcurrency)
+		p := pool.NewWithResults[[]capture]()
 		for _, ref := range refs {
-			if len(read) >= mineMaxSitemaps {
+			if len(read) >= budget {
 				break
 			}
 			if read[ref.URL] {
@@ -522,7 +635,7 @@ func (c *waybackClient) mineSitemaps(domain string, refs []capture, e emitter) m
 			read[ref.URL] = true
 
 			p.Go(func() []capture {
-				body := c.mineBody(e.ctx, ref)
+				body := m.read(ref)
 				if len(body) == 0 {
 					return nil
 				}
@@ -532,12 +645,12 @@ func (c *waybackClient) mineSitemaps(domain string, refs []capture, e emitter) m
 				}
 
 				var nested []capture
-				for _, entry := range parseSitemap(body, base, domain) {
+				for _, entry := range parseSitemap(body, base, m.domain) {
 					if isSitemapURL(entry) {
 						nested = append(nested, capture{URL: entry, Timestamp: ref.Timestamp})
 						continue
 					}
-					e.send(entry)
+					m.e.send(entry)
 				}
 				return nested
 			})
@@ -576,7 +689,9 @@ func (c *waybackClient) mineBody(ctx context.Context, snap capture) []byte {
 	return readCappedBody(resp)
 }
 
-func (c *waybackClient) fetchWithRetry(ctx context.Context, apiURL string) (*http.Response, error) {
+// fetchWithRetry sends one index query. Those that are not urgent wait until no
+// other is waiting.
+func (c *waybackClient) fetchWithRetry(ctx context.Context, apiURL string, urgent bool) (*http.Response, error) {
 	var lastErr error
 
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
@@ -593,6 +708,9 @@ func (c *waybackClient) fetchWithRetry(ctx context.Context, apiURL string) (*htt
 			}
 		}
 
+		if err := c.queries.wait(ctx, urgent); err != nil {
+			return nil, err
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 		if err != nil {
 			return nil, fmt.Errorf("create request: %w", err)
@@ -618,6 +736,12 @@ func (c *waybackClient) fetchWithRetry(ctx context.Context, apiURL string) (*htt
 				StatusCode: resp.StatusCode,
 				Status:     resp.Status,
 				URL:        apiURL,
+			}
+			if d, ok := httpmsg.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok && c.exhaustive {
+				if d > retryMaxWait {
+					return nil, lastErr
+				}
+				c.queries.pause(d)
 			}
 			continue
 		}
@@ -659,7 +783,16 @@ func (s *WaybackSource) setCDXBounds(pageSize, maxRows int) {
 	}
 }
 
-func (s *WaybackSource) setExhaustive(on bool)     { s.client.exhaustive = on }
+func (s *WaybackSource) setExhaustive(on bool) {
+	c := s.client
+	c.exhaustive, c.queries, c.replays, c.mining = on, nil, nil, nil
+	if on {
+		// The two seconds are for requests that arrive closer together than they left.
+		c.queries = &pacer{n: cdxPerMinute, period: time.Minute + 2*time.Second}
+		c.replays = &pacer{n: replaysPerSecond, period: time.Second}
+		c.mining = make(slots, replaysInFlight)
+	}
+}
 func (s *WaybackSource) setFilter(f CaptureFilter) { s.client.filter = f }
 
 func (s *WaybackSource) Name() string   { return "wayback" }
@@ -667,18 +800,13 @@ func (s *WaybackSource) NeedsKey() bool { return false }
 
 // Run fetches historical URLs for the domain from Wayback Machine.
 func (s *WaybackSource) Run(ctx context.Context, domain string) <-chan Result {
-	results := make(chan Result)
+	return runGroup(ctx, s, domain)
+}
 
-	go func() {
-		defer close(results)
-
-		if err := s.client.fetch(ctx, domain, results, s.Name()); err != nil {
-			select {
-			case <-ctx.Done():
-			case results <- Result{Source: s.Name(), Error: err}:
-			}
-		}
-	}()
-
-	return results
+func (s *WaybackSource) index(ctx context.Context, g group, results chan<- Result) ([]string, func()) {
+	uncovered, mine, err := s.client.fetchGroup(ctx, g, results, s.Name())
+	if err != nil {
+		emit(ctx, results, Result{Source: s.Name(), Error: err})
+	}
+	return uncovered, mine
 }
