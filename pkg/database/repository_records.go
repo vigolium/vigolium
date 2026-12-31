@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	neturl "net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -649,7 +650,7 @@ func (r *Repository) SaveRecordsBatch(ctx context.Context, records []*HTTPRecord
 	}
 
 	err := r.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
-		_, err := tx.NewInsert().Model(&records).Exec(ctx)
+		_, err := tx.NewInsert().Model(&records).Column(r.recordColumns()...).Exec(ctx)
 		return err
 	})
 	if err != nil {
@@ -662,6 +663,19 @@ func (r *Repository) SaveRecordsBatch(ctx context.Context, records []*HTTPRecord
 		r.emitRecordSaved(rec)
 	}
 	return uuids, nil
+}
+
+// recordColumns names every http_records column, for batch inserts. Left to
+// itself, bun on SQLite takes the columns from the first record and omits those
+// where it holds a default, which drops their values from the rest of the batch:
+// one record without a response used to store all others with has_response=false.
+func (r *Repository) recordColumns() []string {
+	fields := r.db.Table(reflect.TypeFor[HTTPRecord]()).Fields
+	names := make([]string, len(fields))
+	for i, f := range fields {
+		names[i] = f.Name
+	}
+	return names
 }
 
 // SaveRecordsBatchSkipExisting inserts multiple HTTP records in one transaction,
@@ -693,7 +707,7 @@ func (r *Repository) SaveRecordsBatchSkipExisting(ctx context.Context, records [
 		// existing uuids is a second round trip that another writer can invalidate
 		// between the two statements. Supported by the bundled modernc SQLite
 		// (3.35+) and by Postgres.
-		return tx.NewInsert().Model(&records).
+		return tx.NewInsert().Model(&records).Column(r.recordColumns()...).
 			On("CONFLICT (uuid) DO NOTHING").
 			Returning("uuid").
 			Scan(ctx, &inserted)
