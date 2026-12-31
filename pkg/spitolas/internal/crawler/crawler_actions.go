@@ -149,6 +149,12 @@ func (c *Crawler) executeActionWithEventable(ctx context.Context, w *tabWorker, 
 	// Helper to get element with proper selector type (XPath vs CSS)
 	getElement := func() (*browser.Element, error) {
 		if useXPath {
+			// A link that only shows after a scroll is missing when its state is
+			// revisited. Below, a missing link is opened by its href.
+			if eventType == action.EventTypeClick && c.config.CrawlHiddenAnchors &&
+				strings.EqualFold(candidate.TagName, "a") && candidate.Href != "" {
+				return targetPage.ElementXUnlessIdle(selector)
+			}
 			return targetPage.ElementX(selector)
 		}
 		return targetPage.Element(selector)
@@ -210,7 +216,7 @@ func (c *Crawler) executeActionWithEventable(ctx context.Context, w *tabWorker, 
 
 	// Wait after action
 	zap.L().Debug("Waiting after action", zap.Duration("wait_time", c.config.WaitAfterEvent))
-	if err := sleepWithContext(ctx, c.config.WaitAfterEvent); err != nil {
+	if err := page.Pause(ctx, c.config.WaitAfterEvent); err != nil {
 		return 0, nil, err
 	}
 

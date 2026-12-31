@@ -107,12 +107,10 @@ func (m *Module) ScanPerRequest(
 	// Marker-based sensitive files: probed under every candidate base path so a
 	// /<context>/.git/config or /assets/.env is found, not only the web root.
 	for _, base := range bases {
-		for _, sf := range sensitiveFiles {
-			result := m.probeFile(ctx, httpClient, scanCtx, sf, base+sf.path, fp)
-			if result != nil {
-				results = append(results, result)
-			}
-		}
+		results = append(results, modkit.FanOutProbes(scanCtx, httpClient, host, len(sensitiveFiles), func(i int) *output.ResultEvent {
+			sf := sensitiveFiles[i]
+			return m.probeFile(ctx, httpClient, scanCtx, sf, base+sf.path, fp)
+		})...)
 	}
 
 	// Generic file probing (content-type + body differencing) stays root-anchored
@@ -123,12 +121,9 @@ func (m *Module) ScanPerRequest(
 		fpCT := fp.contentType
 		if !strings.Contains(fpCT, "text/plain") && !strings.Contains(fpCT, "application/octet-stream") {
 			for _, cat := range genericFileCategories {
-				for _, path := range cat.paths {
-					result := m.probeGenericFile(ctx, httpClient, path, cat.name, cat.desc, fp)
-					if result != nil {
-						results = append(results, result)
-					}
-				}
+				results = append(results, modkit.FanOutProbes(scanCtx, httpClient, host, len(cat.paths), func(i int) *output.ResultEvent {
+					return m.probeGenericFile(ctx, httpClient, cat.paths[i], cat.name, cat.desc, fp)
+				})...)
 			}
 		}
 	}

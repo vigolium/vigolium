@@ -76,7 +76,7 @@ func leakIgnores() []goleak.Option {
 // concurrently running test.
 func Requester(t testing.TB) *httpRequester.Requester {
 	t.Helper()
-	return newRequester(t, false)
+	return newRequester(t, false, 10)
 }
 
 // RequesterNoThrottlePause is Requester whose host limiter never pauses a host
@@ -84,10 +84,17 @@ func Requester(t testing.TB) *httpRequester.Requester {
 // throttling fixture and only assert what the modules conclude.
 func RequesterNoThrottlePause(t testing.TB) *httpRequester.Requester {
 	t.Helper()
-	return newRequester(t, true)
+	return newRequester(t, true, 10)
 }
 
-func newRequester(t testing.TB, noThrottlePause bool) *httpRequester.Requester {
+// RequesterMaxPerHost is Requester with its own per-host concurrency cap (the
+// default is 10), for modules that size their fan-out from it.
+func RequesterMaxPerHost(t testing.TB, maxPerHost int) *httpRequester.Requester {
+	t.Helper()
+	return newRequester(t, false, maxPerHost)
+}
+
+func newRequester(t testing.TB, noThrottlePause bool, maxPerHost int) *httpRequester.Requester {
 	t.Helper()
 
 	opts := types.DefaultOptions()
@@ -99,7 +106,7 @@ func newRequester(t testing.TB, noThrottlePause bool) *httpRequester.Requester {
 	opts.Timeout = 30 * time.Second
 	opts.Retries = 1
 	opts.MaxHostError = 100
-	opts.MaxPerHost = 10
+	opts.MaxPerHost = maxPerHost
 
 	if err := network.Init(opts); err != nil {
 		t.Fatalf("modtest: network.Init: %v", err)

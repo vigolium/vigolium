@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -836,5 +837,54 @@ func TestSubmitSendsServerIngestShape(t *testing.T) {
 	dec, _ := base64.StdEncoding.DecodeString(b.HTTPRequestBase64)
 	if b.InputMode != "burp_base64" || string(dec) != raw || b.URL != "http://target/a" || !b.FetchResponses {
 		t.Errorf("raw body = %+v (decoded %q)", b, dec)
+	}
+}
+
+// FailureRateLimit slows a run whose submissions fail and leaves accepted ones
+// alone; every record is still tried and counted.
+func TestRunFailureRateLimit(t *testing.T) {
+	const n = 12
+	var lines strings.Builder
+	for i := range n {
+		fmt.Fprintf(&lines, "http://t/%d\n", i)
+	}
+	run := func(ctx context.Context, status, limit int) (RunStats, time.Duration) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		defer srv.Close()
+		opts := DefaultOptions()
+		opts.ServerURL, opts.APIKey, opts.Input = srv.URL, "tok", writeInput(t, lines.String())
+		opts.RateLimit, opts.FailureRateLimit = 0, limit
+		start := time.Now()
+		stats, err := Run(ctx, opts)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		return stats, time.Since(start)
+	}
+
+	// Only a lower bound is asserted: 12 failures at 40/s wait for 11 tokens.
+	stats, took := run(context.Background(), http.StatusServiceUnavailable, 40)
+	if stats.Errors != n || stats.Submitted != 0 {
+		t.Errorf("failing server: %+v, want %d errors", stats, n)
+	}
+	if took < 250*time.Millisecond {
+		t.Errorf("12 failures at 40/s took %v, want about 275ms", took)
+	}
+
+	// Accepted submissions take no token: at 1/s they would need 11 s.
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if stats, _ = run(ctx, http.StatusOK, 1); stats.Submitted != n || stats.Errors != 0 {
+		t.Errorf("accepting server: %+v, want %d submitted", stats, n)
+	}
+
+	// Cancelling ends a run that is waiting on the failure cap.
+	ctx, cancel = context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, took = run(ctx, http.StatusServiceUnavailable, 1); took > 8*time.Second {
+		t.Errorf("cancelled run took %v", took)
 	}
 }

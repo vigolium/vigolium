@@ -389,19 +389,33 @@ func recordSourceRequiresExactIdentity(source string) bool {
 // dedup on the exact request bytes (recordSourceRequiresExactIdentity).
 var exactIdentitySentSources = []string{RecordSourceReplay, RecordSourceFuzz, RecordSourceParamMining}
 
-// dedupCandidate is the narrow projection findDuplicateRecordUUIDs scans — only
-// the columns the duplicate rule needs, so candidate rows don't allocate full
+// recordDedupsOnRequestHash reports which half of the duplicate rule applies to
+// r: true when it matches on the exact request bytes (request_hash), false when
+// it matches on the principal alone (request_identity_hash). The flush-time
+// lookup and the in-memory dedup key both branch on it.
+func recordDedupsOnRequestHash(r *HTTPRecord) bool {
+	return r.RequestContentLength > 0 || recordSourceRequiresExactIdentity(r.Source)
+}
+
+// dedupCandidate is the narrow projection the duplicate lookups scan — only the
+// columns the duplicate rule needs, so candidate rows don't allocate full
 // HTTPRecord structs.
 type dedupCandidate struct {
-	Method      string `bun:"method"`
-	Hostname    string `bun:"hostname"`
-	Path        string `bun:"path"`
-	URL         string `bun:"url"`
+	Method   string `bun:"method"`
+	Hostname string `bun:"hostname"`
+	Path     string `bun:"path"`
+	URL      string `bun:"url"`
+	// RequestHash is selected only by the request_hash lookup.
 	RequestHash string `bun:"request_hash"`
 	// IdentityHash is request_identity_hash, "" for a row that sent no
-	// Authorization or Cookie (and for rows written before the column).
+	// Authorization or Cookie (and for rows written before the column). It is
+	// selected only by the principal lookup.
 	IdentityHash string `bun:"identity_hash"`
 	UUID         string `bun:"uuid"`
+}
+
+func (c dedupCandidate) tuple() string {
+	return recordDedupTuple(c.Method, c.Hostname, c.Path, c.URL)
 }
 
 // findDuplicateRecordUUIDs is the batched duplicate lookup: for each input
@@ -410,100 +424,154 @@ type dedupCandidate struct {
 // request_identity_hash when it does not) or "" when none exists; the result
 // slice is parallel to records.
 //
-// It runs one SELECT per distinct project (instead of one per record), letting
-// the batched record writer keep the dedup check off the scan worker's hot path.
+// It runs at most two SELECTs per distinct project (instead of one per record),
+// one for each half of the rule (see recordDedupsOnRequestHash), letting the
+// batched record writer keep the dedup check off the scan worker's hot path.
 // The lookup columns line up with the idx_records_dedup covering index
 // (project_uuid, method, hostname, path, url, request_hash, uuid), so the
-// row-value IN list resolves via the index instead of a table scan.
+// row-value IN lists resolve via the index instead of a table scan.
 func (r *Repository) findDuplicateRecordUUIDs(ctx context.Context, records []*HTTPRecord) ([]string, error) {
 	out := make([]string, len(records))
-	if len(records) == 0 {
-		return out, nil
-	}
 
-	// Per-record tuple key, computed once and reused for grouping and matching.
 	// Records are grouped by project so each query can pin project_uuid, the
 	// leading column of idx_records_dedup.
-	keys := make([]string, len(records))
-	byProject := make(map[string][]int)
+	byHash := make(map[string][]int)
+	byPrincipal := make(map[string][]int)
 	for i, rec := range records {
-		keys[i] = recordDedupTuple(rec.Method, rec.Hostname, rec.Path, rec.URL)
-		byProject[rec.ProjectUUID] = append(byProject[rec.ProjectUUID], i)
+		if recordDedupsOnRequestHash(rec) {
+			byHash[rec.ProjectUUID] = append(byHash[rec.ProjectUUID], i)
+		} else {
+			byPrincipal[rec.ProjectUUID] = append(byPrincipal[rec.ProjectUUID], i)
+		}
 	}
 
-	for project, idxs := range byProject {
-		// Distinct (method, hostname, path, url) tuples for the IN list.
-		seen := make(map[string]struct{}, len(idxs))
-		clause := strings.Builder{}
-		clause.WriteString("(method, hostname, path, url) IN (")
-		args := make([]interface{}, 0, len(idxs)*4)
-		for _, i := range idxs {
-			if _, ok := seen[keys[i]]; ok {
-				continue
-			}
-			seen[keys[i]] = struct{}{}
-			if len(args) > 0 {
-				clause.WriteByte(',')
-			}
-			clause.WriteString("(?,?,?,?)")
-			rec := records[i]
-			args = append(args, rec.Method, rec.Hostname, rec.Path, rec.URL)
-		}
-		clause.WriteByte(')')
-		if len(args) == 0 {
-			continue
-		}
-
-		var rows []dedupCandidate
-		err := r.db.NewSelect().
-			Model((*HTTPRecord)(nil)).
-			Column("method", "hostname", "path", "url", "request_hash", "uuid").
-			ColumnExpr("COALESCE(request_identity_hash, '') AS identity_hash").
-			Where("project_uuid = ?", project).
-			Where(clause.String(), args...).
-			Scan(ctx, &rows)
-		if err != nil {
+	for project, idxs := range byHash {
+		if err := r.findDuplicatesByRequestHash(ctx, project, records, idxs, out); err != nil {
 			return nil, err
 		}
-
-		// A body record matches the candidate with the same request_hash; a
-		// no-body record matches a candidate sent by the same principal (the
-		// same request_identity_hash: Authorization and Cookie), whatever its
-		// other headers — UNLESS its source requires exact identity
-		// (finding-evidence and hand-sent records), in which case it too must
-		// match on request_hash so a header-only probe never collapses onto an
-		// unrelated baseline record.
-		byTuple := make(map[string][]dedupCandidate, len(rows))
-		for _, row := range rows {
-			k := recordDedupTuple(row.Method, row.Hostname, row.Path, row.URL)
-			byTuple[k] = append(byTuple[k], row)
+	}
+	for project, idxs := range byPrincipal {
+		if err := r.findDuplicatesByPrincipal(ctx, project, records, idxs, out); err != nil {
+			return nil, err
 		}
+	}
+	return out, nil
+}
 
-		for _, i := range idxs {
-			cands := byTuple[keys[i]]
-			if len(cands) == 0 {
-				continue
-			}
-			rec := records[i]
-			if rec.RequestContentLength == 0 && !recordSourceRequiresExactIdentity(rec.Source) {
-				for _, c := range cands {
-					if c.IdentityHash == rec.RequestIdentityHash {
-						out[i] = c.UUID
-						break
-					}
-				}
-				continue
-			}
-			for _, c := range cands {
-				if c.RequestHash == rec.RequestHash {
-					out[i] = c.UUID
-					break
-				}
+// findDuplicatesByRequestHash resolves the records at idxs, all of one project,
+// that match on their exact request bytes, writing each hit to out.
+//
+// request_hash belongs in the WHERE clause, not in a comparison over the
+// candidates: one endpoint can hold any number of distinct bodies (every GraphQL
+// operation is a POST to the same URL), and fetching them all to reject them
+// made saving N such records quadratic. Every column named here is in
+// idx_records_dedup, so no candidate's table row is read either; keep it so.
+func (r *Repository) findDuplicatesByRequestHash(ctx context.Context, project string, records []*HTTPRecord, idxs []int, out []string) error {
+	hashKey := func(tuple, requestHash string) string { return tuple + "\x00" + requestHash }
+
+	keys := make([]string, len(idxs))
+	in := newRowValueList(len(idxs), 5)
+	for n, i := range idxs {
+		rec := records[i]
+		keys[n] = hashKey(recordDedupTuple(rec.Method, rec.Hostname, rec.Path, rec.URL), rec.RequestHash)
+		in.add(keys[n], rec.Method, rec.Hostname, rec.Path, rec.URL, rec.RequestHash)
+	}
+
+	var rows []dedupCandidate
+	err := r.db.NewSelect().
+		Model((*HTTPRecord)(nil)).
+		Column("method", "hostname", "path", "url", "request_hash", "uuid").
+		Where("project_uuid = ?", project).
+		Where("(method, hostname, path, url, request_hash) IN "+in.sql(), in.args...).
+		Scan(ctx, &rows)
+	if err != nil {
+		return err
+	}
+
+	uuids := make(map[string]string, len(rows))
+	for _, row := range rows {
+		k := hashKey(row.tuple(), row.RequestHash)
+		if _, ok := uuids[k]; !ok {
+			uuids[k] = row.UUID
+		}
+	}
+	for n, i := range idxs {
+		out[i] = uuids[keys[n]]
+	}
+	return nil
+}
+
+// findDuplicatesByPrincipal resolves the records at idxs, all of one project,
+// that carry no body and whose source does not require exact identity, writing
+// each hit to out. Such a record matches a candidate sent by the same principal
+// (the same request_identity_hash: Authorization and Cookie), whatever its other
+// headers.
+func (r *Repository) findDuplicatesByPrincipal(ctx context.Context, project string, records []*HTTPRecord, idxs []int, out []string) error {
+	keys := make([]string, len(idxs))
+	in := newRowValueList(len(idxs), 4)
+	for n, i := range idxs {
+		rec := records[i]
+		keys[n] = recordDedupTuple(rec.Method, rec.Hostname, rec.Path, rec.URL)
+		in.add(keys[n], rec.Method, rec.Hostname, rec.Path, rec.URL)
+	}
+
+	var rows []dedupCandidate
+	err := r.db.NewSelect().
+		Model((*HTTPRecord)(nil)).
+		Column("method", "hostname", "path", "url", "uuid").
+		ColumnExpr("COALESCE(request_identity_hash, '') AS identity_hash").
+		Where("project_uuid = ?", project).
+		Where("(method, hostname, path, url) IN "+in.sql(), in.args...).
+		Scan(ctx, &rows)
+	if err != nil {
+		return err
+	}
+
+	byTuple := make(map[string][]dedupCandidate, len(rows))
+	for _, row := range rows {
+		k := row.tuple()
+		byTuple[k] = append(byTuple[k], row)
+	}
+	for n, i := range idxs {
+		for _, c := range byTuple[keys[n]] {
+			if c.IdentityHash == records[i].RequestIdentityHash {
+				out[i] = c.UUID
+				break
 			}
 		}
 	}
+	return nil
+}
 
-	return out, nil
+// rowValueList builds the right-hand side of a row-value IN, one placeholder
+// group per distinct key.
+type rowValueList struct {
+	group  string
+	seen   map[string]struct{}
+	groups []string
+	args   []interface{}
+}
+
+func newRowValueList(rows, columns int) *rowValueList {
+	return &rowValueList{
+		group:  "(" + strings.TrimSuffix(strings.Repeat("?,", columns), ",") + ")",
+		seen:   make(map[string]struct{}, rows),
+		groups: make([]string, 0, rows),
+		args:   make([]interface{}, 0, rows*columns),
+	}
+}
+
+func (l *rowValueList) add(key string, values ...interface{}) {
+	if _, ok := l.seen[key]; ok {
+		return
+	}
+	l.seen[key] = struct{}{}
+	l.groups = append(l.groups, l.group)
+	l.args = append(l.args, values...)
+}
+
+func (l *rowValueList) sql() string {
+	return "(" + strings.Join(l.groups, ",") + ")"
 }
 
 // SaveRecordBatch converts httpmsg.HttpRequestResponse objects to HTTPRecord models and

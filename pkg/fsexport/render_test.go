@@ -106,3 +106,46 @@ func TestRenderFindingNoEvidence(t *testing.T) {
 	assert.NotContains(t, md, "## Response")
 	assert.NotContains(t, md, "## Traffic")
 }
+
+// TestWriteResponseFilesStagedVsLive pins the one difference between the two
+// writers: same names and bytes, but the live one replaces the file through a
+// rename while the staged one, whose whole tree is renamed later, writes plainly.
+func TestWriteResponseFilesStagedVsLive(t *testing.T) {
+	rec := sampleRecord("rec-1")
+	staged, live := t.TempDir(), t.TempDir()
+	names := []string{"0001.resp.body", "0001.resp.headers"}
+	before := map[string]os.FileInfo{}
+	for _, dir := range []string{staged, live} {
+		for _, name := range names {
+			p := filepath.Join(dir, name)
+			require.NoError(t, os.WriteFile(p, nil, 0o600))
+			info, err := os.Stat(p)
+			require.NoError(t, err)
+			before[p] = info
+		}
+	}
+
+	status, n, err := WriteResponseFiles(staged, "0001", rec, false)
+	require.NoError(t, err)
+	liveStatus, liveN, err := WriteResponseFilesMode(live, "0001", rec, false, mirrorFileMode)
+	require.NoError(t, err)
+	assert.Equal(t, liveStatus, status)
+	assert.Equal(t, liveN, n)
+
+	for _, name := range names {
+		s, l := filepath.Join(staged, name), filepath.Join(live, name)
+		want, err := os.ReadFile(l)
+		require.NoError(t, err)
+		got, err := os.ReadFile(s)
+		require.NoError(t, err)
+		assert.NotEmpty(t, got)
+		assert.Equal(t, string(want), string(got), name)
+
+		after, err := os.Stat(s)
+		require.NoError(t, err)
+		assert.True(t, os.SameFile(before[s], after), "staged %s goes through a rename", name)
+		after, err = os.Stat(l)
+		require.NoError(t, err)
+		assert.False(t, os.SameFile(before[l], after), "live %s must be replaced atomically", name)
+	}
+}
