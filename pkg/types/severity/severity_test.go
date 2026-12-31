@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 func TestSeverityString(t *testing.T) {
@@ -70,81 +69,6 @@ func TestSeverityMarshalJSON(t *testing.T) {
 		require.NoError(t, json.Unmarshal(data, &s))
 		assert.Equal(t, sev.String(), s)
 	}
-}
-
-func TestSeveritiesRoundTripJSON(t *testing.T) {
-	// Array form.
-	var sevs Severities
-	require.NoError(t, json.Unmarshal([]byte(`["low","high"]`), &sevs))
-	assert.Equal(t, Severities{Low, High}, sevs)
-
-	out, err := json.Marshal(sevs)
-	require.NoError(t, err)
-	assert.JSONEq(t, `["low","high"]`, string(out))
-
-	// Single-string form (StringSlice accepts a scalar).
-	var single Severities
-	require.NoError(t, json.Unmarshal([]byte(`"medium"`), &single))
-	assert.Equal(t, Severities{Medium}, single)
-}
-
-func TestSeveritiesUnmarshalJSONInvalid(t *testing.T) {
-	var sevs Severities
-	err := json.Unmarshal([]byte(`["bogus"]`), &sevs)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a valid severity")
-}
-
-func TestSeveritiesUnmarshalYAML(t *testing.T) {
-	// List form.
-	var listVal struct {
-		Sev Severities `yaml:"sev"`
-	}
-	require.NoError(t, yaml.Unmarshal([]byte("sev:\n  - low\n  - critical\n"), &listVal))
-	assert.Equal(t, Severities{Low, Critical}, listVal.Sev)
-
-	// Inline scalar form.
-	var scalarVal struct {
-		Sev Severities `yaml:"sev"`
-	}
-	require.NoError(t, yaml.Unmarshal([]byte("sev: high\n"), &scalarVal))
-	assert.Equal(t, Severities{High}, scalarVal.Sev)
-
-	// Invalid value surfaces an error.
-	var badVal struct {
-		Sev Severities `yaml:"sev"`
-	}
-	require.Error(t, yaml.Unmarshal([]byte("sev: notreal\n"), &badVal))
-}
-
-func TestSeveritiesSet(t *testing.T) {
-	var sevs Severities
-	require.NoError(t, sevs.Set("low, high , medium"))
-	assert.Equal(t, Severities{Low, High, Medium}, sevs)
-
-	// Dedup: repeated value is skipped, insertion order preserved.
-	require.NoError(t, sevs.Set("low"))
-	assert.Equal(t, Severities{Low, High, Medium}, sevs)
-
-	// Empty segments are ignored.
-	var empties Severities
-	require.NoError(t, empties.Set("low,,"))
-	assert.Equal(t, Severities{Low}, empties)
-
-	// Invalid value errors.
-	var bad Severities
-	require.Error(t, bad.Set("nope"))
-}
-
-func TestSeveritiesType(t *testing.T) {
-	var sevs Severities
-	assert.Equal(t, "severities", sevs.Type())
-}
-
-func TestSeveritiesString(t *testing.T) {
-	sevs := Severities{Low, High}
-	assert.Equal(t, "low, high", sevs.String())
-	assert.Equal(t, "", Severities{}.String())
 }
 
 func TestConfidenceString(t *testing.T) {

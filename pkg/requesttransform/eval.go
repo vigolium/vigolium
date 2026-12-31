@@ -128,20 +128,6 @@ func queryName(pair string) string {
 	return safeDecode(pair)
 }
 
-// QueryValue is one raw query's first value for name, decoded.
-func QueryValue(query, name string) (string, bool) {
-	for _, pair := range strings.Split(query, "&") {
-		if pair == "" || queryName(pair) != name {
-			continue
-		}
-		if i := strings.Index(pair, "="); i >= 0 {
-			return safeDecode(pair[i+1:]), true
-		}
-		return "", true
-	}
-	return "", false
-}
-
 // setQueryParam replaces the first pair named name in place, else appends.
 func setQueryParam(query string, has bool, name, value string) string {
 	pair := PercentEncode(name) + "=" + PercentEncode(value)

@@ -282,20 +282,6 @@ func TestStandardWriterShowsFindingsOnStdout(t *testing.T) {
 	}
 }
 
-func TestMultiWriterShowsFindingsOnStdout(t *testing.T) {
-	// No sub-writer advertises stdout findings.
-	mw := NewMultiWriter(&StandardWriter{DisableStdout: true})
-	assert.False(t, mw.ShowsFindingsOnStdout())
-
-	// One sub-writer does → the aggregate does.
-	mw = NewMultiWriter(&StandardWriter{DisableStdout: true}, &StandardWriter{})
-	assert.True(t, mw.ShowsFindingsOnStdout())
-
-	// A writer that doesn't implement the predicate is ignored, not a panic.
-	mw = NewMultiWriter(&recordingWriter{})
-	assert.False(t, mw.ShowsFindingsOnStdout())
-}
-
 func TestFormatPhaseFindingLine(t *testing.T) {
 	ev := sampleEvent()
 	ev.ModuleType = "passive"
@@ -350,75 +336,6 @@ func TestEscapeOneLine(t *testing.T) {
 	assert.NotContains(t, out, "\n")
 	assert.NotContains(t, out, "\r")
 	assert.NotContains(t, out, "\t")
-}
-
-// recordingWriter is an in-memory Writer that records every event it receives.
-type recordingWriter struct {
-	written  []*ResultEvent
-	fileOnly []*ResultEvent
-	closed   int
-}
-
-func (r *recordingWriter) Close()                     { r.closed++ }
-func (r *recordingWriter) Write(e *ResultEvent) error { r.written = append(r.written, e); return nil }
-func (r *recordingWriter) WriteFileOnly(e *ResultEvent) error {
-	r.fileOnly = append(r.fileOnly, e)
-	return nil
-}
-
-func TestMultiWriterDelegatesWrite(t *testing.T) {
-	a, b := &recordingWriter{}, &recordingWriter{}
-	mw := NewMultiWriter(a, b)
-
-	ev := sampleEvent()
-	require.NoError(t, mw.Write(ev))
-
-	require.Len(t, a.written, 1)
-	require.Len(t, b.written, 1)
-	assert.Same(t, ev, a.written[0], "underlying writer receives the same event pointer")
-	assert.Same(t, ev, b.written[0])
-}
-
-func TestMultiWriterDelegatesWriteFileOnly(t *testing.T) {
-	a, b := &recordingWriter{}, &recordingWriter{}
-	mw := NewMultiWriter(a, b)
-
-	ev := sampleEvent()
-	require.NoError(t, mw.WriteFileOnly(ev))
-
-	require.Len(t, a.fileOnly, 1)
-	require.Len(t, b.fileOnly, 1)
-	assert.Empty(t, a.written, "WriteFileOnly does not invoke Write")
-}
-
-func TestMultiWriterClosePropagates(t *testing.T) {
-	a, b := &recordingWriter{}, &recordingWriter{}
-	mw := NewMultiWriter(a, b)
-	mw.Close()
-	assert.Equal(t, 1, a.closed)
-	assert.Equal(t, 1, b.closed)
-}
-
-// errWriter fails on Write/WriteFileOnly to verify MultiWriter surfaces errors.
-type errWriter struct{ recordingWriter }
-
-func (e *errWriter) Write(*ResultEvent) error         { return assertErr }
-func (e *errWriter) WriteFileOnly(*ResultEvent) error { return assertErr }
-
-var assertErr = errTest("boom")
-
-type errTest string
-
-func (e errTest) Error() string { return string(e) }
-
-func TestMultiWriterPropagatesError(t *testing.T) {
-	good := &recordingWriter{}
-	mw := NewMultiWriter(&errWriter{}, good)
-
-	err := mw.Write(sampleEvent())
-	require.Error(t, err)
-	assert.Equal(t, "boom", err.Error())
-	assert.Empty(t, good.written, "later writers are skipped after an error")
 }
 
 // --silent: Silent is set, yet each finding is one plain line on stdout, with

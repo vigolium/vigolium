@@ -15,14 +15,7 @@ import (
 )
 
 const (
-	// MaxSendResponseBytes mirrors the listener's response_base64 cap
-	// (MAX_INSPECT_BYTES). The true length is always reported separately in
-	// SendResult.ResponseLength.
-	MaxSendResponseBytes = 4 * 1024 * 1024
-	// DefaultSendTimeout / MaxSendTimeout mirror the listener's send-timeout
-	// defaults and hard cap.
-	DefaultSendTimeout = 30 * time.Second
-	MaxSendTimeout     = 120 * time.Second
+	MaxSendTimeout = 120 * time.Second
 )
 
 // ErrScopeBlocked is returned when the listener refuses a target because its

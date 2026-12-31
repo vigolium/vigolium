@@ -28,10 +28,6 @@ type NumPredicate struct {
 	text string
 }
 
-// String returns the predicate as written, so reports can echo the operator's
-// own syntax back.
-func (p NumPredicate) String() string { return p.text }
-
 // Match reports whether v satisfies the predicate.
 func (p NumPredicate) Match(v int64) bool {
 	switch p.op {
@@ -68,15 +64,6 @@ func (ps NumPredicates) Match(v int64) bool {
 
 // Empty reports whether nothing was configured.
 func (ps NumPredicates) Empty() bool { return len(ps) == 0 }
-
-// String renders the set for help and report output.
-func (ps NumPredicates) String() string {
-	parts := make([]string, len(ps))
-	for i, p := range ps {
-		parts[i] = p.text
-	}
-	return strings.Join(parts, ",")
-}
 
 // ParseNumPredicates parses the comma-separated predicate grammar. Values are
 // also accepted pre-split, so both `--match-size 1-2,5` and

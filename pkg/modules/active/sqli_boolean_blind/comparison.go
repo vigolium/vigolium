@@ -9,7 +9,6 @@ import "github.com/vigolium/vigolium/pkg/modules/modkit"
 
 const (
 	upperRatioBound    = modkit.UpperRatioBound
-	lowerRatioBound    = modkit.LowerRatioBound
 	ratioDiffTolerance = modkit.RatioDiffTolerance
 )
 

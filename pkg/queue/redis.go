@@ -299,17 +299,6 @@ func (q *RedisQueue) Ack(taskID string) error {
 	return nil
 }
 
-// AckWithMessageID acknowledges a specific message by its Redis Stream ID.
-func (q *RedisQueue) AckWithMessageID(ctx context.Context, messageID string) error {
-	_, err := q.client.XAck(ctx, q.streamName, q.consumerGroup, messageID).Result()
-	if err != nil {
-		return fmt.Errorf("failed to ack message: %w", err)
-	}
-
-	q.totalCompleted.Add(1)
-	return nil
-}
-
 // Close closes the Redis connection.
 func (q *RedisQueue) Close() error {
 	if q.closed.Swap(true) {

@@ -81,17 +81,6 @@ type TestResult struct {
 	Requests int64
 }
 
-// BenchmarkReport is a summary of all test results for one definition file.
-type BenchmarkReport struct {
-	AppName    string
-	Results    []TestResult
-	TotalTests int
-	Passed     int
-	Failed     int
-	Skipped    int
-	Duration   time.Duration
-}
-
 // CoverageEntry tracks module coverage across benchmark definitions.
 type CoverageEntry struct {
 	ModuleID   string

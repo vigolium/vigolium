@@ -6,7 +6,6 @@ import "strings"
 const (
 	MaxFieldValue     = 1024
 	MaxDescription    = 4096
-	MaxEmbedTotal     = 6000
 	MaxMessageContent = 2000
 	MaxRequestPreview = 900 // Leave room for code block markers
 )

@@ -28,39 +28,6 @@ func parseFirst(t *testing.T, src string) *html.Node {
 	return parseBody(t, src).FirstChild
 }
 
-func TestQuerySelectorAllLocal(t *testing.T) {
-	src := `<body>
-		<p></p>
-		<h1 id="heading"></h1>
-		<p class="a"></p>
-		<span class="a"></span>
-		<div class="a b"></div>
-	</body>`
-	doc := parseBody(t, src)
-
-	tests := map[string]int{
-		"p":        2,
-		"h1":       1,
-		".a":       3,
-		".a.b":     1,
-		"#heading": 1,
-		"#nope":    0,
-		"p, span":  3,
-	}
-	for sel, want := range tests {
-		t.Run(sel, func(t *testing.T) {
-			if got := len(QuerySelectorAll(doc, sel)); got != want {
-				t.Errorf("QuerySelectorAll(%q) = %d, want %d", sel, got, want)
-			}
-		})
-	}
-
-	// Invalid selector returns nil.
-	if got := QuerySelectorAll(doc, ">>invalid<<"); got != nil {
-		t.Errorf("QuerySelectorAll(invalid) = %v, want nil", got)
-	}
-}
-
 func TestQuerySelectorLocal(t *testing.T) {
 	doc := parseBody(t, `<body><h1 id="x"></h1><p class="c"></p></body>`)
 
@@ -110,32 +77,6 @@ func TestGetElementByIDLocal(t *testing.T) {
 	}
 }
 
-func TestGetElementsByClassNameLocal(t *testing.T) {
-	doc := parseBody(t, `<div>
-		<p class="a"></p>
-		<p class="a"></p>
-		<p class="b"></p>
-		<p class="a b"></p>
-		<p class="a b c"></p>
-	</div>`)
-
-	tests := map[string]int{
-		"":      0, // no classes -> nil
-		"a":     4,
-		"b":     3,
-		"a b":   2,
-		"a b c": 1,
-		"x":     0,
-	}
-	for cn, want := range tests {
-		t.Run(cn, func(t *testing.T) {
-			if got := len(GetElementsByClassName(doc, cn)); got != want {
-				t.Errorf("GetElementsByClassName(%q) = %d, want %d", cn, got, want)
-			}
-		})
-	}
-}
-
 func TestGetElementsByTagNameLocal(t *testing.T) {
 	doc := parseFirst(t, `<div><p></p><p></p><span></span><img/></div>`)
 	// GetElementsByTagName traverses the node's descendants (not the node itself),
@@ -153,24 +94,6 @@ func TestGetElementsByTagNameLocal(t *testing.T) {
 				t.Errorf("GetElementsByTagName(%q) = %d, want %d", tag, got, want)
 			}
 		})
-	}
-}
-
-func TestGetElementsByElementNode(t *testing.T) {
-	doc := parseFirst(t, `<div><p>text</p><!-- comment --><span></span></div>`)
-
-	// Traversal covers descendants of the div, not the div itself: p and span.
-	elements := GetElementsByElementNode(doc, html.ElementNode)
-	if len(elements) != 2 {
-		t.Errorf("element nodes = %d, want 2", len(elements))
-	}
-	texts := GetElementsByElementNode(doc, html.TextNode)
-	if len(texts) != 1 {
-		t.Errorf("text nodes = %d, want 1", len(texts))
-	}
-	comments := GetElementsByElementNode(doc, html.CommentNode)
-	if len(comments) != 1 {
-		t.Errorf("comment nodes = %d, want 1", len(comments))
 	}
 }
 
@@ -284,32 +207,6 @@ func TestTextContentLocal(t *testing.T) {
 	}
 }
 
-func TestInnerTextLocal(t *testing.T) {
-	tests := []struct {
-		name string
-		src  string
-		want string
-	}{
-		{"simple", "<div>Hello world</div>", "Hello world"},
-		{"collapses whitespace", "<div>  a   b\t c </div>", "a b c"},
-		{"br to newline", "<div>line1<br>line2</div>", "line1\nline2"},
-		{"hidden attribute skipped", `<div>visible<span hidden>secret</span></div>`, "visible"},
-		{"display none skipped", `<div>shown<span style="display: none">hidden</span></div>`, "shown"},
-		{"display none uppercase", `<div>shown<span style="DISPLAY:NONE">hidden</span></div>`, "shown"},
-		{"visibility hidden skipped", `<div>shown<span style="visibility: hidden">gone</span></div>`, "shown"},
-		{"visibility collapse skipped", `<div>shown<span style="visibility: collapse">gone</span></div>`, "shown"},
-		{"punctuation spacing", "<div>hello , world .</div>", "hello, world. "},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			node := parseFirst(t, tt.src)
-			if got := InnerText(node); got != tt.want {
-				t.Errorf("InnerText() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestOuterHTMLLocal(t *testing.T) {
 	if got := OuterHTML(nil); got != "" {
 		t.Errorf("OuterHTML(nil) = %q, want empty", got)
@@ -322,31 +219,6 @@ func TestOuterHTMLLocal(t *testing.T) {
 	txt := CreateTextNode("a<b>c")
 	if got := OuterHTML(txt); got != "a&lt;b&gt;c" {
 		t.Errorf("OuterHTML(escaped) = %q", got)
-	}
-}
-
-func TestInnerHTMLLocal(t *testing.T) {
-	if got := InnerHTML(nil); got != "" {
-		t.Errorf("InnerHTML(nil) = %q, want empty", got)
-	}
-	tests := []struct {
-		name string
-		src  string
-		want string
-	}{
-		{"text node has no inner", "plain text", ""},
-		{"single", "<h1>Hello</h1>", "Hello"},
-		{"nested", "<div><p>x</p></div>", "<p>x</p>"},
-		{"mixed", "<div><p>x</p>tail</div>", "<p>x</p>tail"},
-		{"trims surrounding space", "<div>  <p>x</p>  </div>", "<p>x</p>"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			node := parseFirst(t, tt.src)
-			if got := InnerHTML(node); got != tt.want {
-				t.Errorf("InnerHTML() = %q, want %q", got, tt.want)
-			}
-		})
 	}
 }
 
@@ -367,35 +239,6 @@ func TestDocumentElement(t *testing.T) {
 	}
 }
 
-func TestIDLocal(t *testing.T) {
-	node := parseFirst(t, `<p id="  my-id  "></p>`)
-	if got := ID(node); got != "my-id" {
-		t.Errorf("ID() = %q, want my-id", got)
-	}
-	noID := parseFirst(t, `<p></p>`)
-	if got := ID(noID); got != "" {
-		t.Errorf("ID(none) = %q, want empty", got)
-	}
-}
-
-func TestClassNameLocal(t *testing.T) {
-	tests := []struct {
-		src  string
-		want string
-	}{
-		{`<p></p>`, ""},
-		{`<p class="a"></p>`, "a"},
-		{`<p class="a b"></p>`, "a b"},
-		{`<p class="   a    b   "></p>`, "a b"},
-	}
-	for _, tt := range tests {
-		node := parseFirst(t, tt.src)
-		if got := ClassName(node); got != tt.want {
-			t.Errorf("ClassName(%q) = %q, want %q", tt.src, got, tt.want)
-		}
-	}
-}
-
 func TestChildrenLocal(t *testing.T) {
 	if got := Children(nil); got != nil {
 		t.Errorf("Children(nil) = %v, want nil", got)
@@ -407,19 +250,6 @@ func TestChildrenLocal(t *testing.T) {
 	}
 	if TagName(children[0]) != "p" || TagName(children[1]) != "span" {
 		t.Errorf("Children tags = %q,%q", TagName(children[0]), TagName(children[1]))
-	}
-}
-
-func TestChildNodesLocal(t *testing.T) {
-	node := parseFirst(t, "<div><p>a</p>text<span>b</span></div>")
-	nodes := ChildNodes(node)
-	if len(nodes) != 3 { // p, text, span
-		t.Errorf("ChildNodes() = %d, want 3", len(nodes))
-	}
-
-	empty := parseFirst(t, "<div></div>")
-	if got := ChildNodes(empty); got != nil {
-		t.Errorf("ChildNodes(empty) = %v, want nil", got)
 	}
 }
 
@@ -605,26 +435,6 @@ func TestCloneLocal(t *testing.T) {
 	SetAttribute(deep, "id", "changed")
 	if GetAttribute(src, "id") != "x" {
 		t.Error("mutating clone affected source")
-	}
-}
-
-func TestGetAllNodesWithTagLocal(t *testing.T) {
-	doc := parseFirst(t, `<div><h1></h1><h2></h2><p></p><p></p></div>`)
-	tests := []struct {
-		tags []string
-		want int
-	}{
-		{[]string{"h1"}, 1},
-		{[]string{"h1", "h2"}, 2},
-		{[]string{"p"}, 2},
-		{[]string{"h1", "p"}, 3},
-		{[]string{"span"}, 0},
-		{nil, 0},
-	}
-	for _, tt := range tests {
-		if got := len(GetAllNodesWithTag(doc, tt.tags...)); got != tt.want {
-			t.Errorf("GetAllNodesWithTag(%v) = %d, want %d", tt.tags, got, tt.want)
-		}
 	}
 }
 

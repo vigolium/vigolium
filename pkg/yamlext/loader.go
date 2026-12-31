@@ -55,15 +55,9 @@ type LoadFailure struct {
 }
 
 // LoadExtension parses and validates a single .vgm.yaml file. Unknown keys
-// are logged as warnings; LoadExtensionStrict makes them an error.
+// are logged as warnings.
 func LoadExtension(path string) (*ExtensionDef, error) {
 	def, _, err := loadExtension(path, false)
-	return def, err
-}
-
-// LoadExtensionStrict is LoadExtension with unknown keys as a load error.
-func LoadExtensionStrict(path string) (*ExtensionDef, error) {
-	def, _, err := loadExtension(path, true)
 	return def, err
 }
 

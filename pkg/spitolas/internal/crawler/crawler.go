@@ -253,7 +253,6 @@ type Stats struct {
 	// their traffic is captured and the runner can seed them.
 	PopupURLs      []string
 	BacktrackCount int
-	InvariantFails int
 	StartTime      time.Time
 	EndTime        time.Time
 

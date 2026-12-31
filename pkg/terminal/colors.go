@@ -22,7 +22,6 @@ const (
 	colorCyan      = "\033[36m"
 	colorWhite     = "\033[37m"
 	colorGray      = "\033[90m"
-	colorHiRed     = "\033[91m"
 	colorHiPurple  = "\033[38;5;97m"
 	colorHiGreen   = "\033[92m"
 	colorHiBlue    = "\033[94m"
@@ -34,13 +33,9 @@ const (
 
 	// Gruvbox theme (true-color)
 	colorGrbRed        = "\033[38;2;251;73;52m"
-	colorGrbGreen      = "\033[38;2;184;187;38m"
-	colorGrbYellow     = "\033[38;2;250;189;47m"
-	colorGrbBlue       = "\033[38;2;131;165;152m"
 	colorGrbPurple     = "\033[38;2;211;134;155m"
 	colorGrbAqua       = "\033[38;2;142;192;124m"
 	colorGrbOrange     = "\033[38;2;254;128;25m"
-	colorGrbForeground = "\033[38;2;235;219;178m"
 	colorGrbBackground = "\033[38;2;146;131;116m"
 )
 
@@ -156,11 +151,6 @@ func BoldMagenta(s string) string {
 
 // Bright/Hi variants
 
-// HiRed returns text in bright red
-func HiRed(s string) string {
-	return colorize(colorHiRed, s)
-}
-
 // HiPurple returns text in bright purple
 func HiPurple(s string) string {
 	return colorize(colorHiPurple, s)
@@ -221,11 +211,6 @@ func Purple(s string) string {
 	return colorize(colorGrbPurple, s)
 }
 
-// Foreground returns text in gruvbox foreground (warm light)
-func Foreground(s string) string {
-	return colorize(colorGrbForeground, s)
-}
-
 // Muted returns text in gruvbox background gray
 func Muted(s string) string {
 	return colorize(colorGrbBackground, s)
@@ -247,30 +232,7 @@ func BoldAqua(s string) string {
 	return colorBold + colorGrbAqua + s + colorReset
 }
 
-// BoldPurple returns text in bold gruvbox purple
-func BoldPurple(s string) string {
-	if !colorEnabled {
-		return s
-	}
-	return colorBold + colorGrbPurple + s + colorReset
-}
-
 // GrbRed returns text in gruvbox red
 func GrbRed(s string) string {
 	return colorize(colorGrbRed, s)
-}
-
-// GrbGreen returns text in gruvbox green
-func GrbGreen(s string) string {
-	return colorize(colorGrbGreen, s)
-}
-
-// GrbYellow returns text in gruvbox yellow
-func GrbYellow(s string) string {
-	return colorize(colorGrbYellow, s)
-}
-
-// GrbBlue returns text in gruvbox blue
-func GrbBlue(s string) string {
-	return colorize(colorGrbBlue, s)
 }

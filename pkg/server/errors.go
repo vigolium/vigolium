@@ -17,7 +17,6 @@ var (
 	ErrServerClosed            = errors.New("server is shutting down")
 	ErrDatabaseRequired        = errors.New("database is required for this endpoint")
 	ErrScanAlreadyRunning      = errors.New("a scan is already running")
-	ErrNoRecordsToScan         = errors.New("no records found after scan cursor")
 	ErrAgentNotFound           = errors.New("agent run not found")
 	ErrMissingPrompt           = errors.New("prompt_template, prompt_file, or prompt is required")
 	ErrMissingTarget           = errors.New("'target' field is required")

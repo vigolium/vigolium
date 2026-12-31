@@ -9,15 +9,6 @@ import (
 
 var stateCounter uint64
 
-// CandidateElementIface represents a candidate element for state storage.
-// Uses interface to avoid import cycle with action package.
-// At runtime, stored values are *action.CandidateElement.
-type CandidateElementIface interface {
-	GetIdentificationPair() (how string, value string)
-	WasExplored() bool
-	SetDirectAccess(direct bool)
-}
-
 // State represents a crawl state (DOM snapshot).
 type State struct {
 	ID          string // SHA256(strippedDOM)[:16]

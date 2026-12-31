@@ -37,7 +37,6 @@ func NoticeArrow(prefix, message string) {
 // Global state for terminal capabilities
 var (
 	colorEnabled     = true
-	ciMode           = false
 	stdoutIsTerminal = false
 	stderrIsTerminal = false
 )
@@ -97,16 +96,6 @@ func IsColorEnabled() bool {
 // SetColorEnabled enables or disables color output
 func SetColorEnabled(enabled bool) {
 	colorEnabled = enabled
-}
-
-// SetCIMode enables CI mode (suppresses decorative output)
-func SetCIMode(enabled bool) {
-	ciMode = enabled
-}
-
-// IsCIMode returns whether CI mode is enabled
-func IsCIMode() bool {
-	return ciMode
 }
 
 // ShortenHome replaces the user's home directory prefix with "~" in a path.

@@ -41,23 +41,6 @@ func NewTableWithMaxWidth(maxColWidth int, headers ...string) *Table {
 	return t
 }
 
-// NewTableFullWidth creates a table sized to fill the given terminal width.
-// Long content word-wraps instead of truncating. The termWidth is the total
-// terminal width in columns (use TerminalWidth() to auto-detect).
-func NewTableFullWidth(termWidth int, headers ...string) *Table {
-	t := NewTable(headers...)
-	numCols := len(headers)
-	if numCols == 0 {
-		numCols = 1
-	}
-	// Each column border/padding takes ~3 chars, plus outer borders ~2
-	overhead := numCols*3 + 2
-	usable := max(termWidth-overhead, numCols)
-	t.MaxColWidth = usable / numCols
-	t.wrapMode = tw.WrapNormal
-	return t
-}
-
 // NewTableFullWidthWeighted creates a table sized to fill the given terminal width,
 // distributing usable space proportionally by the given weights (one per column).
 // Columns with higher weights get more space. Long content word-wraps.

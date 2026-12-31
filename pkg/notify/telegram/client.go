@@ -107,20 +107,6 @@ func (c *Client) Send(msg string) error {
 	return c.sendText(msg)
 }
 
-// SendWithFilename sends a text message, falling back to file with custom filename
-// if the message exceeds MaxMessageBytes.
-func (c *Client) SendWithFilename(msg string, filename string) error {
-	if msg == "" {
-		return nil
-	}
-
-	if len([]byte(msg)) > c.config.MaxMessageBytes {
-		return c.SendStringAsFile(msg, filename)
-	}
-
-	return c.sendText(msg)
-}
-
 // sendText sends a text message, splitting if necessary.
 func (c *Client) sendText(msg string) error {
 	msgParts := splitMessage(msg, c.config.MaxMessageBytes)
@@ -235,20 +221,6 @@ func (c *Client) SendStringAsFileWithCaption(content string, filename string, ca
 	}
 
 	return c.sendReaderAsFileWithCaption(strings.NewReader(content), filename, caption)
-}
-
-// SendBytesAsFile sends byte content as a file attachment.
-func (c *Client) SendBytesAsFile(content []byte, filename string) error {
-	if len(content) == 0 {
-		return nil
-	}
-
-	return c.sendReaderAsFileWithCaption(bytes.NewReader(content), filename, "")
-}
-
-// SendReaderAsFile sends content from an io.Reader as a file attachment.
-func (c *Client) SendReaderAsFile(reader io.Reader, filename string) error {
-	return c.sendReaderAsFileWithCaption(reader, filename, "")
 }
 
 // sendReaderAsFileWithCaption is the core implementation for sending reader content as file.

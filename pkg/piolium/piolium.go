@@ -46,10 +46,6 @@ const (
 	// expects in its agent prompts — see piolium's agents/*.md.
 	EnvPrefix = "PIOLIUM_"
 
-	// SlashCommandPrefix is prefixed to the mode to form the Pi slash
-	// command (e.g. "balanced" → "/piolium-balanced").
-	SlashCommandPrefix = "/piolium-"
-
 	// PackageHint is a substring that identifies a piolium install in the
 	// Pi settings.json packages array. Matches local-path installs (which
 	// end in "/piolium") and git installs (containing "vigolium/piolium").

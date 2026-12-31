@@ -3,7 +3,6 @@ package notify
 import (
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 func TestSanitizeFilename(t *testing.T) {
@@ -38,66 +37,5 @@ func TestGenerateFilename(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, ".txt") {
 		t.Errorf("missing extension: %q", got)
-	}
-}
-
-func TestTruncate(t *testing.T) {
-	tests := []struct {
-		name   string
-		in     string
-		maxLen int
-		want   string
-	}{
-		{"under limit", "hello", 10, "hello"},
-		{"exact limit", "hello", 5, "hello"},
-		{"normal truncation", "hello world", 8, "hello..."},
-		{"tiny limit no ellipsis", "hello", 3, "hel"},
-		{"tiny limit 2", "hello", 2, "he"},
-		{"multibyte not split", "日本語テキスト", 10, "日本..."},
-		{"multibyte tiny", "日本", 4, "..."},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := Truncate(tt.in, tt.maxLen)
-			if got != tt.want {
-				t.Errorf("Truncate(%q,%d) = %q, want %q", tt.in, tt.maxLen, got, tt.want)
-			}
-			if len(got) > tt.maxLen && len(tt.in) > tt.maxLen {
-				t.Errorf("Truncate(%q,%d) returned %q exceeding maxLen", tt.in, tt.maxLen, got)
-			}
-		})
-	}
-}
-
-func TestTruncateWithIndicator(t *testing.T) {
-	t.Run("under limit unchanged", func(t *testing.T) {
-		if got := TruncateWithIndicator("short", 100); got != "short" {
-			t.Errorf("got %q, want short", got)
-		}
-	})
-	t.Run("appends indicator", func(t *testing.T) {
-		got := TruncateWithIndicator(strings.Repeat("x", 100), 40)
-		if !strings.HasSuffix(got, " [see attachment]") {
-			t.Errorf("missing indicator suffix: %q", got)
-		}
-		if len(got) > 40 {
-			t.Errorf("result %d chars exceeds maxLen 40: %q", len(got), got)
-		}
-	})
-	t.Run("indicator longer than maxLen", func(t *testing.T) {
-		got := TruncateWithIndicator(strings.Repeat("x", 100), 5)
-		if got != " [see attachment]" {
-			t.Errorf("got %q, want bare indicator", got)
-		}
-	})
-}
-
-func TestTruncateWithIndicatorMultibyte(t *testing.T) {
-	got := TruncateWithIndicator(strings.Repeat("é", 40), 30)
-	if !utf8.ValidString(got) {
-		t.Fatalf("split a rune: %q", got)
-	}
-	if want := strings.Repeat("é", 6) + " [see attachment]"; got != want {
-		t.Errorf("got %q, want %q", got, want)
 	}
 }

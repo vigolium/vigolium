@@ -211,14 +211,6 @@ func (c *CandidateElement) GetIdentification() *Identification {
 	return c.Identification
 }
 
-// GetIdentificationPair returns how and value for the state.CandidateElementIface interface.
-func (c *CandidateElement) GetIdentificationPair() (string, string) {
-	if c.Identification == nil {
-		return "", ""
-	}
-	return string(c.Identification.How), c.Identification.Value
-}
-
 // GetFormInputs returns the form inputs.
 func (c *CandidateElement) GetFormInputs() []*FormInput {
 	return c.FormInputs

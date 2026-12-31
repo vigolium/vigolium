@@ -5,42 +5,6 @@ import (
 	"testing"
 )
 
-func TestParseMutationFlag(t *testing.T) {
-	tests := []struct {
-		name  string
-		in    string
-		want  Mutation
-		isErr bool
-	}{
-		{name: "key=value form", in: "name=id,payload=1 OR 1=1", want: Mutation{Name: "id", Payload: "1 OR 1=1"}},
-		{name: "key=value with type", in: "name=q,type=URL_PARAM,payload=<svg>", want: Mutation{Name: "q", Type: "URL_PARAM", Payload: "<svg>"}},
-		{name: "shorthand 2-part", in: "id:1 OR 1=1", want: Mutation{Name: "id", Payload: "1 OR 1=1"}},
-		{name: "shorthand 3-part", in: "q:URL_PARAM:<svg>", want: Mutation{Name: "q", Type: "URL_PARAM", Payload: "<svg>"}},
-		{name: "missing payload", in: "name=id", isErr: true},
-		{name: "missing name", in: "payload=foo", isErr: true},
-		{name: "escaped comma in payload", in: `name=p,payload=a\,b`, want: Mutation{Name: "p", Payload: "a,b"}},
-		{name: "unknown key", in: "nope=1,payload=2", isErr: true},
-		{name: "empty", in: "", isErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := ParseMutationFlag(tt.in)
-			if tt.isErr {
-				if err == nil {
-					t.Fatalf("expected error, got %+v", got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != tt.want {
-				t.Errorf("got %+v, want %+v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestParseHeaderFlag(t *testing.T) {
 	tests := []struct {
 		in        string

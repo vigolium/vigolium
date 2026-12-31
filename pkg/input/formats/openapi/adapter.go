@@ -16,19 +16,6 @@ type ServerScanRequest struct {
 	WebhookURL    string
 }
 
-// ParseForServer parses an OpenAPI spec and calls callback with ServerScanRequest.
-func ParseForServer(data []byte, opts ServerOptions, callback func(*ServerScanRequest)) error {
-	wrappedCallback := func(rr *httpmsg.HttpRequestResponse) bool {
-		scanReq := convertToServerScanRequest(rr, opts)
-		if scanReq != nil {
-			callback(scanReq)
-		}
-		return true
-	}
-
-	return ParseOpenAPI(data, opts.Options, wrappedCallback)
-}
-
 // ParseSwaggerForServer parses a Swagger spec and calls callback with ServerScanRequest.
 func ParseSwaggerForServer(data []byte, ext string, opts ServerOptions, callback func(*ServerScanRequest)) error {
 	wrappedCallback := func(rr *httpmsg.HttpRequestResponse) bool {

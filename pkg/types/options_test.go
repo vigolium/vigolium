@@ -57,28 +57,6 @@ func TestShouldUseHostError(t *testing.T) {
 	}
 }
 
-func TestShouldFollowHTTPRedirects(t *testing.T) {
-	tests := []struct {
-		name       string
-		follow     bool
-		followHost bool
-		want       bool
-	}{
-		{"neither", false, false, false},
-		{"follow only", true, false, true},
-		{"follow host only", false, true, true},
-		{"both", true, true, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			o := &Options{FollowRedirects: tt.follow, FollowHostRedirects: tt.followHost}
-			if got := o.ShouldFollowHTTPRedirects(); got != tt.want {
-				t.Errorf("ShouldFollowHTTPRedirects() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestHasFormat(t *testing.T) {
 	o := &Options{OutputFormats: []string{"console", "jsonl"}}
 	if !o.HasFormat("jsonl") {

@@ -169,7 +169,4 @@ func TestCrawlerStatsInitialized(t *testing.T) {
 	if crawler.stats.BacktrackCount != 0 {
 		t.Errorf("BacktrackCount = %d, want 0", crawler.stats.BacktrackCount)
 	}
-	if crawler.stats.InvariantFails != 0 {
-		t.Errorf("InvariantFails = %d, want 0", crawler.stats.InvariantFails)
-	}
 }

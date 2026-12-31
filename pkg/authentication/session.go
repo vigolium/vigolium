@@ -332,12 +332,6 @@ func expandBearerTokenPath(tokenPath string) []ExtractRule {
 	}}
 }
 
-// ValidateExpect checks if an HTTP response satisfies the expect constraints.
-func ValidateExpect(expect *ExpectResponse, statusCode int, body []byte) error {
-	_, err := checkExpect(expect, statusCode, body)
-	return err
-}
-
 // LoginURL returns the login URL for the session. For multi-step flows, returns
 // the URL of the first step.
 func (lf *LoginFlow) LoginURL() string {

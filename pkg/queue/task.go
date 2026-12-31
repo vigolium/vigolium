@@ -69,14 +69,6 @@ func NewScanTask(url, rawRequest string, enableModules []string) *ScanTask {
 	}
 }
 
-// NewScanTaskFromRequest creates a ScanTask from an API request.
-func NewScanTaskFromRequest(url, rawRequest, webhookURL string, enableModules []string, metadata map[string]string) *ScanTask {
-	task := NewScanTask(url, rawRequest, enableModules)
-	task.WebhookURL = webhookURL
-	task.Metadata = metadata
-	return task
-}
-
 // Clone creates a deep copy of the task.
 func (t *ScanTask) Clone() *ScanTask {
 	clone := *t

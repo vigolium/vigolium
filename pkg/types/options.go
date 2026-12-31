@@ -612,11 +612,6 @@ func (options *Options) ShouldUseHostError() bool {
 	return options.MaxHostError > 0
 }
 
-// ShouldFollowHTTPRedirects determines if http redirects should be followed
-func (options *Options) ShouldFollowHTTPRedirects() bool {
-	return options.FollowRedirects || options.FollowHostRedirects
-}
-
 // HasFormat returns true if the given format is in the OutputFormats list.
 func (options *Options) HasFormat(format string) bool {
 	for _, f := range options.OutputFormats {

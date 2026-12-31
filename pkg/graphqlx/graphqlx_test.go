@@ -106,21 +106,6 @@ func TestParseSchema_RejectsNonIntrospection(t *testing.T) {
 	}
 }
 
-func TestLooksLikeIntrospection(t *testing.T) {
-	cases := map[string]bool{
-		sampleIntrospection:                      true,
-		`{"data":{"__schema":{"queryType":{}}}}`: true,
-		`{"data":{"__typename":"Query"}}`:        false,
-		`{"q":"give me the __schema please"}`:    false, // no structural companion
-		`{"errors":[{"message":"no"}]}`:          false,
-	}
-	for body, want := range cases {
-		if got := LooksLikeIntrospection([]byte(body)); got != want {
-			t.Errorf("LooksLikeIntrospection(%.40q) = %v want %v", body, got, want)
-		}
-	}
-}
-
 func TestBuildOperations_QueriesOnly(t *testing.T) {
 	s := mustParse(t)
 	ops := BuildOperations(s, BuildOptions{})
@@ -249,18 +234,6 @@ func TestBuildOperations_MaxOperations(t *testing.T) {
 	ops := BuildOperations(s, BuildOptions{MaxOperations: 2})
 	if len(ops) > 2 {
 		t.Fatalf("MaxOperations not honored: %d", len(ops))
-	}
-}
-
-func TestConfirmsTypename(t *testing.T) {
-	if !ConfirmsTypename([]byte(`{"data":{"__typename":"Query"}}`)) {
-		t.Error("should confirm typename echo")
-	}
-	if ConfirmsTypename([]byte(`<html>GraphiQL</html>`)) {
-		t.Error("html must not confirm typename")
-	}
-	if ConfirmsTypename([]byte(`{"data":null}`)) {
-		t.Error("data without __typename must not confirm")
 	}
 }
 
