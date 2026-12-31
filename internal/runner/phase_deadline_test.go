@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -105,29 +106,31 @@ func TestPhaseDeadline_CapsToParentDeadline(t *testing.T) {
 // under a single phaseDeadline (e.g. dynamic-assessment). known-issue-scan no longer
 // shares one budget between its legs — see TestPhaseDeadline_IndependentLegsEachGetOwnBudget.
 func TestPhaseDeadline_BoundsSequentialLegs(t *testing.T) {
-	const budget = 60 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) { // fake time: no slow machine can shift the timers
+		const budget = 60 * time.Millisecond
 
-	ctx, cancel := phaseDeadline(context.Background(), budget)
-	defer cancel()
+		ctx, cancel := phaseDeadline(context.Background(), budget)
+		defer cancel()
 
-	// Leg 1 (e.g. the Nuclei scan) runs until the phase budget is exhausted.
-	leg1 := runUntilCtxDone(ctx)
-	if !errors.Is(leg1, context.DeadlineExceeded) {
-		t.Fatalf("leg 1 ended with %v, want DeadlineExceeded", leg1)
-	}
+		// Leg 1 (e.g. the Nuclei scan) runs until the phase budget is exhausted.
+		leg1 := runUntilCtxDone(ctx)
+		if !errors.Is(leg1, context.DeadlineExceeded) {
+			t.Fatalf("leg 1 ended with %v, want DeadlineExceeded", leg1)
+		}
 
-	// Leg 2 (e.g. the secret-scan batch) shares the same ctx. A ctx-respecting
-	// leg must return effectively instantly rather than starting fresh work.
-	start := time.Now()
-	leg2 := runUntilCtxDone(ctx)
-	elapsed := time.Since(start)
+		// Leg 2 (e.g. the secret-scan batch) shares the same ctx. A ctx-respecting
+		// leg must return effectively instantly rather than starting fresh work.
+		start := time.Now()
+		leg2 := runUntilCtxDone(ctx)
+		elapsed := time.Since(start)
 
-	if leg2 == nil {
-		t.Fatal("leg 2 ran without observing the shared phase deadline (the original bug)")
-	}
-	if elapsed > 25*time.Millisecond {
-		t.Fatalf("leg 2 ran %v past the exhausted phase deadline; expected immediate return", elapsed)
-	}
+		if leg2 == nil {
+			t.Fatal("leg 2 ran without observing the shared phase deadline (the original bug)")
+		}
+		if elapsed > 25*time.Millisecond {
+			t.Fatalf("leg 2 ran %v past the exhausted phase deadline; expected immediate return", elapsed)
+		}
+	})
 }
 
 // TestTotalScanBudget_BoundsSequentialPhases encodes the --scanning-max-duration
@@ -140,36 +143,38 @@ func TestPhaseDeadline_BoundsSequentialLegs(t *testing.T) {
 // the budget, and phases launched after it is exhausted must return immediately
 // (modeling the phase-loop guard that skips the remaining phases).
 func TestTotalScanBudget_BoundsSequentialPhases(t *testing.T) {
-	const totalBudget = 80 * time.Millisecond
-	const perPhaseBudget = 10 * time.Second // each phase "wants" much more than the total
+	synctest.Test(t, func(t *testing.T) { // fake time: no slow machine can shift the timers
+		const totalBudget = 80 * time.Millisecond
+		const perPhaseBudget = 10 * time.Second // each phase "wants" much more than the total
 
-	start := time.Now()
+		start := time.Now()
 
-	// Root scan ctx bounded by the total budget (the new wrap in RunNativeScan).
-	root, cancelRoot := context.WithTimeout(context.Background(), totalBudget)
-	defer cancelRoot()
+		// Root scan ctx bounded by the total budget (the new wrap in RunNativeScan).
+		root, cancelRoot := context.WithTimeout(context.Background(), totalBudget)
+		defer cancelRoot()
 
-	var ran int
-	for phase := 0; phase < 3; phase++ {
-		// Phase-loop guard: stop launching phases once the budget has elapsed.
-		if root.Err() != nil {
-			break
+		var ran int
+		for phase := 0; phase < 3; phase++ {
+			// Phase-loop guard: stop launching phases once the budget has elapsed.
+			if root.Err() != nil {
+				break
+			}
+			ran++
+
+			phaseCtx, cancel := phaseDeadline(root, perPhaseBudget)
+			// A phase that honors ctx runs until the (total-clamped) deadline fires.
+			_ = runUntilCtxDone(phaseCtx)
+			cancel()
 		}
-		ran++
 
-		phaseCtx, cancel := phaseDeadline(root, perPhaseBudget)
-		// A phase that honors ctx runs until the (total-clamped) deadline fires.
-		_ = runUntilCtxDone(phaseCtx)
-		cancel()
-	}
-
-	elapsed := time.Since(start)
-	if elapsed > totalBudget+500*time.Millisecond {
-		t.Fatalf("total scan ran %v, exceeding the ~%v total budget — phases stacked past the cap", elapsed, totalBudget)
-	}
-	if ran == 3 {
-		t.Fatal("all 3 phases ran to their per-phase deadline; the total budget did not curtail later phases")
-	}
+		elapsed := time.Since(start)
+		if elapsed > totalBudget+500*time.Millisecond {
+			t.Fatalf("total scan ran %v, exceeding the ~%v total budget — phases stacked past the cap", elapsed, totalBudget)
+		}
+		if ran == 3 {
+			t.Fatal("all 3 phases ran to their per-phase deadline; the total budget did not curtail later phases")
+		}
+	})
 }
 
 // TestPhaseDeadline_IndependentLegsEachGetOwnBudget encodes the known-issue-scan

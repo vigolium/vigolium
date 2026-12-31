@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,7 +22,8 @@ func TestRateCeilingClampBecomesAPhaseNote(t *testing.T) {
 	r.noteRateCeiling(quiet)
 	assert.NotContains(t, quiet.notes, database.LimitRateCeiling, "no clamp, no note")
 
-	config.CeilIntRate("runner-note-test --rate-limit", 100)
+	// Each dial is noted once per process, so -count and -cpu need a new one.
+	config.CeilIntRate(fmt.Sprintf("runner-note-test-%d --rate-limit", len(config.RateClamps())), 100)
 	first := &phaseTracker{phase: "discovery"}
 	r.noteRateCeiling(first)
 	assert.Contains(t, first.notes, database.LimitRateCeiling)

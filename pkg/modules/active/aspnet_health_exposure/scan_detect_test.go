@@ -250,3 +250,23 @@ func TestCanProcess_RequiresResponse(t *testing.T) {
 	assert.False(t, m.CanProcess(bare))
 	assert.True(t, m.CanProcess(modtest.Response(bare, "text/html", "<html></html>")))
 }
+
+// A metrics page is hundreds of changing numbers, and some contain "404".
+func TestScanPerRequest_MetricsWithA404InANumber(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		_, _ = w.Write([]byte("# HELP process_heap_bytes Heap size.\n# TYPE process_heap_bytes gauge\nprocess_heap_bytes 41594040\n"))
+	}))
+	defer srv.Close()
+
+	rr := modtest.Response(modtest.Request(t, srv.URL+"/"), "text/html", "<html>home</html>")
+	res, err := New().ScanPerRequest(rr, modtest.Requester(t), &modkit.ScanContext{})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Contains(t, res[0].URL, "/metrics")
+}

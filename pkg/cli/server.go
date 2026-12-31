@@ -648,6 +648,12 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 		closeServerQueue(taskQueue, queueDir)
 		return err
 	}
+	// Registered before the ready line invites a `server stop` or a supervisor
+	// to send SIGTERM: unhandled, the signal kills the process with its pidfile
+	// and queue lock left behind.
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+
 	removePidfile := announceServerReady(realStdout, serverOpts.Host, serverOpts.ServicePort,
 		serverReadyDBPath(&settings.Database), serverOpts.NoAuth, serverReadyProxyAddr(proxyHost, serverOpts.IngestProxyPort))
 	defer removePidfile()
@@ -678,8 +684,6 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 			}
 		}()
 
-		sigChan := make(chan os.Signal, 1)
-		signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 		select {
 		case <-sigChan:
 			zap.L().Info("Shutdown signal received")
@@ -780,9 +784,6 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 	// Setup graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 
 	// Print startup info before starting
 	if !globalSilent {
@@ -924,8 +925,10 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 
 	// Wait for shutdown signal — either an OS signal or the API server
 	// goroutine cancelling the root context after a Listen error.
+	signalled := false
 	select {
 	case <-sigChan:
+		signalled = true
 		zap.L().Info("Shutdown signal received, initiating graceful shutdown...")
 		// A second Ctrl+C (or a hard deadline) force-exits if the graceful
 		// path below hangs — SIGINT is captured now, so the OS won't.
@@ -960,8 +963,12 @@ func runServerCmd(cmd *cobra.Command, args []string) error {
 	closeServerQueue(taskQueue, queueDir)
 
 	zap.L().Info("Server shutdown complete")
-	// The API server dying on its own (not a signal) is a failure, not a
-	// clean exit.
+	// The API server dying on its own is a failure, not a clean exit. After a
+	// signal its error is ours: the shutdown can close the listener before
+	// Start gets to serve on it.
+	if signalled {
+		return nil
+	}
 	select {
 	case err := <-serveErr:
 		return fmt.Errorf("API server: %w", err)

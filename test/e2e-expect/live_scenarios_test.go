@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -196,8 +195,7 @@ func TestLive_JuiceShop_RunDiscovery(t *testing.T) {
 	checkLiveExpectation(t, "live/juice-shop/run-discovery", expectation{
 		Found: liveKeys(s.findings(t)), Paths: paths, Records: len(recs),
 	})
-	alive := app.running() && app.alive(30*time.Second)
-	expectKnown(t, "live/juice-shop-exhausted-by-scan", !alive, "Juice Shop stopped answering after discovery")
+	requireTargetSurvived(t, app)
 }
 
 // `run spidering`: the browser crawl reaches the SPA's API calls that no
@@ -310,8 +308,7 @@ func TestLive_JuiceShop_StatelessScan(t *testing.T) {
 // machine (known-issue-scan needs the nuclei template corpus, external
 // harvest queries public archives). Discovery and spidering are time-capped
 // and the rate is typed so discovery is paced too (an untyped default leaves
-// it unpaced — see discovery/ignores-default-rate-limit — and Juice Shop does
-// not survive that). The run must reach dynamic assessment and find the
+// it unpaced — see discovery/ignores-default-rate-limit). The run must reach dynamic assessment and find the
 // search endpoint's SQL injection through the phases alone: no target hint.
 func TestLive_JuiceShop_NativeScan(t *testing.T) {
 	app := startLive(t, juiceShop)
@@ -324,6 +321,9 @@ func TestLive_JuiceShop_NativeScan(t *testing.T) {
 		c.withBrowser(t)
 	}
 	r := c.run(t, 25*time.Minute, args...)
+	// Before the document checks: a scan that lost its target fails them too,
+	// and this says why.
+	requireTargetSurvived(t, app)
 	doc, reasons := requireDoc(t, r, append(capped, database.ReasonEdgeBlocked, database.ReasonScanBudget, database.ReasonPersistence)...)
 	t.Logf("native scan: status=%s completeness=%s reasons=%v in %vms; %d requests through the proxy",
 		str(doc, "status"), str(doc, "completeness"), doc["reasons"], doc["duration_ms"], app.Lab.Ledger.Count(proxyName))
@@ -339,25 +339,18 @@ func TestLive_JuiceShop_NativeScan(t *testing.T) {
 	expectKnown(t, "budget/persistence-stop-reason", reasons[database.ReasonPersistence],
 		"the budget-curtailed native scan lost writes (persistence_incomplete)")
 
-	survived := app.running() && app.alive(30*time.Second)
-	if expectKnown(t, "live/juice-shop-exhausted-by-scan", !survived, "Juice Shop stopped answering after the native scan") {
-		t.Skip("the target died mid-scan; its results say nothing about the scanner")
-	}
-
 	s := openStore(t, c.db)
 	recs := s.records(t, database.QueryFilters{})
 	fs := s.findings(t)
 	keys := liveKeys(atLeastLow(fs))
 	t.Logf("%d records, %d findings; Low+: %v", len(recs), len(fs), keys)
 	if findBrowser() != "" {
-		missed := !slices.Contains(keys, "class:sqli@/rest/products/search")
-		expectKnown(t, "live/native-scan-misses-search-sqli", missed,
-			"the native scan did not find the search SQLi via spidering → dynamic assessment (budget: %v)", reasons[database.ReasonScanBudget])
+		assert.Contains(t, keys, "class:sqli@/rest/products/search",
+			"spidering → dynamic assessment must find the search SQLi")
 	}
 	checkLiveExpectation(t, "live/juice-shop/native-scan", expectation{
 		Found: keys, Paths: answeredPaths(recs), Records: len(recs),
 	})
-	requireTargetSurvived(t, app)
 }
 
 // --- VAmPI --------------------------------------------------------------------

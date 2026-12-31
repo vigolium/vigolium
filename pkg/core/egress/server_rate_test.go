@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -74,34 +75,36 @@ func drive(t *testing.T, g *Gate, hosts []string, workers int, d time.Duration) 
 const slack = 6
 
 func TestServerRatesPacePerServerAndInAll(t *testing.T) {
-	const perServer, inAll = 50, 200
-	table := map[string]string{}
-	var hosts []string
-	for i := range 8 {
-		h := fmt.Sprintf("h%d", i)
-		hosts = append(hosts, h)
-		table[h] = fmt.Sprintf("10.0.0.%d", i)
-	}
-	g := New(Config{
-		Rate:    rate.NewLimiter(inAll, perServer),
-		Servers: NewServerRates(perServer, addrTable(table)),
-	})
-	sent := drive(t, g, hosts, 10, 1500*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) { // fake time: no slow machine can shift the timers
+		const perServer, inAll = 50, 200
+		table := map[string]string{}
+		var hosts []string
+		for i := range 8 {
+			h := fmt.Sprintf("h%d", i)
+			hosts = append(hosts, h)
+			table[h] = fmt.Sprintf("10.0.0.%d", i)
+		}
+		g := New(Config{
+			Rate:    rate.NewLimiter(inAll, perServer),
+			Servers: NewServerRates(perServer, addrTable(table)),
+		})
+		sent := drive(t, g, hosts, 10, 1500*time.Millisecond)
 
-	var all []time.Time
-	for _, h := range hosts {
-		all = append(all, sent[h]...)
-		if got := maxLevel(sent[h], perServer); got > perServer+slack {
-			t.Errorf("%s got a burst of %.0f over %d/s, want at most %d", h, got, perServer, perServer)
+		var all []time.Time
+		for _, h := range hosts {
+			all = append(all, sent[h]...)
+			if got := maxLevel(sent[h], perServer); got > perServer+slack {
+				t.Errorf("%s got a burst of %.0f over %d/s, want at most %d", h, got, perServer, perServer)
+			}
+			// 350 tokens in 1.5s over 8 servers: 44 each.
+			if n := len(sent[h]); n < 30 {
+				t.Errorf("%s got %d attempts, want an equal share of about 44", h, n)
+			}
 		}
-		// 350 tokens in 1.5s over 8 servers: 44 each.
-		if n := len(sent[h]); n < 30 {
-			t.Errorf("%s got %d attempts, want an equal share of about 44", h, n)
+		if got := maxLevel(all, inAll); got > perServer+slack {
+			t.Errorf("the scan sent a burst of %.0f over %d/s, want at most %d", got, inAll, perServer)
 		}
-	}
-	if got := maxLevel(all, inAll); got > perServer+slack {
-		t.Errorf("the scan sent a burst of %.0f over %d/s, want at most %d", got, inAll, perServer)
-	}
+	})
 }
 
 // Names on one address, names whose addresses overlap, and hosts with no known
@@ -115,7 +118,10 @@ func TestServerRatesOneRatePerAddress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const perServer = 40
 			g := New(Config{Servers: NewServerRates(perServer, addrTable(table))})
-			sent := drive(t, g, []string{"a", "b", "c"}, 5, 600*time.Millisecond)
+			var sent map[string][]time.Time
+			synctest.Test(t, func(t *testing.T) {
+				sent = drive(t, g, []string{"a", "b", "c"}, 5, 600*time.Millisecond)
+			})
 			var all []time.Time
 			for _, s := range sent {
 				all = append(all, s...)

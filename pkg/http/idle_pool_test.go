@@ -8,6 +8,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/core/network"
 	hostlimit "github.com/vigolium/vigolium/pkg/core/ratelimit"
 	"github.com/vigolium/vigolium/pkg/core/services"
+	"github.com/vigolium/vigolium/pkg/proxytarget"
 	"github.com/vigolium/vigolium/pkg/types"
 )
 
@@ -39,9 +40,11 @@ func idlePoolTransport(t *testing.T, maxPerHost, ceiling int, adaptive bool) *ht
 	if err != nil {
 		t.Fatalf("NewRequester: %v", err)
 	}
-	tr, ok := r.client.HTTPClient.Transport.(*http.Transport)
+	// Base, not a type assertion: a proxy variable in the environment wraps the
+	// transport.
+	tr, ok := proxytarget.Base(r.client.HTTPClient.Transport)
 	if !ok {
-		t.Fatalf("transport is %T, want *http.Transport", r.client.HTTPClient.Transport)
+		t.Fatalf("transport is %T, want an *http.Transport underneath", r.client.HTTPClient.Transport)
 	}
 	return tr
 }

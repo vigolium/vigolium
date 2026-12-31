@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -13,19 +14,24 @@ import (
 	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
-// lateModule is a per-request module that takes `delay` and returns one Firm
-// finding, optionally marking some of its requests refused.
+// lateModule is a per-request module that returns one Firm finding. A late one
+// keeps sending until the requester refuses it, which happens only once its
+// call has timed out.
 type lateModule struct {
 	activeStub
-	delay   time.Duration
-	refused bool
+	late bool
 }
 
 func (m *lateModule) ScanPerRequest(item *httpmsg.HttpRequestResponse, client *protohttp.Requester, _ *modules.ScanContext) ([]*output.ResultEvent, error) {
-	time.Sleep(m.delay)
-	if m.refused {
-		if cs := client.CallStats(); cs != nil {
-			cs.Refused.Add(1)
+	if m.late {
+		// Cancelled, so nothing goes on the wire before the refusal.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		for {
+			if _, _, err := client.ExecuteContext(ctx, item, protohttp.Options{}); errors.Is(err, protohttp.ErrRequestAbandoned) {
+				break
+			}
+			time.Sleep(time.Millisecond)
 		}
 	}
 	return []*output.ResultEvent{{
@@ -60,10 +66,9 @@ func runLateModule(t *testing.T, mod *lateModule, timeout time.Duration) []*outp
 // It had requests refused after the timeout, so the finding is
 // downgraded to Tentative with a note.
 func TestLateFindingHarvestedAsTentative(t *testing.T) {
-	mod := &lateModule{activeStub: activeStub{id: "late", scopes: modules.ScanScopeRequest, canProc: true},
-		delay: 300 * time.Millisecond, refused: true}
-	// Timeout 200ms, module needs 300ms: the harvester waits min(timeout, 30s).
-	got := runLateModule(t, mod, 200*time.Millisecond)
+	mod := &lateModule{activeStub: activeStub{id: "late", scopes: modules.ScanScopeRequest, canProc: true}, late: true}
+	// The harvester waits as long again as the timeout.
+	got := runLateModule(t, mod, time.Second)
 	if len(got) != 1 {
 		t.Fatalf("got %d results, want the late finding", len(got))
 	}

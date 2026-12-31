@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,9 +34,8 @@ import (
 // The live half of the kit: real vulnerable apps in Docker, driven through
 // the binary the way an operator runs them (`vigolium scan`, `vigolium run
 // <phase>`), with results read back from the run's own database file. Every
-// test gets a fresh container — a scan mutates and can exhaust the app (Juice
-// Shop runs out of heap after a discovery pass), and a shared container would
-// make one test's results depend on another's.
+// test gets a fresh container — a scan mutates the app, and a shared container
+// would make one test's results depend on another's.
 
 type liveSpec struct {
 	Name  string
@@ -48,13 +48,8 @@ type liveSpec struct {
 }
 
 var (
-	// Juice Shop keeps per-path metrics and grows ~110 MB per 1k requests; at
-	// Node's default 4 GB heap a scan's discovery pass exhausts it, and then
-	// the run measures the app's leak instead of the scanner. 8 GB of heap
-	// keeps it standing through a full scan. Pinned to a release: `latest`
-	// follows the development snapshots, which the golden paths do not track.
-	juiceShop = liveSpec{Name: "juice-shop", Image: "bkimminich/juice-shop:v20.4.0", Port: "3000", Ready: "/",
-		Env: map[string]string{"NODE_OPTIONS": "--max-old-space-size=8192"}}
+	juiceShop = liveSpec{Name: "juice-shop", Image: lab.JuiceShopImage, Port: "3000", Ready: "/",
+		Setup: func(t *testing.T, base string) { require.NoError(t, lab.SettleJuiceShop(base)) }}
 	vampi = liveSpec{Name: "vampi", Image: "erev0s/vampi:latest", Port: "5000", Ready: "/",
 		Setup: func(t *testing.T, base string) {
 			// The app answers / before its database layer is ready; retry.
@@ -176,12 +171,6 @@ func (a *liveApp) memMiB() int {
 	return -1
 }
 
-// running reports whether the container process is still up.
-func (a *liveApp) running() bool {
-	st, err := a.container.State(context.Background())
-	return err == nil && st.Running
-}
-
 // --- reading a run's results back -----------------------------------------
 
 // store opens the database file a binary run wrote.
@@ -234,11 +223,19 @@ func answeredPaths(recs []*database.HTTPRecord) []string {
 //   - who is the module's vuln class ("class:sqli") when it declares one —
 //     which of sqli-error-based / sqli-boolean-blind claims a parameter first
 //     is scheduling, not behavior (one finding per param and class);
-//   - API version segments are generalized (/v2/api-docs ≡ /v3/api-docs).
+//   - API version segments are generalized (/v2/api-docs ≡ /v3/api-docs);
+//   - a finding counts at every URL it matched: findings with the same
+//     extracted value are grouped into one, and which of them heads the group
+//     (/ftp or /ftp/quarantine) is whichever was scanned first.
 func liveKeys(fs []*database.Finding) []string {
-	return sortedSet(fs, func(f *database.Finding) string {
-		return liveWho(f.ModuleID) + "@" + versionSeg.ReplaceAllString(findingPath(f), "/v*/")
-	})
+	var keys []string
+	for _, f := range fs {
+		for _, u := range append([]string{f.URL}, f.MatchedAt...) {
+			keys = append(keys, liveWho(f.ModuleID)+"@"+versionSeg.ReplaceAllString(urlPath(u), "/v*/"))
+		}
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 var versionSeg = regexp.MustCompile(`/v[0-9]+/`)
