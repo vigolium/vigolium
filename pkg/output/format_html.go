@@ -441,6 +441,10 @@ func newReportArrayWriter(w byteWriter, meta HTMLReportMeta) *reportArrayWriter 
 // the first call and a ',' separator on subsequent ones). Redaction runs before
 // trimming: trimming may cut a raw request in the middle, and redaction must
 // see the whole header block.
+//
+// A record that can hand over its bodies (ReportRecord) takes a shorter route to
+// the same bytes: its raw messages are never encoded, and its bodies only once
+// they are trimmed.
 func (a *reportArrayWriter) add(item any) error {
 	if !a.started {
 		if err := a.w.WriteByte('['); err != nil {
@@ -448,6 +452,14 @@ func (a *reportArrayWriter) add(item any) error {
 		}
 		a.started = true
 	} else if err := a.w.WriteByte(','); err != nil {
+		return err
+	}
+	if rec, ok := reportRecord(item); ok {
+		b, err := a.renderRecord(rec)
+		if err != nil {
+			return err
+		}
+		_, err = a.w.Write(b)
 		return err
 	}
 	b, err := json.Marshal(item)
@@ -459,6 +471,59 @@ func (a *reportArrayWriter) add(item any) error {
 	}
 	_, err = a.w.Write(trimReportItemJSON(b, &a.budget, &a.stats))
 	return err
+}
+
+// ReportRecord is implemented by an http_record payload that can hand over its
+// request and response bodies beside its JSON, instead of base64-encoded inside
+// it.
+type ReportRecord interface {
+	// ReportJSON returns the record as a JSON object without raw_request,
+	// raw_response, request_body and response_body, and the two bodies.
+	ReportJSON() (fields, reqBody, respBody []byte, err error)
+}
+
+// reportRecord returns the ReportRecord inside an http_record export envelope.
+func reportRecord(item any) (ReportRecord, bool) {
+	env, ok := item.(interface {
+		EnvelopeTyper
+		EnvelopeData() any
+	})
+	if !ok || env.EnvelopeType() != "http_record" {
+		return nil, false
+	}
+	rec, ok := env.EnvelopeData().(ReportRecord)
+	return rec, ok
+}
+
+// renderRecord returns the bytes redactReportItemJSON and trimReportItemJSON
+// produce for the record's marshaled envelope. Bodies are not redacted there
+// either, so taking them out of the JSON does not hide anything from the redactor.
+func (a *reportArrayWriter) renderRecord(rec ReportRecord) ([]byte, error) {
+	fields, reqBody, respBody, err := rec.ReportJSON()
+	if err != nil {
+		return nil, err
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(fields, &data); err != nil {
+		return nil, err
+	}
+	if a.redact {
+		redactReportRecordData(data, a.redactExtra)
+	}
+	// The response goes first, as in trimReportRecordJSON: the order decides
+	// which body gets the last of the budget.
+	for _, m := range []struct {
+		name string
+		body []byte
+	}{{"response", respBody}, {"request", reqBody}} {
+		if len(m.body) == 0 {
+			continue
+		}
+		if !setTrimmedReportBody(data, m.name, m.body, &a.budget, &a.stats) {
+			data[m.name+"_body"], _ = json.Marshal(m.body)
+		}
+	}
+	return json.Marshal(map[string]any{"type": "http_record", "data": data})
 }
 
 // close writes the terminating ']', emitting an empty array when no items were
@@ -816,8 +881,8 @@ func trimReportRecordJSON(raw []byte, env map[string]json.RawMessage, budget *in
 		// raw_response duplicates the body a second time.
 		delete(data, "raw_request")
 		delete(data, "raw_response")
-		trimReportBodyField(data, "response_body", "response_content_type", "response_body_trimmed", "response_body_note", budget, stats)
-		trimReportBodyField(data, "request_body", "request_content_type", "request_body_trimmed", "request_body_note", budget, stats)
+		trimReportBodyField(data, "response", budget, stats)
+		trimReportBodyField(data, "request", budget, stats)
 		return true // always rewrites — the raw_* copies are always dropped
 	})
 }
@@ -907,12 +972,11 @@ func appendTrimNote(body, note string) string {
 	return body + "\n…[" + note + "]"
 }
 
-// trimReportBodyField caps the named base64 body field in data (in place),
-// setting the trimmed-flag and note fields when it shortens or drops the body.
-// When the body is kept unchanged the original RawMessage is left in place — no
-// decode/re-encode round-trip.
-func trimReportBodyField(data map[string]json.RawMessage, bodyKey, ctKey, trimmedKey, noteKey string, budget *int64, stats *reportTrimStats) {
-	rawBody, ok := data[bodyKey]
+// trimReportBodyField caps the base64 body field of message ("request" or
+// "response") in data (in place). When the body is kept unchanged the original
+// RawMessage is left in place — no decode/re-encode round-trip.
+func trimReportBodyField(data map[string]json.RawMessage, message string, budget *int64, stats *reportTrimStats) {
+	rawBody, ok := data[message+"_body"]
 	if !ok {
 		return
 	}
@@ -920,18 +984,27 @@ func trimReportBodyField(data map[string]json.RawMessage, bodyKey, ctKey, trimme
 	if err := json.Unmarshal(rawBody, &body); err != nil || len(body) == 0 {
 		return
 	}
+	setTrimmedReportBody(data, message, body, budget, stats)
+}
+
+// setTrimmedReportBody applies the body caps to message's body and, when they
+// shorten or drop it, stores what is left with the trimmed-flag and note fields.
+// It reports whether it did; a body kept whole is charged to the budget and left
+// to the caller.
+func setTrimmedReportBody(data map[string]json.RawMessage, message string, body []byte, budget *int64, stats *reportTrimStats) bool {
 	var ct string
-	if v, ok := data[ctKey]; ok {
+	if v, ok := data[message+"_content_type"]; ok {
 		_ = json.Unmarshal(v, &ct)
 	}
 
 	newBody, trimmed, note := trimReportBody(body, ct, budget, stats)
 	if !trimmed {
-		return // unchanged — leave the original base64 in place
+		return false
 	}
-	data[bodyKey], _ = json.Marshal(newBody)
-	data[trimmedKey], _ = json.Marshal(true)
-	data[noteKey], _ = json.Marshal(note)
+	data[message+"_body"], _ = json.Marshal(newBody)
+	data[message+"_body_trimmed"], _ = json.Marshal(true)
+	data[message+"_body_note"], _ = json.Marshal(note)
+	return true
 }
 
 // trimReportBody decides how much of a single body to keep inline. Binary
