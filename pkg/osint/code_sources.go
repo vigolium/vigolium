@@ -130,7 +130,7 @@ func askJSON(ctx context.Context, q *sourceQuery, rawURL string, headers map[str
 	if err := q.pace.wait(ctx); err != nil {
 		return err
 	}
-	return getJSONRetry(ctx, q.http, rawURL, headers, out, retryPolicy{attempts: 3, limitWait: 5 * time.Second, errorWait: time.Second})
+	return getJSONRetry(ctx, q.http, rawURL, headers, out, retryPolicy{attempts: 2, limitWait: 3 * time.Second, errorWait: time.Second})
 }
 
 // --- code hosts ---
