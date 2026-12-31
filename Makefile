@@ -1,4 +1,4 @@
-.PHONY: build build-full build-prof build-embedded build-all snapshot public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-agent test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs release-verify release-sign bump-version npm-build npm-pack npm-publish
+.PHONY: build build-full build-prof build-embedded build-all snapshot public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-agent test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race fuzz test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs release-verify release-sign bump-version npm-build npm-pack npm-publish
 # Phony targets defined in their own sections below (declared here so a stray
 # same-named file can never shadow them).
 .PHONY: all build-linux build-darwin build-windows deps-chrome-cft sync-platform sync-skills \
@@ -169,6 +169,22 @@ test: install-gotestsum ensure-jstangle
 test-race: install-gotestsum ensure-jstangle
 	@echo "$(PREFIX) Running tests with race detector..."
 	$(TESTCMD) $(TESTFLAGS) -race -timeout 30m $$(go list ./... | grep -Ev '$(GOLIST_EXCLUDE)')
+
+# Run every native fuzz target for FUZZTIME each, one at a time. FUZZPKG narrows
+# the packages, e.g. make fuzz FUZZTIME=5m FUZZPKG=./pkg/httpmsg/...
+# Go saves a crasher under the package's testdata/fuzz/, where `go test` replays it.
+FUZZTIME ?= 30s
+FUZZPKG ?= ./pkg/... ./internal/...
+FUZZPARALLEL ?= 2
+fuzz: ensure-jstangle
+	@failed=0; \
+	for dir in $$(go list -f '{{.Dir}}' $(FUZZPKG)); do \
+		for name in $$(cat "$$dir"/*_test.go 2>/dev/null | sed -n 's/^func \(Fuzz[A-Za-z0-9_]*\)(f \*testing\.F).*/\1/p'); do \
+			echo "$(PREFIX) $$name ($$dir)"; \
+			go test -run '^$$' -fuzz "^$$name\$$" -fuzztime $(FUZZTIME) -parallel $(FUZZPARALLEL) "$$dir" || failed=1; \
+		done; \
+	done; \
+	exit $$failed
 
 # Run unit tests (excludes integration, e2e; see GOLIST_EXCLUDE for what's filtered)
 test-unit: install-gotestsum ensure-jstangle
@@ -1765,6 +1781,7 @@ help:
 	@echo "\033[33m  TEST\033[0m"
 	@echo "    make test             Run all tests"
 	@echo "    make test-race        Run all tests with race detector"
+	@echo "    make fuzz             Run the native fuzz targets (FUZZTIME=30s each; FUZZPKG narrows them)"
 	@echo "    make test-unit        Run unit tests (fast, no external deps)"
 	@echo "    make test-integration Run integration tests (XSS gym benchmark)"
 	@echo "    make test-browser-conformance  Browser crawler integration contracts (needs a local Chrome/Chromium)"
