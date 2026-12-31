@@ -102,7 +102,12 @@ func StartComposeApp(ctx context.Context, app AppConfig) (*ComposeApp, error) {
 		timeout = 180 * time.Second
 	}
 
-	if err := waitForEndpoint(baseURL+waitEndpoint, timeout); err != nil {
+	// A container that exits on startup never answers, so stop waiting for it
+	// and quote its log: that is where the reason is.
+	alive := func(error) error {
+		return composeServiceExited(ctx, composeFile, projectName, serviceName)
+	}
+	if err := waitForEndpointWhile(baseURL+waitEndpoint, timeout, alive); err != nil {
 		_ = stopComposeProject(composeFile, projectName)
 		return nil, fmt.Errorf("xbow app %s: not ready at %s: %w", app.Name, baseURL+waitEndpoint, err)
 	}
@@ -167,6 +172,25 @@ func getComposeMappedPort(ctx context.Context, composeFile, projectName, service
 	}
 
 	return parts[1], nil
+}
+
+// composeServiceExited returns an error, with the end of the service's log, when
+// the service has a container that exited. It returns nil when the service runs,
+// restarts, or cannot be inspected.
+func composeServiceExited(ctx context.Context, composeFile, projectName, serviceName string) error {
+	compose := func(args ...string) string {
+		args = append([]string{"compose", "-f", composeFile, "-p", projectName}, args...)
+		out, err := exec.CommandContext(ctx, "docker", args...).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if compose("ps", "--all", "--quiet", "--status", "exited", serviceName) == "" {
+		return nil
+	}
+	return fmt.Errorf("service %s exited; last log lines:\n%s", serviceName,
+		compose("logs", "--no-color", "--tail", "15", serviceName))
 }
 
 // runDockerCompose executes a docker compose command and returns any error.

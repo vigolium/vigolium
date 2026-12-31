@@ -83,10 +83,13 @@ jobs:
           build-cache: unit
           save-build-cache: "true"
 
+      # -vet=off here and in the race job: the lint job runs all of go vet over
+      # the same packages, and vetting them again costs about a quarter of the
+      # CPU time that building and linking a test package takes.
       # -count=1 because the restored build cache also holds test results, and
       # a CI run must run the tests. pkg/cli is left to the next step.
       - name: Unit tests
-        run: go test -short -count=1 -coverprofile=coverage.out $(go list ./... | grep -Ev '/platform/|/node_modules/|/pkg/cli$')
+        run: go test -short -vet=off -count=1 -coverprofile=coverage.out $(go list ./... | grep -Ev '/platform/|/node_modules/|/pkg/cli$')
 
       # pkg/cli has about 1,400 tests that run one at a time, longer than any
       # other package, so it runs as four processes. Its profile joins the rest.
@@ -101,6 +104,15 @@ jobs:
       # test run). Reuses the same COVERAGE_MIN gate as `make test-ci`.
       - name: Enforce coverage floor
         run: make coverage-gate
+
+      # coverage-report adds its e2e leg to this profile, so the unit suite
+      # does not run a second time there.
+      - name: Upload unit coverage profile
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-unit
+          path: coverage.out
+          retention-days: 1
 
   race:
     name: Unit tests (race detector, ${{ matrix.group }})
@@ -139,10 +151,16 @@ jobs:
           case "$GROUP" in
             cli) build/scripts/test-shards.sh ./pkg/cli 4 -race; exit ;;
             modules) pkgs=$(grep -E '/pkg/modules(/|$)' <<<"$pkgs") ;;
-            rest) pkgs=$(grep -Ev '/pkg/modules(/|$)|/pkg/cli$' <<<"$pkgs") ;;
+            rest)
+              pkgs=$(grep -Ev '/pkg/modules(/|$)|/pkg/cli$' <<<"$pkgs")
+              # go test starts packages in the order given. These two take about
+              # five minutes each here, so they go first; started last, one of
+              # them runs on alone while the other cores wait.
+              slow='/pkg/(secretscan|database)$'
+              pkgs=$(grep -E "$slow" <<<"$pkgs"; grep -Ev "$slow" <<<"$pkgs") ;;
             *) echo "::error::unknown group $GROUP"; exit 1 ;;
           esac
-          go test -short -race -count=1 -timeout 20m -p 4 $pkgs
+          go test -short -race -vet=off -count=1 -timeout 20m -p 4 $pkgs
 
       - name: Show race reports
         if: failure()
@@ -297,7 +315,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           go vet $(go list ./... | grep -Ev '/platform/|/node_modules/')
-          go build -o vigolium-${{ matrix.goos }}-${{ matrix.goarch }}.exe ./cmd/vigolium
+          go build -tags nomsgpack -o vigolium-${{ matrix.goos }}-${{ matrix.goarch }}.exe ./cmd/vigolium
 
       - name: Upload binary for the runtime smoke test
         uses: actions/upload-artifact@v7
@@ -344,6 +362,7 @@ jobs:
 
   coverage-report:
     name: Combined coverage (report only)
+    needs: unit
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     # Report-only: this never gates a merge. The enforced floor lives in the
@@ -357,11 +376,15 @@ jobs:
 
       - name: Set up toolchain and jstangle
         uses: ./.github/actions/setup-vigolium
+
+      - name: Download unit coverage profile
+        uses: actions/download-artifact@v8
         with:
-          build-cache: unit
+          name: coverage-unit
+          path: unit-profile
 
       - name: Combined coverage report
-        run: make coverage-combined
+        run: make coverage-combined COVERAGE_UNIT_PROFILE=unit-profile/coverage.out
 
       - name: Upload combined coverage report
         if: always()
@@ -392,7 +415,7 @@ jobs:
       # Built without the release's -s -w, because govulncheck needs the symbol
       # table to tell which vulnerable functions the binary contains.
       - name: Build the binary to scan
-        run: go build -o "$RUNNER_TEMP/vigolium" ./cmd/vigolium
+        run: go build -tags nomsgpack -o "$RUNNER_TEMP/vigolium" ./cmd/vigolium
 
       - name: Run govulncheck
         run: build/scripts/vulncheck.sh "$RUNNER_TEMP/vigolium"
