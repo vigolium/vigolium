@@ -7,16 +7,24 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// `server -j` prints exactly one server.ready line on stdout once it is
-// bound, logs to stderr, records a pidfile; `server status` sees it and
-// `server stop` stops it.
-func TestServerMachineModeStatusStop(t *testing.T) {
-	st := seedC6Store(t)
+// machineServer is a `server -j` child that has printed its server.ready line.
+type machineServer struct {
+	cmd  *exec.Cmd
+	port int
+	// lines carries the rest of stdout and closes once the child is reaped.
+	lines <-chan string
+}
+
+// startMachineServer starts `server -j` on st and waits for its ready line.
+func startMachineServer(t *testing.T, st *c6Store) *machineServer {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +48,7 @@ func TestServerMachineModeStatusStop(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cmd.Process.Kill() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
 	// Drain stdout, then reap the child, so an exited server is not left a
 	// zombie that still looks alive to `server stop`.
@@ -50,8 +58,8 @@ func TestServerMachineModeStatusStop(t *testing.T) {
 		for sc.Scan() {
 			lines <- sc.Text()
 		}
-		close(lines)
 		_ = cmd.Wait()
+		close(lines)
 	}()
 	var ready map[string]any
 	select {
@@ -65,6 +73,16 @@ func TestServerMachineModeStatusStop(t *testing.T) {
 	if ready["type"] != "server.ready" || ready["auth"] != "none" || int(ready["pid"].(float64)) != cmd.Process.Pid {
 		t.Fatalf("server.ready = %v", ready)
 	}
+	return &machineServer{cmd: cmd, port: port, lines: lines}
+}
+
+// `server -j` prints exactly one server.ready line on stdout once it is
+// bound, logs to stderr, records a pidfile; `server status` sees it and
+// `server stop` stops it.
+func TestServerMachineModeStatusStop(t *testing.T) {
+	st := seedC6Store(t)
+	srv := startMachineServer(t, st)
+	port, lines := srv.port, srv.lines
 
 	code, out, errOut := st.run(t, "server", "status", "-j")
 	if code != 0 || !strings.Contains(out, `"running":true`) || !strings.Contains(out, `"health_pid_matches":true`) {
@@ -83,6 +101,28 @@ func TestServerMachineModeStatusStop(t *testing.T) {
 	}
 	if code, out, _ := st.run(t, "server", "stop", "--port", itoa(int64(port)), "-j"); code != 1 {
 		t.Fatalf("server stop with no server: exit %d\n%s", code, out)
+	}
+}
+
+// A SIGTERM sent the moment the server says it is ready gets the graceful
+// shutdown: the pidfile goes and the exit is clean.
+func TestServerSignalRightAfterReady(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM")
+	}
+	st := seedC6Store(t)
+	srv := startMachineServer(t, st)
+	if err := srv.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	for line := range srv.lines {
+		t.Fatalf("extra stdout line after server.ready: %q", line)
+	}
+	if !srv.cmd.ProcessState.Success() {
+		t.Errorf("server ended with %v, want a clean exit", srv.cmd.ProcessState)
+	}
+	if _, err := os.Stat(serverPidPathIn(st.home, srv.port)); !os.IsNotExist(err) {
+		t.Errorf("pidfile left after SIGTERM: %v", err)
 	}
 }
 
