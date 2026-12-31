@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `surface_reasons` on every record says why it got its `surface_score`: in `traffic -j`, the JSONL and CSV exports, the tree, and a `WHY` column when sorting by `surface_score`.
+- `traffic --unique` lists one row per page, with `similar_count`, so 500 hosts serving one login page take one row of a ranked sweep.
 - `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `ptr`, `cdn`, `cluster`, `related`, `tenant`, `dns`, `apps`, `code` and `keys`. It reads the API keys subfinder and uncover already have. On its own, and in `vigolium man recon`, it lists every source and whether it can run.
 - Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key.
 - `kit harvest -j` lists which sources failed and why (`source_errors`).
@@ -14,6 +16,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `surface_score` is weighted instead of a count of signals: exposed admin tools, debug pages, leaked files, API docs, VPN gateways and logins rank first; WAF blocks, parked domains, default pages, maintenance and empty pages rank last. Thresholds such as `--min-surface 50` need another look.
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
 - `-h` prints at most 10 examples and points to `vigolium man` for the rest.
 - `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.
@@ -22,6 +25,10 @@ All notable changes to this project will be documented in this file.
 
 - The Wayback Machine is no longer asked again after it refuses a domain with a 403.
 - AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result.
+
+### Performance
+
+- Scoring a page reads it once, and only the head and tail of a large one; the score update at the end of a scan rewrites only the records whose score changed.
 
 ## [v0.6.2] - 2026-12-31
 

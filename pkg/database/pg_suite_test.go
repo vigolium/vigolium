@@ -97,6 +97,8 @@ var coreRepositoryScenarios = []struct {
 	{"DuplicateLookupMatchesReference", scenarioDuplicateLookupMatchesReference},
 	{"DuplicateLookupReadsOnlyMatches", scenarioDuplicateLookupReadsOnlyMatches},
 	{"WordPressURLs", scenarioWordPressURLs},
+	{"UniquePages", scenarioUniquePages},
+	{"UpdateSurface", scenarioUpdateSurface},
 }
 
 func TestCoreRepository_SQLite(t *testing.T) {

@@ -192,10 +192,7 @@ func (qb *QueryBuilder) KeysetOrder() string { return qb.keysetOrder().identity(
 func (qb *QueryBuilder) ExecutePage(ctx context.Context, after *Keyset) ([]*HTTPRecord, int64, bool, error) {
 	order := qb.keysetOrder()
 	records := make([]*HTTPRecord, 0)
-	query := qb.db.NewSelect().Model(&records)
-	if qb.omitBodies {
-		query = query.ExcludeColumn(recordBodyColumns...)
-	}
+	query := qb.selectRecords(qb.db.NewSelect().Model(&records))
 	qb.applyFilters(query)
 	order.after(query, after)
 	order.apply(query)
@@ -286,10 +283,7 @@ func (p *RecordPager) Next(ctx context.Context) ([]*HTTPRecord, error) {
 		return nil, nil
 	}
 	records := make([]*HTTPRecord, 0, max(n, 0))
-	query := p.qb.db.NewSelect().Model(&records)
-	if p.qb.omitBodies {
-		query = query.ExcludeColumn(recordBodyColumns...)
-	}
+	query := p.qb.selectRecords(p.qb.db.NewSelect().Model(&records))
 	p.qb.applyFilters(query)
 	p.order.after(query, p.after)
 	p.order.apply(query)

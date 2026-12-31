@@ -656,7 +656,7 @@ var (
 		"uuid", "method", "url", "host", "status_code",
 		"response_content_type", "response_content_length", "response_time_ms",
 		"response_words", "source", "scan_uuid", "sent_at", "response_title", "ip",
-		"risk_score", "surface_score", "is_authenticated", "technology", "remarks",
+		"risk_score", "surface_score", "surface_reasons", "similar_count", "is_authenticated", "technology", "remarks",
 		"body_compaction", "response_decoded_from", "request", "response",
 		// Emitted only when --fields names them: uuid_short is the resolvable
 		// 8-character prefix (record_ref.go), response_headers the response's
@@ -793,6 +793,13 @@ func compactRecordView(rec *database.HTTPRecord, opts agentViewOptions) map[stri
 	}
 	if rec.SurfaceScore != 0 {
 		m["surface_score"] = rec.SurfaceScore
+	}
+	if len(rec.SurfaceReasons) > 0 {
+		m["surface_reasons"] = rec.SurfaceReasons
+	}
+	// Present only on a --unique listing.
+	if rec.SimilarCount > 0 {
+		m["similar_count"] = rec.SimilarCount
 	}
 	if rec.IsAuthenticated {
 		m["is_authenticated"] = true

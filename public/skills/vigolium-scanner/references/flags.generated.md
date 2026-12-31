@@ -906,7 +906,7 @@ List database records (default: http_records)
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--method` | - | stringSlice | - | Filter records by HTTP method (can be specified multiple times) |
 | `--min-risk` | - | int | `0` | Show only records with risk score at or above this value |
-| `--min-surface` | - | int | `0` | Show only records with attack-surface score at or above this value (0-100, percent of the attack-surface signals present) |
+| `--min-surface` | - | int | `0` | Show only records with attack-surface score at or above this value (0-100, weighted: about 25 and up is a page worth opening) |
 | `--module-type` | - | string | - | Filter findings by module type (active, passive, nuclei, agent, source-tools, oast, extension) |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--offset` | - | int | `0` | Number of records to skip before displaying |
@@ -3699,7 +3699,7 @@ Browse or replay HTTP traffic (alias: db ls --table http_records)
 | `--save-to-vigolium-db` | - | bool | `false` | Persist the live Burp records selected by the active filters into the database |
 | `--scan-uuid` | - | string | - | **(overrides the global `--scan-uuid`)** Only records first stored by this scan (http_records.scan_uuid; a record deduplicated against an earlier scan keeps that scan's uuid) |
 | `--search` | - | stringArray | - | Search across URL, path, and the raw request/response (headers + body); repeatable, AND-combined (each term further narrows) |
-| `--sort` | - | string | `created_at` | Sort by: uuid, created_at, sent_at, method, status, time |
+| `--sort` | - | string | `created_at` | Sort by: uuid, created_at, sent_at, method, status, time, risk_score, surface_score (what to look at first; the table then says why) |
 | `--source` | - | string | - | Filter by record source (e.g. burp, caido, scanner, probe, ingest-cli, ingest-server, ingest-proxy, seed) |
 | `--stateless` | `-S` | bool | `false` | Read from --db (a .jsonl export or standalone .sqlite) with project scoping off; never writes to your project DB |
 | `--status` | - | intSlice | - | Filter by HTTP status code (repeatable, e.g. --status 200 --status 404) |
@@ -3708,6 +3708,7 @@ Browse or replay HTTP traffic (alias: db ls --table http_records)
 | `--to` | - | string | - | Show records at or before this time — 2d, 12h, 30m, today, yesterday, 2026-08-05, "2026-08-05 14:30", or RFC3339; a time without a zone is local, results print in UTC; a bare date covers the whole day (alias: --until) |
 | `--tree` | - | bool | `false` | Display as host/path hierarchy tree |
 | `--tui` | - | bool | `false` | Open interactive TUI (arrow keys to navigate, enter to view details, c to copy id) |
+| `--unique` | - | bool | `false` | List one record per page: copies of a page (same status, markup and wording on any host or path) become one row, the first in the --sort order, with similar_count saying how many there are |
 | `--url` | - | stringArray | - | Select records whose URL matches EXACTLY (repeatable; OR-ed). Compared against the stored URL with no normalization — use --path or --search for substring matching |
 | `--uuid` | - | stringSlice | - | Select exact stored record(s) by UUID or unique 8+ char prefix (repeatable/comma-separated). Applied before pagination, so a match is never missed because it fell outside -n (alias: --record-uuid) |
 | `--with-browser` | - | bool | `false` | Replay each URL through a real browser routed via --proxy (--replay), so Burp captures browser-driven traffic |

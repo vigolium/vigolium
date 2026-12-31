@@ -22,6 +22,7 @@ package dashboardsig
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/types/severity"
@@ -286,6 +287,10 @@ var spaShellMarkers = []string{
 	"__sveltekit", "/_app/immutable/",
 	"/static/js/main.", "serviceworker.register", "navigator.serviceworker",
 }
+
+// SPAShellMarkers returns the lowercase markers LooksLikeSPAShellLower looks for,
+// for a caller that finds them in one pass with its own literals.
+func SPAShellMarkers() []string { return slices.Clone(spaShellMarkers) }
 
 // LooksLikeSPAShell reports whether body is a single-page-app HTML shell. The
 // active prober uses it to skip hosts that client-side-route every path to the

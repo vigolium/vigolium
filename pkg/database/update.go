@@ -37,6 +37,8 @@ func (r *Repository) UpdateRecordResponse(ctx context.Context, uuid string, upda
 		// The caller's bytes are stored as given, so nothing was decoded.
 		Set("response_decoded_from = NULL").
 		Set("response_hash = ?", update.ResponseHash).
+		// Described the response this row used to hold; unknown is its own group.
+		Set("response_shape = NULL").
 		Set("response_time_ms = ?", update.ResponseTimeMs).
 		// Derived from the bytes being written rather than taken from the caller,
 		// so it cannot describe the response this row used to hold: a replayed
@@ -94,6 +96,7 @@ func (r *Repository) BackfillRecordResponse(ctx context.Context, uuid string, rr
 		Set("response_decoded_from = NULLIF(?, '')", rec.ResponseDecodedFrom).
 		Set("response_hash = ?", rec.ResponseHash).
 		Set("response_norm_hash = ?", rec.ResponseNormHash).
+		Set("response_shape = ?", rec.ResponseShape).
 		Set("response_words = ?", rec.ResponseWords).
 		Set("response_title = ?", rec.ResponseTitle).
 		Set("response_location = ?", rec.ResponseLocation).

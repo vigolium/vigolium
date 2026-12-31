@@ -602,7 +602,7 @@ func exportRaw(ctx context.Context, src *dbExportSource, out io.Writer) error {
 // since paths, sources and remarks come from scanned traffic.
 func exportCSV(ctx context.Context, src *dbExportSource, out io.Writer) error {
 	cw := output.NewSafeCSVWriter(out)
-	if err := cw.Write([]string{"uuid", "hostname", "port", "method", "path", "status_code", "response_time_ms", "content_type", "source", "risk_score", "surface_score", "remarks", "created_at"}); err != nil {
+	if err := cw.Write([]string{"uuid", "hostname", "port", "method", "path", "status_code", "response_time_ms", "content_type", "source", "risk_score", "surface_score", "surface_reasons", "remarks", "created_at"}); err != nil {
 		return err
 	}
 	if err := src.each(ctx, func(rec *database.HTTPRecord) error {
@@ -624,6 +624,7 @@ func exportCSV(ctx context.Context, src *dbExportSource, out io.Writer) error {
 			rec.Source,
 			strconv.Itoa(rec.RiskScore),
 			strconv.Itoa(rec.SurfaceScore),
+			strings.Join(rec.SurfaceReasons, "; "),
 			strings.Join(rec.Remarks, "; "),
 			rec.CreatedAt.Format(time.RFC3339),
 		})

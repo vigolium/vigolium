@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,6 +77,14 @@ var allTrafficColumns = []columnDef{
 	{"REQ_HEADERS", func(r *database.HTTPRecord) string { return formatHeaders(r.RequestHeadersMap(), 40) }, 40, true},
 	{"RESP_HEADERS", func(r *database.HTTPRecord) string { return formatHeaders(r.ResponseHeadersMap(), 40) }, 40, true},
 	{"SOURCE", func(r *database.HTTPRecord) string { return r.Source }, 20, false},
+	{"SURFACE", func(r *database.HTTPRecord) string { return strconv.Itoa(r.SurfaceScore) }, 7, false},
+	{"WHY", func(r *database.HTTPRecord) string { return surfaceWhy(r) }, 45, false},
+	{"SIMILAR", func(r *database.HTTPRecord) string {
+		if r.SimilarCount > 1 {
+			return fmt.Sprintf("x%d", r.SimilarCount)
+		}
+		return ""
+	}, 7, false},
 	{"REMARKS", func(r *database.HTTPRecord) string {
 		return clicommon.Truncate(strings.Join(r.Remarks, ", "), 40)
 	}, 40, false},
@@ -83,6 +92,29 @@ var allTrafficColumns = []columnDef{
 
 // defaultTrafficColumns are shown when no --columns flag is provided.
 var defaultTrafficColumnNames = []string{"HOST", "METHOD", "PATH", "STATUS", "CONTENT_TYPE", "SIZE", "WORDS", "TITLE", "SOURCE"}
+
+// trafficColumnsShown is defaultTrafficColumnNames plus the columns that explain
+// this listing: why a row ranks where it does when the listing is ordered by
+// surface score, and how many records a --unique row stands for.
+func trafficColumnsShown() []string {
+	names := slices.Clone(defaultTrafficColumnNames)
+	if trafficSort == "surface_score" || trafficSort == "surface" {
+		names = append(names, "SURFACE", "WHY")
+	}
+	if trafficUnique {
+		names = append(names, "SIMILAR")
+	}
+	return names
+}
+
+// surfaceWhyMax is how many reasons a table or tree line shows. They are stored
+// strongest first; -j has them all.
+const surfaceWhyMax = 3
+
+// surfaceWhy renders the strongest reasons behind a record's surface score.
+func surfaceWhy(r *database.HTTPRecord) string {
+	return strings.Join(r.SurfaceReasons[:min(surfaceWhyMax, len(r.SurfaceReasons))], ",")
+}
 
 var (
 	// Shared filter flags (PersistentFlags)
@@ -123,6 +155,9 @@ var (
 	// trafficAll lifts the -n/--limit cap so every matched record is
 	// listed/replayed. Most useful with --replay to re-send all stored traffic.
 	trafficAll bool
+
+	// trafficUnique lists one record per page (--unique).
+	trafficUnique bool
 
 	// trafficUUIDs selects exact stored records by UUID (--uuid).
 	trafficUUIDs []string
@@ -186,7 +221,7 @@ func init() {
 	pf.StringVar(&trafficSource, "source", "", "Filter by record source (e.g. burp, caido, scanner, probe, ingest-cli, ingest-server, ingest-proxy, seed)")
 	pf.StringVar(&trafficScanUUID, "scan-uuid", "", "Only records first stored by this scan (http_records.scan_uuid; a record deduplicated against an earlier scan keeps that scan's uuid)")
 	registerTrafficTagFlag(pf)
-	pf.StringVar(&trafficSort, "sort", "created_at", "Sort by: uuid, created_at, sent_at, method, status, time")
+	pf.StringVar(&trafficSort, "sort", "created_at", "Sort by: uuid, created_at, sent_at, method, status, time, risk_score, surface_score (what to look at first; the table then says why)")
 	pf.BoolVar(&trafficAsc, "asc", false, "Sort in ascending order (default: descending)")
 	pf.IntVarP(&trafficLimit, "limit", "n", 100, "Maximum records to display")
 	pf.IntVar(&trafficOffset, "offset", 0, "Number of records to skip (for pagination)")
@@ -208,6 +243,8 @@ func init() {
 	f.StringVar(&globalGlobDB, "glob-db", "", "Read across a glob of result files merged into one temporary DB (e.g. --glob-db 'scans/*.sqlite'); implies -S")
 	f.BoolVar(&globalGlobStrict, "glob-strict", false, "Fail the read on the first --glob-db source that cannot be imported, instead of skipping it with a warning")
 	registerTSVFlags(f)
+	f.BoolVar(&trafficUnique, "unique", false,
+		"List one record per page: copies of a page (same status, markup and wording on any host or path) become one row, the first in the --sort order, with similar_count saying how many there are")
 	f.BoolVar(&trafficExcludeNotFound, "exclude-not-found", false,
 		"Drop records that are their origin's not-found page: a 404/410, or a response matching the not-found baseline 'vigolium fingerprint' stored (applied to the returned page)")
 	f.StringSliceVar(&trafficColumns, "columns", nil, "Columns to show (comma-separated, e.g. HOST,METHOD,PATH,STATUS)")
@@ -314,6 +351,9 @@ func runTraffic(cmd *cobra.Command, args []string) error {
 	}
 	if err := validateListCursorFlags(trafficCursor, trafficOffset); err != nil {
 		return err
+	}
+	if trafficUnique && trafficBurpBridgeURL != "" {
+		return usageErrorf("--unique groups the stored records only; it cannot be combined with --burp-bridge-url")
 	}
 
 	// Built once, up front: the filters are a pure function of the flags and the
@@ -594,6 +634,7 @@ func buildTrafficFilters(fuzzyTerm string) (database.QueryFilters, error) {
 		ExcludeBodySearch:   trafficExcludeBody,
 		Limit:               limit,
 		Offset:              trafficOffset,
+		UniquePages:         trafficUnique,
 		SortBy:              trafficSort,
 		SortAsc:             trafficAsc,
 	}, nil
@@ -703,6 +744,9 @@ func printActiveTrafficFilters(filters database.QueryFilters, fuzzyTerm string) 
 	s.add("exclude-body", filters.ExcludeBodySearch)
 	s.add("source", filters.Source)
 	s.add("scan-uuid", filters.ScanUUID)
+	if filters.UniquePages {
+		s.add("unique", "page")
+	}
 	if filters.DateFrom != nil {
 		s.add("from", clicommon.FormatTimeFilter(*filters.DateFrom))
 	}
@@ -737,7 +781,7 @@ func resolveColumns(include, exclude []string) []columnDef {
 
 	// Start with defaults
 	var cols []columnDef
-	for _, name := range defaultTrafficColumnNames {
+	for _, name := range trafficColumnsShown() {
 		if c, ok := colMap[name]; ok {
 			cols = append(cols, c)
 		}
