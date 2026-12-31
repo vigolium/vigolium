@@ -270,15 +270,24 @@ const (
 // timeout is told apart from a refusal because only a refusal proves the port
 // closed - see SchemeResolution.TimedOut.
 func dialTCP(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), host string, port int) dialOutcome {
-	conn, err := dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err == nil {
+	conn, outcome := dialTCPConn(ctx, dial, host, port)
+	if conn != nil {
 		_ = conn.Close()
-		return dialOpen
 	}
-	if isDialTimeout(err) {
-		return dialTimedOut
+	return outcome
+}
+
+// dialTCPConn is dialTCP for a caller that goes on to use the connection, which
+// is nil unless the port accepted.
+func dialTCPConn(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), host string, port int) (net.Conn, dialOutcome) {
+	conn, err := dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	switch {
+	case err == nil:
+		return conn, dialOpen
+	case isDialTimeout(err):
+		return nil, dialTimedOut
 	}
-	return dialClosed
+	return nil, dialClosed
 }
 
 // isDialTimeout reports a connect that ran out of time. A net.Error and

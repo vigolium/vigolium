@@ -1238,7 +1238,8 @@ mis-schemed target is an error instead of a clean-looking empty scan:
   `unreachable: [{target, code, detail}]`; `scan.finished` carries
   `targets_reached` and `targets_unreachable` when the check ran.
 - `--skip preflight` turns the GET off. It is skipped for `run probe` (the
-  sweep has its own reachability accounting), plans that never reach the
+  sweep asks every target itself, and ends the same way, exit `1` with
+  `no_targets_reachable`, when none answers), plans that never reach the
   target (`run external-harvest`), scan-on-receive, and input that is not a
   target list (`-i`, `--all-records`).
 - **The `scan-url`/`scan-request` direct path** sends nothing extra: the

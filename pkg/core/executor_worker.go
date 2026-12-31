@@ -2,10 +2,12 @@ package core
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/core/hosterrors"
+	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/input/source"
@@ -336,15 +338,28 @@ func (e *Executor) processItemDetached(t *itemTracker) {
 
 	var fetched baselineFetch
 	var ok bool
+	fetchCtx := ctx
+	if item.Attempt > 0 {
+		fetchCtx = network.WithPatientConnect(ctx)
+	}
+	if item.PortAnswers {
+		fetchCtx = network.WithAnsweringPort(fetchCtx)
+	}
 	if item.StaticMeta {
 		// Object-storage metadata items record the URL + headers (status,
 		// content-type, content-length), never the (large/binary) object body:
 		// a HEAD, falling back to a ranged GET for origins that reject HEAD.
-		fetched, ok = e.fetchStaticMetaResponse(ctx, req)
+		fetched, ok = e.fetchStaticMetaResponse(fetchCtx, req)
 	} else {
-		fetched, ok = e.fetchBaseline(ctx, req)
+		fetched, ok = e.fetchBaseline(fetchCtx, req)
 	}
 	if !ok {
+		if e.cfg.RetryLater != nil && fetched.drop == DropFetchError {
+			var later *http.RetryLaterError
+			if errors.As(fetched.dropErr, &later) && e.cfg.RetryLater(item, fetched.dropErr) {
+				return
+			}
+		}
 		if fetched.drop != "" {
 			e.noteDrop(req.Target(), fetched.drop, fetched.dropErr)
 			e.noteUnanswered(item, fetched.drop, fetched.dropErr)

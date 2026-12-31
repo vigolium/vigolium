@@ -67,8 +67,6 @@ var knownDefects = map[string]knownDefect{
 		"reporting /rest/products/search's SQLi, which a module-scoped scan of that URL finds in seconds"},
 	"contract/fingerprint-stack-confidence": {why: "`run fingerprint -j` prints fingerprint.stacks[].confidence " +
 		"as a string (\"high\"); the published schema says integer, so the document fails `vigolium schema` validation"},
-	"probe/all-dead-is-ok": {why: "a probe-only run skips preflight, so a sweep where no target answered exits 0 " +
-		"with ok:true and targets[].reached=null; only stderr says \"0 of N targets answered\""},
 	"live/juice-shop-false-edge-block": {intermittent: true, why: "a native scan of Juice Shop (no WAF in front) ends with dynamic-assessment " +
 		"partial(edge_blocked): the requester's block detector counts some of the app's own responses as edge blocks " +
 		"(unconfirmed which), and block handling slows the phase"},

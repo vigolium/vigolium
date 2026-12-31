@@ -138,6 +138,7 @@ func (e *Executor) fetchBaseline(ctx context.Context, req *httpmsg.HttpRequestRe
 		// per target, so there are no duplicates for the cache to collapse.
 		NoClustering: e.cfg.RecordRedirectChain,
 		NoRedirects:  e.cfg.NoRedirects,
+		DeferRetry:   e.cfg.RetryLater != nil,
 	}
 	respChain, elapsed, err := e.httpClient.WithContext(ctx).Execute(req, opts)
 	if err != nil {

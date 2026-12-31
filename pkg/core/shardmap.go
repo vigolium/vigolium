@@ -45,8 +45,9 @@ func newShardedMap(shardHint int, maxEntries ...int) *shardedMap {
 
 	shards := make([]mapShard, n)
 	for i := range shards {
-		shards[i].m = make(map[string]string, maxPerShard/2)
-		shards[i].order = make([]string, 0, maxPerShard)
+		// Grown on demand: sized up front, a 256-worker sweep of one host
+		// reserved about 60 MB here.
+		shards[i].m = make(map[string]string)
 		shards[i].maxSize = maxPerShard
 	}
 	return &shardedMap{

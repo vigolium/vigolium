@@ -999,10 +999,10 @@ against that output reads these unmodified.
 |---|---|
 | `--format jsonl` | JSONL on stdout (human progress stays on stderr) |
 | `--no-response` | Drop raw request/response bytes; keep every derived field (alias of `--omit-response`) |
-| `--tls-probe` | Handshake each HTTPS target; record version/cipher + leaf certificate per host:port |
+| `--tls-probe` | Record TLS version/cipher + leaf certificate per HTTPS host:port, redirect hops included, read off the request's own handshake |
 | `--redirect-mode` | `off` \| `same-host` \| `same-apex` \| `in-scope` \| `any` — default `in-scope`; probe defaults to `same-apex` |
 | `--record-redirect-chain` | Each followed hop becomes its own record, chained by `parent_uuid` (on by default here) |
-| `-c/--concurrency` | Request workers; DNS prefetch runs at `min(c*4, 128)` |
+| `-c/--concurrency` | Request workers. Default here 512 (100 behind a proxy), unless `-c`, a config or a profile sets another number |
 | `-S/--stateless` | Throwaway DB; combine with `--format sqlite -o <base>` to keep it |
 | `--export-only` | Record types in the JSONL envelope (`http`, `findings`, …); probe-only runs default to `http` |
 
@@ -1018,6 +1018,8 @@ is a "Technology Detected" one, and that verdict is already on the record's
 explicit flag (`--no-waf-pacing=false` re-enables pacing, `--export-only
 http,findings` restores the findings). These defaults do NOT apply when the probe
 rides along inside a wider scan.
+
+**Dead, slow and blocked hosts.** A TCP connect gets 3s and at most 24 wait for an answer at once, whatever `-c` says: more exhausts a NAT and makes live hosts look dead. A host whose connect timed out or whose connection failed is asked again after all the others, with the full connect timeout. A response has the whole `--timeout`, so lower that (`--timeout 5s`) to finish sooner on a list of silent hosts, at the cost of slower ones. A host whose WAF refused the request counts as answered: its record carries the remark `blocked:<reason>` and the summary says how many there were. When no target answers at all, the run exits 1 with `error.code: no_targets_reachable`. Bodies are read up to 4 MiB.
 
 **Two columns, no findings.** A sweep's output is record metadata, not findings,
 so a "0 findings" summary is expected. `surface_score` is 0-100, a weighted sum of what

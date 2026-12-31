@@ -45,6 +45,14 @@ type WorkItem struct {
 	// passive stage when it already ran. nil = nothing recorded yet.
 	Coverage *Coverage
 
+	// Attempt counts the earlier fetches of this item that failed and were put
+	// off (core.ExecutorConfig.RetryLater): 0 the first time it is sent.
+	Attempt int
+
+	// PortAnswers says the item's port accepted a connect moments ago, so its
+	// own connect need not queue behind those that may go unanswered.
+	PortAnswers bool
+
 	onComplete func()
 }
 
