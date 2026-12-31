@@ -720,3 +720,70 @@ func TestRangePrefixes(t *testing.T) {
 		assert.Equal(t, tc[2:], got)
 	}
 }
+
+// Domains are looked up side by side, but crt.sh gets one request at a time, and
+// after an outage the next domain does not sit out the full round of retries.
+func TestSubdomainsBatch(t *testing.T) {
+	isolateConfig(t)
+	var inFlight, calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if inFlight.Add(1) > 1 {
+			t.Error("parallel crt.sh requests")
+		}
+		defer inFlight.Add(-1)
+		calls.Add(1)
+		time.Sleep(5 * time.Millisecond)
+		if strings.HasSuffix(r.URL.Query().Get("q"), ".down.com") {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `[{"name_value":"a%s"}]`, strings.TrimPrefix(r.URL.Query().Get("q"), "%"))
+	}))
+	defer srv.Close()
+	ct := newCTClient(srv.Client())
+	ct.crtShURL, ct.retryWait = srv.URL, time.Millisecond
+	cfg, err := LoadToolConfig(ToolSubfinder, "")
+	require.NoError(t, err)
+	run := func(domains ...string) *Result[Host] {
+		calls.Store(0)
+		res, err := Subdomains(context.Background(), cfg, domains, SubdomainOptions{Sources: []string{"crtsh"}, ct: ct}, nil)
+		require.NoError(t, err)
+		return res
+	}
+	res := run("a.com", "b.com", "c.com", "d.com", "e.com", "f.com")
+	assert.Len(t, res.Items, 6)
+	assert.Empty(t, res.Errors)
+	assert.EqualValues(t, 6, calls.Load(), "a complete answer needs no second search")
+
+	res = run("down.com")
+	assert.Len(t, res.Errors, 1)
+	assert.EqualValues(t, crtShAttempts+crtShAttempts-1, calls.Load())
+	run("x.down.com")
+	assert.EqualValues(t, 2*(crtShAttempts-1), calls.Load())
+	assert.Len(t, run("a.com").Items, 1)
+	assert.False(t, ct.crtShFailing)
+}
+
+// A table cut off anywhere is refused, and one longer than a block keeps every
+// line.
+func TestParseASNTableBlocks(t *testing.T) {
+	var lines, zipped bytes.Buffer
+	n := 0
+	for ; lines.Len() < asnTableBlock*5/2; n++ {
+		a := netip.AddrFrom4([4]byte{byte(1 + n>>16), byte(n >> 8), byte(n), 0})
+		_, _ = fmt.Fprintf(&lines, "%s\t%s\t%d\tZZ\tEXAMPLE-%d\n", a, a, 64496+n%7, n%7)
+	}
+	zw := gzip.NewWriter(&zipped)
+	_, _ = zw.Write(lines.Bytes())
+	require.NoError(t, zw.Close())
+
+	ranges, err := parseASNTable(bytes.NewReader(zipped.Bytes()))
+	require.NoError(t, err)
+	assert.Len(t, ranges, n)
+	assert.Equal(t, "AS64496", ranges[0].asn)
+	assert.Equal(t, "EXAMPLE-0", ranges[0].org)
+	for _, keep := range []int{zipped.Len() / 2, zipped.Len() - 4} {
+		_, err = parseASNTable(bytes.NewReader(zipped.Bytes()[:keep]))
+		require.Error(t, err)
+	}
+}

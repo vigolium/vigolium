@@ -500,7 +500,7 @@ row name, or flattens a single object back to the top level, for one release.
 | `schema commands` | read | `[{command, kind, db, reads_store, mutates, writes_global, sends_traffic, read_only_flag, value_flags}]` | `global_value_flags` (the root's) | — |
 | `skills list` | read | skills | `installed`: `[{name, agent, scope, path, version, status}]` per install location (`./.claude/skills`, `~/.claude/skills`, `./.agents/skills`, `~/.agents/skills`), `status` one of `current`, `stale`, `modified`, `missing` | `skills` |
 | `skills status` | read | `[{agent, scope, detected, skill, skill_kind?, skill_path, hook, hook_path, hook_error?}]`; `skill` and `hook` are `current`, `stale`, `modified` or `missing` | — | — |
-| `man [command]` | read | `[{command, use, short, description, examples: [{comment, command}], flags, subcommands: [{command, use, short, examples}]}]` | — | — |
+| `man [command]` | read | `[{command, use, short, description, examples: [{comment, command}], flags, subcommands: [{command, use, short, examples}]}]`; `man recon` adds `sources: [{command, sources: [{name, state, optional, about?}]}]`, `state` being `free`, `key_found` or `needs_key` | — | — |
 | `skills get` | read | `[{name, description, embed_path, content, references?}]`; `--ref <file>` (or `<skill>/references/<file>.md`): `[{name, path, content}]` per reference; `--list-refs`: `[{name, path, bytes, lines}]` | — | — (was raw markdown; still is without `-j`) |
 | `kit secret-scan` | read | matches | `files_scanned`, `count` | `matches` |
 | `kit harvest` | read | urls | `domains`, `sources`, `count`, `stats`, `limits`, `source_errors` | `urls` |

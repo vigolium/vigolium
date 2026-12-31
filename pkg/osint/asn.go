@@ -202,10 +202,14 @@ func (c *NetworkClient) ripestatASN(ctx context.Context, asn string, emit func(N
 			Prefix string `json:"prefix"`
 		} `json:"prefixes"`
 	}
-	if err := c.ripestat(ctx, "announced-prefixes", asn, &d); err != nil {
+	var org string
+	var wg sync.WaitGroup
+	wg.Go(func() { org = c.holder(ctx, asn) })
+	err := c.ripestat(ctx, "announced-prefixes", asn, &d)
+	wg.Wait()
+	if err != nil {
 		return err
 	}
-	org := c.holder(ctx, asn)
 	for _, p := range d.Prefixes {
 		emit(Network{CIDR: p.Prefix, ASN: asn, Org: org})
 	}

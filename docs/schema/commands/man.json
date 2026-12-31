@@ -144,6 +144,12 @@
               "type": "null"
             }
           ]
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/cli.reconSourceGroup"
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -155,6 +161,32 @@
         "examples",
         "flags",
         "subcommands"
+      ]
+    },
+    "cli.reconSourceGroup": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/osint.SourceInfo"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "command",
+        "sources"
       ]
     },
     "contract.ErrorBody": {
@@ -358,6 +390,29 @@
         "format",
         "path",
         "bytes"
+      ]
+    },
+    "osint.SourceInfo": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "about": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "state",
+        "optional"
       ]
     }
   },

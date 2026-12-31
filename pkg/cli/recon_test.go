@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vigolium/vigolium/pkg/harvester"
 	"github.com/vigolium/vigolium/pkg/osint"
 )
 
@@ -96,4 +97,49 @@ func TestReconCDN(t *testing.T) {
 	assert.Equal(t, "192.0.2.1\n", out)
 	_, out, errOut = e.run(t, nil, "recon", "cdn", "104.16.0.1", "-j")
 	validateRegisteredMap(t, oneDoc(t, out, errOut))
+}
+
+// The source listing covers every recon lookup, so a new command or source shows
+// up in it, and says which sources lack a key without printing one.
+func TestReconListsEverySource(t *testing.T) {
+	e := newB5Env(t)
+	const secret = "k3y-must-not-be-printed"
+	dir := filepath.Join(e.home, ".config", "subfinder")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "provider-config.yaml"), []byte("virustotal: ["+secret+"]\n"), 0o600))
+
+	for _, args := range [][]string{{"recon"}, {"man", "recon"}} {
+		code, out, errOut := e.run(t, nil, args...)
+		require.Equal(t, 0, code, "%s\n%s", out, errOut)
+		assert.NotContains(t, out+errOut, secret)
+		for _, name := range append(osint.SubdomainSources(), harvester.SourceNames()...) {
+			assert.Contains(t, out, name)
+		}
+	}
+
+	_, out, errOut := e.run(t, nil, "man", "recon", "-j")
+	doc := oneDoc(t, out, errOut)
+	validateRegisteredMap(t, doc)
+	states := map[string]map[string]any{}
+	for _, g := range doc["items"].([]any)[0].(map[string]any)["sources"].([]any) {
+		group := g.(map[string]any)
+		states[group["command"].(string)] = map[string]any{}
+		for _, s := range group["sources"].([]any) {
+			src := s.(map[string]any)
+			states[group["command"].(string)][src["name"].(string)] = src["state"]
+		}
+	}
+	for _, sub := range subcommandNames(reconCmd) {
+		if sub != "keys" {
+			assert.NotEmpty(t, states["recon "+sub], sub)
+		}
+	}
+	assert.Equal(t, "key_found", states["recon urls"]["virustotal"])
+	assert.Equal(t, "key_found", states["recon subs"]["virustotal"])
+	assert.Equal(t, "needs_key", states["recon urls"]["intelx"])
+	assert.Equal(t, "free", states["recon subs"]["crtsh"])
+
+	// Under -j help is not a document, so the bare group stays a usage error.
+	code, _, _ := e.run(t, nil, "recon", "-j")
+	assert.Equal(t, 2, code)
 }

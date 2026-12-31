@@ -28,6 +28,7 @@ arguments, `-T` files, or stdin (`-`).
 | Which Microsoft 365, Okta or Auth0 tenant? | `vigolium recon tenant target.example` |
 | Which Android apps does it publish? | `vigolium recon apps target.example` |
 | Does public code mention it? | `vigolium recon code target.example` |
+| Which sources does each lookup ask, and which lack a key? | `vigolium recon` (`vigolium man recon -j` for `sources` as data) |
 | Which API keys were found? (names only) | `vigolium recon keys` |
 
 `recon dns` interprets mail and vendor records. To resolve and store plain

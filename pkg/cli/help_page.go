@@ -175,6 +175,8 @@ type manView struct {
 	Examples    []manExample    `json:"examples"`
 	Flags       []flagUsageView `json:"flags"`
 	Subcommands []manSubcommand `json:"subcommands"`
+	// Sources are the third parties a recon command asks.
+	Sources []reconSourceGroup `json:"sources,omitempty"`
 }
 
 // manSubcommand is one command below the page's, at any depth.
@@ -191,7 +193,11 @@ func runMan(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if globalJSON {
-		return emitObject(cmd, "", manViewOf(target))
+		view := manViewOf(target)
+		if view.Sources, err = reconSourcesOf(view.Command); err != nil {
+			return err
+		}
+		return emitObject(cmd, "", view)
 	}
 	manPage = true
 	defer func() { manPage = false }()
@@ -201,6 +207,9 @@ func runMan(cmd *cobra.Command, args []string) error {
 		body = manOverview(target)
 	}
 	fmt.Println(strings.TrimRight(page, "\n"))
+	if err := printReconSources(commandPathWithoutRoot(target)); err != nil {
+		return err
+	}
 	if body != "" {
 		fmt.Println("\n" + strings.TrimRight(body, "\n"))
 	}

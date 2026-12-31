@@ -56,7 +56,13 @@ func (k SourceKeys) MissingKey(name string) bool {
 	if i < 0 || sourceTable[i].key == nil || sourceTable[i].keyOptional {
 		return false
 	}
-	return *sourceTable[i].key(&k) == "" && (name != "urlscan" || !k.AnonymousURLScan)
+	return !k.HasKey(name) && (name != "urlscan" || !k.AnonymousURLScan)
+}
+
+// HasKey reports whether k has a key for the named source.
+func (k SourceKeys) HasKey(name string) bool {
+	i := slices.Index(SourceNames(), name)
+	return i >= 0 && sourceTable[i].key != nil && *sourceTable[i].key(&k) != ""
 }
 
 // FillFrom sets each empty key to the first one found has under the source's

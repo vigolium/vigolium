@@ -20,6 +20,10 @@ sends nothing to the target and stores nothing about it: no database, no project
 | `recon code <text>` | public code containing the text | grep.app, Sourcegraph, GitHub |
 | `recon keys` | which API keys were found | local config files |
 
+`vigolium recon` on its own, and `vigolium man recon`, list every source by command
+and whether it is free, has a key or still needs one. `vigolium man recon -j` has the
+same list as `sources`.
+
 Input is arguments, `-T` files, or one per line on stdin. Output is one value per
 line (tab-separated for `cdn`, `cluster`, `dns` and `tenant`), so commands chain:
 
@@ -97,7 +101,7 @@ subfinder's `github` entry. `recon related` uses `VIEWDNS_API_KEY` when it is se
 asnlookup.com, BuiltWith, ViewDNS and the bgp.he.net search have no free API. They
 are asked with a plain request first, then opened in the installed Chrome, headless.
 Vigolium does not solve challenges: a page that stays blocked is reported as a
-failed source. `--no-browser` skips the Chrome step.
+failed source after about 10 seconds, once per site and run. `--no-browser` skips the Chrome step.
 
 ## Limits to know about
 
@@ -107,6 +111,10 @@ failed source. `--no-browser` skips the Chrome step.
 - **`recon related` gives leads, not scope.** Customers of one agency also share
   tags and certificates. Check the evidence before testing a domain.
 - **crt.sh is slow and refuses parallel requests.** It is asked one request at a
-  time and retried, so `related` can take minutes and may still miss it.
+  time and retried, so `related` can take minutes and may still miss it. `subs` looks
+  up four domains at once, but they take turns at crt.sh; without
+  `--exclude-sources crtsh` it usually sets the pace.
+- **A run ends with its slowest source.** `subs` and `urls` print each result as it
+  arrives. `--timeout` and, for `subs`, `--max-time` bound the wait.
 - **`recon urls` thins its output** as a scan does. `--full` lifts the caps and
   reads every Common Crawl index.

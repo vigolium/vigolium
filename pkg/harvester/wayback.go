@@ -583,7 +583,9 @@ func (c *waybackClient) fetchWithRetry(ctx context.Context, apiURL string) (*htt
 
 		_ = resp.Body.Close()
 
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+		// A 403 is the archive refusing the domain or the caller; asking again
+		// does not change it.
+		if resp.StatusCode == http.StatusTooManyRequests {
 			lastErr = &waybackAPIError{
 				StatusCode: resp.StatusCode,
 				Status:     resp.Status,
