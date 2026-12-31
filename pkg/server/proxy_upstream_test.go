@@ -186,3 +186,13 @@ func TestIngestProxy_DroppedReusedConn(t *testing.T) {
 		}
 	})
 }
+
+func TestProxyIdleBudget(t *testing.T) {
+	for limit, want := range map[uint64]int{
+		0: 100, 8: 1, 256: 16, 1024: 64, 4096: 100, 1<<64 - 1: 100,
+	} {
+		if got := proxyIdleBudget(limit); got != want {
+			t.Errorf("proxyIdleBudget(%d) = %d, want %d", limit, got, want)
+		}
+	}
+}

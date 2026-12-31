@@ -5,15 +5,25 @@ import (
 	"net/http/httptrace"
 	"time"
 
+	"github.com/vigolium/vigolium/pkg/diagnostics"
 	"go.uber.org/zap"
 )
 
-// Upstream keep-alive limits. The total bounds the file descriptors idle
-// connections can hold across all hosts.
 const (
 	proxyMaxIdleConns    = 100
 	proxyIdleConnTimeout = 90 * time.Second
 )
+
+// proxyIdleBudget is how many idle connections one pool may keep, given the
+// open-file limit (0 = unknown). An intercepting proxy has four pools (HTTP and
+// HTTPS, wide and narrow), so together they stay within a quarter of the limit
+// and leave the rest for live connections and the database.
+func proxyIdleBudget(fdLimit uint64) int {
+	if fdLimit == 0 {
+		return proxyMaxIdleConns
+	}
+	return int(max(1, min(fdLimit/16, proxyMaxIdleConns)))
+}
 
 // proxyUpstream forwards requests to origins over two keep-alive pools.
 //
@@ -32,12 +42,14 @@ type proxyUpstream struct {
 // newProxyUpstream builds both pools from newTransport, which must return a new
 // transport per call. (Transport.Clone would drop the default HTTP/2 support.)
 func newProxyUpstream(newTransport func() *http.Transport) *proxyUpstream {
+	fdLimit, _ := diagnostics.OpenFileLimit()
+	budget := proxyIdleBudget(fdLimit)
 	u := &proxyUpstream{wide: newTransport(), narrow: newTransport()}
 	for _, t := range []*http.Transport{u.wide, u.narrow} {
-		t.MaxIdleConns = proxyMaxIdleConns
+		t.MaxIdleConns = budget
 		t.IdleConnTimeout = proxyIdleConnTimeout
 	}
-	u.wide.MaxIdleConnsPerHost = proxyMaxIdleConns
+	u.wide.MaxIdleConnsPerHost = budget
 	return u
 }
 
