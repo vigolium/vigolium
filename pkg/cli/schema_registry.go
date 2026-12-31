@@ -468,8 +468,16 @@ func init() {
 		Description: "One row per address InternetDB has data for. The CVEs are inferred from versions, not verified."})
 	registerCommandSchema(contract.Command{Name: "recon asn", Item: osint.Network{}, Extras: reconExtras{},
 		Description: "One row per address range, or per AS number (no cidr) from an organization search or an address lookup."})
-	registerCommandSchema(contract.Command{Name: "recon related", Item: osint.RelatedDomain{}, Extras: reconExtras{},
-		Description: "One row per domain that may share an owner with the query, with what connects them. Leads, not scope."})
+	registerCommandSchema(contract.Command{Name: "recon related", Item: osint.RelatedDomain{}, Extras: reconRelatedExtras{},
+		Description: "One row per registrable domain that may share an owner with the query, graded confirmed, likely, possible or lapsed on its evidence. Leads, not scope."})
+	registerCommandSchema(contract.Command{Name: "recon tenant", Item: osint.Tenant{}, Extras: reconExtras{},
+		Description: "One row per identity-provider tenant. confidence is confirmed, or name-match for a tenant that only carries the domain's name."})
+	registerCommandSchema(contract.Command{Name: "recon dns", Item: osint.DNSFact{}, Extras: reconExtras{},
+		Description: "One row per fact (type email, spf, spf-dead-include, mail, dkim, caa, saas) with the DNS record it was read from."})
+	registerCommandSchema(contract.Command{Name: "recon ptr", Item: osint.PTRRecord{}, Extras: reconExtras{},
+		Description: "One row per hostname an address points back to; addresses without one have no row."})
+	registerCommandSchema(contract.Command{Name: "recon apps", Item: osint.LinkedApp{}, Extras: reconExtras{},
+		Description: "One row per Android app or site a host declares in its Digital Asset Links."})
 	registerCommandSchema(contract.Command{Name: "recon code", Item: osint.CodeMatch{}, Extras: reconExtras{},
 		Description: "One row per public file that contains the text."})
 	registerCommandSchema(contract.Command{Name: "recon keys", Item: reconKey{}, Extras: reconKeysExtras{},

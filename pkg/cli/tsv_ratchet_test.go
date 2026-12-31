@@ -15,8 +15,8 @@ import (
 var tsvReadCommands = []string{
 	"db list", "db stats", "dns", "endpoints", "finding", "hosts", "log ls",
 	"match-not-found", "params",
-	"recon asn", "recon code", "recon keys", "recon ports", "recon related",
-	"recon search", "recon subs", "recon urls",
+	"recon apps", "recon asn", "recon code", "recon dns", "recon keys", "recon ports",
+	"recon ptr", "recon related", "recon search", "recon subs", "recon tenant", "recon urls",
 	"scan diff", "scan ls", "traffic",
 }
 

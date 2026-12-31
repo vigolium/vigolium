@@ -36,12 +36,16 @@ project.
   vigolium recon urls <domain...>          known URLs from archives and indexes
   vigolium recon ports <ip|cidr...>        open ports Shodan's InternetDB has seen
   vigolium recon asn <asn|ip|org...>       address ranges of an AS, an address or an organization
-  vigolium recon related <domain|org...>   other domains that may have the same owner
+  vigolium recon ptr <ip|cidr...>          hostnames addresses point back to
+  vigolium recon related <domain|org...>   other domains that may have the same owner, graded
+  vigolium recon tenant <domain...>        Microsoft 365, Okta and Auth0 tenants
+  vigolium recon dns <domain...>           mail spoofing protection, mail and SaaS vendors
+  vigolium recon apps <domain...>          Android apps a site vouches for
   vigolium recon code <text...>            public code that mentions the text
   vigolium recon keys                      which subfinder and uncover keys were found
 
 Input is arguments, -T files, or one per line on stdin. Output is one value per
-line, ready to pipe; -j has every field and which source said it. A source that
+line (dns and tenant: tab-separated), ready to pipe; -j has every field and which source said it. A source that
 fails is reported on stderr and in source_errors.
 
 API keys come from the config files subfinder and uncover already use.`,
@@ -85,6 +89,9 @@ type reconExtras struct {
 	SkippedNoKey []string `json:"skipped_no_key"`
 	// SourceErrors are the sources that failed; items cover the others.
 	SourceErrors []osint.SourceError `json:"source_errors"`
+
+	// asked is how many lookups were made, when the caller knows.
+	asked int
 }
 
 // reconInput collects arguments, -T files and stdin ("-", or nothing named and
@@ -143,6 +150,11 @@ func reconPages() (*osint.PageFetcher, *http.Client) {
 		browser = settings.Spidering.BrowserPath
 	}
 	return osint.NewPageFetcher(timeout, globalProxy, !reconNoBrowser, browser), harvester.NewHTTPClient(timeout, globalProxy)
+}
+
+// reconClient asks services that have an API.
+func reconClient() *http.Client {
+	return harvester.NewHTTPClient(cmp.Or(reconTimeout, 30*time.Second), globalProxy)
 }
 
 // reconOutput renders one lookup's result.
@@ -240,14 +252,14 @@ func reconOutcome(n int, x reconExtras) error {
 	for _, e := range x.SourceErrors {
 		failed[e.Source] = true
 	}
-	if len(failed) >= len(x.Sources) {
+	if len(failed) >= len(x.Sources) && len(x.SourceErrors) >= x.asked {
 		return clicommon.CLIError{
 			Err:  errors.New("no source answered: " + x.SourceErrors[0].Source + ": " + x.SourceErrors[0].Error),
 			Code: apicontract.CodeFailed,
 			Hint: "source_errors (-j) lists every failure; check the network, --proxy and `vigolium recon keys`",
 		}
 	}
-	return incompleteErrorf(apicontract.CodePartial, "nothing found, but %d of %d source(s) failed", len(failed), len(x.Sources))
+	return incompleteErrorf(apicontract.CodePartial, "nothing found, but %d lookup(s) failed", len(x.SourceErrors))
 }
 
 // harvestErrors converts the harvester's failures.

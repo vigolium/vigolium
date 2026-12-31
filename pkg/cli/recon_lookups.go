@@ -172,7 +172,7 @@ func runReconPorts(cmd *cobra.Command, args []string) error {
 		return usageErrorf("%v", err)
 	}
 	stream := !globalJSON && format != "tsv"
-	db := osint.NewInternetDB(harvester.NewHTTPClient(cmp.Or(reconTimeout, 30*time.Second), globalProxy))
+	db := osint.NewInternetDB(reconClient())
 	hosts, errs := db.Lookup(cmdContext(cmd), addrs, func(h osint.HostPorts) {
 		if !stream {
 			return
@@ -192,7 +192,7 @@ func runReconPorts(cmd *cobra.Command, args []string) error {
 	})
 	return reconOutput[osint.HostPorts]{
 		shaping: reconPortsShaping, format: format, items: hosts, streamed: true,
-		extras: reconExtras{Queries: queries, Sources: []string{"internetdb"}, SourceErrors: errs},
+		extras: reconExtras{Queries: queries, Sources: []string{"internetdb"}, SourceErrors: errs, asked: len(addrs)},
 	}.emit(cmd)
 }
 
@@ -242,43 +242,88 @@ func runReconASN(cmd *cobra.Command, args []string) error {
 
 var reconRelatedCmd = &cobra.Command{
 	Use:   "related [domain|org...|-]",
-	Short: "Suggest other domains that may have the same owner",
+	Short: "Find and grade other domains that may have the same owner",
 	Long: `Look for domains connected to a domain or an organization name:
 
-  certs      names sharing a certificate with the domain, or certificates issued to the organization
+  certs      certificates issued to the company, whose name is read from the domain's
+             own certificates or given with --name; and names sharing a certificate
   whois      reverse WHOIS on ViewDNS.info; also takes a registrant email
   builtwith  domains that carried the same analytics or ad identifiers
+
+Each domain is then checked in public DNS and RDAP and graded:
+
+  confirmed  two or more strong signals: the same registrant, nameservers or mail
+             servers under the domain, or the same vendor verification token
+  likely     one strong signal, or two supporting ones
+  possible   one supporting signal
+  lapsed     it has no nameservers
 
 These are leads, not scope: customers of one agency or host also share
 certificates and tags. The evidence field says what connects each pair.
 
-ViewDNS often refuses automated visitors. Set ` + osint.ViewDNSKeyEnv + ` to use its API.`,
+crt.sh is slow and asked one request at a time, so a domain can take a few
+minutes; --name saves most of that. ViewDNS often refuses automated visitors. Set
+` + osint.ViewDNSKeyEnv + ` to use its API.`,
 	Example: "  vigolium recon related example.com -j\n" +
-		"  vigolium recon related 'Example Inc' --sources certs",
+		"  vigolium recon related example.com --name 'Example, Inc.' --min-grade likely\n" +
+		"  vigolium recon related 'Example Inc' --sources certs --no-verify",
 	RunE: withInterruptContext(runReconRelated),
 }
 
-var reconRelatedShaping = rowShaping{path: "recon related", defaultTSV: []string{"domain", "sources", "evidence", "query"}}
+var reconRelatedShaping = rowShaping{path: "recon related", defaultTSV: []string{"domain", "grade", "evidence", "registrar", "query"}}
+
+// reconRelatedExtras are `recon related -j`'s top-level keys.
+type reconRelatedExtras struct {
+	reconExtras
+	// Names are the company names whose certificates were searched.
+	Names []string `json:"names"`
+	// SimilarNames are other registered company names to consider for --name;
+	// unrelated companies match too.
+	SimilarNames []string `json:"similar_names"`
+}
 
 func runReconRelated(cmd *cobra.Command, args []string) error {
 	format, err := reconRelatedShaping.prepare(cmd)
 	if err != nil {
 		return err
 	}
+	minGrade := slices.Index(osint.Grades, strings.ToLower(reconMinGrade))
+	if minGrade < 0 {
+		return usageErrorf("--min-grade must be one of %s, got %q", strings.Join(osint.Grades, ", "), reconMinGrade)
+	}
+	if reconMaxDomains < 1 {
+		return usageErrorf("--max-domains must be >= 1, got %d", reconMaxDomains)
+	}
 	queries, err := reconInput(args, reconVerbatim)
 	if err != nil {
 		return err
 	}
-	pages, client := reconPages()
+	if len(reconNames) > 0 && len(queries) > 1 {
+		return usageErrorf("--name applies to one domain, got %d", len(queries))
+	}
+	pages, _ := reconPages()
 	defer pages.Close()
-	res, err := osint.NewRelatedClient(client, pages).
-		Related(cmdContext(cmd), queries, reconSources)
+	// crt.sh takes up to half a minute for one answer.
+	client := harvester.NewHTTPClient(cmp.Or(reconTimeout, 90*time.Second), globalProxy)
+	res, err := osint.NewRelatedClient(client, pages).Related(cmdContext(cmd), queries, osint.RelatedOptions{
+		Sources: reconSources, Names: reconNames, NoVerify: reconNoVerify, Max: reconMaxDomains,
+	})
 	if err != nil {
 		return usageErrorf("%v", err)
+	}
+	res.Items = slices.DeleteFunc(res.Items, func(r osint.RelatedDomain) bool { return slices.Index(osint.Grades, r.Grade) > minGrade })
+	if !globalJSON && !globalSilent {
+		if len(res.Names) > 0 {
+			fmt.Fprintf(os.Stderr, "%s searched certificates issued to: %s\n", terminal.InfoSymbol(), strings.Join(res.Names, "; "))
+		}
+		if len(res.SimilarNames) > 0 {
+			fmt.Fprintf(os.Stderr, "%s similar registered names, for --name if they are yours: %s\n", terminal.InfoSymbol(), strings.Join(res.SimilarNames, "; "))
+		}
 	}
 	return reconOutput[osint.RelatedDomain]{
 		shaping: reconRelatedShaping, format: format, items: res.Items, value: func(r osint.RelatedDomain) string { return r.Domain },
 		extras: reconExtras{Queries: queries, Sources: res.Sources, SourceErrors: res.Errors},
+		more:   []envOpt{withExtra("names", append([]string{}, res.Names...)), withExtra("similar_names", append([]string{}, res.SimilarNames...))},
 	}.emit(cmd)
 }
 
@@ -287,8 +332,8 @@ func runReconRelated(cmd *cobra.Command, args []string) error {
 var reconCodeCmd = &cobra.Command{
 	Use:   "code [text...|-]",
 	Short: "Search public code for a domain, key prefix or other text",
-	Long: `Search public repositories for each text, matched literally, on grep.app and on
-GitHub's code search. GitHub needs a token: GITHUB_TOKEN, or the github entry of
+	Long: `Search public repositories for each text, matched literally, on grep.app,
+Sourcegraph and GitHub's code search. GitHub needs a token: GITHUB_TOKEN, or the github entry of
 subfinder's provider-config.yaml. Plain output is the file URLs; -j has the
 matching lines.`,
 	Example: "  vigolium recon code example.com\n" +
@@ -320,7 +365,7 @@ func runReconCode(cmd *cobra.Command, args []string) error {
 	}
 	sources, skipped := reconSources, []string(nil)
 	if len(sources) == 0 && len(tokens) == 0 {
-		sources, skipped = []string{"grepapp"}, []string{"github"}
+		sources, skipped = []string{"grepapp", "sourcegraph"}, []string{"github"}
 	}
 	pages, client := reconPages()
 	defer pages.Close()
@@ -461,6 +506,11 @@ func init() {
 	registerReconFlags(reconRelatedCmd, "domains or organization names")
 	registerReconPageFlags(reconRelatedCmd)
 	reconRelatedCmd.Flags().StringSliceVar(&reconSources, "sources", nil, "Only these sources (comma-separated): "+strings.Join(osint.RelatedSources, ", "))
+	f = reconRelatedCmd.Flags()
+	f.StringArrayVar(&reconNames, "name", nil, "Company name to search certificates for, instead of the one on the domain's certificates (repeatable)")
+	f.BoolVar(&reconNoVerify, "no-verify", false, "Skip the DNS and RDAP checks")
+	f.StringVar(&reconMinGrade, "min-grade", osint.GradeLapsed, "Leave out domains graded below this: "+strings.Join(osint.Grades, ", "))
+	f.IntVar(&reconMaxDomains, "max-domains", 200, "Check at most this many domains in DNS and RDAP, best supported first")
 
 	registerReconFlags(reconCodeCmd, "texts")
 	registerReconPageFlags(reconCodeCmd)

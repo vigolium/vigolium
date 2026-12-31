@@ -34,4 +34,12 @@ func newRedactor(providers map[string][]string) redactor {
 	return redactor{strings.NewReplacer(pairs...)}
 }
 
-func (r redactor) text(s string) string { return strings.TrimSpace(r.replacer.Replace(s)) }
+// text removes the secrets from an error message and puts it on one line: joined
+// errors come one per line, often the same one several times.
+func (r redactor) text(s string) string {
+	var lines []string
+	for line := range strings.Lines(r.replacer.Replace(s)) {
+		lines = addUnique(lines, strings.TrimSpace(line))
+	}
+	return strings.Join(lines, "; ")
+}

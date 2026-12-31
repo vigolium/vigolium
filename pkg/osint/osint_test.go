@@ -2,7 +2,14 @@ package osint
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -275,31 +282,86 @@ func TestNetworks(t *testing.T) {
 }
 
 const builtwithPage = `<html><h1>example.com Website Relationship Profile</h1><table>
-<tr id="related-other.test"><td><a href="/relationships/other.test">other.test</a></td></tr>
+<tr id="related-other.com"><td><a href="/relationships/other.test">other.test</a></td></tr>
 <tr><td><table><tr><td><a href="/relationships/tag/UA-111">UA-111</a></td></tr></table></td></tr>
 <tr id="related-www.example.com"><td></td></tr><tr><td></td></tr></table></html>`
 
 const viewdnsPage = `<table><tr><td><table border="1"><tr><td>Domain Name</td><td>Creation Date</td></tr>
-<tr><td>other.test</td><td>2020-01-01</td></tr><tr><td>third.test</td><td>2021-01-01</td></tr></table></td></tr></table>`
+<tr><td>other.com</td><td>2020-01-01</td></tr><tr><td>dead.org</td><td>x</td></tr><tr><td>solo.io</td><td>2021-01-01</td></tr></table></td></tr></table>`
+
+func testCert(t *testing.T, org string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{Organization: []string{org}}}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	return der
+}
+
+// fakeDNS answers DNS over HTTPS from a map of "TYPE name" to records.
+func fakeDNS(w http.ResponseWriter, r *http.Request, records map[string][]string) {
+	name, typ := r.URL.Query().Get("name"), r.URL.Query().Get("type")
+	type answer struct {
+		Type int    `json:"type"`
+		Data string `json:"data"`
+	}
+	out := struct {
+		Status int
+		Answer []answer
+	}{Status: dnsNXDomain}
+	for k := range records {
+		if strings.HasSuffix(k, " "+name) {
+			out.Status = dnsOK
+		}
+	}
+	for _, d := range records[typ+" "+name] {
+		out.Answer = append(out.Answer, answer{5, "alias.test."}, answer{dnsTypeCodes[typ], d})
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
 
 func TestRelated(t *testing.T) {
+	cert, cdnCert := testCert(t, "Example, Inc."), testCert(t, "Fastly, Inc.")
+	dns := map[string][]string{
+		"NS example.com": {"ns1.host.test.", "ns2.host.test."}, "TXT example.com": {`"example-verification=abc"`},
+		"NS other.com": {"ns2.host.test.", "NS1.host.test."}, "MX other.com": {"10 mx.example.com."}, "TXT other.com": {"example-verification=abc"},
+		"NS org.net": {"ns.else.test."}, "TXT org.net": {"v=spf1 include:_spf.example.com ~all"},
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
 		switch {
 		case r.URL.Path == "/spotter":
-			if r.URL.Query().Get("after") == "" {
-				_, _ = fmt.Fprint(w, `[{"id":"1","dns_names":["*.other.test","api.example.com"]}]`)
+			if q.Get("after") == "" {
+				_, _ = fmt.Fprint(w, `[{"id":"1","dns_names":["*.other.com","api.example.com"]}]`)
 				return
 			}
 			_, _ = fmt.Fprint(w, `[]`)
-		case r.URL.Path == "/crt":
-			assert.Equal(t, "Example Inc", r.URL.Query().Get("O"))
-			_, _ = fmt.Fprint(w, `[{"common_name":"org.test","name_value":"Example Inc"}]`)
+		case r.URL.Path == "/crt" && q.Get("d") == "7":
+			_, _ = w.Write(cdnCert)
+		case r.URL.Path == "/crt" && q.Get("d") == "8":
+			_, _ = w.Write(cert)
+		case r.URL.Path == "/crt" && q.Get("q") != "":
+			_, _ = fmt.Fprint(w, `[{"id":6,"issuer_name":"O=Let's Encrypt"},{"id":7,"issuer_name":"CN=Some CA"},{"id":8,"issuer_name":"CN=DigiCert EV RSA CA G2"}]`)
+		case r.URL.Path == "/crt" && q.Get("O") == "Example, Inc.":
+			_, _ = fmt.Fprint(w, `[{"common_name":"www.org.net"},{"common_name":"shop.org.net"},{"common_name":"dead.org"},{"common_name":"printer.internal"}]`)
 		case strings.HasPrefix(r.URL.Path, "/bw/"):
 			_, _ = fmt.Fprint(w, builtwithPage)
 		case r.URL.Path == "/viewdns":
 			_, _ = fmt.Fprint(w, viewdnsPage)
 		case r.URL.Path == "/viewdns-api":
-			_, _ = fmt.Fprintf(w, `{"response":{"total_pages":"2","matches":[{"domain":"p%s.test"}]}}`, r.URL.Query().Get("page"))
+			_, _ = fmt.Fprintf(w, `{"response":{"total_pages":"2","matches":[{"domain":"p%s.com"}]}}`, q.Get("page"))
+		case r.URL.Path == "/gleif":
+			assert.Equal(t, "example", q.Get("filter[entity.legalName]"))
+			_, _ = fmt.Fprint(w, `{"data":[{"attributes":{"entity":{"legalName":{"name":"Example Granite LLP"}}}},{"attributes":{"entity":{"legalName":{"name":"EXAMPLE, INC."}}}}]}`)
+		case r.URL.Path == "/dns":
+			fakeDNS(w, r, dns)
+		case r.URL.Path == "/rdap.json":
+			_, _ = fmt.Fprintf(w, `{"services":[[["com"],["http://%s/rdap/"]]]}`, r.Host)
+		case r.URL.Path == "/rdap/domain/other.com":
+			_, _ = fmt.Fprint(w, `{"entities":[{"roles":["registrar"],"vcardArray":["vcard",[["fn",{},"text","Reg Ltd"]]]},{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text",""],["org",{},"text","EXAMPLE INC"]]]}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
@@ -307,28 +369,170 @@ func TestRelated(t *testing.T) {
 	c := NewRelatedClient(srv.Client(), plainPages(srv))
 	c.ct.crtShURL, c.ct.certSpotterURL = srv.URL+"/crt", srv.URL+"/spotter"
 	c.builtwithURL, c.viewdnsURL, c.viewdnsAPIURL = srv.URL+"/bw/", srv.URL+"/viewdns", srv.URL+"/viewdns-api"
+	c.gleifURL, c.rdap.bootstrapURL, c.doh.urls = srv.URL+"/gleif", srv.URL+"/rdap.json", []string{srv.URL + "/dns"}
 	ctx := context.Background()
 
-	res, err := c.Related(ctx, []string{"example.com"}, nil)
+	res, err := c.Related(ctx, []string{"www.example.com"}, RelatedOptions{})
 	require.NoError(t, err)
 	require.Empty(t, res.Errors)
-	require.Len(t, res.Items, 2, "the queried domain's own hosts are left out: %+v", res.Items)
-	assert.Equal(t, RelatedDomain{Domain: "other.test", Query: "example.com", Sources: []string{"builtwith", "certs", "whois"},
-		Evidence: []string{"UA-111", "shared certificate", "whois"}}, res.Items[0])
-	assert.Equal(t, "third.test", res.Items[1].Domain)
+	assert.Equal(t, []string{"Example, Inc."}, res.Names, "the CDN's own company name is not the owner's")
+	assert.Equal(t, []string{"Example Granite LLP"}, res.SimilarNames)
+	byDomain := map[string]RelatedDomain{}
+	for _, r := range res.Items {
+		byDomain[r.Domain] = r
+	}
+	require.Len(t, byDomain, 4, "%+v", res.Items)
+	assert.Equal(t, RelatedDomain{
+		Domain: "other.com", Query: "www.example.com", Grade: GradeConfirmed, Sources: []string{"builtwith", "certs", "whois"},
+		Evidence: []string{"owned-mx", "registrant", "shared-cert", "shared-ns", "shared-token", "tag:UA-111", "whois"},
+		Hosts:    []string{"other.com"}, Registrar: "Reg Ltd", Registrant: "EXAMPLE INC",
+	}, byDomain["other.com"])
+	assert.Equal(t, "other.com", res.Items[0].Domain, "best grade first")
+	assert.Equal(t, GradeLikely, byDomain["org.net"].Grade)
+	assert.Equal(t, []string{"org-cert", "spf-include"}, byDomain["org.net"].Evidence)
+	assert.Equal(t, []string{"shop.org.net", "www.org.net"}, byDomain["org.net"].Hosts)
+	assert.Equal(t, GradeLapsed, byDomain["dead.org"].Grade)
 
-	res, err = c.Related(ctx, []string{"Example Inc"}, []string{"certs"})
+	res, err = c.Related(ctx, []string{"Example, Inc."}, RelatedOptions{Sources: []string{"certs"}, NoVerify: true})
 	require.NoError(t, err)
-	require.Len(t, res.Items, 1)
-	assert.Equal(t, "org.test", res.Items[0].Domain)
+	require.Len(t, res.Items, 2)
+	assert.Equal(t, GradePossible, res.Items[0].Grade)
 
 	c.viewdnsKey = "secret-viewdns"
-	res, err = c.Related(ctx, []string{"example.com"}, []string{"whois"})
+	res, err = c.Related(ctx, []string{"example.com"}, RelatedOptions{Sources: []string{"whois"}, NoVerify: true})
 	require.NoError(t, err)
 	assert.Len(t, res.Items, 2, "both API pages")
 
-	_, err = c.Related(ctx, []string{"Example Inc"}, []string{"builtwith"})
+	_, err = c.Related(ctx, []string{"Example Inc"}, RelatedOptions{Sources: []string{"builtwith"}})
 	require.Error(t, err)
+}
+
+func TestDNSFacts(t *testing.T) {
+	records := map[string][]string{
+		"MX example.com":                    {"1 aspmx.l.google.com.", "5 mx.example.com."},
+		"TXT example.com":                   {`"v=spf1 a include:_spf.ok.test " "include:gone.test include:%{i}.macro.test ~all"`, `"MS=ms123"`, `"acme-site-verification=x"`, `"bare0random1string"`},
+		"TXT _spf.ok.test":                  {"v=spf1 mx exists:x.test -all"},
+		"TXT _dmarc.example.com":            {"v=DMARC1; p=reject; sp=none"},
+		"CAA example.com":                   {`0 issue "digicert.com; policy=ev"`, `0 iodef "mailto:a@example.com"`},
+		"TXT google._domainkey.example.com": {"v=DKIM1; k=rsa; p=MIG"},
+		"TXT x._domainkey.wild.org":         {"unused"},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/broken" || r.URL.Query().Get("name") == "down.org" {
+			_, _ = fmt.Fprint(w, `{"Status":2}`)
+			return
+		}
+		fakeDNS(w, r, records)
+	}))
+	defer srv.Close()
+	c := newDoHClient(srv.Client())
+	c.urls = []string{srv.URL + "/broken", srv.URL + "/dns"} // the second resolver answers
+
+	res := c.facts(context.Background(), []string{"example.com"})
+	require.Empty(t, res.Errors)
+	var got []string
+	for _, f := range res.Items {
+		got = append(got, f.Type+" "+f.Value)
+	}
+	assert.Equal(t, []string{
+		"email subdomains-spoofable", "spf 6 lookups", "spf-dead-include gone.test", "mail google-workspace", "mail self-hosted",
+		"dkim google-workspace", "caa digicert.com", "saas microsoft", "saas acme",
+	}, got)
+
+	// A failed lookup gives an error and no verdict, not "spoofable".
+	res = c.facts(context.Background(), []string{"down.org"})
+	require.Len(t, res.Errors, 1)
+	for _, f := range res.Items {
+		assert.NotEqual(t, "email", f.Type)
+	}
+}
+
+func TestEmailVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		mx         bool
+		spf, dmarc string
+		inherited  bool
+		want       string
+	}{
+		{false, "", "", false, emailNoMail},
+		{true, "", "", false, emailSpoofable},
+		{true, "v=spf1 -all", "", false, emailSpoofable},
+		{true, "v=spf1 +all", "v=DMARC1; p=reject", false, emailSpoofable},
+		{true, "v=spf1 -all", "v=DMARC1; p=none", false, emailSpoofable},
+		{true, "v=spf1 -all", "v=DMARC1;p=quarantine;sp=none", false, emailSubdomainsOnly},
+		{true, "v=spf1 -all", "v=DMARC1;p=quarantine;sp=none", true, emailSpoofable},
+		{true, "v=spf1 -all", "v=DMARC1; p=REJECT", true, emailProtected},
+	} {
+		got, _ := emailVerdict(tc.mx, tc.spf, tc.dmarc, tc.inherited)
+		assert.Equal(t, tc.want, got, "%+v", tc)
+	}
+}
+
+func TestReverseDNS(t *testing.T) {
+	assert.Equal(t, "4.3.2.1.in-addr.arpa", reverseName(netip.MustParseAddr("1.2.3.4")))
+	assert.Equal(t, "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa", reverseName(netip.MustParseAddr("2001:db8::1")))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fakeDNS(w, r, map[string][]string{"PTR 1.2.0.192.in-addr.arpa": {"Host.Example.com."}})
+	}))
+	defer srv.Close()
+	c := newDoHClient(srv.Client())
+	c.urls = []string{srv.URL}
+	res := c.reverse(context.Background(), []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")}, nil)
+	require.Empty(t, res.Errors)
+	assert.Equal(t, []PTRRecord{{"192.0.2.1", "host.example.com"}}, res.Items)
+}
+
+func TestTenants(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/getuserrealm.srf":
+			_, _ = fmt.Fprint(w, `{"NameSpaceType":"Federated","AuthURL":"https://example.okta.com/app/x","FederationBrandName":"Example"}`)
+		case "/example.com/v2.0/.well-known/openid-configuration":
+			_, _ = fmt.Fprint(w, `{"issuer":"https://login.microsoftonline.com/11-22/v2.0","tenant_region_scope":"EU"}`)
+		case "/example.okta.com/.well-known/openid-configuration":
+			_, _ = fmt.Fprint(w, `{"issuer":"https://example.okta.com"}`)
+		case "/example.eu.auth0.com/.well-known/openid-configuration":
+			_, _ = fmt.Fprint(w, `{"issuer":"https://example.eu.auth0.com/"}`)
+		case "/example.jp.auth0.com/.well-known/openid-configuration":
+			_, _ = fmt.Fprint(w, `{"issuer":"https://someone-else.jp.auth0.com/"}`)
+		case "/example.au.auth0.com/.well-known/openid-configuration":
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := &tenantClient{http: srv.Client(), microsoftURL: srv.URL, hostURL: func(h string) string { return srv.URL + "/" + h }}
+	res, err := c.tenants(context.Background(), []string{"example.com"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []Tenant{
+		{Domain: "example.com", Provider: "auth0", Tenant: "example.eu.auth0.com", Confidence: tenantNameMatch},
+		{Domain: "example.com", Provider: "microsoft", Tenant: "11-22", Type: "federated", Brand: "Example", Region: "EU", SignIn: "example.okta.com", Confidence: tenantConfirmed},
+		{Domain: "example.com", Provider: "okta", Tenant: "example.okta.com", Confidence: tenantConfirmed},
+	}, res.Items)
+	require.Len(t, res.Errors, 1)
+	assert.Contains(t, res.Errors[0].Error, "429")
+}
+
+func TestLinkedApps(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("source.web.site") {
+		case "https://example.com":
+			app := `{"relation":"delegate_permission/common.%s","target":{"androidApp":{"packageName":"com.example","certificate":{"sha256Fingerprint":"%s"}}}}`
+			_, _ = fmt.Fprintf(w, `{"statements":[`+app+`,`+app+`,{"relation":"delegate_permission/common.get_login_creds","target":{"web":{"site":"https://example.com."}}}]}`,
+				"handle_all_urls", "AA", "get_login_creds", "BB")
+		case "https://www.example.com":
+			_, _ = fmt.Fprint(w, `{"errorCode":["ERROR_CODE_FETCH_ERROR"],"debugString":"404 Not Found"}`)
+		default:
+			_, _ = fmt.Fprint(w, `{"errorCode":["ERROR_CODE_FETCH_ERROR"],"debugString":"timeout"}`)
+		}
+	}))
+	defer srv.Close()
+	res := linkedApps(context.Background(), srv.Client(), srv.URL, []string{"example.com", "api.example.com"})
+	assert.Equal(t, []LinkedApp{{Site: "example.com", Platform: "android", App: "com.example",
+		Relations: []string{"handle_all_urls", "get_login_creds"}, Fingerprints: []string{"AA", "BB"}}}, res.Items)
+	require.Len(t, res.Errors, 1, "a missing file is not a failure, an unreadable one is")
+	assert.Equal(t, "api.example.com", res.Errors[0].Query)
 }
 
 func TestCodeSearch(t *testing.T) {
@@ -342,6 +546,10 @@ func TestCodeSearch(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"hits":{"total":2,"hits":[
 				{"repo":{"raw":"o/r"},"branch":{"raw":"main"},"path":{"raw":"a b.txt"},"content":{"snippet":"<table><tr><td><pre>host = <mark>example.com</mark></pre></td></tr></table>"}},
 				{"repo":"o/s","branch":"dev","path":"c.go","content":{"snippet":""}}]}}`)
+		case "/.api/search/stream":
+			assert.Contains(t, r.URL.Query().Get("q"), `"example.com"`)
+			_, _ = fmt.Fprint(w, "event: matches\ndata: [{\"type\":\"content\",\"repository\":\"github.com/o/t\",\"path\":\"d.rs\",\"commit\":\"abc\",\"lineMatches\":[{\"line\":\"x example.com\"}]}]\n\n"+
+				"event: progress\ndata: {\"done\":true,\"skipped\":[{\"title\":\"1 backend unavailable\",\"severity\":\"warn\"},{\"title\":\"forks\",\"severity\":\"info\"}]}\n\n")
 		case "/search/code":
 			assert.Equal(t, "Bearer tok-0123456789", r.Header.Get("Authorization"))
 			assert.Equal(t, `"example.com"`, r.URL.Query().Get("q"))
@@ -350,11 +558,13 @@ func TestCodeSearch(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewCodeClient(srv.Client(), plainPages(srv), []string{"tok-0123456789"})
-	c.grepappURL, c.githubURL, c.pageWait = srv.URL, srv.URL, time.Millisecond
+	c.grepappURL, c.githubURL, c.sourcegraphURL, c.pageWait = srv.URL, srv.URL, srv.URL, time.Millisecond
 	res, err := c.CodeSearch(context.Background(), []string{"example.com"}, nil, 3)
 	require.NoError(t, err)
-	require.Empty(t, res.Errors)
-	require.Len(t, res.Items, 3)
+	require.Len(t, res.Errors, 1)
+	assert.Equal(t, "partial results: 1 backend unavailable", res.Errors[0].Error)
+	require.Len(t, res.Items, 4)
+	assert.Equal(t, "https://github.com/o/t/blob/abc/d.rs", res.Items[3].URL)
 	assert.Equal(t, "https://github.com/o/r/blob/main/a%20b.txt", res.Items[0].URL)
 	assert.Equal(t, "host = example.com", res.Items[0].Snippet)
 

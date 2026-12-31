@@ -1,6 +1,7 @@
 package osint
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,7 @@ import (
 )
 
 // CodeSources are the sources CodeSearch asks by default.
-var CodeSources = []string{"grepapp", "github"}
+var CodeSources = []string{"grepapp", "sourcegraph", "github"}
 
 // CodeMatch is one file in a public repository that contains the query.
 type CodeMatch struct {
@@ -35,7 +36,7 @@ type CodeClient struct {
 	tokens   []string // GitHub
 	pageWait time.Duration
 
-	grepappURL, githubURL string
+	grepappURL, githubURL, sourcegraphURL string
 }
 
 // NewCodeClient returns a client for the public services. GitHub's code search
@@ -43,7 +44,7 @@ type CodeClient struct {
 func NewCodeClient(client *http.Client, pages *PageFetcher, githubTokens []string) *CodeClient {
 	return &CodeClient{
 		http: client, pages: pages, tokens: githubTokens, pageWait: 2 * time.Second,
-		grepappURL: "https://grep.app", githubURL: "https://api.github.com",
+		grepappURL: "https://grep.app", githubURL: "https://api.github.com", sourcegraphURL: "https://sourcegraph.com",
 	}
 }
 
@@ -64,8 +65,11 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 	var tasks []task
 	for _, s := range selected {
 		fetch := c.grepapp
-		if s == "github" {
+		switch s {
+		case "github":
 			fetch = c.github
+		case "sourcegraph":
+			fetch = c.sourcegraph
 		}
 		// One task per source: both services rate limit tightly, so their queries
 		// run in turn.
@@ -215,6 +219,113 @@ func (c *CodeClient) github(ctx context.Context, query string, maxPages int, emi
 		if len(d.Items) < perPage || page*perPage >= 1000 {
 			return nil
 		}
+	}
+	return nil
+}
+
+// sourcegraphWait is the time given to one search; plain ones take about 20s.
+const sourcegraphWait = 45 * time.Second
+
+// sourcegraph reads sourcegraph.com's public stream API, which has no pages:
+// maxPages scales the number of matches asked for.
+func (c *CodeClient) sourcegraph(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
+	quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(query) + `"`
+	u := c.sourcegraphURL + "/.api/search/stream?" + url.Values{
+		"v": {"V3"}, "display": {"-1"},
+		"q": {fmt.Sprintf("context:global %s patternType:keyword count:%d timeout:%s", quoted, 100*maxPages, sourcegraphWait)},
+	}.Encode()
+	ctx, cancel := context.WithTimeout(ctx, sourcegraphWait+15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	// The client's own timeout suits one small answer, not a stream.
+	client := *c.http
+	client.Timeout = 0
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return statusError{req.URL.Host, resp.StatusCode}
+	}
+
+	var event string
+	var problems []string
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), pageMaxBody)
+	for sc.Scan() {
+		if e, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
+			event = e
+			continue
+		}
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		switch event {
+		case "matches":
+			var matches []struct {
+				Type        string `json:"type"`
+				Repository  string `json:"repository"`
+				Path        string `json:"path"`
+				Commit      string `json:"commit"`
+				LineMatches []struct {
+					Line string `json:"line"`
+				} `json:"lineMatches"`
+			}
+			if err := json.Unmarshal([]byte(data), &matches); err != nil {
+				return fmt.Errorf("unexpected answer: %w", err)
+			}
+			for _, m := range matches {
+				if m.Path == "" {
+					continue // a repository whose name matches
+				}
+				host, repo, _ := strings.Cut(m.Repository, "/")
+				var lines []string
+				for _, l := range m.LineMatches {
+					lines = append(lines, l.Line)
+				}
+				blob := "/" + repo + "/blob/"
+				if host == "gitlab.com" {
+					blob = "/" + repo + "/-/blob/"
+				}
+				emit(CodeMatch{
+					Repo: repo, Path: m.Path, Snippet: strings.Join(lines, "\n"),
+					URL: (&url.URL{Scheme: "https", Host: host, Path: blob + m.Commit + "/" + m.Path}).String(),
+				})
+			}
+		case "progress":
+			var p struct {
+				Done    bool `json:"done"`
+				Skipped []struct {
+					Title    string `json:"title"`
+					Severity string `json:"severity"`
+				} `json:"skipped"`
+			}
+			if json.Unmarshal([]byte(data), &p) == nil && p.Done {
+				for _, s := range p.Skipped {
+					if s.Severity == "warn" || s.Severity == "error" {
+						problems = append(problems, s.Title)
+					}
+				}
+			}
+		case "error":
+			var e struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal([]byte(data), &e)
+			problems = append(problems, e.Message)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	if len(problems) > 0 {
+		return errors.New("partial results: " + strings.Join(problems, "; "))
 	}
 	return nil
 }
