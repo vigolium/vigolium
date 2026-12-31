@@ -312,8 +312,8 @@ var reconCodeCmd = &cobra.Command{
 	Short: "Search public code for a domain, key prefix or other text",
 	Long: `Search public repositories for each text, matched literally, on grep.app,
 Sourcegraph and GitHub's code search. GitHub needs a token: GITHUB_TOKEN, or the github entry of
-subfinder's provider-config.yaml. Plain output is the file URLs; -j has the
-matching lines.`,
+subfinder's provider-config.yaml. grep.app returns its best 10 files only.
+Plain output is the file URLs; -j has the matching lines.`,
 	Example: "  vigolium recon code example.com\n" +
 		"  vigolium recon code 'api.example.com' --sources github --max-pages 5 -j",
 	RunE: withInterruptContext(runReconCode),
@@ -337,9 +337,7 @@ func runReconCode(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	pages, client := reconPages()
-	defer pages.Close()
-	res, err := osint.NewCodeClient(client, pages, osint.GitHubTokens(cfg)).
+	res, err := osint.NewCodeClient(reconClient(), osint.GitHubTokens(cfg)).
 		CodeSearch(cmdContext(cmd), queries, reconSources, reconPagesMax)
 	if err != nil {
 		return usageErrorf("%v", err)
@@ -471,7 +469,8 @@ func init() {
 	f.StringVar(&reconMinGrade, "min-grade", osint.GradeLapsed, "Leave out domains graded below this: "+strings.Join(osint.Grades, ", "))
 	f.IntVar(&reconMaxDomains, "max-domains", 200, "Check at most this many domains in DNS and RDAP, best supported first")
 
-	registerReconPageFlags(reconCodeCmd, "texts", osint.CodeSources)
+	registerReconFlags(reconCodeCmd, "texts", reconRequestTimeout)
+	registerReconSources(reconCodeCmd, osint.CodeSources)
 	f = reconCodeCmd.Flags()
 	f.IntVar(&reconPagesMax, "max-pages", 3, "Result pages to read per source and text")
 	f.StringVar(&reconProviderConfig, "provider-config", "", "subfinder "+providerConfigUsage)

@@ -2412,12 +2412,11 @@ Search public code for a domain, key prefix or other text
 | `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--max-pages` | - | int | `3` | Result pages to read per source and text |
-| `--no-browser` | - | bool | `false` | Never open a page in Chrome when the plain request is refused |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--provider-config` | - | string | - | subfinder provider-config.yaml to read keys from, instead of the ones found by default (see 'recon keys') |
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated): grepapp, sourcegraph, github |
 | `--target-file` | `-T` | stringArray | - | File of texts, one per line (repeatable) |
-| `--timeout` | - | duration | `0s` | Time to wait for one page (default 40s) |
+| `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
 
 ## vigolium recon dns
 

@@ -53,6 +53,11 @@ func get(ctx context.Context, client *http.Client, rawURL string, headers map[st
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	return do(client, req, limit)
+}
+
+// do sends req and reads the answer as get does.
+func do(client *http.Client, req *http.Request, limit int64) ([]byte, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

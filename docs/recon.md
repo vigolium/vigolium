@@ -94,7 +94,7 @@ subfinder's `github` entry. `recon related` uses `VIEWDNS_API_KEY` when it is se
 
 ## Sites with bot checks
 
-grep.app, asnlookup.com, ViewDNS and the bgp.he.net search have no free API. They
+asnlookup.com, BuiltWith, ViewDNS and the bgp.he.net search have no free API. They
 are asked with a plain request first, then opened in the installed Chrome, headless.
 Vigolium does not solve challenges: a page that stays blocked is reported as a
 failed source. `--no-browser` skips the Chrome step.
