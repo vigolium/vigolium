@@ -116,9 +116,10 @@ func TestScoped_Verdicts(t *testing.T) {
 // resolve is not_ready.
 func TestScoped_TargetChecks(t *testing.T) {
 	stubScoped(t, 50<<30, 65535)
+	noProxy := func(string) string { return "" } // a proxy would do the resolving
 	srv := httptest.NewTLSServer(nil)
 	defer srv.Close()
-	r, _ := Scoped(PurposeScan, healthyReport(), ScopedDeps{Settings: config.DefaultSettings(), Target: srv.URL})
+	r, _ := Scoped(PurposeScan, healthyReport(), ScopedDeps{Settings: config.DefaultSettings(), Target: srv.URL, Getenv: noProxy})
 	if c := checkByID(r, "target_tls"); c == nil || c.Status != ScopedOK {
 		t.Fatalf("TLS check = %+v (%+v)", c, r.Checks)
 	}
@@ -126,7 +127,7 @@ func TestScoped_TargetChecks(t *testing.T) {
 	prev := scopedLookupHost
 	scopedLookupHost = func(context.Context, string) ([]string, error) { return nil, &net.DNSError{Err: "no such host"} }
 	t.Cleanup(func() { scopedLookupHost = prev })
-	r, _ = Scoped(PurposeScan, healthyReport(), ScopedDeps{Settings: config.DefaultSettings(), Target: "https://nope.invalid"})
+	r, _ = Scoped(PurposeScan, healthyReport(), ScopedDeps{Settings: config.DefaultSettings(), Target: "https://nope.invalid", Getenv: noProxy})
 	if c := checkByID(r, "target_dns"); c == nil || c.Status != ScopedNotReady || r.Status != "not_ready" {
 		t.Fatalf("dns failure = %+v, verdict %s", c, r.Status)
 	}
