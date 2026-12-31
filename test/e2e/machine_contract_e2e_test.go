@@ -254,6 +254,12 @@ var machineContractRows = map[string]contractRow{
 	"skills install":   {args: []string{"--dir", "{DIR}/skills"}},
 	"skills list":      {},
 	"skills uninstall": {args: []string{"--dir", "{DIR}/skills"}},
+	"skills setup":     {args: []string{"claude"}},
+	"skills remove":    {args: []string{"claude"}},
+	"skills status":    {},
+	"skills show":      {},
+	"skills context":   {},
+	"man":              {args: []string{"scan"}},
 
 	// Storage.
 	"storage download": {skip: needsS3},

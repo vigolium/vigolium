@@ -834,6 +834,7 @@ $ vigolium ffuf -u https://target.example/FUZZ -w words.txt -recursion
 | `httpx` | none | `run probe -T hosts.txt --format jsonl` (aliases: `run httpx`/`alive`/`sweep`) |
 | `subfinder` / `amass` | none | `recon subs <domain>` (stdout, no DB); feed the list back with `-T` |
 | `uncover` | none | `recon search <query>` (stdout, no DB) |
+| `metabigor` / `whois` / crt.sh | none | `recon asn`, `recon related`, `recon ports`, … ([recon.md](recon.md)) |
 
 How each shim routes its argv:
 

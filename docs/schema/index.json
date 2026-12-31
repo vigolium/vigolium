@@ -270,6 +270,12 @@
     "description": "Native and agentic scan sessions with liveness (effective_status, stale, last_write_at); --reap adds reaped and status_files_removed."
   },
   {
+    "name": "man",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One command's page: its description, flags, examples, and every subcommand below it with its examples."
+  },
+  {
     "name": "match-not-found",
     "kind": "command",
     "envelope_kind": "read",
@@ -348,6 +354,12 @@
     "description": "The project activated (or created with --create)."
   },
   {
+    "name": "recon apps",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per Android app or site a host declares in its Digital Asset Links."
+  },
+  {
     "name": "recon asn",
     "kind": "command",
     "envelope_kind": "read",
@@ -358,6 +370,12 @@
     "kind": "command",
     "envelope_kind": "read",
     "description": "One row per public file that contains the text."
+  },
+  {
+    "name": "recon dns",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per fact (type email, spf, spf-dead-include, mail, dkim, caa, saas) with the DNS record it was read from."
   },
   {
     "name": "recon keys",
@@ -372,10 +390,16 @@
     "description": "One row per address InternetDB has data for. The CVEs are inferred from versions, not verified."
   },
   {
+    "name": "recon ptr",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per hostname an address points back to; addresses without one have no row."
+  },
+  {
     "name": "recon related",
     "kind": "command",
     "envelope_kind": "read",
-    "description": "One row per domain that may share an owner with the query, with what connects them. Leads, not scope."
+    "description": "One row per registrable domain that may share an owner with the query, graded confirmed, likely, possible or lapsed on its evidence. Leads, not scope."
   },
   {
     "name": "recon search",
@@ -388,6 +412,12 @@
     "kind": "command",
     "envelope_kind": "read",
     "description": "One row per subdomain with the sources that reported it. source_errors lists the sources that failed; the items cover the others."
+  },
+  {
+    "name": "recon tenant",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per identity-provider tenant. confidence is confirmed, or name-match for a tenant that only carries the domain's name."
   },
   {
     "name": "recon urls",
@@ -522,6 +552,12 @@
     "description": "The server stopped (SIGTERM, sent only when /health answered with the recorded pid), and whether it exited in time."
   },
   {
+    "name": "skills context",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "The text the session-start hook adds to an agent's context."
+  },
+  {
     "name": "skills get",
     "kind": "command",
     "envelope_kind": "read",
@@ -532,6 +568,30 @@
     "kind": "command",
     "envelope_kind": "mutation",
     "description": "One item per skill bundle: where it went, the state found (status) and the state left (status_after)."
+  },
+  {
+    "name": "skills remove",
+    "kind": "command",
+    "envelope_kind": "mutation",
+    "description": "One item per agent: the skill and hook states found (status) and left (status_after)."
+  },
+  {
+    "name": "skills setup",
+    "kind": "command",
+    "envelope_kind": "mutation",
+    "description": "One item per agent: the skill and hook states found (status) and left (status_after)."
+  },
+  {
+    "name": "skills show",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "The guide in content, references under --full; one item per reference with --ref, or per file with --list-refs."
+  },
+  {
+    "name": "skills status",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One item per agent and scope: whether the skill and the session-start hook are installed and current."
   },
   {
     "name": "skills uninstall",

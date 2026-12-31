@@ -10,12 +10,16 @@ sends nothing to the target and stores nothing: no database, no project.
 | `recon urls <domain>` | known URLs | Wayback, Common Crawl, OTX, Arquivo, GhostArchive, urlscan, VirusTotal, IntelX |
 | `recon ports <ip\|cidr>` | open ports, software, CVE ids | Shodan InternetDB |
 | `recon asn <asn\|ip\|org>` | address ranges | RIPEstat, bgp.he.net, asnlookup.com, ipinfo.io |
-| `recon related <domain\|org>` | domains with a possible common owner | Cert Spotter, crt.sh, BuiltWith, ViewDNS |
-| `recon code <text>` | public code containing the text | grep.app, GitHub |
+| `recon ptr <ip\|cidr>` | hostnames addresses point back to | public DNS |
+| `recon related <domain\|org>` | domains with a possible common owner, graded | Cert Spotter, crt.sh, BuiltWith, ViewDNS; checked in DNS and RDAP |
+| `recon tenant <domain>` | sign-in tenants | Microsoft, Okta, Auth0 |
+| `recon dns <domain>` | mail spoofing protection, mail and SaaS vendors | public DNS |
+| `recon apps <domain>` | Android apps the site vouches for | Google Digital Asset Links |
+| `recon code <text>` | public code containing the text | grep.app, Sourcegraph, GitHub |
 | `recon keys` | which API keys were found | local config files |
 
 Input is arguments, `-T` files, or one per line on stdin. Output is one value per
-line, so commands chain:
+line (tab-separated for `dns` and `tenant`), so commands chain:
 
 ```bash
 vigolium recon subs example.com | vigolium recon urls -
@@ -32,8 +36,24 @@ Free sources fail often. Each failure is printed on stderr and listed in
 | Exit | Meaning |
 |---|---|
 | 0 | there are results, or every source answered and had none |
-| 5 | no results, and some sources failed |
+| 5 | no results, and some lookups failed |
 | 1 | no source answered |
+
+## How `recon related` grades
+
+It reads the company name from the domain's certificates (or takes `--name`),
+collects candidate domains, then checks each in DNS and RDAP.
+
+| Evidence | Meaning | Weight |
+|---|---|---|
+| `registrant` | same registrant company | strong |
+| `owned-ns`, `owned-mx` | nameserver or mail server under the queried domain | strong |
+| `shared-token` | same vendor verification record | strong |
+| `org-cert` | certificate issued to the company | supporting |
+| `shared-cert`, `shared-ns`, `spf-include`, `whois`, `tag:<id>` | shared certificate, nameservers, SPF, reverse WHOIS, analytics id | supporting |
+
+`confirmed` needs two strong signals, `likely` one strong or two supporting ones,
+`possible` one supporting signal. `lapsed` domains have no nameservers.
 
 ## API keys
 
@@ -70,5 +90,7 @@ failed source. `--no-browser` skips the Chrome step.
   `recon search -e shodan-idb`. Its CVE ids are inferred from versions.
 - **`recon related` gives leads, not scope.** Customers of one agency also share
   tags and certificates. Check the evidence before testing a domain.
+- **crt.sh is slow and refuses parallel requests.** It is asked one request at a
+  time and retried, so `related` can take minutes and may still miss it.
 - **`recon urls` thins its output** as a scan does. `--full` lifts the caps and
   reads every Common Crawl index.

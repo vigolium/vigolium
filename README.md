@@ -396,7 +396,8 @@ Setup & introspection:
   vigolium strategy            Inspect scanning strategies and phases
   vigolium module              Inspect/enable scanner modules
   vigolium doctor              Diagnose environment & dependencies
-  vigolium skills              List, inspect, and install bundled coding-agent skills
+  vigolium skills              Set up agents such as Claude Code and Codex (setup, status, remove, show)
+  vigolium man [command]       Full help page with every example, subcommands included
   vigolium schema              Print the JSON Schema of -j documents, --events lines and errors
   vigolium explain-argv        Resolve a command line without running it
   vigolium update              Update Vigolium and its nuclei templates

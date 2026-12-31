@@ -6,9 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `related`, `code` and `keys`. It reads the API keys subfinder and uncover already have.
+- `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `ptr`, `related`, `tenant`, `dns`, `apps`, `code` and `keys`. It reads the API keys subfinder and uncover already have.
 - Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key.
 - `kit harvest -j` lists which sources failed and why (`source_errors`).
+- `vigolium skills setup`, `status`, `remove` and `show` set up Claude Code and Codex with a skill that reads its guide from the CLI and a session-start hook that gives the agent the current database, project, scope and running scans. `skills install`, `uninstall`, `get` and `list` still work.
+- `vigolium man [command]` prints a command's full page: every example, and each subcommand with its examples. `-j` prints it as data.
+
+### Changed
+
+- `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
+- `-h` prints at most 10 examples and points to `vigolium man` for the rest.
+- `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.
 
 ### Fixed
 

@@ -183,10 +183,10 @@ func TestSkillInstallNotice(t *testing.T) {
 	installed := func() bool { return true }
 
 	line := terminal.StripANSI(skillInstallNotice(env(map[string]string{"CLAUDECODE": "1"}), missing))
-	if !strings.Contains(line, "vigolium skills install --agent claude") || !strings.Contains(line, "CLAUDECODE") {
+	if !strings.Contains(line, "vigolium skills setup claude") || !strings.Contains(line, "CLAUDECODE") {
 		t.Errorf("claude notice = %q", line)
 	}
-	if line := skillInstallNotice(env(map[string]string{"CODEX_SANDBOX": "seatbelt"}), missing); !strings.Contains(line, "--agent codex") {
+	if line := skillInstallNotice(env(map[string]string{"CODEX_SANDBOX": "seatbelt"}), missing); !strings.Contains(line, "skills setup codex") {
 		t.Errorf("codex notice = %q", line)
 	}
 	if line := skillInstallNotice(env(map[string]string{"CI": "true"}), missing); line != "" {

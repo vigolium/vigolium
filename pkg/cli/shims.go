@@ -206,6 +206,8 @@ Flag translation (anything not listed is refused, naming the native command):
 		// the whole surface is another tool's, and cobra knows none of it.
 		DisableFlagParsing: true,
 		Args:               cobra.ArbitraryArgs,
+		// `vigolium -h` names the stand-ins in one brief section.
+		Annotations: map[string]string{helpUnlistedAnnotation: unlistedStandIn},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// `--help` on a shim is a request to read this command's own help, not
 			// to translate. DisableFlagParsing means cobra will not have handled it.

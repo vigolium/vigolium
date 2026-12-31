@@ -8,8 +8,9 @@ default human output is unchanged; you opt into machine output with `-j/--json`.
 > confirm chain and the Burp handoff — ships inside the binary as
 > `references/agent-loop.md` (and its `loop-*.md` step files) in the
 > `vigolium-scanner` skill. Install it with
-> `vigolium skills install --agent claude` and your agent gets a version-matched
-> copy without reading this page. See
+> `vigolium skills setup` and your agent gets a version-matched guide, plus a
+> session-start hook that tells it the current database, project and scope,
+> without reading this page. See
 > [`public/skills/README.md`](../public/skills/README.md).
 
 ## Mental model
@@ -498,10 +499,12 @@ row name, or flattens a single object back to the top level, for one release.
 | `version` | read | `[{version, commit, db_schema_version, features, …}]`; `features` are stable kebab-case capability names (`no-redact`, `redact-env`, `require-scope`, `schema-traits`, `kit-cookies`, …) to gate on instead of the version | — | `.` |
 | `schema commands` | read | `[{command, kind, db, reads_store, mutates, writes_global, sends_traffic, read_only_flag, value_flags}]` | `global_value_flags` (the root's) | — |
 | `skills list` | read | skills | `installed`: `[{name, agent, scope, path, version, status}]` per install location (`./.claude/skills`, `~/.claude/skills`, `./.agents/skills`, `~/.agents/skills`), `status` one of `current`, `stale`, `modified`, `missing` | `skills` |
+| `skills status` | read | `[{agent, scope, detected, skill, skill_kind?, skill_path, hook, hook_path, hook_error?}]`; `skill` and `hook` are `current`, `stale`, `modified` or `missing` | — | — |
+| `man [command]` | read | `[{command, use, short, description, examples: [{comment, command}], flags, subcommands: [{command, use, short, examples}]}]` | — | — |
 | `skills get` | read | `[{name, description, embed_path, content, references?}]`; `--ref <file>` (or `<skill>/references/<file>.md`): `[{name, path, content}]` per reference; `--list-refs`: `[{name, path, bytes, lines}]` | — | — (was raw markdown; still is without `-j`) |
 | `kit secret-scan` | read | matches | `files_scanned`, `count` | `matches` |
 | `kit harvest` | read | urls | `domains`, `sources`, `count`, `stats`, `limits`, `source_errors` | `urls` |
-| `recon subs` / `search` / `ports` / `asn` / `related` / `code` | read | one row per host, exposure, address, range, domain or file, each with its source(s) | `queries`, `sources`, `skipped_no_key`, `source_errors` (`[{source, query?, error}]`) | — |
+| `recon subs` / `search` / `ports` / `asn` / `ptr` / `related` / `tenant` / `dns` / `apps` / `code` | read | one row per host, exposure, address, range, hostname, domain, tenant, DNS fact, app or file, each with its source(s) | `queries`, `sources`, `skipped_no_key`, `source_errors` (`[{source, query?, error}]`); `related` adds `names`, `similar_names` | — |
 | `recon urls` | read | `[{url}]` | as the other `recon` lookups, plus `stats`, `limits` | — |
 | `recon keys` | read | `[{tool, provider, keys, from}]`, `keys` being a count; never a key | `files`, `searched_dirs` | — |
 | `kit oast new` / `poll` | read | urls / interactions | `server`, `session`, `count` | `urls` / `interactions` |
@@ -551,6 +554,7 @@ with `aborted: true`.
 | `storage rm` | `[{key, deleted, error?}]` | any key deleted | `deleted`, `failed`; a partial failure also sets `ok: false` and `error`, and exits 1 |
 | `init` | `[{kind, path}]` written | not already initialized (or `--force`) | `already_initialized` on a noop |
 | `skills install` | `[{name, path, installed, status, status_after, reason?, previous_version?, backup?, pruned?}]`; `status` is the state found before the run (`missing`, `current`, `stale`, `modified`), `status_after` the state it left | any bundle written | `installed`, `skipped`, `dir` |
+| `skills setup` / `remove` | `[{agent, scope, skill, hook, note?}]`, `skill` and `hook` each `{path, changed, status, status_after, reason?, backup?}`; a part left alone says why in `reason` (`modified`, `unstamped`, `symlink`, `no_hook`) | the skill or the hook of any agent changed | — |
 | `skills uninstall` | `[{name, path, removed, status, status_after, reason?, files_removed, modified?, kept?}]`; only manifest files whose sha256 still matches are removed; a `modified` or `unstamped` install is left whole without `--force`; files the bundle never shipped are `kept` | any bundle removed | `removed`, `skipped`, `dir` |
 | `agent triage <id>` | `[{finding_id, verdict, reasoning, notes?, old_severity, new_severity, old_status, new_status, written, agentic_scan_uuid}]` | the verdict was written (not `--no-write`, not `inconclusive`) | `agentic_scan_uuid`, `session_dir`; `dry_run: true` and `items: [{finding_id, prompt}]` under `--dry-run` |
 | `extensions preset` | `[{name, path, status, error?}]`, `status` one of `installed`, `skipped` (already present), `failed`, and for `vigolium.d.ts` `updated` or `current` | a preset was installed or `vigolium.d.ts` rewritten | `extension_dir`, `extensions_enabled`, `installed`, `skipped`, `failed` |
@@ -1467,7 +1471,7 @@ has its shape) and, where it changes state, takes `--dry-run`.
 | Keep fuzz hits | `vigolium fuzz … --save -j` | stores the matched exchanges (`--save=all`: every exchange, capped at 1000; source `fuzz`); `--rate-limit` defaults to 100 and `--max-requests` to 10000 (a bigger plan is exit `2`) |
 | Readiness, scoped | `vigolium doctor --for scan -j` | flat `checks` in `items`, `status` and `capabilities {scan, spidering, known_issue_scan, out_of_band, agent, audit}` at the top; `--fix --dry-run` lists each install; `init --with-deps` downloads Chrome and templates without a terminal |
 | Run the API server under a supervisor | `vigolium server -j` | stdout is one `{"type":"server.ready", addr, url, pid, health_url, ready_url, pidfile, …}` line once both listeners are bound; `server status -j` and `server stop` read the pidfile |
-| A reference of the skill | `vigolium skills get vigolium-scanner --ref recipes` | `--list-refs` lists files with sizes; `skills uninstall` removes only unmodified manifest files |
+| A reference of the skill | `vigolium skills show --ref recipes` | `--list-refs` lists files with sizes; `skills uninstall` removes only unmodified manifest files |
 
 Hand sends go through scope: `replay`, `traffic --replay`, `fuzz`, `dns`, `kit
 param-mine` and `finding verify` refuse an out-of-scope host before the first

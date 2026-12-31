@@ -47,7 +47,7 @@ func doctorSkillCheck(views []skillInstalledView, version string) *diagnostics.C
 			Status:  diagnostics.StatusOK,
 			Message: "not installed (optional)",
 			Details: []string{"searched ./.claude/skills, ~/.claude/skills, ./.agents/skills, ~/.agents/skills"},
-			Tip:     "teach your coding agent to drive vigolium: `vigolium skills install --agent claude`",
+			Tip:     "teach your coding agent to drive vigolium: `vigolium skills setup`",
 		}
 	}
 	if stale == 0 && modified == 0 {
@@ -137,7 +137,11 @@ func fixStaleSkills(version, commit string) []diagnostics.FixResult {
 			continue
 		}
 		res := diagnostics.FixResult{Key: doctorSkillFixKey, Label: "Agent skill"}
-		out, instErr := installSkillBundle(b, v.Path, true, version, commit, now)
+		install := installSkillBundle
+		if inspectSkillInstall(v.Path, "").linked() {
+			install = installLinkedSkill
+		}
+		out, instErr := install(b, v.Path, true, version, commit, now)
 		switch {
 		case instErr != nil:
 			res.Message = fmt.Sprintf("%s: %v", v.Path, instErr)

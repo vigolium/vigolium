@@ -2,7 +2,9 @@
 name: vigolium-scanner
 description: >-
   Use when operating the vigolium CLI for web vulnerability scanning, security
-  testing, or traffic analysis. Covers planning a scan with --dry-run, scanning
+  testing, or traffic analysis, and for passive recon / OSINT (`recon`:
+  subdomains, known URLs, ports, ASN ranges, related domains, mail spoofing, code
+  search). Covers planning a scan with --dry-run, scanning
   a URL/spec/raw request, watching and waiting on scans, running AI agent scans
   (autopilot, swarm, audit, query), triaging, verifying and marking findings,
   diffing scans, handing off to Burp or Caido, browsing stored traffic, writing
@@ -14,12 +16,7 @@ description: >-
   arjun, or httpx - vigolium accepts those tools' own argv and routes it to the
   native phase.
 license: MIT
-tags:
-  - security
-  - dast
-  - vulnerability-scanner
-  - pentest
-  - web-security
+tags: [security, dast, vulnerability-scanner, pentest, web-security, osint]
 ---
 
 # Vigolium
@@ -41,7 +38,7 @@ vigolium traffic -j --host target.example --compact      # browse stored request
 
 `vigolium <command> -h` is authoritative for the installed version. If
 `vigolium doctor -j` reports this skill as `stale`, the binary is newer than
-these notes: trust `-h` and run `vigolium skills install --force`.
+these notes: trust `-h` and run `vigolium skills setup`.
 
 ## Contract
 
@@ -75,6 +72,7 @@ these notes: trust `-h` and run `vigolium skills install --force`.
 | Step | Command | Read |
 |---|---|---|
 | **Scope** | `vigolium doctor -j`, `vigolium db stats -j` | readiness, what is stored |
+| **Recon** | `vigolium recon subs <domain> -j` | third parties only, nothing stored; not scope until confirmed |
 | **Plan** | `vigolium scan -t <url> --dry-run -j` | phases and why each is off, budgets, scope admission, estimate |
 | **Scan** | `vigolium scan -t <url> --scan-uuid <uuid>` | one scan document under `-j` |
 | **Watch** | `vigolium scan wait <scan-uuid> -j` | `--events ndjson` live; `scan status` to poll |
@@ -199,7 +197,8 @@ their traffic lands outside the pinned DB and the phase model. Type their argv
 after `vigolium` instead (`vigolium ffuf -u https://t.example/FUZZ -w words.txt`);
 the shim prints the native command it runs, `--dry-run` prints it without
 running, and an unmappable argument is a hard error naming the native command.
-Mapping table: **`references/scanning.md`**.
+Mapping table: **`references/scanning.md`**. For `subfinder`, `uncover`, `amass`,
+`metabigor`, `whois` or crt.sh lookups use `vigolium recon`: **`references/recon.md`**.
 
 The same holds for the curl/dig/openssl work around a host: `vigolium dig +short MX
 example.com` and `vigolium host example.com` route to `vigolium dns` (answers stored); `fingerprint` replaces `curl -I`, favicon
@@ -254,7 +253,7 @@ keeps it out of context. Shaping flags and traps: **`references/agent-loop.md`**
 | Scanning | `references/scanning.md` | scan / scan-url / scan-request / run flags, strategies, formats, tool shims |
 | Fuzzing | `references/fuzzing.md` | `vigolium fuzz` positions, attack modes, payloads, anomaly scoring |
 | Utility toolbox | `references/kit.md` | `vigolium kit`: secret-scan, js-beautify, oast, harvest, param-mine, jwt-crack, wordlist, payload, tmp-clean |
-| Passive recon | `references/recon.md` | `vigolium recon`: subs, search, urls, ports, asn, related, code, keys; nothing touches the target |
+| Passive recon / OSINT | `references/recon.md` | `vigolium recon`: which lookup answers which question, reading `source_errors`, piping into a scan |
 | Burp Suite / Caido | `references/burp.md` | bridge setup, live history, Repeater/Organizer handoff, `--send-via-burp` |
 | AI agent modes | `references/agent-modes.md` | query / autopilot / swarm / audit / olium / triage, providers, budgets |
 | Auth and sessions | `references/auth.md` | `--auth-file`, session YAML, login flows, `auth check` |
@@ -296,5 +295,5 @@ vigolium <command> -h                       # authoritative flags for this versi
 vigolium schema command finding             # JSON Schema of a -j document (also: event, error)
 vigolium --full-example                     # worked examples by section
 vigolium doctor -j                          # readiness: binaries, provider, templates, skill
-vigolium skills get vigolium-scanner --ref recipes  # one reference (--list-refs: sizes)
+vigolium skills show --ref recipes  # one reference (--list-refs: sizes)
 ```

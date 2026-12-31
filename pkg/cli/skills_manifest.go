@@ -39,7 +39,10 @@ const (
 // from an older bundle (stale), and so --force can prune files a newer bundle
 // no longer ships.
 type skillManifest struct {
-	Name          string              `json:"name"`
+	Name string `json:"name"`
+	// Kind is skillKindLinked for the short SKILL.md `skills setup` writes, ""
+	// for a full copy of the bundle.
+	Kind          string              `json:"kind,omitempty"`
 	BinaryVersion string              `json:"binary_version"`
 	Commit        string              `json:"commit,omitempty"`
 	BundleSHA256  string              `json:"bundle_sha256"`
@@ -90,10 +93,9 @@ func hashBundle(b bundledSkill) ([]skillManifestFile, string, error) {
 		if err != nil {
 			return err
 		}
-		sum := sha256.Sum256(data)
 		files = append(files, skillManifestFile{
 			Path:   strings.TrimPrefix(p, b.EmbedDir+"/"),
-			SHA256: hex.EncodeToString(sum[:]),
+			SHA256: sha256Hex(data),
 		})
 		return nil
 	})
@@ -101,11 +103,21 @@ func hashBundle(b bundledSkill) ([]skillManifestFile, string, error) {
 		return nil, "", fmt.Errorf("hash bundle %s: %w", b.Name, err)
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, bundleDigest(files), nil
+}
+
+// bundleDigest is sha256 over "path\x00sha256\n" for each file, in order.
+func bundleDigest(files []skillManifestFile) string {
 	h := sha256.New()
 	for _, f := range files {
 		_, _ = fmt.Fprintf(h, "%s\x00%s\n", f.Path, f.SHA256)
 	}
-	return files, hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // readSkillManifest loads <dest>/.vigolium-skill.json. A missing file is
@@ -140,6 +152,11 @@ type skillInstallState struct {
 	Manifest *skillManifest // nil for a legacy (or unreadable-manifest) install
 }
 
+// linked reports whether `skills setup` wrote the install.
+func (s skillInstallState) linked() bool {
+	return s.Manifest != nil && s.Manifest.Kind == skillKindLinked
+}
+
 // inspectSkillInstall classifies the install at dest against the bundle digest
 // this binary ships. Local edits win over staleness: a modified install is
 // reported as modified even when it is also old, so nothing that reinstalls
@@ -157,6 +174,10 @@ func inspectSkillInstall(dest, bundleDigest string) skillInstallState {
 	st := skillInstallState{Status: skillStatusCurrent, Version: m.BinaryVersion, Manifest: m}
 	if modified, _, err := manifestDrift(dest, m); err != nil || len(modified) > 0 {
 		st.Status = skillStatusModified
+	} else if m.Kind == skillKindLinked {
+		if m.BundleSHA256 != linkedSkillDigest(m.Name) {
+			st.Status = skillStatusStale
+		}
 	} else if m.BundleSHA256 != bundleDigest {
 		st.Status = skillStatusStale
 	}
@@ -181,7 +202,7 @@ func manifestDrift(dest string, m *skillManifest) (modified, present []string, e
 		case readErr != nil:
 			return modified, present, readErr
 		}
-		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != f.SHA256 {
+		if sha256Hex(data) != f.SHA256 {
 			modified = append(modified, f.Path)
 		}
 		present = append(present, f.Path)
@@ -218,34 +239,41 @@ func installSkillBundle(b bundledSkill, dest string, force bool, version, commit
 		return out, nil
 	}
 
-	if prev.Status != skillStatusMissing {
-		if prev.Manifest != nil {
-			out.Pruned, err = pruneDroppedSkillFiles(dest, prev.Manifest, files)
-			if err != nil {
-				return out, err
-			}
-		} else {
-			if out.Backup, err = backupLegacySkill(b.Name, dest, now); err != nil {
-				return out, err
-			}
-		}
-	}
-
-	if err := copyEmbeddedSkillBundle(b.EmbedDir, dest); err != nil {
-		return out, err
-	}
-	if err := writeSkillManifest(dest, &skillManifest{
+	err = replaceSkillInstall(dest, prev, &skillManifest{
 		Name:          b.Name,
 		BinaryVersion: version,
 		Commit:        commit,
 		BundleSHA256:  digest,
 		Files:         files,
 		InstalledAt:   now.UTC().Format(time.RFC3339),
-	}); err != nil {
-		return out, fmt.Errorf("write %s: %w", skillManifestName, err)
+	}, now, &out, func() error { return copyEmbeddedSkillBundle(b.EmbedDir, dest) })
+	return out, err
+}
+
+// replaceSkillInstall is the half every installer shares once it has decided to
+// write: clear what prev left at dest (a stamped install loses the files next
+// does not list, an unstamped one is moved aside), write the new files, and
+// stamp them with next. It records what it did in out.
+func replaceSkillInstall(dest string, prev skillInstallState, next *skillManifest, now time.Time,
+	out *skillInstallOutcome, write func() error) (err error) {
+	switch {
+	case prev.Status == skillStatusMissing:
+	case prev.Manifest != nil:
+		out.Pruned, err = pruneDroppedSkillFiles(dest, prev.Manifest, next.Files)
+	default:
+		out.Backup, err = backupLegacySkill(next.Name, dest, now)
+	}
+	if err != nil {
+		return err
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	if err := writeSkillManifest(dest, next); err != nil {
+		return fmt.Errorf("write %s: %w", skillManifestName, err)
 	}
 	out.Installed = true
-	return out, nil
+	return nil
 }
 
 // pruneDroppedSkillFiles deletes the files the old manifest lists that the new

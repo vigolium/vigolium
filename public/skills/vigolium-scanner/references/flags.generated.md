@@ -104,6 +104,7 @@ run `vigolium <command> -h`.
 - [vigolium kit wordlist](#vigolium-kit-wordlist)
 - [vigolium log](#vigolium-log)
 - [vigolium log ls](#vigolium-log-ls)
+- [vigolium man](#vigolium-man)
 - [vigolium match-not-found](#vigolium-match-not-found)
 - [vigolium module](#vigolium-module)
 - [vigolium module disable](#vigolium-module-disable)
@@ -125,13 +126,17 @@ run `vigolium <command> -h`.
 - [vigolium project rename](#vigolium-project-rename)
 - [vigolium project use](#vigolium-project-use)
 - [vigolium recon](#vigolium-recon)
+- [vigolium recon apps](#vigolium-recon-apps)
 - [vigolium recon asn](#vigolium-recon-asn)
 - [vigolium recon code](#vigolium-recon-code)
+- [vigolium recon dns](#vigolium-recon-dns)
 - [vigolium recon keys](#vigolium-recon-keys)
 - [vigolium recon ports](#vigolium-recon-ports)
+- [vigolium recon ptr](#vigolium-recon-ptr)
 - [vigolium recon related](#vigolium-recon-related)
 - [vigolium recon search](#vigolium-recon-search)
 - [vigolium recon subs](#vigolium-recon-subs)
+- [vigolium recon tenant](#vigolium-recon-tenant)
 - [vigolium recon urls](#vigolium-recon-urls)
 - [vigolium replay](#vigolium-replay)
 - [vigolium run](#vigolium-run)
@@ -175,6 +180,10 @@ run `vigolium <command> -h`.
 - [vigolium skills get](#vigolium-skills-get)
 - [vigolium skills install](#vigolium-skills-install)
 - [vigolium skills list](#vigolium-skills-list)
+- [vigolium skills remove](#vigolium-skills-remove)
+- [vigolium skills setup](#vigolium-skills-setup)
+- [vigolium skills show](#vigolium-skills-show)
+- [vigolium skills status](#vigolium-skills-status)
 - [vigolium skills uninstall](#vigolium-skills-uninstall)
 - [vigolium status](#vigolium-status)
 - [vigolium storage](#vigolium-storage)
@@ -2041,6 +2050,14 @@ List native scan and agentic scan sessions
 | `--to` | - | string | - | Only sessions started at or before this time — 2d, 12h, 30m, today, yesterday, 2026-08-05, "2026-08-05 14:30", or RFC3339; a time without a zone is local, results print in UTC; a bare date covers the whole day (alias: --until) |
 | `--tui` | - | bool | `false` | Open interactive TUI (arrow keys to navigate, enter to view details, c to copy id) |
 
+## vigolium man
+
+Usage: `vigolium man [command...]`
+
+Show a command's full page: every example, and its subcommands' examples
+
+_No command-specific flags._
+
 ## vigolium match-not-found
 
 Classify responses read from stdin against their origin's stored not-found baseline
@@ -2317,6 +2334,21 @@ Look a target up in public sources, without touching it
 
 _No command-specific flags._
 
+## vigolium recon apps
+
+Usage: `vigolium recon apps [domain...|-]`
+
+Find the Android apps and sites a domain vouches for
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
+| `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--target-file` | `-T` | stringArray | - | File of domains, one per line (repeatable) |
+| `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
+
 ## vigolium recon asn
 
 Usage: `vigolium recon asn [asn|ip|cidr|org...|-]`
@@ -2349,9 +2381,25 @@ Search public code for a domain, key prefix or other text
 | `--no-browser` | - | bool | `false` | Never open a page in Chrome when the plain request is refused |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--provider-config` | - | string | - | subfinder provider-config.yaml to read keys from, instead of the ones found by default (see 'recon keys') |
-| `--sources` | - | stringSlice | - | Only these sources (comma-separated): grepapp, github |
+| `--sources` | - | stringSlice | - | Only these sources (comma-separated): grepapp, sourcegraph, github |
 | `--target-file` | `-T` | stringArray | - | File of texts, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to wait for one page (default 40s) |
+
+## vigolium recon dns
+
+Usage: `vigolium recon dns [domain...|-]`
+
+Read mail protection and vendors from a domain's DNS
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
+| `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--only` | - | stringSlice | - | Only these types (comma-separated): email, spf, spf-dead-include, mail, dkim, caa, saas |
+| `--target-file` | `-T` | stringArray | - | File of domains, one per line (repeatable) |
+| `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
 
 ## vigolium recon keys
 
@@ -2380,19 +2428,39 @@ List open ports Shodan's InternetDB has seen on addresses
 | `--target-file` | `-T` | stringArray | - | File of addresses or CIDR ranges, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
 
-## vigolium recon related
+## vigolium recon ptr
 
-Usage: `vigolium recon related [domain|org...|-]`
+Usage: `vigolium recon ptr [ip|cidr...|-]`
 
-Suggest other domains that may have the same owner
+List the hostnames addresses point back to
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
 | `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
 | `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max` | - | int | `4096` | Refuse to look up more addresses than this |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--target-file` | `-T` | stringArray | - | File of addresses or CIDR ranges, one per line (repeatable) |
+| `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
+
+## vigolium recon related
+
+Usage: `vigolium recon related [domain|org...|-]`
+
+Find and grade other domains that may have the same owner
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
+| `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max-domains` | - | int | `200` | Check at most this many domains in DNS and RDAP, best supported first |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--min-grade` | - | string | `lapsed` | Leave out domains graded below this: confirmed, likely, possible, lapsed |
+| `--name` | - | stringArray | - | Company name to search certificates for, instead of the one on the domain's certificates (repeatable) |
 | `--no-browser` | - | bool | `false` | Never open a page in Chrome when the plain request is refused |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--no-verify` | - | bool | `false` | Skip the DNS and RDAP checks |
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated): certs, whois, builtwith |
 | `--target-file` | `-T` | stringArray | - | File of domains or organization names, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to wait for one page (default 40s) |
@@ -2434,6 +2502,23 @@ Find subdomains in passive sources and certificate logs
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated) |
 | `--target-file` | `-T` | stringArray | - | File of domains, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to wait for one request (default subfinder's config, else 30s) |
+
+## vigolium recon tenant
+
+Usage: `vigolium recon tenant [domain...|-]`
+
+Find a domain's Microsoft 365, Okta and Auth0 tenants
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
+| `--confirmed` | - | bool | `false` | Leave out tenants matched by name only |
+| `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--sources` | - | stringSlice | - | Only these sources (comma-separated): auth0, microsoft, okta |
+| `--target-file` | `-T` | stringArray | - | File of domains, one per line (repeatable) |
+| `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
 
 ## vigolium recon urls
 
@@ -3320,7 +3405,7 @@ Usage: `vigolium skills [subcommand]`
 
 Aliases: `skill`
 
-List, inspect, and install bundled coding-agent skills
+Set up agents such as Claude Code and Codex to use Vigolium
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
@@ -3363,6 +3448,51 @@ Install skill bundle(s) into a coding agent's skills directory
 Aliases: `ls`
 
 List all bundled skills
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop the bulky keys of each row and of the envelope (plan, query, generated_at, db_path) |
+| `--fields` | - | stringSlice | - | Restrict --json items to these keys (comma-separated). An unknown name is an error, not a silent drop |
+| `--limit` | `-n` | int | `0` | With --json, return at most N rows (0 = all; follow output_budget.next_offset with --offset) |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--offset` | - | int | `0` | With --json, skip the first N rows (follow output_budget.next_offset) |
+
+## vigolium skills remove
+
+Usage: `vigolium skills remove [claude|codex...]`
+
+Remove Vigolium's skill and hooks from agents
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--dry-run` | - | bool | `false` | Show what would change, without writing anything |
+| `--scope` | - | string | `global` | Where: global (your account) or project (current folder) |
+
+## vigolium skills setup
+
+Usage: `vigolium skills setup [claude|codex...]`
+
+Install Vigolium's skill and hooks into agents
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--dry-run` | - | bool | `false` | Show what would change, without writing anything |
+| `--no-hook` | - | bool | `false` | Install the skill only, without the session-start hook |
+| `--scope` | - | string | `global` | Where: global (your account) or project (current folder) |
+
+## vigolium skills show
+
+Print the guide that Vigolium's skill gives agents
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--full` | - | bool | `false` | Include every reference file |
+| `--list-refs` | - | bool | `false` | List the guide's files with byte and line counts instead of printing them |
+| `--ref` | - | stringArray | - | Print only this reference file: recipes, recipes.md or references/recipes.md (repeatable) |
+
+## vigolium skills status
+
+Report whether Vigolium's skill and hooks are installed
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|

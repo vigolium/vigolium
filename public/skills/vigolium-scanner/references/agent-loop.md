@@ -23,7 +23,7 @@ scope → plan → scan → watch → read → confirm → mark → diff → han
 | Hand off | [loop-handoff.md](loop-handoff.md) | Burp/Caido, curl, reports, agent-run documents |
 | Contract | [invariants.md](invariants.md) | the `-j` envelope, `error.code`, exit codes |
 
-Fetch one without the skill on disk: `vigolium skills get vigolium-scanner --ref loop-scan`.
+Fetch one without the skill on disk: `vigolium skills show --ref loop-scan`.
 
 ## Mental model
 

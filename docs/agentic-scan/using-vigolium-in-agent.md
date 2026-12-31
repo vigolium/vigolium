@@ -35,7 +35,8 @@ The skill teaches the AI agent how to:
 3. **Follow scanning workflows** end-to-end (ingest → scan → triage → export)
 4. **Write custom JavaScript extensions** using the `vigolium.*` API
 5. **Operate AI agent modes** (query, autopilot, swarm)
-6. **Manage data** — browse traffic, filter findings, export reports, clean databases
+6. **Look a target up passively** with `vigolium recon`, and confirm scope before scanning what it finds
+7. **Manage data** — browse traffic, filter findings, export reports, clean databases
 
 The skill uses lazy-loaded references: the main `SKILL.md` stays small, and detailed docs are loaded on demand when the agent needs deep flag information or extension authoring guidance.
 
@@ -50,6 +51,7 @@ public/skills/vigolium-scanner/
     ├── agent-loop.md             # driving vigolium from an agent: start here
     ├── loop-*.md                 # one file per step: scan, watch, read, confirm, hand off
     ├── invariants.md             # cross-command rules, the -j envelope, exit codes
+    ├── recon.md                  # recon: passive lookups in third-party sources
     ├── scanning.md               # scan, scan-url, scan-request, run, phases, strategies
     ├── agent-modes.md            # agent query/autopilot/swarm/audit/olium/triage/session
     ├── auth.md                   # --auth-file / --auth, YAML format, extract rules
@@ -74,7 +76,18 @@ contract and exit codes.
 
 ## Installation
 
-**Option A: Install via npx / bunx (recommended)**
+**Option A: `vigolium skills setup` (recommended)**
+
+```bash
+vigolium skills setup      # Claude Code and Codex, whichever are installed
+vigolium skills status
+```
+
+Installs the skill and a session-start hook. Both read from the CLI, so they
+follow the version you have. See
+[`public/skills/README.md`](../../public/skills/README.md) for details.
+
+**Option B: Install via npx / bunx**
 
 ```bash
 bunx skills add vigolium/skills --skill vigolium-scanner --agent <agent-name> --yes
@@ -88,7 +101,7 @@ npx skills add vigolium/skills --skill vigolium-scanner --agent <agent-name> --y
 
 Replace `<agent-name>` with your agent (e.g., `claude-code`, `codex`). This fetches the skill from the [vigolium/skills](https://github.com/vigolium/skills) repository and registers it automatically.
 
-**Option B: Clone and copy manually**
+**Option C: Clone and copy manually**
 
 ```bash
 git clone https://github.com/vigolium/skills.git

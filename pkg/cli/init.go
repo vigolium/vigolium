@@ -183,8 +183,12 @@ func skillInstallNotice(getenv func(string) string, installed func() bool) strin
 	if name == "" || installed() {
 		return ""
 	}
+	command := "vigolium skills setup " + agent
+	if _, ok := findSetupAgent(agent); !ok {
+		command = "vigolium skills install --agent " + agent
+	}
 	return fmt.Sprintf("%s is set: run %s so your coding agent knows how to drive vigolium.",
-		name, terminal.BoldCyan("vigolium skills install --agent "+agent))
+		name, terminal.BoldCyan(command))
 }
 
 // skillInstalled reports whether any of the skill install locations holds a
@@ -600,6 +604,7 @@ var bootstrapExemptCommands = map[string]bool{
 	"init":                          true,
 	"version":                       true,
 	"help":                          true,
+	"man":                           true,
 	cobra.ShellCompRequestCmd:       true, // __complete
 	cobra.ShellCompNoDescRequestCmd: true, // __completeNoDesc
 }
@@ -621,7 +626,7 @@ func shouldBootstrap(cmd *cobra.Command) bool {
 		return false
 	}
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Name() == "completion" || (c.Name() == "schema" && c.Parent() == cmd.Root()) {
+		if c.Name() == "completion" || ((c.Name() == "schema" || c.Name() == "skills") && c.Parent() == cmd.Root()) {
 			return false
 		}
 	}

@@ -1,43 +1,96 @@
 # Passive recon: `vigolium recon`
 
-Asks third parties about a target. Nothing is sent to the target, and nothing is
-stored: no database, no project. Arguments, `-T` files, or stdin (`-`).
+Asks third parties what they already know about a target. This machine sends
+nothing to the target, and nothing is stored: no database, no project. Input is
+arguments, `-T` files, or stdin (`-`).
 
-| Goal | Command |
+- [Pick a lookup](#pick-a-lookup)
+- [Read the result](#read-the-result)
+- [From recon to a scan](#from-recon-to-a-scan)
+- [Lookup notes](#lookup-notes)
+- [Keys](#keys)
+
+## Pick a lookup
+
+| Question | Command |
 |---|---|
-| Subdomains | `vigolium recon subs target.example` |
-| Exposed hosts from search engines (needs a key) | `vigolium recon search 'ssl:"Example Inc"'` |
-| Known URLs | `vigolium recon urls target.example` (`--full` lifts the caps) |
-| Open ports seen by Shodan InternetDB | `vigolium recon ports 192.0.2.0/24` |
-| Address ranges of an AS, address or organization | `vigolium recon asn AS64500` |
-| Domains with a possible common owner | `vigolium recon related target.example` |
-| Public code that mentions a text | `vigolium recon code target.example` |
-| API keys found (names only) | `vigolium recon keys` |
+| Which subdomains exist? | `vigolium recon subs target.example` |
+| Which URLs are known? | `vigolium recon urls target.example` (`--full` lifts the caps) |
+| What other domains does the owner have? | `vigolium recon related target.example --min-grade likely` |
+| Which address ranges belong to an AS, address or company? | `vigolium recon asn AS64500` |
+| What hostnames sit in a range? | `vigolium recon ptr 192.0.2.0/24` |
+| Which ports are open, as seen by Shodan InternetDB? | `vigolium recon ports 192.0.2.0/24` |
+| What do Shodan, Censys or FOFA show? (needs a key) | `vigolium recon search 'ssl:"Example Inc"'` |
+| Can mail from the domain be forged? Which vendors does it use? | `vigolium recon dns target.example` |
+| Which Microsoft 365, Okta or Auth0 tenant? | `vigolium recon tenant target.example` |
+| Which Android apps does it publish? | `vigolium recon apps target.example` |
+| Does public code mention it? | `vigolium recon code target.example` |
+| Which API keys were found? (names only) | `vigolium recon keys` |
+
+`recon dns` interprets mail and vendor records. To resolve and store plain
+records, use `vigolium dns`.
+
+## Read the result
+
+- Plain output is one value per line; `dns` and `tenant` print tab-separated
+  columns. Use `-j`, or `--format tsv` for a cheaper table. `--fields` and
+  `--compact` work as elsewhere.
+- `-j` items name what they came from. The envelope adds `queries`, `sources`,
+  `skipped_no_key` and `source_errors` (`[{source, query?, error}]`).
+- **Read `source_errors` before saying something does not exist.** Free sources
+  fail often, crt.sh above all.
+- Exit 0: results, or every source answered with none. Exit 5: no results and
+  some lookups failed. Exit 1: no source answered. Wait a minute before retrying
+  a rate-limited source; do not run several lookups on crt.sh at once.
+
+## From recon to a scan
+
+Recon results are leads, not scope. Check each host against what you are allowed
+to test, then scan only those:
+
+```bash
+vigolium recon subs target.example > hosts.txt
+# drop what is out of scope from hosts.txt
+vigolium run probe -T hosts.txt --format jsonl     # which ones answer (sends traffic)
+vigolium scan -T hosts.txt --dry-run -j            # plan before scanning
+```
+
+Lookups chain, still without touching the target:
 
 ```bash
 vigolium recon subs target.example | vigolium recon urls -
-vigolium recon subs target.example -j
+vigolium recon asn AS64500 --sources ripestat | vigolium recon ptr - --max 20000
 ```
 
-## Reading the result
+## Lookup notes
 
-- Plain output is one value per line. `-j` items also carry the source of each
-  value; the envelope adds `queries`, `sources`, `skipped_no_key` and
-  `source_errors` (`[{source, query?, error}]`).
-- Check `source_errors` before concluding that something does not exist.
-- Exit 0: results, or every source answered with none. Exit 5: no results and
-  some sources failed. Exit 1: no source answered.
-
-## Cautions
-
-- The results are not scope. `related` and an organization search in `asn` match
-  loosely: check `evidence` and `org`, and confirm scope before sending traffic.
-- `recon search` spends the engine's credits. Without `-e` it uses the engine in
+- **related**: `certs` reads the company name from the domain's certificates and
+  searches for others issued to it. This can take minutes; `--name 'Example, Inc.'`
+  skips the first half. `similar_names` lists other registered names; use one with
+  `--name` only if it is the same company. Each domain is graded on DNS and RDAP
+  evidence: `confirmed` (two strong signals), `likely`, `possible`, `lapsed` (no
+  nameservers). Strong: `registrant`, `owned-ns`, `owned-mx`, `shared-token`. The
+  rest, such as `org-cert`, `shared-ns` and `tag:…`, also occur between unrelated
+  customers of one agency or host.
+- **asn**: a company name search matches loosely; check `org`.
+- **dns**: `email` is `protected`, `subdomains-spoofable`, `spoofable` or
+  `no-mail`, and `detail` says why. `spf-dead-include` names a domain that does
+  not exist: check whether it can be registered before reporting it.
+- **tenant**: `confidence: name-match` means a tenant with that name exists, and
+  anyone could own it. `--confirmed` hides those.
+- **ports**: InternetDB is free for non-commercial use only. Its CVE ids are
+  inferred from versions, not verified; never report them as findings.
+- **search**: spends the engine's credits. Without `-e` it uses the engine in
   uncover's config, else shodan; `-e all` asks every engine with a key.
-- InternetDB (`recon ports`) is free for non-commercial use only, and its CVE ids
-  are inferred from versions, not verified.
+- **apps**: Google reads one file from the target to answer.
+- **code**: grep.app and Sourcegraph need no key; GitHub needs `GITHUB_TOKEN`.
 - grep.app, ViewDNS, asnlookup.com and the bgp.he.net search have bot checks.
   Vigolium retries them in headless Chrome and does not solve challenges.
+  `--no-browser` skips that step.
 
-Keys come from subfinder's and uncover's own config files. Never print those
-files; use `recon keys`.
+## Keys
+
+Keys come from subfinder's and uncover's own config files, in their default
+directory and in `~/.config`. `recon urls` prefers `external_harvester.api_keys`,
+and `recon related` takes `VIEWDNS_API_KEY`. Never print those files; use
+`vigolium recon keys`, which shows names and counts.

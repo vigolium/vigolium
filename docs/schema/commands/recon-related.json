@@ -212,18 +212,8 @@
         "query": {
           "type": "string"
         },
-        "sources": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "grade": {
+          "type": "string"
         },
         "evidence": {
           "anyOf": [
@@ -237,6 +227,38 @@
               "type": "null"
             }
           ]
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hosts": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "registrar": {
+          "type": "string"
+        },
+        "registrant": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -244,8 +266,10 @@
       "required": [
         "domain",
         "query",
+        "grade",
+        "evidence",
         "sources",
-        "evidence"
+        "hosts"
       ]
     },
     "osint.SourceError": {
@@ -432,6 +456,32 @@
           "type": "null"
         }
       ]
+    },
+    "names": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "similar_names": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "additionalProperties": false,
@@ -449,8 +499,10 @@
     "sources",
     "skipped_no_key",
     "source_errors",
+    "names",
+    "similar_names",
     "kind"
   ],
   "title": "vigolium recon related -j",
-  "description": "One row per domain that may share an owner with the query, with what connects them. Leads, not scope."
+  "description": "One row per registrable domain that may share an owner with the query, graded confirmed, likely, possible or lapsed on its evidence. Leads, not scope."
 }
