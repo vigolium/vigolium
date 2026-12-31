@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 )
 
@@ -23,12 +24,14 @@ import (
 //     have a timer pending, and there is no way to ask
 //   - no animation is running, and there are no iframes, workers or WebRTC
 //     connections, whose activity is not visible from here
+//   - none of its scripts mentions an API whose later effect nothing reports
+//     (see unseenAPIs)
 //   - none of that changed, no page script ran and nothing was laid out for
 //     idleWindow
 //
 // Everything is read over CDP and from an isolated world, so no page-visible
-// object is patched. A delay started with scheduler.postTask is the known blind
-// spot: nothing reports it.
+// object is patched. The missing-link lookup and the scroll sweep use the same
+// evidence.
 
 const (
 	// idleWindow is how long the page must have been inert.
@@ -39,8 +42,14 @@ const (
 	idleProbeTimeout = 100 * time.Millisecond
 	// idleWorld names the isolated world the probe runs in.
 	idleWorld = "vgo-idle"
+	// unseenAPIs matches, in the source of a page or script, the ways to be called
+	// back later that leave no other sign: delays outside the timer sequence,
+	// messages from other tabs and from workers in other processes, and work on
+	// other threads. Naming one is enough. A name put together at run time is not
+	// found.
+	unseenAPIs = `postTask|AbortSignal|waitAsync|BroadcastChannel|SharedWorker|serviceWorker|onstorage|\.subtle|WebAssembly|(window|self)\.onmessage|addEventListener\(\s*["'\x60](message|storage)`
 	// idleOffThreadShare is the share of one core that the renderer may spend
-	// off the main thread (WebCrypto, WebAssembly compilation) while idle.
+	// off the main thread (decoding, compression) while idle.
 	idleOffThreadShare = 0.5
 )
 
@@ -65,6 +74,11 @@ type idleSample struct {
 	restyles float64
 }
 
+type idleRequest struct {
+	loader proto.NetworkLoaderID
+	source bool // the response may hold script
+}
+
 type idleTracker struct {
 	page  *Page
 	ended atomic.Bool // the event stream is gone: vouch for nothing
@@ -74,7 +88,9 @@ type idleTracker struct {
 
 	mu        sync.Mutex
 	events    uint64
-	inflight  map[proto.NetworkRequestID]proto.NetworkLoaderID
+	loader    proto.NetworkLoaderID              // the current document
+	unseen    map[proto.NetworkLoaderID]struct{} // documents that may use unseenAPIs
+	inflight  map[proto.NetworkRequestID]idleRequest
 	sockets   map[proto.NetworkRequestID]struct{}
 	loading   bool // the main frame is loading or about to
 	scheduled bool // a refresh is due
@@ -92,7 +108,8 @@ func (p *Page) trackIdle() {
 	}
 	t := &idleTracker{
 		page:     p,
-		inflight: map[proto.NetworkRequestID]proto.NetworkLoaderID{},
+		unseen:   map[proto.NetworkLoaderID]struct{}{},
+		inflight: map[proto.NetworkRequestID]idleRequest{},
 		sockets:  map[proto.NetworkRequestID]struct{}{},
 	}
 	main := p.rodPage.FrameID
@@ -112,10 +129,19 @@ func (p *Page) trackIdle() {
 		func(e *proto.NetworkRequestWillBeSent) {
 			// The page never learns how a beacon ended.
 			if e.Type != proto.NetworkResourceTypePing {
-				on(func() { t.inflight[e.RequestID] = e.LoaderID })
+				source := e.Type == proto.NetworkResourceTypeDocument || e.Type == proto.NetworkResourceTypeScript
+				on(func() { t.inflight[e.RequestID] = idleRequest{e.LoaderID, source} })
 			}
 		},
-		func(e *proto.NetworkLoadingFinished) { on(func() { delete(t.inflight, e.RequestID) }) },
+		func(e *proto.NetworkLoadingFinished) {
+			on(func() {
+				if r := t.inflight[e.RequestID]; r.source {
+					go t.checkSource(e.RequestID, r.loader) // in flight until checked
+				} else {
+					delete(t.inflight, e.RequestID)
+				}
+			})
+		},
 		func(e *proto.NetworkLoadingFailed) { on(func() { delete(t.inflight, e.RequestID) }) },
 		func(e *proto.NetworkWebSocketCreated) { on(func() { t.sockets[e.RequestID] = struct{}{} }) },
 		func(e *proto.NetworkWebSocketClosed) { on(func() { delete(t.sockets, e.RequestID) }) },
@@ -139,10 +165,11 @@ func (p *Page) trackIdle() {
 			// The old document's requests died with it, and their end is not
 			// always reported.
 			on(func() {
+				t.loader = e.Frame.LoaderID
 				t.scheduled = false
 				clear(t.sockets)
-				for id, loader := range t.inflight {
-					if loader != e.Frame.LoaderID {
+				for id, r := range t.inflight {
+					if r.loader != e.Frame.LoaderID {
 						delete(t.inflight, id)
 					}
 				}
@@ -154,6 +181,21 @@ func (p *Page) trackIdle() {
 		wait()
 		t.ended.Store(true)
 	}()
+}
+
+// checkSource ends a document or script request once its source has been
+// searched for unseenAPIs. The browser searches its own copy, so nothing is
+// requested again and the page cannot tell. A source it no longer has counts as
+// a match.
+func (t *idleTracker) checkSource(id proto.NetworkRequestID, loader proto.NetworkLoaderID) {
+	res, err := proto.NetworkSearchInResponseBody{RequestID: id, Query: unseenAPIs, IsRegex: true, CaseSensitive: true}.Call(t.page.rodPage)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err != nil || len(res.Result) > 0 {
+		t.unseen[loader] = struct{}{}
+	}
+	t.events++
+	delete(t.inflight, id)
 }
 
 // touched restarts the quiet window: the crawler has just acted on the page,
@@ -179,7 +221,7 @@ func (t *idleTracker) sample(ctx context.Context) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s.events = t.events
-	if !inert || t.loading || t.scheduled || len(t.inflight) > 0 || len(t.sockets) > 0 {
+	if !inert || t.pending() {
 		t.since = time.Time{}
 		return false
 	}
@@ -189,6 +231,13 @@ func (t *idleTracker) sample(ctx context.Context) bool {
 		return false
 	}
 	return quiet >= idleWindow
+}
+
+// pending reports whether the events seen so far leave something to come. The
+// caller holds mu.
+func (t *idleTracker) pending() bool {
+	_, unseen := t.unseen[t.loader]
+	return unseen || t.loading || t.scheduled || len(t.inflight) > 0 || len(t.sockets) > 0
 }
 
 // read probes the document and the renderer's counters. inert is false when the
@@ -211,6 +260,10 @@ func (t *idleTracker) read(ctx context.Context) (s idleSample, offThread float64
 			return s, 0, false
 		}
 		t.world = w.ExecutionContextID
+		// Setting up the command line API, once per document, counts as script
+		// time. Have it done now, or the crawler's next evaluation would look like
+		// a reaction of the page.
+		_, _ = proto.RuntimeEvaluate{Expression: "0", IncludeCommandLineAPI: true}.Call(rp)
 	}
 	if !probe() {
 		return s, 0, false
@@ -307,6 +360,38 @@ func (p *Page) unlessIdle(wait func(ctx context.Context)) bool {
 	wait(ctx)
 	cancel()
 	return <-idle
+}
+
+// ElementXUnlessIdle is ElementX for an element that may well be missing: it
+// gives up as soon as the page is known to be idle, when the element can no
+// longer appear by itself.
+func (p *Page) ElementXUnlessIdle(xpath string) (elem *Element, err error) {
+	if !p.unlessIdle(func(ctx context.Context) { elem, err = p.elementX(p.rodPage.Context(ctx), xpath) }) || elem != nil {
+		return elem, err
+	}
+	// It may have appeared since the last look, or there was none.
+	return p.elementX(p.rodPage.Sleeper(rod.NotFoundSleeper), xpath)
+}
+
+// WatchReactions returns a function that reports whether the page has left
+// everything the crawler did since without a reaction: no page script ran, and
+// nothing was requested or started. Layout does not count, as scrolling causes
+// it. It returns nil unless the page is known to be idle.
+func (p *Page) WatchReactions(ctx context.Context) (none func() bool) {
+	t := p.idle
+	if t == nil || !t.sample(ctx) {
+		return nil
+	}
+	t.mu.Lock()
+	before := t.last
+	t.mu.Unlock()
+	return func() bool {
+		s, _, inert := t.read(ctx)
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return inert && !t.ended.Load() && !t.pending() &&
+			s.world == before.world && s.script == before.script && t.events == before.events
+	}
 }
 
 // Pause sleeps for d, or until ctx ends. It observes the page meanwhile, so a

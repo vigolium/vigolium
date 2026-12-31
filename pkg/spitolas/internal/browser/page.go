@@ -520,9 +520,13 @@ func (p *Page) Elements(selector string) ([]*Element, error) {
 // ElementX finds an element by XPath with safe timeout.
 // Uses config.ElementTimeout to prevent infinite waits.
 func (p *Page) ElementX(xpath string) (*Element, error) {
+	return p.elementX(p.rodPage, xpath)
+}
+
+func (p *Page) elementX(rodPage *rod.Page, xpath string) (*Element, error) {
 	var rodElem *rod.Element
 	if err := safeRod("ElementX", func() (err error) {
-		rodElem, err = p.rodPage.Timeout(p.config.ElementTimeout).ElementX(xpath)
+		rodElem, err = rodPage.Timeout(p.config.ElementTimeout).ElementX(xpath)
 		return err
 	}); err != nil {
 		return nil, err

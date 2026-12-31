@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,12 @@ func newIdleTestPage(t *testing.T, body func(path string) string) (*Page, string
 			return
 		case "/hang":
 			<-r.Context().Done()
+			return
+		case "/js": // answers with its own query
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Header().Set("Cache-Control", "max-age=60")
+			q, _ := url.QueryUnescape(r.URL.RawQuery)
+			_, _ = fmt.Fprint(w, q)
 			return
 		case "/refresh":
 			w.Header().Set("Refresh", "2; url=/plain")
@@ -85,6 +92,8 @@ func TestIdleTracker(t *testing.T) {
 		{"fragment", `<a id=go href="#x">x</a>`, true},
 		{"javascript", `<a id=go href="javascript:void 0">x</a>`, true},
 		{"pushstate", fmt.Sprintf(click, `history.pushState({}, '', '/other')`), true},
+		{"empty-script", `<script src="/js?"></script>`, true},
+		{"empty-reply", fmt.Sprintf(click, `fetch('/js?')`), true},
 		{"beacon", `<script>navigator.sendBeacon('/hang')</script>`, true},
 		{"timer", `<script>setTimeout(() => {}, 1e5)</script>`, false},
 		{"clicked-timer", fmt.Sprintf(click, `setTimeout(() => {}, 900)`), false},
@@ -108,7 +117,24 @@ func TestIdleTracker(t *testing.T) {
 		{"refresh", `<p>header refresh</p>`, false},
 		{"webcrypto", `<script>crypto.subtle.importKey('raw', new Uint8Array(3), 'PBKDF2', false, ['deriveBits']).then(k =>
 			crypto.subtle.deriveBits({name: 'PBKDF2', salt: new Uint8Array(8), iterations: 2e7, hash: 'SHA-512'}, k, 256))</script>`, false},
-		// Last: the renderer counts a worker until its next garbage collection.
+		// Delays and messages that only the source gives away.
+		{"posttask", `<script>scheduler.postTask(() => {}, {delay: 1e5})</script>`, false},
+		{"posttask-external", `<script src="/js?scheduler['postTask'](Date,{delay:1e5})"></script>`, false},
+		{"posttask-cached", `<script src="/js?scheduler['postTask'](Date,{delay:1e5})"></script><p>again</p>`, false},
+		{"posttask-module", `<script type=module>import '/js?scheduler.postTask(Date,{delay:1e5})'</script>`, false},
+		{"posttask-clicked", fmt.Sprintf(click, `const s = document.createElement('script'); s.src = '/js?scheduler.post' + 'Task(Date,{delay:1e5})'; document.head.append(s)`), false},
+		{"abort-timeout", `<script>AbortSignal.timeout(1e5).onabort = () => {}</script>`, false},
+		{"broadcast", `<script>new BroadcastChannel('x').onmessage = () => {}</script>`, false},
+		{"storage", `<script>addEventListener('storage', () => {})</script>`, false},
+		{"message", `<script>window.addEventListener( "message", () => {})</script>`, false},
+		{"wasm", `<script>WebAssembly.compile(new Uint8Array(8)).catch(() => {})</script>`, false},
+		{"after-unseen", `<p>x</p>`, true},
+		// Off-thread work whose source says nothing: the renderer's CPU time shows it.
+		// Still running on the pages below.
+		{"webcrypto-hidden", `<script>const s = crypto['sub' + 'tle']; s.importKey('raw', new Uint8Array(3), 'PBKDF2', false, ['deriveBits']).then(k =>
+			s.deriveBits({name: 'PBKDF2', salt: new Uint8Array(8), iterations: 2e7, hash: 'SHA-512'}, k, 256))</script>`, false},
+		// Workers last: the renderer counts one until its next garbage collection.
+		{"shared-worker", `<script>new SharedWorker('data:text/javascript,')</script>`, false},
 		{"worker", `<script>new Worker(URL.createObjectURL(new Blob(['setTimeout(() => postMessage(1), 1e5)'])))</script>`, false},
 	}
 	page, base := newIdleTestPage(t, func(path string) string {
@@ -176,6 +202,58 @@ func TestSettleWaits_StackCollapsesOnIdlePageOnly(t *testing.T) {
 	}
 	if d := stack("/timer"); d < 1500*time.Millisecond {
 		t.Errorf("three waits on a page with a timer took %v, want the full 1.5s", d)
+	}
+}
+
+// A link that is missing from an idle page is given up at once. One that a
+// timer or a response still brings is waited for.
+func TestElementXUnlessIdle(t *testing.T) {
+	const show = `<script>const show = () => { const a = document.createElement('a'); a.id = 'l'; document.body.append(a) }; %s</script>`
+	cases := []struct {
+		name, js     string
+		found, early bool
+	}{
+		{name: "present", js: "show()", found: true, early: true},
+		{name: "absent", early: true},
+		{name: "absent-until-scrolled", js: "addEventListener('scroll', show)", early: true},
+		{name: "timer", js: "setTimeout(show, 2300)", found: true},
+		{name: "posttask", js: "scheduler.postTask(show, {delay: 2300})", found: true},
+		{name: "response", js: "fetch('/slow').then(show)", found: true},
+		{name: "polling", js: "setInterval(() => {}, 100)"},
+	}
+	page, base := newIdleTestPage(t, func(path string) string {
+		for _, c := range cases {
+			if path == "/"+c.name {
+				return fmt.Sprintf(show, c.js)
+			}
+		}
+		return ""
+	})
+	page.config.ElementTimeout = 5 * time.Second
+	for _, c := range cases {
+		for _, settled := range []bool{false, true} {
+			if err := page.rodPage.Navigate(base + "/" + c.name); err != nil {
+				t.Fatal(err)
+			}
+			page.touched()
+			if settled {
+				becomesIdle(page, 700*time.Millisecond)
+			}
+			start := time.Now()
+			el, err := page.ElementXUnlessIdle("//a[@id='l']")
+			took := time.Since(start)
+			if (el != nil) != c.found || (err == nil) != c.found {
+				t.Errorf("%s (settled %v): found = %v (%v), want %v", c.name, settled, el != nil, err, c.found)
+			}
+			if !c.found && (took < 3*time.Second) != c.early {
+				t.Errorf("%s (settled %v): gave up after %v", c.name, settled, took)
+			}
+			if el != nil {
+				if _, err := el.TagName(); err != nil {
+					t.Errorf("%s: element not usable after the wait: %v", c.name, err)
+				}
+			}
+		}
 	}
 }
 
