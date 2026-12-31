@@ -747,6 +747,7 @@ func (b *Browser) newPage(browserContext proto.BrowserBrowserContextID, newWindo
 		browser: b,
 		release: release,
 	}
+	page.trackIdle()
 
 	// Registered before the first navigation so it runs ahead of page scripts
 	// in every document this tab loads.

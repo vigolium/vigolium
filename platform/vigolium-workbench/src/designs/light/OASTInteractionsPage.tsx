@@ -11,6 +11,7 @@ import type { OASTInteraction, OASTInteractionsQueryParams } from '@/api/types';
 
 import { registerAgGrid } from '@/lib/ag-grid-register';
 import { formatDate } from '@/lib/formatters';
+import { useTypingDebounce } from '@/lib/useTypingDebounce';
 import { PROTOCOL_COLORS, AG_GRID_THEME } from './theme';
 import PageShell from './PageShell';
 import OASTInteractionDetailPanel from './OASTInteractionDetailPanel';
@@ -19,6 +20,7 @@ import { TableSkeleton } from '@/components/shared/Skeletons';
 
 registerAgGrid();
 
+const TYPED_FILTERS = ['search', 'module_id'] as const;
 const PAGE_SIZE = 100;
 
 function ProtocolRenderer({ value }: { value: string }) {
@@ -57,7 +59,7 @@ export default function OASTInteractionsPage({ initialId }: { initialId?: number
     window.history.pushState(null, '', withDemoKey(id !== null ? `/oast-interactions/${id}` : '/oast-interactions'));
   }, []);
 
-  const queryParams = useMemo(
+  const liveParams = useMemo(
     () => ({
       ...params,
       protocol: protocolFilter || undefined,
@@ -69,6 +71,7 @@ export default function OASTInteractionsPage({ initialId }: { initialId?: number
     [params, protocolFilter, moduleFilter, searchInput, sortField, sortOrder]
   );
 
+  const [queryParams, searchNow] = useTypingDebounce(liveParams, TYPED_FILTERS);
   const { data, isLoading, refetch, isFetching } = useOASTInteractions(queryParams);
   const deleteInteraction = useDeleteOASTInteraction();
   const { toast } = useToast();
@@ -178,7 +181,7 @@ export default function OASTInteractionsPage({ initialId }: { initialId?: number
               />
               <div className="flex items-center border border-[#bbc3c4] bg-[#f6edda] focus-within:border-[#0078c8]/50">
                 <Box className="w-3 h-3 text-[#708e8e] ml-1.5 shrink-0" />
-                <input type="text" value={moduleFilter} onChange={(e) => { setModuleFilter(e.target.value); resetOffset(); }} placeholder="module..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
+                <input type="text" value={moduleFilter} onChange={(e) => { setModuleFilter(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="module..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
               </div>
               <Dropdown
                 value={sortField}
@@ -201,7 +204,7 @@ export default function OASTInteractionsPage({ initialId }: { initialId?: number
               />
               <div className="flex items-center border border-[#bbc3c4] bg-[#f6edda] focus-within:border-[#0078c8]/50">
                 <Search className="w-3 h-3 text-[#708e8e] ml-1.5 shrink-0" />
-                <input type="text" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); resetOffset(); }} placeholder="search..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-36 focus:outline-none" />
+                <input type="text" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="search..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-36 focus:outline-none" />
               </div>
             </div>
           </div>

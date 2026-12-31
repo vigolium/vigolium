@@ -12,6 +12,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/infra"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -65,9 +66,10 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	// URL-extension gating misses extensionless JS, so gate on Content-Type too.
 	body := ctx.Response().BodyToString()
 	if body != "" && !modkit.IsStaticAssetContentType(ctx.Response().Header("Content-Type")) {
-		findings = append(findings, checkMagicHash(body)...)
-		findings = append(findings, checkWeakHashes(body)...)
-		findings = append(findings, checkPaddingOracle(body, scanCtx, urlx.Host)...)
+		text := ctx.Response().BodyText()
+		findings = append(findings, checkMagicHash(text)...)
+		findings = append(findings, checkWeakHashes(text)...)
+		findings = append(findings, checkPaddingOracle(text, scanCtx, urlx.Host)...)
 	}
 
 	// Check cookies for encrypted values without MAC
@@ -113,8 +115,8 @@ type finding struct {
 // token in prose, telemetry, or a build artifact says nothing about PHP loose
 // comparison. Even a named value is an observation until server comparison
 // behavior is tested actively.
-func checkMagicHash(body string) []finding {
-	matches := magicHashFieldPattern.FindAllStringSubmatch(body, 5)
+func checkMagicHash(text regexgate.Text) []finding {
+	matches := magicHashFieldPattern.FindAllTextSubmatch(text, 5)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -142,9 +144,9 @@ func checkMagicHash(body string) []finding {
 // checkWeakHashes requires a structured password/credential digest field. Mere
 // proximity to words such as token, checksum, auth, or hash is too generic and
 // routinely matches content hashes and identifiers.
-func checkWeakHashes(body string) []finding {
+func checkWeakHashes(text regexgate.Text) []finding {
 	var findings []finding
-	for _, match := range weakHashFieldPattern.FindAllStringSubmatch(body, 20) {
+	for _, match := range weakHashFieldPattern.FindAllTextSubmatch(text, 20) {
 		if len(match) < 3 || isLikelyFalsePositiveHash(match[2]) {
 			continue
 		}
@@ -169,11 +171,11 @@ func checkWeakHashes(body string) []finding {
 // checkPaddingOracle detects padding oracle error messages. A match publishes the
 // "crypto-cbc" tech tag for host so the active padding-oracle confirmer (which is
 // hard-gated on it) is unlocked for this host.
-func checkPaddingOracle(body string, scanCtx *modkit.ScanContext, host string) []finding {
+func checkPaddingOracle(text regexgate.Text, scanCtx *modkit.ScanContext, host string) []finding {
 	var findings []finding
 
 	for _, pattern := range paddingOraclePatterns {
-		if match := pattern.FindString(body); match != "" {
+		if match := pattern.FindText(text); match != "" {
 			// Publish the CBC/crypto tech tag: a disclosed padding/decryption error
 			// is exactly the surface the active padding-oracle module needs.
 			if scanCtx != nil {

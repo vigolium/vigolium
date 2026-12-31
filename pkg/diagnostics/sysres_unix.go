@@ -13,8 +13,8 @@ func freeBytes(dir string) (uint64, bool) {
 	return uint64(st.Bavail) * uint64(st.Bsize), true //nolint:gosec,unconvert // platform field widths differ
 }
 
-// fdLimit is the soft open-file limit.
-func fdLimit() (uint64, bool) {
+// OpenFileLimit is the process's soft open-file limit (false when unknown).
+func OpenFileLimit() (uint64, bool) {
 	var rl syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err != nil {
 		return 0, false

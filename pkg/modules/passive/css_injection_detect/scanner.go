@@ -2,21 +2,21 @@ package css_injection_detect
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 var (
-	styleBlockRe  = regexp.MustCompile(`(?is)<style[^>]*>(.*?)</style>`)
-	styleAttrDQRe = regexp.MustCompile(`(?is)\bstyle\s*=\s*"([^"]*)"`)
-	styleAttrSQRe = regexp.MustCompile(`(?is)\bstyle\s*=\s*'([^']*)'`)
+	styleBlockRe  = regexgate.MustCompile(`(?is)<style[^>]*>(.*?)</style>`)
+	styleAttrDQRe = regexgate.MustCompile(`(?is)\bstyle\s*=\s*"([^"]*)"`)
+	styleAttrSQRe = regexgate.MustCompile(`(?is)\bstyle\s*=\s*'([^']*)'`)
 	// cssContextRes are the CSS-sink extractors, built once (not per response).
-	cssContextRes   = []*regexp.Regexp{styleBlockRe, styleAttrDQRe, styleAttrSQRe}
+	cssContextRes   = []*regexgate.Regexp{styleBlockRe, styleAttrDQRe, styleAttrSQRe}
 	minReflectedLen = 8 // avoid coincidental short-value matches at Info severity
 )
 
@@ -73,7 +73,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	cssContexts := collectCSSContexts(ctx.Response().BodyToString())
+	cssContexts := collectCSSContexts(ctx.Response().BodyText())
 	if len(cssContexts) == 0 {
 		return nil, nil
 	}
@@ -127,10 +127,10 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 
 // collectCSSContexts returns the text of every <style> block and style= attribute
 // in the body — the CSS sinks where a reflected value is dangerous.
-func collectCSSContexts(body string) []string {
+func collectCSSContexts(body regexgate.Text) []string {
 	var out []string
 	for _, re := range cssContextRes {
-		for _, mm := range re.FindAllStringSubmatch(body, -1) {
+		for _, mm := range re.FindAllTextSubmatch(body, -1) {
 			if len(mm) > 1 && strings.TrimSpace(mm[1]) != "" {
 				out = append(out, mm[1])
 			}

@@ -1,9 +1,9 @@
 package modkit
 
 import (
-	"regexp"
 	"strings"
 
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
@@ -34,7 +34,7 @@ type StackTracePattern struct {
 	Technology string
 	Severity   severity.Severity
 	Confidence severity.Confidence
-	Regexp     *regexp.Regexp
+	Regexp     *regexgate.Regexp
 }
 
 // Patterns are the recognized stack-trace shapes. Each requires structure a
@@ -53,49 +53,49 @@ var StackTracePatterns = []StackTracePattern{
 		Technology: "Go",
 		Severity:   severity.Medium,
 		Confidence: severity.Certain,
-		Regexp:     regexp.MustCompile(`goroutine \d+ \[.*\]:\n.*\n\t(/[^\s]+\.go:\d+)`),
+		Regexp:     regexgate.MustCompile(`goroutine \d+ \[.*\]:\n.*\n\t(/[^\s]+\.go:\d+)`),
 	},
 	// Java stack traces: at com.example.Class.method(File.java:123)
 	{
 		Technology: "Java",
 		Severity:   severity.Medium,
 		Confidence: severity.Certain,
-		Regexp:     regexp.MustCompile(`(?:[ \t]*at\s+[\w.$]+\([\w]+\.java:\d+\)[ \t]*\n){2,}`),
+		Regexp:     regexgate.MustCompile(`(?:[ \t]*at\s+[\w.$]+\([\w]+\.java:\d+\)[ \t]*\n){2,}`),
 	},
 	// Python stack traces: File "/app/views.py", line 42, in handler
 	{
 		Technology: "Python",
 		Severity:   severity.Medium,
 		Confidence: severity.Certain,
-		Regexp:     regexp.MustCompile(`Traceback \(most recent call last\):[\s\S]*?File "([^"]+)", line \d+`),
+		Regexp:     regexgate.MustCompile(`Traceback \(most recent call last\):[\s\S]*?File "([^"]+)", line \d+`),
 	},
 	// Node.js stack traces: at Object.<anonymous> (/app/server.js:15:3)
 	{
 		Technology: "Node.js",
 		Severity:   severity.Medium,
 		Confidence: severity.Firm,
-		Regexp:     regexp.MustCompile(`(?:[ \t]*at\s+[\w.<>\[\] ]+\s+\((?:/[^\s)]+\.(?:js|ts|mjs|cjs):\d+:\d+)\)[ \t]*\n){2,}`),
+		Regexp:     regexgate.MustCompile(`(?:[ \t]*at\s+[\w.<>\[\] ]+\s+\((?:/[^\s)]+\.(?:js|ts|mjs|cjs):\d+:\d+)\)[ \t]*\n){2,}`),
 	},
 	// .NET/C# stack traces: at Namespace.Class.Method() in /app/File.cs:line 42
 	{
 		Technology: ".NET",
 		Severity:   severity.Medium,
 		Confidence: severity.Certain,
-		Regexp:     regexp.MustCompile(`(?:[ \t]*at\s+[\w.]+\(.*?\)\s+in\s+[A-Za-z]?:?[/\\][\w./\\]+:\s*line\s+\d+[ \t]*\n){2,}`),
+		Regexp:     regexgate.MustCompile(`(?:[ \t]*at\s+[\w.]+\(.*?\)\s+in\s+[A-Za-z]?:?[/\\][\w./\\]+:\s*line\s+\d+[ \t]*\n){2,}`),
 	},
 	// Ruby stack traces: /app/controller.rb:42:in `index'
 	{
 		Technology: "Ruby",
 		Severity:   severity.Medium,
 		Confidence: severity.Certain,
-		Regexp:     regexp.MustCompile(`(?:[ \t]*(?:from )?/[\w./]+\.rb:\d+:in ` + "`" + `[\w?!]+'[ \t]*\n){2,}`),
+		Regexp:     regexgate.MustCompile(`(?:[ \t]*(?:from )?/[\w./]+\.rb:\d+:in ` + "`" + `[\w?!]+'[ \t]*\n){2,}`),
 	},
 	// PHP stack traces: #0 /app/index.php(42): Class->method()
 	{
 		Technology: "PHP",
 		Severity:   severity.Medium,
 		Confidence: severity.Certain,
-		Regexp:     regexp.MustCompile(`(?:[ \t]*#\d+\s+/[\w./]+\.php\(\d+\):\s+[\w\\]+->[\w]+\(\)[ \t]*\n){2,}`),
+		Regexp:     regexgate.MustCompile(`(?:[ \t]*#\d+\s+/[\w./]+\.php\(\d+\):\s+[\w\\]+->[\w]+\(\)[ \t]*\n){2,}`),
 	},
 }
 

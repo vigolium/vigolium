@@ -1447,7 +1447,7 @@ its value, default and source.
 | `dynamic-assessment.max_param_shape_samples` | Requests scanned per parameter shape (0 = built-in default; negative = no limit) |
 | `dynamic-assessment.max_module_tier` | Hard ceiling on module tiers (`light`, `moderate`, `heavy`, `intrusive`), explicit selections included |
 | `dynamic-assessment.external_lookups` | Let modules query third parties such as the npm registry; discloses internal package names (off) |
-| `known_issue_scan.tech_selection` | `auto` skips templates for products no fingerprinted origin runs; `off` runs every template |
+| `known_issue_scan.tech_selection` | `auto` skips templates for products no fingerprinted origin runs, and the WordPress plugin/theme wordlists on targets with no sign of WordPress; `off` runs every template |
 | `known_issue_scan.templates_version`, `templates_sha256` | Pin the nuclei-templates release and its archive hash |
 | `known_issue_scan.group_by_value` | Collapse findings that repeat one extracted value across URLs |
 | `oast.fallback_to_default` | Use the public server when `server_url` does not answer (off) |

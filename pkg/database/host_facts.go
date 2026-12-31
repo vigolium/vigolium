@@ -281,7 +281,22 @@ func (rw RecordWithHostFacts) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	factsJSON, err := json.Marshal(rw.Facts)
+	return spliceHostFacts(recordJSON, rw.Facts)
+}
+
+// ReportJSON is HTTPRecord.ReportJSON with the fact keys merged into the fields.
+func (rw RecordWithHostFacts) ReportJSON() (fields, reqBody, respBody []byte, err error) {
+	fields, reqBody, respBody, err = rw.Record.ReportJSON()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fields, err = spliceHostFacts(fields, rw.Facts)
+	return fields, reqBody, respBody, err
+}
+
+// spliceHostFacts merges the fact keys into recordJSON, whose buffer it takes over.
+func spliceHostFacts(recordJSON []byte, facts HostFacts) ([]byte, error) {
+	factsJSON, err := json.Marshal(facts)
 	if err != nil {
 		return nil, err
 	}

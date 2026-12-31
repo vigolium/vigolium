@@ -327,7 +327,7 @@ async function request<T>(
   method: string,
   path: string,
   body?: unknown,
-  opts: { allowText?: boolean; retried?: boolean } = {},
+  opts: { allowText?: boolean; retried?: boolean; signal?: AbortSignal } = {},
 ): Promise<T> {
   guardDemoMutation(method, path);
 
@@ -338,6 +338,7 @@ async function request<T>(
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
+    signal: opts.signal,
   });
 
   if (isStaticBuild && res.status === 401) {
@@ -374,8 +375,12 @@ function withQuery(path: string, params?: Record<string, string | number | undef
   return qs ? `${path}?${qs}` : path;
 }
 
-export function apiGet<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
-  return request<T>('GET', withQuery(path, params));
+export function apiGet<T>(
+  path: string,
+  params?: Record<string, string | number | undefined>,
+  signal?: AbortSignal,
+): Promise<T> {
+  return request<T>('GET', withQuery(path, params), undefined, { signal });
 }
 
 /** GET an endpoint that answers either JSON or a plain-text body - a scan's
