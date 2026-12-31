@@ -66,7 +66,7 @@ type pageState struct {
 // settle.
 func (c *Crawler) readPageState(page *browser.Page) pageState {
 	var st pageState
-	raw, err := page.Eval(pageStateScript)
+	raw, err := page.EvalReadOnly(pageStateScript)
 	if err != nil {
 		return st
 	}

@@ -107,6 +107,14 @@ func TestForIllegalStates(t *testing.T) {
 	cfg.WaitAfterEvent = 200 * time.Millisecond
 	cfg.WaitAfterReload = 200 * time.Millisecond
 
+	// Keep the crawl off the elements the site marks as not clickable: a crawl
+	// that gets far enough reaches them, and they load the illegal text too.
+	cfg.DontClickSelectors = []string{
+		"a:contains('" + DONT_CLICK_TEXT + "')",
+		"[class*='" + DONT_CLICK_TEXT + "']",
+		"[onclick*='" + DONT_CLICK_TEXT + "']",
+	}
+
 	// Add crawl condition to avoid DONT_CRAWL_ME pages
 	cfg.AddCrawlCondition(config.CondDOMRegex, "DONT_CRAWL_ME", true) // Negate = true means don't crawl if matches
 

@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vigolium/vigolium/public"
 )
 
 // httpRecordEnvelope marshals an http_record envelope the way queryExportData
@@ -329,4 +331,52 @@ func TestTrimReportItemTruncatesOnRuneBoundary(t *testing.T) {
 	assert.True(t, utf8.Valid(body), "truncated body split a rune")
 	assert.LessOrEqual(t, len(body), htmlReportMaxBodyBytes)
 	assert.GreaterOrEqual(t, len(body), htmlReportMaxBodyBytes-1)
+}
+
+// TestGenerateHTMLReportPatchesHead verifies both generators put the "Full
+// Report" patch, once, at the end of the real <head> of the bundled template
+// and change nothing else in it.
+func TestGenerateHTMLReportPatchesHead(t *testing.T) {
+	item := map[string]any{"type": "finding", "data": map[string]any{"id": 1, "severity": "high"}}
+	dir := t.TempDir()
+	meta := HTMLReportMeta{GeneratedAt: "2026-01-01T00:00:00.000Z"}
+	slice, stream := filepath.Join(dir, "slice.html"), filepath.Join(dir, "stream.html")
+	require.NoError(t, GenerateHTMLReport([]any{item}, slice, meta))
+	require.NoError(t, GenerateHTMLReportStreaming(func(emit func(any) error) error { return emit(item) }, stream, meta))
+
+	tmpl, err := public.StaticFS.ReadFile("static-reports/template.html")
+	require.NoError(t, err)
+	_, tail, ok := strings.Cut(string(tmpl), "{{.ResultsJSON}}")
+	require.True(t, ok)
+
+	for _, path := range []string{slice, stream} {
+		b, err := os.ReadFile(path)
+		require.NoError(t, err)
+		content := string(b)
+		require.Equal(t, 1, strings.Count(content, reportScreenPatch), path)
+		head, after, _ := strings.Cut(content, reportScreenPatch)
+		assert.Regexp(t, `^</head>\s*<body`, after)
+		assert.True(t, strings.HasSuffix(head+after, tail), "the rest of the template must be unchanged")
+	}
+
+	// The patch selects by these names; if a new template renames them it
+	// silently stops working.
+	for _, name := range []string{"className:`report-view`", "className:`finding`", ".finding{"} {
+		assert.Contains(t, tail, name, "reportScreenPatch no longer matches the template")
+	}
+}
+
+// TestPatchReportTailUnknownTemplate verifies a template whose head end cannot
+// be identified is left alone, in particular a "</head>" inside bundled JS.
+func TestPatchReportTailUnknownTemplate(t *testing.T) {
+	for name, tail := range map[string]string{
+		"no head":        "<body></body></html>",
+		"only JS string": "<script>e=`<html><head></head><body>`</script><body>",
+		"ambiguous":      "</style></head><body></style></head><body>",
+		"empty":          "",
+	} {
+		assert.Equal(t, tail, patchReportTail(tail), name)
+	}
+	assert.Equal(t, "e=`<head></head><body>`</script>\n"+reportScreenPatch+"</head>\n<body>",
+		patchReportTail("e=`<head></head><body>`</script>\n</head>\n<body>"))
 }

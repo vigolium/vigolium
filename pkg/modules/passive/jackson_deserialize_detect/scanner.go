@@ -11,6 +11,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
@@ -18,10 +19,10 @@ var (
 	// Java class references in JSON values
 	javaClassPattern = regexp.MustCompile(`"(?:com|org|net|io|java|javax|jakarta)\.[a-z][\w.]*(?:\$[\w]+)*"`)
 	// Jackson/Java deserialization error patterns
-	jacksonErrorPattern   = regexp.MustCompile(`(?i)(?:com\.fasterxml\.jackson|JsonMappingException|UnrecognizedPropertyException|InvalidTypeIdException|MismatchedInputException|JsonParseException.*type)`)
-	deserErrorPattern     = regexp.MustCompile(`(?i)(?:java\.io\.ObjectInputStream|InvalidClassException|StreamCorruptedException|ClassNotFoundException.*deserializ|NotSerializableException)`)
-	jacksonContextPattern = regexp.MustCompile(`(?i)(?:cannot deserialize|through reference chain|at \[Source:|line:\s*\d+|column:\s*\d+|com\.fasterxml\.jackson\.databind)`)
-	deserContextPattern   = regexp.MustCompile(`(?i)(?:readObject|serialVersionUID|stream header|local class incompatible|object input stream|deserializ)`)
+	jacksonErrorPattern   = regexgate.MustCompile(`(?i)(?:com\.fasterxml\.jackson|JsonMappingException|UnrecognizedPropertyException|InvalidTypeIdException|MismatchedInputException|JsonParseException.*type)`)
+	deserErrorPattern     = regexgate.MustCompile(`(?i)(?:java\.io\.ObjectInputStream|InvalidClassException|StreamCorruptedException|ClassNotFoundException.*deserializ|NotSerializableException)`)
+	jacksonContextPattern = regexgate.MustCompile(`(?i)(?:cannot deserialize|through reference chain|at \[Source:|line:\s*\d+|column:\s*\d+|com\.fasterxml\.jackson\.databind)`)
+	deserContextPattern   = regexgate.MustCompile(`(?i)(?:readObject|serialVersionUID|stream header|local class incompatible|object input stream|deserializ)`)
 )
 
 type Module struct {
@@ -77,6 +78,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	body := ctx.Response().BodyToString()
+	text := ctx.Response().BodyText()
 	var extracted []string
 	var typeFields []string
 
@@ -90,23 +92,23 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 
 	status := ctx.Response().StatusCode()
 	isErrorStatus := status >= 400 && status <= 599
-	jacksonError := jacksonErrorPattern.MatchString(body)
-	javaDeserError := deserErrorPattern.MatchString(body)
+	jacksonError := jacksonErrorPattern.MatchText(text)
+	javaDeserError := deserErrorPattern.MatchText(text)
 	corroboratedError := false
 	if jacksonError {
-		if match := jacksonErrorPattern.FindString(body); match != "" {
+		if match := jacksonErrorPattern.FindText(text); match != "" {
 			extracted = append(extracted, "Jackson error marker: "+match)
 		}
-		if context := jacksonContextPattern.FindString(body); context != "" {
+		if context := jacksonContextPattern.FindText(text); context != "" {
 			extracted = append(extracted, "Jackson error context: "+context)
 			corroboratedError = isErrorStatus
 		}
 	}
 	if javaDeserError {
-		if match := deserErrorPattern.FindString(body); match != "" {
+		if match := deserErrorPattern.FindText(text); match != "" {
 			extracted = append(extracted, "Deserialization error marker: "+match)
 		}
-		if context := deserContextPattern.FindString(body); context != "" {
+		if context := deserContextPattern.FindText(text); context != "" {
 			extracted = append(extracted, "Deserialization error context: "+context)
 			corroboratedError = isErrorStatus
 		}

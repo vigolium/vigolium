@@ -37,9 +37,11 @@ type KnownIssueScanConfig struct {
 	// TechSelection narrows templates by the stack the fingerprint phase
 	// recorded: "auto" (default) excludes templates tagged for a product no
 	// in-scope origin runs, and only when every origin has a stored
-	// fingerprint; templates with no product tag always run. "off" runs every
-	// template regardless. Ignored when Tags is set (an explicit include list
-	// is the operator's selection).
+	// fingerprint; templates with no product tag always run. It also skips the
+	// WordPress plugin/theme wordlists on targets that, probed live and checked
+	// against what the project stores, show no sign of WordPress. "off" runs
+	// every template regardless. Ignored when Tags is set (an explicit include
+	// list is the operator's selection).
 	TechSelection string `yaml:"tech_selection,omitempty"`
 	// GroupByValue collapses findings that repeat the same extracted value across
 	// many URLs (e.g. one leaked secret reported once per page) into a single

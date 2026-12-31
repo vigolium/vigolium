@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 // HttpResponse represents an HTTP response with raw bytes as source of truth.
@@ -38,6 +41,8 @@ type HttpResponse struct {
 	bodyStringOK    bool
 	bodyLowerString string
 	bodyLowerStrOK  bool
+	bodyText        regexgate.Text // raw and case-folded body for gated regexes (BodyText)
+	bodyTextOK      bool
 
 	// Opaque, memoized token-similarity signature for this response's body. The
 	// signature type lives in modkit (which depends on httpmsg), so it is held as
@@ -249,6 +254,12 @@ func (r *HttpResponse) BodyLowerString() string {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.bodyLowerLocked()
+}
+
+// bodyLowerLocked returns the memoized lowercased body, computing it if needed.
+// The caller must hold r.mu for writing and have run ensureParsed.
+func (r *HttpResponse) bodyLowerLocked() string {
 	if r.bodyLowerStrOK {
 		return r.bodyLowerString
 	}
@@ -260,6 +271,36 @@ func (r *HttpResponse) BodyLowerString() string {
 	r.bodyLowerString = s
 	r.bodyLowerStrOK = true
 	return s
+}
+
+// BodyText returns the body prepared for regexgate patterns, memoized and shared
+// so the passive fan-out folds each body once. It reuses the BodyToString and
+// BodyLowerString memos, so for ordinary text it retains nothing extra.
+func (r *HttpResponse) BodyText() regexgate.Text {
+	r.ensureParsed()
+	r.mu.RLock()
+	if r.bodyTextOK {
+		t := r.bodyText
+		r.mu.RUnlock()
+		return t
+	}
+	r.mu.RUnlock()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bodyTextOK {
+		return r.bodyText
+	}
+	body := r.bodyStringLocked()
+	// strings.ToLower grows invalid UTF-8 up to threefold, so a binary body gets
+	// the size-preserving fold instead of populating the lowercase memo.
+	if r.bodyLowerStrOK || utf8.ValidString(body) {
+		r.bodyText = regexgate.NewTextFromLower(body, r.bodyLowerLocked())
+	} else {
+		r.bodyText = regexgate.NewText(body)
+	}
+	r.bodyTextOK = true
+	return r.bodyText
 }
 
 // RatioSignature returns an opaque, memoized token-similarity signature for this
@@ -375,6 +416,7 @@ func (r *HttpResponse) TruncateBody(maxSize int) {
 	r.htmlDoc, r.htmlErr, r.htmlDocOK = nil, nil, false
 	r.bodyString, r.bodyStringOK = "", false
 	r.bodyLowerString, r.bodyLowerStrOK = "", false
+	r.bodyText, r.bodyTextOK = regexgate.Text{}, false
 	r.ratioSig, r.ratioSigOK = nil, false
 	r.mu.Unlock()
 }

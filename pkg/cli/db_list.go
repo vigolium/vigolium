@@ -336,7 +336,7 @@ func runListHTTPRecords(ctx context.Context, cmd *cobra.Command, db *database.DB
 		return fmt.Errorf("failed to query database: %w", err)
 	}
 
-	total, err := qb.Count(ctx)
+	total, err := qb.CountForPage(ctx, len(records))
 	if err != nil {
 		return fmt.Errorf("failed to count records: %w", err)
 	}
@@ -399,7 +399,7 @@ func runListFindings(ctx context.Context, cmd *cobra.Command, db *database.DB) e
 		return fmt.Errorf("failed to query findings: %w", err)
 	}
 
-	total, err := fqb.Count(ctx)
+	total, err := fqb.CountForPage(ctx, len(findings))
 	if err != nil {
 		return fmt.Errorf("failed to count findings: %w", err)
 	}

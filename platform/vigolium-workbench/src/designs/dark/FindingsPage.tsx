@@ -12,6 +12,7 @@ import { FINDING_STATUSES } from '@/api/types';
 
 import { registerAgGrid } from '@/lib/ag-grid-register';
 import { formatDate } from '@/lib/formatters';
+import { useTypingDebounce } from '@/lib/useTypingDebounce';
 import { SEVERITY_COLORS, CONFIDENCE_COLORS, MODULE_TYPE_COLORS, AG_GRID_THEME } from './theme';
 import PageShell from './PageShell';
 import FindingDetailPanel from './FindingDetailPanel';
@@ -20,6 +21,7 @@ import ColumnChooser from './ColumnChooser';
 
 registerAgGrid();
 
+const TYPED_FILTERS = ['search', 'domain', 'module_name'] as const;
 const PAGE_SIZE = 100;
 
 type ViewTab = 'table' | 'by-host';
@@ -231,7 +233,7 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
     gridRef.current?.api?.deselectAll();
   }, [selectedRows, deleteFinding, toast]);
 
-  const queryParams = useMemo(
+  const liveParams = useMemo(
     () => ({
       ...params,
       severity: severityFilter || undefined,
@@ -245,6 +247,7 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
     [params, severityFilter, searchInput, domainFilter, moduleFilter, moduleTypeFilter, findingSourceFilter, statusFilter]
   );
 
+  const [queryParams, searchNow] = useTypingDebounce(liveParams, TYPED_FILTERS);
   const { data, isLoading, refetch, isFetching } = useFindings(queryParams);
 
   const columnDefs = useMemo<ColDef<Finding>[]>(
@@ -405,11 +408,11 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
               />
               <div className="flex items-center border border-[#2e2b26] bg-[#1c1b19] focus-within:border-[#7fd962]/50">
                 <Globe className="w-3 h-3 text-[#918175] ml-1.5 shrink-0" />
-                <input type="text" value={domainFilter} onChange={(e) => { setDomainFilter(e.target.value); resetOffset(); }} placeholder="domain..." className="bg-transparent text-[#fce8c3] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
+                <input type="text" value={domainFilter} onChange={(e) => { setDomainFilter(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="domain..." className="bg-transparent text-[#fce8c3] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
               </div>
               <div className="flex items-center border border-[#2e2b26] bg-[#1c1b19] focus-within:border-[#7fd962]/50">
                 <Box className="w-3 h-3 text-[#918175] ml-1.5 shrink-0" />
-                <input type="text" value={moduleFilter} onChange={(e) => { setModuleFilter(e.target.value); resetOffset(); }} placeholder="module..." className="bg-transparent text-[#fce8c3] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
+                <input type="text" value={moduleFilter} onChange={(e) => { setModuleFilter(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="module..." className="bg-transparent text-[#fce8c3] text-xs px-1.5 py-0.5 w-28 focus:outline-none" />
               </div>
               <Dropdown
                 value={moduleTypeFilter}
@@ -443,7 +446,7 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
               />
               <div className="flex items-center border border-[#2e2b26] bg-[#1c1b19] focus-within:border-[#7fd962]/50">
                 <Search className="w-3 h-3 text-[#918175] ml-1.5 shrink-0" />
-                <input type="text" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); resetOffset(); }} placeholder="search..." className="bg-transparent text-[#fce8c3] text-xs px-1.5 py-0.5 w-36 focus:outline-none" />
+                <input type="text" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="search..." className="bg-transparent text-[#fce8c3] text-xs px-1.5 py-0.5 w-36 focus:outline-none" />
               </div>
               {viewTab === 'table' && (
                 <ColumnChooser columns={toggleableColumns} hiddenColumns={hiddenColumns} onChange={setHiddenColumns} />

@@ -195,6 +195,25 @@ func extraSPAMarkers(ls string) bool {
 	return false
 }
 
+// mayHaveSWRegister and mayHaveManifestLink are cheap necessary conditions for
+// swRegisterRe and manifestLinkRe to match a body whose lowercased form is ls.
+// Few pages carry the words those regexes need, and looking for the words is far
+// cheaper than an unanchored (?i) scan of every page.
+func mayHaveSWRegister(ls string) bool {
+	return mayContainFold(ls, "serviceworker")
+}
+
+func mayHaveManifestLink(ls string) bool {
+	return mayContainFold(ls, "<link") && mayContainFold(ls, "manifest")
+}
+
+// mayContainFold reports whether a (?i) regex could find the lowercase ASCII
+// literal in the text that ls was lowercased from. (?i) also accepts U+017F (ſ)
+// for "s", which lowercasing leaves alone, so its presence always passes.
+func mayContainFold(ls, literal string) bool {
+	return strings.Contains(ls, literal) || strings.Contains(ls, "\u017f")
+}
+
 // looksLikeModernSPA reports whether a page looks like any modern SPA / PWA worth
 // probing for asset manifests and service workers. Broad on purpose — the probes
 // are bounded, de-duplicated, and 404 harmlessly — but still gated so plain
@@ -204,7 +223,8 @@ func looksLikeModernSPA(body []byte) bool {
 	if angularMarkers(ls) || reactMarkers(ls) || nuxtMarkers(ls) || viteMarkers(ls) || extraSPAMarkers(ls) {
 		return true
 	}
-	return swRegisterRe.Match(body) || manifestLinkRe.Match(body)
+	return mayHaveSWRegister(ls) && swRegisterRe.Match(body) ||
+		mayHaveManifestLink(ls) && manifestLinkRe.Match(body)
 }
 
 // spaManifestCandidateURLs returns the manifest and service-worker URLs worth
@@ -223,8 +243,9 @@ func spaManifestCandidateURLs(base *url.URL, body []byte) []*url.URL {
 	isAngular := angularMarkers(ls)
 	isNuxt := nuxtMarkers(ls)
 	isVite := viteMarkers(ls)
+	maySW, mayLink := mayHaveSWRegister(ls), mayHaveManifestLink(ls)
 	if !isAngular && !isNuxt && !isVite && !reactMarkers(ls) && !extraSPAMarkers(ls) &&
-		!swRegisterRe.Match(body) && !manifestLinkRe.Match(body) {
+		(!maySW || !swRegisterRe.Match(body)) && (!mayLink || !manifestLinkRe.Match(body)) {
 		return nil
 	}
 
@@ -236,15 +257,19 @@ func spaManifestCandidateURLs(base *url.URL, body []byte) []*url.URL {
 	}
 
 	// serviceWorker.register('...') targets referenced in inline script.
-	for _, m := range swRegisterRe.FindAllSubmatch(body, -1) {
-		if len(m) > 1 {
-			c.add(string(m[1]))
+	if maySW {
+		for _, m := range swRegisterRe.FindAllSubmatch(body, -1) {
+			if len(m) > 1 {
+				c.add(string(m[1]))
+			}
 		}
 	}
 	// <link rel="manifest" href="..."> targets.
-	for _, tag := range manifestLinkRe.FindAll(body, -1) {
-		if hm := hrefAttrRe.FindSubmatch(tag); len(hm) > 1 {
-			c.add(string(hm[1]))
+	if mayLink {
+		for _, tag := range manifestLinkRe.FindAll(body, -1) {
+			if hm := hrefAttrRe.FindSubmatch(tag); len(hm) > 1 {
+				c.add(string(hm[1]))
+			}
 		}
 	}
 
