@@ -309,6 +309,11 @@ func migrateSchema(ctx context.Context, db *bun.DB) error {
 	indexes := []string{
 		"CREATE INDEX IF NOT EXISTS idx_sessions_name ON sessions(session_name)",
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_hash ON nodes(hash)",
+		// Lookup by URL (GetNodeByURL, BatchUpdateSecretFindings). A crawl looks up
+		// each page that yields links or forms, so without it a crawl is quadratic
+		// in the number of pages. idx_nodes_walk_depth cannot serve it: its leading
+		// column is the depth.
+		"CREATE INDEX IF NOT EXISTS idx_nodes_url ON nodes(url)",
 		// Keyset-walk indexes. These match the ORDER BY and the > predicate of the
 		// paged walkers in repository.go EXACTLY, COALESCE included — an index on
 		// the bare column would not be seekable for a COALESCE predicate, and the
