@@ -12,6 +12,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/infra"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -20,7 +21,7 @@ var (
 	// Public framework prefixes deliberately ship values to every browser. A
 	// suspicious key name is therefore only useful when the value itself also
 	// resembles a credential.
-	publicEnvAssignmentPattern = regexp.MustCompile(`(?m)\b((?:NEXT_PUBLIC_|VITE_|REACT_APP_)[A-Z0-9_]*(?:SECRET|KEY|TOKEN|PASSWORD|PRIVATE|CREDENTIAL)[A-Z0-9_]*)\s*[=:]\s*["']([^"'\\\r\n]{8,})["']`)
+	publicEnvAssignmentPattern = regexgate.MustCompile(`(?m)\b((?:NEXT_PUBLIC_|VITE_|REACT_APP_)[A-Z0-9_]*(?:SECRET|KEY|TOKEN|PASSWORD|PRIVATE|CREDENTIAL)[A-Z0-9_]*)\s*[=:]\s*["']([^"'\\\r\n]{8,})["']`)
 	dotenvLinePattern          = regexp.MustCompile(`(?m)^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*([^\r\n]*)\s*$`)
 
 	knownSecretPatterns = []struct {
@@ -155,7 +156,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	// syntax. Actual bundles remain eligible even when their URL happens to sit
 	// below a /docs route.
 	if !isRenderedDocumentation(urlx, ct) {
-		for _, match := range publicEnvAssignmentPattern.FindAllStringSubmatch(body, -1) {
+		for _, match := range publicEnvAssignmentPattern.FindAllTextSubmatch(ctx.Response().BodyText(), -1) {
 			key, value := match[1], strings.TrimSpace(match[2])
 			assessment := assessCredential(key, value)
 			if !assessment.reportable {

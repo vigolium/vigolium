@@ -438,7 +438,7 @@ func recordDedupKey(r *HTTPRecord) string {
 	b.WriteString(r.Path)
 	b.WriteByte('\x00')
 	b.WriteString(r.URL)
-	if r.RequestContentLength > 0 || recordSourceRequiresExactIdentity(r.Source) {
+	if recordDedupsOnRequestHash(r) {
 		b.WriteByte('\x00')
 		b.WriteString(r.RequestHash)
 	} else {

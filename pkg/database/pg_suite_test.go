@@ -89,9 +89,13 @@ var coreRepositoryScenarios = []struct {
 	{"ScanRowAndHeartbeat", scenarioScanRow},
 	{"ScopesAndHostObservations", scenarioBoolColumns},
 	{"ProjectIsolation", scenarioProjectIsolation},
+	{"DistinctPathAnswers", scenarioDistinctPathAnswers},
 	{"SearchRawCorpus", scenarioSearchRawCorpus},
 	{"FindingAndSoftDedup", scenarioFindingAndSoftDedup},
 	{"SoftNotFoundFilter", scenarioSoftNotFoundFilter},
+	{"DuplicateLookupMatchesReference", scenarioDuplicateLookupMatchesReference},
+	{"DuplicateLookupReadsOnlyMatches", scenarioDuplicateLookupReadsOnlyMatches},
+	{"WordPressURLs", scenarioWordPressURLs},
 }
 
 func TestCoreRepository_SQLite(t *testing.T) {
@@ -596,3 +600,44 @@ func TestPg_LegacyBoolColumnsConverted(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// scenarioWordPressURLs: blob, JSON and finding evidence is found, and a
+// not-found answer to a WordPress path is not evidence.
+func scenarioWordPressURLs(t *testing.T, db *DB) {
+	ctx := context.Background()
+	repo := NewRepository(db)
+	add := func(path string, status int, body string, tech ...string) {
+		t.Helper()
+		if _, err := repo.SaveRecordsBatch(ctx, []*HTTPRecord{{
+			UUID: uuid.NewString(), ProjectUUID: DefaultProjectUUID,
+			Scheme: "https", Hostname: "wp.example", Port: 443, Method: "GET", Path: path, URL: "https://wp.example" + path,
+			HTTPVersion: "HTTP/1.1", RequestHash: path, RawRequest: []byte("GET " + path + " HTTP/1.1\r\nHost: wp.example\r\n\r\n"),
+			RawResponse: []byte("HTTP/1.1 200 OK\r\n\r\n" + body), StatusCode: status, HasResponse: true, Technology: tech,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("/body", 200, `<img src="/wp-content/a.png">\xff`)
+	add("/tech", 200, "", "WordPress")
+	add("/wp-json/", 200, "{}")
+	add("/wp-login.php", 404, "Cannot GET /wp-content")
+	add("/plain", 200, "wp-like .fa-wordpress")
+	if err := repo.SaveFindingDirect(ctx, &Finding{
+		ProjectUUID: DefaultProjectUUID, URL: "https://wp.example/finding", Hostname: "wp.example", ModuleID: "x", ModuleName: "x",
+		Severity: "info", Tags: []string{"WordPress"}, FindingHash: "wp",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.WordPressURLs(ctx, DefaultProjectUUID, []HostTarget{{Hostname: "wp.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want := []string{"https://wp.example/body", "https://wp.example/finding", "https://wp.example/tech", "https://wp.example/wp-json/"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("WordPressURLs = %v, want %v", got, want)
+	}
+	if got, err := repo.WordPressURLs(ctx, "other", []HostTarget{{Hostname: "wp.example"}}); err != nil || len(got) != 0 {
+		t.Fatalf("other project = %v, %v", got, err)
+	}
+}

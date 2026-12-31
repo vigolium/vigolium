@@ -12,6 +12,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modtest"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
@@ -205,7 +206,7 @@ func TestFindBase64Matches(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			matches := findBase64Matches(tc.input)
+			matches := findBase64Matches(regexgate.NewText(tc.input))
 			assert.Len(t, matches, tc.expected)
 		})
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/sourcegraph/conc"
 	"github.com/vigolium/vigolium/pkg/input/formats/openapi"
 	"go.uber.org/zap"
+	"golang.org/x/time/rate"
 )
 
 // Options holds ingestor configuration.
@@ -44,6 +45,10 @@ type Options struct {
 	// Submission
 	Concurrency int
 	RateLimit   int
+	// FailureRateLimit caps failed submissions per second (0 = no cap), so a
+	// run without a RateLimit does not burn through its whole input while the
+	// server is down. Accepted submissions are not slowed.
+	FailureRateLimit int
 
 	// Modules
 	EnableModules []string
@@ -90,6 +95,11 @@ func Run(ctx context.Context, opts *Options) (RunStats, error) {
 	// Create client
 	client := NewClient(opts.ServerURL, opts.APIKey, opts.RateLimit)
 
+	failureLimiter := rate.NewLimiter(rate.Inf, 0)
+	if opts.FailureRateLimit > 0 {
+		failureLimiter = rate.NewLimiter(rate.Limit(opts.FailureRateLimit), 1)
+	}
+
 	startTime := time.Now()
 	var submitted, failed atomic.Int64
 
@@ -115,6 +125,7 @@ func Run(ctx context.Context, opts *Options) (RunStats, error) {
 				if err != nil {
 					failed.Add(1)
 					zap.L().Debug("Submit failed", zap.String("url", req.URL), zap.Error(err))
+					_ = failureLimiter.Wait(ctx) // cancelled: the loop returns
 				} else {
 					submitted.Add(1)
 					zap.L().Debug("Submitted", zap.String("url", req.URL))

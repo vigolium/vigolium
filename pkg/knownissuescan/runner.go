@@ -90,6 +90,14 @@ type Config struct {
 	// native modules already filed for this scan. Such a match is neither
 	// emitted nor stored; the callback may record the link.
 	Duplicate func(*output.ResultEvent) bool
+
+	// GateWordlists skips the WordPress plugin and theme wordlists on targets
+	// that show no sign of WordPress (see gateWordlists). StoredWordPress, when
+	// set, adds what the project already stores to that check; OnWordlistSkip,
+	// when set, is told what was left out.
+	GateWordlists   bool
+	StoredWordPress StoredWordPress
+	OnWordlistSkip  func(WordlistSkip)
 }
 
 // Run executes the known-issue scan using the nuclei Go library.
@@ -193,6 +201,11 @@ func Run(ctx context.Context, cfg Config) error {
 	// explicitly per-path.
 	scanCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
+
+	passes = gateWordlists(scanCtx, cfg, passes)
+	if err := scanCtx.Err(); err != nil {
+		return err // stopped during the check: a curtailment, not a clean run
+	}
 
 	// Normalize severity-override keys to lowercase once so per-finding lookups
 	// are a cheap case-insensitive map hit (nuclei template IDs are lowercase by
@@ -307,6 +320,9 @@ func Run(ctx context.Context, cfg Config) error {
 				zap.Error(deadlineErr))
 			return deadlineErr
 		}
+		if len(ps.onlyIDs) > 0 && errors.Is(scanErr, nuclei.ErrNoTemplatesAvailable) {
+			continue // the operator's filters left none of these templates
+		}
 		if scanErr != nil {
 			// A clean in-budget curtailment is a curtailment, not a failure —
 			// surface it as the ctx error.
@@ -323,10 +339,11 @@ func Run(ctx context.Context, cfg Config) error {
 }
 
 // scanPass is one nuclei engine run: a target list and the template IDs it
-// excludes on top of the configured filters.
+// excludes, or is limited to, on top of the configured filters.
 type scanPass struct {
 	targets    []string
 	excludeIDs []string
+	onlyIDs    []string
 }
 
 // planPasses splits the run: origins get every template; prefixes get only
@@ -409,6 +426,7 @@ func buildEngineOptions(ctx context.Context, cfg Config, logger *gologger.Logger
 		// headless, dns, ssl, websocket, etc. still run.
 		ExcludeProtocolTypes: "tcp,javascript",
 		ExcludeIDs:           ps.excludeIDs,
+		IDs:                  ps.onlyIDs,
 	}
 	if len(cfg.Severities) > 0 {
 		filters.Severity = strings.Join(cfg.Severities, ",")
