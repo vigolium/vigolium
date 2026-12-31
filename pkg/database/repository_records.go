@@ -1656,6 +1656,37 @@ func (r *Repository) GetDistinctPaths(ctx context.Context, projectUUID string, h
 	return paths, nil
 }
 
+// WordPressURLs returns the URLs of stored records and findings on hosts that
+// point at WordPress: a WordPress path that was not answered 404 or 410, a
+// detected technology, a response that refers to WordPress files, or a finding
+// about it. A response to a WordPress path is not read for references, because
+// not-found pages often echo the path.
+func (r *Repository) WordPressURLs(ctx context.Context, projectUUID string, hosts []HostTarget) ([]string, error) {
+	resp := rawText(r.db.Driver(), "raw_response")
+	records := r.db.NewSelect().TableExpr("http_records").ColumnExpr("url").
+		Where("project_uuid = ?", defaultProjectUUID(projectUUID)).
+		Where(`(CASE WHEN path LIKE '%/wp-%' OR path LIKE '%/xmlrpc.php%' THEN COALESCE(status_code, 0) NOT IN (404, 410)
+			ELSE LOWER(CAST(technology AS TEXT)) LIKE '%wordpress%' OR (` + resp + ` LIKE '%wp-%' AND
+				(` + resp + ` LIKE '%wp-content%' OR ` + resp + ` LIKE '%wp-includes%' OR ` + resp + ` LIKE '%wp-json%')) END)`)
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = h.Hostname
+	}
+	findings := r.db.NewSelect().TableExpr("findings").ColumnExpr("url").
+		Where("project_uuid = ?", defaultProjectUUID(projectUUID)).
+		Where("hostname IN (?)", bun.List(names)).
+		Where("(module_id LIKE '%wordpress%' OR module_id LIKE 'wp-%' OR LOWER(CAST(tags AS TEXT)) LIKE '%wordpress%')")
+	var out []string
+	for _, q := range []*bun.SelectQuery{applyHostScopeFilter(records, hosts), findings} {
+		var urls []string
+		if err := q.Scan(ctx, &urls); err != nil {
+			return nil, fmt.Errorf("failed to look for stored WordPress evidence: %w", err)
+		}
+		out = append(out, urls...)
+	}
+	return out, nil
+}
+
 // SetRecordTechnology batch-writes the detected technology stack onto
 // HTTPRecords identified by UUID, replacing whatever the column held.
 //

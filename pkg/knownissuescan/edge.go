@@ -63,6 +63,7 @@ type HostLimitReader func(host string) (limit int, ceiling int)
 type Edge struct {
 	Probe        HostProbe
 	HostLimit    HostLimitReader
+	Fetch        PageFetch // reads one page for the wordlist gate
 	SentinelTick time.Duration
 }
 
