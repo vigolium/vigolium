@@ -44,7 +44,7 @@ func pagerRecord(r *rand.Rand, project string, i int) *HTTPRecord {
 	return rec
 }
 
-func insertRecords(t testing.TB, db *DB, records []*HTTPRecord) {
+func insertPagerRecords(t testing.TB, db *DB, records []*HTTPRecord) {
 	t.Helper()
 	// A bulk insert on SQLite takes its columns from the first record, leaving
 	// out has_response when that one is false, so the two kinds go apart.
@@ -76,7 +76,7 @@ func seedPager(t testing.TB, db *DB, n int) {
 	for i := range n / 4 {
 		records = append(records, pagerRecord(r, "q", n+i))
 	}
-	insertRecords(t, db, records)
+	insertPagerRecords(t, db, records)
 }
 
 func describeBodies(records []*HTTPRecord) (out []string) {
@@ -184,7 +184,7 @@ func TestResponseBodyPagerSeesNewRecords(t *testing.T) {
 	store := func(prefix string, i int) {
 		rec := pagerRecord(r, "p", i)
 		rec.UUID = prefix + rec.UUID
-		insertRecords(t, db, []*HTTPRecord{rec})
+		insertPagerRecords(t, db, []*HTTPRecord{rec})
 		stored = append(stored, rec.UUID)
 	}
 
