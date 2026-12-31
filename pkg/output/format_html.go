@@ -37,6 +37,9 @@ type HTMLReportMeta struct {
 	ScanTarget      string
 	GeneratedAt     string
 	ReportSharedURL string
+	// FileMode is the mode, before the umask, that GenerateHTMLReportStreaming
+	// creates the report with. Zero keeps the staging file's owner-only 0600.
+	FileMode os.FileMode
 	// OnTrim, when set, receives the body-capping summary after the report is
 	// written instead of the generator printing its own inline "Note:" line. Lets
 	// a caller fold a short trim summary into its own export listing. Only the
@@ -308,7 +311,7 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 
 	// The writer is bound to the file's buffer once atomicfile opens it.
 	aw := newReportArrayWriter(nil, meta)
-	err = atomicfile.Write(outputPath, func(w *bufio.Writer) error {
+	write := func(w *bufio.Writer) error {
 		aw.w = w
 		if _, err := w.WriteString(before); err != nil {
 			return err
@@ -321,7 +324,12 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 		}
 		_, err := w.WriteString(patchReportTail(parts[1]))
 		return err
-	})
+	}
+	if meta.FileMode != 0 {
+		err = atomicfile.WriteFile(outputPath, meta.FileMode, write)
+	} else {
+		err = atomicfile.Write(outputPath, write)
+	}
 	if err != nil {
 		return err
 	}
