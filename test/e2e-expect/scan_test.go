@@ -72,9 +72,6 @@ var knownDefects = map[string]knownDefect{
 	"live/juice-shop-false-edge-block": {intermittent: true, why: "a native scan of Juice Shop (no WAF in front) ends with dynamic-assessment " +
 		"partial(edge_blocked): the requester's block detector counts some of the app's own responses as edge blocks " +
 		"(unconfirmed which), and block handling slows the phase"},
-	"live/juice-shop-exhausted-by-scan": {intermittent: true, why: "Juice Shop grows ~110 MB per 1k requests (per-path metrics); at Node's " +
-		"default 4 GB heap an unpaced discovery pass (14–19k requests in 4 min) OOMs it; the kit gives it an 8 GB " +
-		"heap, which a full native scan (~40–75k requests) can still exhaust"},
 	"discovery/exceeds-max-per-host": {intermittent: true, why: "a discovery-only run held 47 requests in flight against one host under the " +
 		"default --max-per-host 40"},
 	"budget/persistence-stop-reason": {intermittent: true, why: "about half the runs that exhaust --max-requests report stop_reason " +

@@ -31,6 +31,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/types"
+	"github.com/vigolium/vigolium/test/e2e-expect/lab"
 )
 
 // TestInfra holds the test infrastructure components
@@ -189,10 +190,7 @@ type VulnerableApp struct {
 	ctx       context.Context
 }
 
-// juiceShopImage pins a Juice Shop release. `latest` follows the project's
-// development snapshots (20.4.0-SNAPSHOT on 2026-11-19), whose search endpoint
-// stops answering under a scan and whose heap runs out under an autonomous one.
-const juiceShopImage = "bkimminich/juice-shop:v20.4.0"
+const juiceShopImage = lab.JuiceShopImage
 
 // StartContainer starts a Docker container with the given configuration.
 // The host-side port is pre-picked from a reservation-aware pool so the
@@ -267,6 +265,12 @@ func StartContainer(ctx context.Context, config ContainerConfig) (*VulnerableApp
 		if err := waitForEndpoint(baseURL+config.ReadyEndpoint, 60*time.Second); err != nil {
 			_ = container.Terminate(ctx)
 			return nil, fmt.Errorf("app not ready: %w", err)
+		}
+	}
+	if config.Image == juiceShopImage {
+		if err := lab.SettleJuiceShop(baseURL); err != nil {
+			_ = container.Terminate(ctx)
+			return nil, err
 		}
 	}
 
