@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -553,14 +554,10 @@ func TestLinkedApps(t *testing.T) {
 func TestCodeSearch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/search":
-			if r.URL.Query().Get("page") != "1" {
-				_, _ = fmt.Fprint(w, `{"hits":{"total":2,"hits":[]}}`)
-				return
-			}
-			_, _ = fmt.Fprint(w, `{"hits":{"total":2,"hits":[
-				{"repo":{"raw":"o/r"},"branch":{"raw":"main"},"path":{"raw":"a b.txt"},"content":{"snippet":"<table><tr><td><pre>host = <mark>example.com</mark></pre></td></tr></table>"}},
-				{"repo":"o/s","branch":"dev","path":"c.go","content":{"snippet":""}}]}}`)
+		case "/mcp":
+			raw, _ := io.ReadAll(r.Body)
+			assert.Contains(t, string(raw), `"query":"example.com"`)
+			_, _ = fmt.Fprint(w, "event: message\ndata: "+`{"result":{"content":[{"type":"text","text":"Repository: o/r\nPath: a b.txt\nURL: https://github.com/o/r/blob/main/a b.txt\nLicense: MIT\n\nSnippets:\n--- Snippet 1 (Line 7) ---\nhost = example.com"}]}}`+"\n\n")
 		case "/.api/search/stream":
 			assert.Contains(t, r.URL.Query().Get("q"), `"example.com"`)
 			_, _ = fmt.Fprint(w, "event: matches\ndata: [{\"type\":\"content\",\"repository\":\"github.com/o/t\",\"path\":\"d.rs\",\"commit\":\"abc\",\"lineMatches\":[{\"line\":\"x example.com\"}]}]\n\n"+
@@ -572,15 +569,15 @@ func TestCodeSearch(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := NewCodeClient(srv.Client(), plainPages(srv), []string{"tok-0123456789"})
-	c.grepappURL, c.githubURL, c.sourcegraphURL, c.pageWait = srv.URL, srv.URL, srv.URL, time.Millisecond
+	c := NewCodeClient(srv.Client(), []string{"tok-0123456789"})
+	c.grepappURL, c.githubURL, c.sourcegraphURL, c.pageWait = srv.URL+"/mcp", srv.URL, srv.URL, time.Millisecond
 	res, err := c.CodeSearch(context.Background(), []string{"example.com"}, nil, 3)
 	require.NoError(t, err)
 	require.Len(t, res.Errors, 1)
 	assert.Equal(t, "partial results: 1 backend unavailable", res.Errors[0].Error)
-	require.Len(t, res.Items, 4)
-	assert.Equal(t, "https://github.com/o/t/blob/abc/d.rs", res.Items[3].URL)
-	assert.Equal(t, "https://github.com/o/r/blob/main/a%20b.txt", res.Items[0].URL)
+	require.Len(t, res.Items, 3)
+	assert.Equal(t, "https://github.com/o/t/blob/abc/d.rs", res.Items[2].URL)
+	assert.Equal(t, "https://github.com/o/r/blob/main/a b.txt", res.Items[0].URL)
 	assert.Equal(t, "host = example.com", res.Items[0].Snippet)
 
 	c.tokens = nil

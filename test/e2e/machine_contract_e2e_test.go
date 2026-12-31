@@ -86,6 +86,7 @@ var machineContractRows = map[string]contractRow{
 	"":                      {skip: interactive, badFlagSkip: interactive},
 	"help":                  {skip: interactive, badFlagSkip: interactive},
 	"kit":                   {skip: interactive, badFlagSkip: interactive},
+	"recon":                 {skip: interactive, badFlagSkip: interactive},
 	"kit oast":              {skip: interactive, badFlagSkip: interactive},
 	"oast":                  {skip: interactive, badFlagSkip: interactive},
 	"auth":                  {skip: interactive, badFlagSkip: interactive},

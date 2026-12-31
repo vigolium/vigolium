@@ -2,10 +2,12 @@ package osint
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,8 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/PuerkitoBio/goquery"
 )
 
 // CodeSources are the sources CodeSearch asks by default.
@@ -42,7 +42,6 @@ func GitHubTokens(cfg *ToolConfig) []string {
 // CodeClient answers CodeSearch. The URLs are overridable for tests.
 type CodeClient struct {
 	http     *http.Client
-	pages    *PageFetcher
 	tokens   []string // GitHub
 	pageWait time.Duration
 
@@ -51,10 +50,10 @@ type CodeClient struct {
 
 // NewCodeClient returns a client for the public services. GitHub's code search
 // needs a token; without one that source reports an error.
-func NewCodeClient(client *http.Client, pages *PageFetcher, githubTokens []string) *CodeClient {
+func NewCodeClient(client *http.Client, githubTokens []string) *CodeClient {
 	return &CodeClient{
-		http: client, pages: pages, tokens: githubTokens, pageWait: 2 * time.Second,
-		grepappURL: "https://grep.app", githubURL: "https://api.github.com", sourcegraphURL: "https://sourcegraph.com",
+		http: client, tokens: githubTokens, pageWait: 2 * time.Second,
+		grepappURL: "https://mcp.grep.app", githubURL: "https://api.github.com", sourcegraphURL: "https://sourcegraph.com",
 	}
 }
 
@@ -115,79 +114,98 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 	return &Result[CodeMatch]{Items: out, Sources: taskSources(tasks), Errors: errs, NoKey: noKey}, nil
 }
 
-func (c *CodeClient) grepapp(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
-	got := 0
-	for page := 1; page <= maxPages; page++ {
-		if page > 1 && !sleep(ctx, c.pageWait) {
-			return ctx.Err()
-		}
-		u := c.grepappURL + "/api/search?" + url.Values{"q": {query}, "page": {fmt.Sprint(page)}}.Encode()
-		body, err := c.pages.Get(ctx, u, jsonDocument)
-		if err != nil {
-			return err
-		}
-		var d struct {
-			Hits struct {
-				Total int `json:"total"`
-				Hits  []struct {
-					Repo    grepappText `json:"repo"`
-					Branch  grepappText `json:"branch"`
-					Path    grepappText `json:"path"`
-					Content struct {
-						Snippet string `json:"snippet"`
-					} `json:"content"`
-				} `json:"hits"`
-			} `json:"hits"`
-		}
-		if err := json.Unmarshal([]byte(body), &d); err != nil {
-			return fmt.Errorf("unexpected answer: %w", err)
-		}
-		for _, h := range d.Hits.Hits {
-			repo, path := string(h.Repo), string(h.Path)
-			emit(CodeMatch{
-				Repo: repo, Path: path, Snippet: snippetText(h.Content.Snippet),
-				URL: (&url.URL{Scheme: "https", Host: "github.com", Path: "/" + repo + "/blob/" + string(h.Branch) + "/" + path}).String(),
-			})
-		}
-		got += len(d.Hits.Hits)
-		if len(d.Hits.Hits) == 0 || got >= d.Hits.Total {
-			return nil
-		}
-	}
-	return nil
-}
-
-// grepappText is a field the API has served both as "x" and as {"raw": "x"}.
-type grepappText string
-
-func (t *grepappText) UnmarshalJSON(b []byte) error {
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		*t = grepappText(s)
-		return nil
-	}
-	var o struct {
-		Raw string `json:"raw"`
-	}
-	if err := json.Unmarshal(b, &o); err != nil {
+// grepapp asks grep.app's public MCP endpoint, the service's interface for
+// programs; its website has a bot check. The endpoint returns the best 10 files
+// and has no pages.
+func (c *CodeClient) grepapp(ctx context.Context, query string, _ int, emit func(CodeMatch)) error {
+	call, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "searchGitHub", "arguments": map[string]any{"query": query}},
+	})
+	if err != nil {
 		return err
 	}
-	*t = grepappText(o.Raw)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.grepappURL, bytes.NewReader(call))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return statusError{host: req.URL.Host, code: resp.StatusCode}
+	}
+	// The answer is JSON, alone or as the data line of one server-sent event.
+	for line := range strings.Lines(string(body)) {
+		if data, ok := strings.CutPrefix(line, "data:"); ok {
+			body = []byte(data)
+			break
+		}
+	}
+	var d struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &d); err != nil {
+		return fmt.Errorf("unexpected answer: %w", err)
+	}
+	if d.Error != nil {
+		return errors.New(d.Error.Message)
+	}
+	for _, item := range d.Result.Content {
+		if d.Result.IsError {
+			return errors.New(item.Text)
+		}
+		m, ok := grepappMatch(item.Text)
+		if !ok && !strings.HasPrefix(item.Text, "No results") {
+			return errors.New("unexpected answer: the result format has changed")
+		}
+		if ok {
+			emit(m)
+		}
+	}
 	return nil
 }
 
-// snippetText turns grep.app's highlighted HTML table into plain lines.
-func snippetText(s string) string {
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(s))
-	if err != nil {
-		return ""
+// grepappMatch reads one result: "Repository:", "Path:" and "URL:" lines, then
+// the matching parts, each under a "--- Snippet 1 (Line 7) ---" line.
+func grepappMatch(text string) (CodeMatch, bool) {
+	var m CodeMatch
+	head, snippets, _ := strings.Cut(text, "\nSnippets:\n")
+	for line := range strings.SplitSeq(head, "\n") {
+		name, value, _ := strings.Cut(line, ": ")
+		switch name {
+		case "Repository":
+			m.Repo = value
+		case "Path":
+			m.Path = value
+		case "URL":
+			m.URL = value
+		}
 	}
 	var lines []string
-	doc.Find("pre").Each(func(_ int, p *goquery.Selection) { lines = append(lines, strings.TrimRight(p.Text(), " \n")) })
-	if len(lines) == 0 {
-		return strings.TrimSpace(doc.Text())
+	for line := range strings.SplitSeq(snippets, "\n") {
+		if !strings.HasPrefix(line, "--- Snippet ") {
+			lines = append(lines, line)
+		}
 	}
-	return strings.Join(lines, "\n")
+	m.Snippet = strings.TrimSpace(strings.Join(lines, "\n"))
+	return m, m.Repo != "" && m.URL != ""
 }
 
 func (c *CodeClient) github(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
