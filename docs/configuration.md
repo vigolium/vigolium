@@ -26,7 +26,7 @@ The two cases are deliberately different:
 - **A file found by discovery** is a convenience. An unreadable one prints one
   stderr warning and the command continues on built-in defaults.
 
-`vigolium db clean --reset` is stricter still: it refuses on *any* config error,
+`vigolium db reset` is stricter still: it refuses on *any* config error,
 including a discovered one, because the config is what names the database it
 would delete.
 

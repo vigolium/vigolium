@@ -53,7 +53,7 @@ curl -s -X POST http://localhost:9002/api/scan-url \
     "headers": {
       "Content-Type": "application/json"
     },
-    "modules": "xss-scanner,sqli-error-based"
+    "modules": "xss-light-url-params,sqli-error-based"
   }' | jq .
 ```
 
@@ -986,7 +986,7 @@ curl -s -X POST http://localhost:9002/api/scan-records \
   -H "X-Project-UUID: my-project-uuid" \
   -d '{
     "record_uuids": ["abc-123"],
-    "enable_modules": ["xss-scanner", "sqli-error-based"]
+    "enable_modules": ["xss-light-url-params", "sqli-error-based"]
   }' | jq .
 ```
 
@@ -1060,7 +1060,7 @@ curl -s -X POST http://localhost:9002/api/scan-all-records \
   -H "X-Project-UUID: my-project-uuid" \
   -d '{
     "hostname": "*.example.com",
-    "modules": ["xss-scanner", "sqli-error-based"]
+    "modules": ["xss-light-url-params", "sqli-error-based"]
   }' | jq .
 
 # Scan POST requests with high risk score

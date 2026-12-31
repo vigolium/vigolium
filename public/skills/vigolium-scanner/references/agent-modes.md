@@ -383,7 +383,7 @@ vigolium agent swarm "scan all source code from ~/src/crAPI, ~/src/DVWA"
 | `--show-prompt` | — | bool | `false` | Print rendered prompts to stderr before executing |
 | `--verbose` | `-v` | bool | `false` | Show a per-tool head/tail preview of each tool result alongside the one-liner |
 | `--source-analysis-only` | — | bool | `false` | Run only the source analysis phase and exit |
-| `--max-duration` | — | duration | `12h` | Maximum swarm duration (0 = unlimited; deprecated alias `--swarm-duration`) |
+| `--max-duration` | — | duration | `12h` | Maximum swarm duration (0 = unlimited; alias `--max-time`) |
 | `--profile` | — | string | — | Scanning profile to use |
 | `--only` | — | string | — | Run only this scanning phase (discovery, spidering, spa, dynamic-assessment, external-harvest) |
 | `--skip` | — | []string | — | Skip specific phases (recon, discovery, spidering, spa, dynamic-assessment, external-harvest, triage, rescan) |
@@ -575,7 +575,7 @@ vigolium agent swarm -t https://example.com --start-from plan
 vigolium agent swarm -t https://example.com/api/users --show-prompt
 
 # Specify modules explicitly
-vigolium agent swarm -t https://example.com/api/search -m xss-reflected,xss-stored
+vigolium agent swarm -t https://example.com/api/search -m xss-light,xss-stored
 
 # Control scanning phases
 vigolium agent swarm -t https://example.com --only dynamic-assessment

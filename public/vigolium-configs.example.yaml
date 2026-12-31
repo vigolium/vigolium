@@ -512,7 +512,7 @@ dynamic-assessment:
     # Example: run only specific active modules while keeping all passive modules:
     # active_modules:
     #   - sqli-error-based
-    #   - xss-reflected-brutelogic
+    #   - xss-light-url-params
     # passive_modules:
     #   - all
     # An empty list is an error (use [all]).
