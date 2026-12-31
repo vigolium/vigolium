@@ -49,10 +49,13 @@ known_issue_scan:
 
 `wordpress-plugins-detect` and `wordpress-themes-detect` request about 125,000
 wordlist paths per target. With `tech_selection: auto` they run only on targets
-that may be WordPress. Up to nine requests per target decide: the target's page, and
-files every WordPress install ships compared with random paths. An error, a
-block or any answer that differs from a missing page runs them, and each
-sub-path target is checked on its own. The phase output names what was skipped.
+that may be WordPress. Up to nine requests per target decide: the target's page,
+and files every WordPress install ships compared with random paths. They are
+skipped only when every one of those files is plainly missing and nothing stored
+in the project for the target (paths, responses, detected technology, findings)
+points at WordPress. An error, a block, a login wall, a 403 or a check that used
+a tenth of the phase's time runs them. Each sub-path target is checked on its
+own, and the phase output names what was skipped.
 `tech_selection: off`, `--known-issue-scan-tags` and
 `--known-issue-scan-templates` run them without the check.
 

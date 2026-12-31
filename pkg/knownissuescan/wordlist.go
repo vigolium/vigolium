@@ -213,7 +213,7 @@ func wordpressTargets(ctx context.Context, cfg Config, targets []string) map[str
 func maybeWordPress(ctx context.Context, target string, fetch PageFetch) bool {
 	base := strings.TrimRight(target, "/") + "/"
 	home, err := fetch(ctx, base)
-	if err != nil || home.Blocked || !(isRedirect(home) || isPlain(home)) || namesWordPress(home) {
+	if err != nil || home.Blocked || (!isRedirect(home) && !isPlain(home)) || namesWordPress(home) {
 		return true
 	}
 	controls := map[string]Page{}
@@ -223,7 +223,7 @@ func maybeWordPress(ctx context.Context, target string, fetch PageFetch) bool {
 		if !ok {
 			missing := base + randomName() + "/" + randomName() + ext
 			control, err = fetch(ctx, missing)
-			if err != nil || control.Blocked || !(isPlain(control) || movesWholeSite(control, missing)) || namesWordPress(control) {
+			if err != nil || control.Blocked || (!isPlain(control) && !movesWholeSite(control, missing)) || namesWordPress(control) {
 				return true
 			}
 			controls[ext] = control

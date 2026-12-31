@@ -1598,7 +1598,7 @@ func (r *Repository) WordPressURLs(ctx context.Context, projectUUID string, host
 	records := r.db.NewSelect().TableExpr("http_records").ColumnExpr("url").
 		Where("project_uuid = ?", defaultProjectUUID(projectUUID)).
 		Where(`(CASE WHEN path LIKE '%/wp-%' OR path LIKE '%/xmlrpc.php%' THEN COALESCE(status_code, 0) NOT IN (404, 410)
-			ELSE CAST(technology AS TEXT) LIKE '%wordpress%' OR (` + resp + ` LIKE '%wp-%' AND
+			ELSE LOWER(CAST(technology AS TEXT)) LIKE '%wordpress%' OR (` + resp + ` LIKE '%wp-%' AND
 				(` + resp + ` LIKE '%wp-content%' OR ` + resp + ` LIKE '%wp-includes%' OR ` + resp + ` LIKE '%wp-json%')) END)`)
 	names := make([]string, len(hosts))
 	for i, h := range hosts {
@@ -1607,7 +1607,7 @@ func (r *Repository) WordPressURLs(ctx context.Context, projectUUID string, host
 	findings := r.db.NewSelect().TableExpr("findings").ColumnExpr("url").
 		Where("project_uuid = ?", defaultProjectUUID(projectUUID)).
 		Where("hostname IN (?)", bun.List(names)).
-		Where("(module_id LIKE '%wordpress%' OR module_id LIKE 'wp-%' OR CAST(tags AS TEXT) LIKE '%wordpress%')")
+		Where("(module_id LIKE '%wordpress%' OR module_id LIKE 'wp-%' OR LOWER(CAST(tags AS TEXT)) LIKE '%wordpress%')")
 	var out []string
 	for _, q := range []*bun.SelectQuery{applyHostScopeFilter(records, hosts), findings} {
 		var urls []string
