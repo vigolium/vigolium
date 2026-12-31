@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.27-bookworm AS builder
+FROM golang:1.27-trixie AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
@@ -53,7 +53,7 @@ RUN set -e; \
     && cp bin/vigolium /out/vigolium
 
 # Runtime stage
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
