@@ -1422,6 +1422,7 @@ Fingerprint origins with a bounded set of reads and store the result as host fac
 | `--header-fuzz` | - | string | - | Header insertion points: gated (default: noise headers skipped, logged/negotiation/routing headers once per host and only for the vuln classes they can sink) or all (every header, every module, per path). Overrides config dynamic-assessment.header_points |
 | `--headless` | - | bool | `true` | Run browser in headless mode |
 | `--heuristics-check` | - | string | - | Pre-scan heuristics level: none, basic, advanced (default: basic) |
+| `--http2` | - | bool | `false` | Record whether each HTTPS endpoint speaks HTTP/2 (one more TLS handshake per endpoint). Implies --tls-probe. Read by the probe phase |
 | `--ignore-file` | - | string | - | YAML list of finding hashes to ignore ({hash, reason, expires}); default .vigolium-ignore.yaml when present |
 | `--include-response` | - | bool | `false` | Include full HTTP response body in output |
 | `--input` | `-i` | string | `-` | Input file path or spec (use - for stdin) |
@@ -2695,6 +2696,7 @@ Run a single native scan phase (alias for scan --only <phase>)
 | `--header-fuzz` | - | string | - | Header insertion points: gated (default: noise headers skipped, logged/negotiation/routing headers once per host and only for the vuln classes they can sink) or all (every header, every module, per path). Overrides config dynamic-assessment.header_points |
 | `--headless` | - | bool | `true` | Run browser in headless mode |
 | `--heuristics-check` | - | string | - | Pre-scan heuristics level: none, basic, advanced (default: basic) |
+| `--http2` | - | bool | `false` | Record whether each HTTPS endpoint speaks HTTP/2 (one more TLS handshake per endpoint). Implies --tls-probe. Read by the probe phase |
 | `--ignore-file` | - | string | - | YAML list of finding hashes to ignore ({hash, reason, expires}); default .vigolium-ignore.yaml when present |
 | `--include-response` | - | bool | `false` | Include full HTTP response body in output |
 | `--include-stored` | - | bool | `false` | Also test the records already stored for the target's hosts (by default only the input and what this run finds from it are tested) |
@@ -2819,6 +2821,7 @@ Run a native scan — deterministic multi-phase vulnerability scanning
 | `--header-fuzz` | - | string | - | Header insertion points: gated (default: noise headers skipped, logged/negotiation/routing headers once per host and only for the vuln classes they can sink) or all (every header, every module, per path). Overrides config dynamic-assessment.header_points |
 | `--headless` | - | bool | `true` | Run browser in headless mode |
 | `--heuristics-check` | - | string | - | Pre-scan heuristics level: none, basic, advanced (default: basic) |
+| `--http2` | - | bool | `false` | Record whether each HTTPS endpoint speaks HTTP/2 (one more TLS handshake per endpoint). Implies --tls-probe. Read by the probe phase |
 | `--ignore-file` | - | string | - | YAML list of finding hashes to ignore ({hash, reason, expires}); default .vigolium-ignore.yaml when present |
 | `--include-response` | - | bool | `false` | Include full HTTP response body in output |
 | `--input` | `-i` | string | `-` | Input file path or spec (use - for stdin) |
