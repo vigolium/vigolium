@@ -1817,7 +1817,7 @@ func gateRedirects(policy func(*http.Request, []*http.Request) error, gate *egre
 		if err := policy(req, via); err != nil {
 			return err
 		}
-		if err := gate.Token(req.Context()); err != nil {
+		if err := gate.Token(req.Context(), req.URL.Hostname()); err != nil {
 			return err
 		}
 		sent.Add(1)

@@ -353,7 +353,7 @@ Centralized speed control. Common values serve as baselines; per-phase subsectio
 ```yaml
 scanning_pace:
   concurrency: 25          # global worker count
-  rate_limit: 100          # max requests/sec across all hosts
+  # rate_limit: 100        # max requests/sec across all hosts; unset = 100 per server (see "Rate limit")
   max_per_host: 40         # max concurrent requests per host
   max_duration: 1h         # per-phase base duration, scaled by each duration_factor (built-in default when unset: 45m)
   scan_max_duration: 1h    # total wall clock of the scan ("0" = unlimited; --max-time)
@@ -399,11 +399,35 @@ negative. The three are not interchangeable:
 | `0s` — per-phase `max_duration` for dynamic-assessment / known-issue-scan | No phase deadline (unlimited); these phases are bounded by the total scan cap instead |
 | negative | **Rejected** at config validation and at flag parse (exit 2). A negative duration is an already-expired deadline, so the phase would silently do nothing |
 
+#### Rate limit
+
+When nobody sets a rate, each **server** gets up to 100 requests/s and the whole
+scan up to 500 requests/s. A scan of one server therefore runs at 100 requests/s,
+and a scan of five or more can send five times that in all. Any rate you set
+(`--rate-limit`, `scanning_pace.rate_limit` in the config, a project config, a
+scanning profile, `--set` or a strategy's ceiling) is one limit for all servers
+together, even if it is 100.
+
+A server is an address, not a name:
+
+- Names that resolve to one address share its 100 requests/s. A name with several
+  addresses shares with every name that has one of them.
+- All addresses of known CDNs and web firewalls (Cloudflare, CloudFront, Fastly
+  and others with known address ranges) count as one server. Akamai is not among
+  them: its edge addresses count one by one.
+- Names that do not resolve count as one server.
+- With a proxy configured, the whole scan has one limit of 100 requests/s.
+
+`VIGOLIUM_RATE_CEILING` caps the scan's total as well.
+
+Config files written by earlier versions contain `rate_limit: 100`, which is a
+set rate. Delete that line to get the per-server default.
+
 #### Rate limit precedence
 
 `rate_limit` is resolved once and both enforced and reported from the same value:
 **typed `--rate-limit` flag → scanning profile → `scanning_pace.rate_limit` →
-unlimited.** A rate limit set through the REST API (`rate_limit` in the scan
+100 per server.** A rate limit set through the REST API (`rate_limit` in the scan
 request) applies to the native scan as well as to known-issue-scan.
 
 The banner's `Speed:` line and the scan's config snapshot both report this
@@ -450,14 +474,16 @@ quarantine (see the egress gate below).
 #### The egress gate
 
 Every request a native scan sends to a target goes through one gate, in this
-order: the dead-host quarantine check, a global `rate_limit` token, a per-host
+order: the dead-host quarantine check, a `rate_limit` token (the server's, then
+the scan's, when no rate is set), a per-host
 slot (`max_per_host`), then one counted wire attempt.
 
 - **Retries** (`--retries`, default 1) are separate attempts: each takes a
   token, and the backoff before it (1s, doubling, capped at 10s) is slept
   without holding the host slot. Only transport errors are retried; raw
   requests (smuggling and request-line probes) are never retried.
-- **Redirect hops** that are followed take a token each; the original request's
+- **Redirect hops** that are followed take a token each, of the server they go
+  to; the original request's
   host slot is held through the hops.
 - `requests_sent` (events, `scan status`, `scans.total_requests`) counts wire
   attempts, retries and hops included.

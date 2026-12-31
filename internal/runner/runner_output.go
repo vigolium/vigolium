@@ -546,11 +546,11 @@ func (r *Runner) printScanConfig() {
 	}
 
 	// Speed — same source as the limiter that enforces it (effectiveRateLimit).
-	rateLimit := effectiveRateLimit(opts)
+	rateLimit := RateLimitText(opts)
 	fmt.Fprintf(os.Stderr, "  %s Speed: concurrency=%s | rate-limit=%s | max-per-host=%s\n",
 		terminal.Purple(terminal.SymbolInfo),
 		terminal.HiBlue(fmt.Sprintf("%d", opts.Concurrency)),
-		terminal.HiBlue(fmt.Sprintf("%d", rateLimit)),
+		terminal.HiBlue(rateLimit),
 		terminal.HiBlue(fmt.Sprintf("%d", opts.MaxPerHost)))
 
 	// Scope

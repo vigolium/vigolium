@@ -131,7 +131,7 @@ The cap is a scan option exposed by `--max-findings-per-module`; it is not a
 
 ## Rate Limiting and Deduplication
 
-- **Per-host rate limiting** — configurable request rate per target
+- **Rate limiting** — 100 requests/s per server and 500 in all by default; a rate you set is one limit for the whole scan ([details](../../configuration.md#rate-limit))
 - **Request deduplication** — prevents sending identical modified requests
 - **Baseline caching** — caches baseline responses to avoid redundant fetches
 - **Response buffer pooling** — recycles 32KiB buffers to reduce GC pressure

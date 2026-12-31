@@ -193,7 +193,7 @@ vigolium scan -t https://example.com --oast-url https://your-oast.example.com/ca
 |------|---------|-------------|
 | `-c` / `--concurrency` | 25 | Number of concurrent scan workers |
 | `--max-per-host` | 40 | Max concurrent requests per host |
-| `-r` / `--rate-limit` | 100 | Max request submissions per second |
+| `-r` / `--rate-limit` | 100 per server, 500 in all | Max request submissions per second; a value you set is one limit for the whole scan |
 | `--max-host-error` | 30 | Quarantine a host:port after N consecutive transport errors; it is re-probed after `scanning_strategy.http.host_errors.cooldown` (30s, doubling to `max_cooldown` 5m) and dropped for the scan after `max_trips` (5) failed probes |
 | `--max-findings-per-module` | 50 | Suppress findings after this many distinct findings per module; drops are reported in the summary, `phase.finished`/`scan.finished` `findings_capped`, and the `findings_per_module` limit (0 = unlimited) |
 | `--no-waf-pacing` | off | Disable proactive CDN/WAF-edge throttling (reactive backoff still applies) |
@@ -226,7 +226,7 @@ The `scanning_pace` section in `vigolium-configs.yaml` provides centralized spee
 scanning_pace:
   # Common defaults (inherited by all phases)
   concurrency: 25
-  rate_limit: 100
+  rate_limit: 100    # one limit for the whole scan; unset = 100 per server, 500 in all
   max_per_host: 40
 
   # Per-phase overrides (0 = inherit from common)

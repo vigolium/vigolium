@@ -218,7 +218,14 @@ func ApplyProfile(settings *Settings, profile *ProfileSettings) error {
 		if !ok {
 			continue
 		}
-		if err := node.Decode(o.dest); err != nil {
+		decode := func() error { return node.Decode(o.dest) }
+		var err error
+		if o.key == "scanning_pace" {
+			err = settings.ScanningPace.decodeTrackingRateLimit(decode)
+		} else {
+			err = decode()
+		}
+		if err != nil {
 			return fmt.Errorf("failed to apply profile section %q: %w", o.key, err)
 		}
 	}
@@ -333,7 +340,9 @@ func LoadSettingsWithWarnings(configPath string) (*Settings, []string, error) {
 
 	// Parse YAML on top of defaults so unspecified sections keep sensible values
 	settings := *DefaultSettings()
-	if err := yaml.Unmarshal([]byte(content), &settings); err != nil {
+	if err := settings.ScanningPace.decodeTrackingRateLimit(func() error {
+		return yaml.Unmarshal([]byte(content), &settings)
+	}); err != nil {
 		return nil, nil, &LoadError{Path: path, Explicit: explicit, Op: "parse", Err: err}
 	}
 

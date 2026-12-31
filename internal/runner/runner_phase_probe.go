@@ -97,9 +97,13 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	if local := infra.httpRequester; local != nil && local != sharedRequester {
 		r.currentPhase.Load().addCounter(local.RequestsSent)
 	}
+	rate := RateLimitText(r.options)
+	if r.probeOwnRate() {
+		rate = strconv.Itoa(pace.RateLimit)
+	}
 	r.printPhaseDetail(fmt.Sprintf("Speed: concurrency=%s, rate-limit=%s, max-per-host=%s",
 		terminal.HiBlue(fmt.Sprintf("%d", pace.Concurrency)),
-		terminal.HiBlue(fmt.Sprintf("%d", pace.RateLimit)),
+		terminal.HiBlue(rate),
 		terminal.HiBlue(fmt.Sprintf("%d", pace.MaxPerHost))))
 
 	passive := probePassiveModules()
@@ -304,6 +308,17 @@ func (r *Runner) probePace() config.ResolvedPhasePace {
 	return out
 }
 
+// probeOwnRate reports whether the probe section sets a rate other than the
+// scan's. Any rate it sets is another one while the scan's applies per server.
+func (r *Runner) probeOwnRate() bool {
+	if r.settings == nil {
+		return false
+	}
+	section := r.settings.ScanningPace.Section(probePhaseName)
+	return section != nil && section.RateLimit > 0 &&
+		(section.RateLimit != r.options.RateLimit || totalRateLimit(r.options) > 0)
+}
+
 // probePaceInfra resolves the infrastructure the sweep actually runs on,
 // honouring the phase's rate-limit and per-host dials.
 //
@@ -322,7 +337,8 @@ func (r *Runner) probePaceInfra(infra *phaseInfra, pace config.ResolvedPhasePace
 	noop := func() {}
 	// A displaced value is exactly what probePace() returns when the phase
 	// section overrode the global one, so no extra plumbing is needed to detect it.
-	if pace.RateLimit == r.options.RateLimit && pace.MaxPerHost == r.options.MaxPerHost {
+	ownRate := r.probeOwnRate()
+	if !ownRate && pace.MaxPerHost == r.options.MaxPerHost {
 		return infra, noop
 	}
 
@@ -330,7 +346,9 @@ func (r *Runner) probePaceInfra(infra *phaseInfra, pace config.ResolvedPhasePace
 	// with the rest of the run - they accumulate cross-phase knowledge, and
 	// forking them would make the sweep forget what earlier phases learned.
 	local := *infra.svc
-	local.RateLimiter = buildScanRateLimiter(pace.RateLimit)
+	if ownRate || local.ServerRates == nil {
+		local.RateLimiter, local.ServerRates = buildScanRateLimiter(pace.RateLimit), nil
+	}
 
 	var ownedLimiter *hostlimit.HostRateLimiter
 	if pace.MaxPerHost != r.options.MaxPerHost && pace.MaxPerHost > 0 {

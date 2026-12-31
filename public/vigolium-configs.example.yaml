@@ -371,7 +371,10 @@ scanning_strategy:
 scanning_pace:
   ## Common defaults (inherited by all phases unless overridden)
   concurrency: 25        # Worker/thread count
-  rate_limit: 100        # Requests/sec (applies to KnownIssueScan currently)
+  # Requests/sec over the whole scan. Unset, each server (by address) gets up to
+  # 100/sec and the scan up to 500/sec in all; any value here, 100 included, is
+  # one limit for all servers together.
+  # rate_limit: 100
   max_per_host: 40        # Per-host concurrency cap
   max_duration: 1h       # Base duration for all phases (per-phase factors scale this)
   max_requests: 0        # Stop the scan after N requests to the targets (0 = unlimited; --max-requests)

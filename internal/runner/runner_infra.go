@@ -98,11 +98,13 @@ func (r *Runner) buildInfrastructure(ctx context.Context, plan NativeScanPlan) (
 	}
 
 	// Create runtime services
+	rateLimiter, serverRates := buildScanRateLimiters(r.options)
 	svc := &services.Services{
 		Options:      r.options,
 		Notifier:     infra.notifier,
 		DedupManager: r.dedupManager,
-		RateLimiter:  buildScanRateLimiter(effectiveRateLimit(r.options)),
+		RateLimiter:  rateLimiter,
+		ServerRates:  serverRates,
 	}
 
 	if cache := newHostErrorCache(r.options, r.settings, r.currentPhaseName); cache != nil {
@@ -124,7 +126,7 @@ func (r *Runner) buildInfrastructure(ctx context.Context, plan NativeScanPlan) (
 	// view of it, so they share one wire-attempt counter.
 	// The request budget (armRequestBudget) rides on the root gate, so every
 	// view taken from it — phase-local paces included — is held to it.
-	svc.Egress = egress.New(egress.Config{Rate: svc.RateLimiter, Hosts: hostLimiter, Breaker: svc.HostErrors}).
+	svc.Egress = egress.New(egress.Config{Rate: svc.RateLimiter, Servers: svc.ServerRates, Hosts: hostLimiter, Breaker: svc.HostErrors}).
 		WithBudget(r.requestBudget)
 	infra.svc = svc
 

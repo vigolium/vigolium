@@ -2,7 +2,9 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -277,6 +279,15 @@ func effectiveRateLimit(opts *types.Options) int {
 		return 0
 	}
 	return opts.RateLimit
+}
+
+// RateLimitText is the scan's rate limit as the banner prints it.
+func RateLimitText(opts *types.Options) string {
+	text := strconv.Itoa(effectiveRateLimit(opts))
+	if total := totalRateLimit(opts); total > 0 {
+		text += fmt.Sprintf(" per server, %d in all", total)
+	}
+	return text
 }
 
 // buildScanRateLimiter returns a global requests-per-second token bucket for the

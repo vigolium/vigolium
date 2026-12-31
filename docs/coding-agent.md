@@ -221,7 +221,8 @@ vigolium scan -t https://target.example --dry-run -j | jq '.plan | {phases: [.ph
   stops the scan.
 - `estimate` is a rough request count (`confidence: "rough"`, a `basis` per
   phase). `ceiling_by_pace` — rate limit × the time budget — is the one hard
-  number; `--max-requests` clamps the rest (`clamped_to`, `hits_max_requests`).
+  number (with no rate set, 100 requests/s per target host and at most 500;
+  other servers the scan reaches come on top); `--max-requests` clamps the rest (`clamped_to`, `hits_max_requests`).
   `estimate.duration_ms {low, high, basis, confidence: "rough"}` is the
   expected wall-clock range: requests over each phase's rate, bounded by the
   phase budgets and `--max-time`. The banner prints it as `~2m-15m (rough)`.

@@ -138,7 +138,7 @@ echo 'curl -X POST https://api.example.com/login -d "user=admin&pass=test"' | vi
 | `--scanning-profile` | Use a named profile or YAML profile path |
 | `--intensity` | Native scan preset: `quick`, `balanced`, or `deep` |
 | `-c, --concurrency` | Number of concurrent scan workers (default 25) |
-| `-r, --rate-limit` | Maximum HTTP requests per second (default 100) |
+| `-r, --rate-limit` | Maximum HTTP requests per second for the whole scan (default: 100 per server, 500 in all) |
 
 ## Configuration
 

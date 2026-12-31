@@ -184,7 +184,7 @@ vigolium scan --stateless -i nuclei.jsonl -I nuclei --format jsonl -o results
 ## Tuning a scan
 
 ```bash
-# Effective defaults: -c 40, -r 100 req/s, --max-per-host 40, --timeout 15s
+# Effective defaults: -c 40, -r 100 req/s per server, --max-per-host 40, --timeout 15s
 vigolium scan --stateless -t https://example.com \
   -c 100 -r 200 --max-per-host 10 --timeout 30s \
   --format jsonl -o results

@@ -14,10 +14,15 @@ import (
 // Common values serve as a baseline for all phases; per-phase subsections
 // override specific values. CLI flags still take higher precedence.
 type ScanningPaceConfig struct {
-	Concurrency int    `yaml:"concurrency"`
-	RateLimit   int    `yaml:"rate_limit"`
-	MaxPerHost  int    `yaml:"max_per_host"`
-	MaxDuration string `yaml:"max_duration"`
+	Concurrency int `yaml:"concurrency"`
+	RateLimit   int `yaml:"rate_limit"`
+	// RateLimitChosen reports that a config file, project overlay, profile,
+	// --set entry or strategy ceiling supplied RateLimit, even if it wrote the
+	// built-in default's number. A chosen rate is one limit for the whole scan;
+	// the built-in default is applied per server (types.Options.RateLimitPerServer).
+	RateLimitChosen bool   `yaml:"-"`
+	MaxPerHost      int    `yaml:"max_per_host"`
+	MaxDuration     string `yaml:"max_duration"`
 
 	// AdaptivePerHost enables AIMD per-host concurrency control: each host starts
 	// at MaxPerHost and backs off (halving, bounded by MinPerHost) on distress
@@ -119,7 +124,7 @@ type ResolvedPhasePace struct {
 func DefaultScanningPaceConfig() *ScanningPaceConfig {
 	return &ScanningPaceConfig{
 		Concurrency: types.DefaultConcurrency,
-		RateLimit:   100,
+		RateLimit:   DefaultRateLimit,
 		MaxPerHost:  types.DefaultMaxPerHost,
 		MaxDuration: "45m",
 
@@ -132,6 +137,24 @@ func DefaultScanningPaceConfig() *ScanningPaceConfig {
 		ExternalHarvester: PhasePace{DurationFactor: 0.1},
 		DynamicAssessment: PhasePace{DurationFactor: 1.0, ParallelPassive: boolPtr(true), FeedbackDrainTimeout: "500ms"},
 	}
+}
+
+// DefaultRateLimit is the requests per second used when nobody chose a rate.
+const DefaultRateLimit = 100
+
+// decodeTrackingRateLimit runs decode, which writes a YAML layer onto c, and
+// sets RateLimitChosen when that layer set rate_limit.
+func (c *ScanningPaceConfig) decodeTrackingRateLimit(decode func() error) error {
+	const unset = math.MinInt
+	before := c.RateLimit
+	c.RateLimit = unset
+	err := decode()
+	if c.RateLimit == unset {
+		c.RateLimit = before
+	} else {
+		c.RateLimitChosen = true
+	}
+	return err
 }
 
 // DefaultScanMaxDuration is the total scan budget when neither --max-time nor

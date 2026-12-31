@@ -267,6 +267,7 @@ func ResolvePlan(ctx context.Context, in PlanInput) (*scanplan.Plan, error) {
 		targets:  int64(len(adm.Admitted)),
 		records:  derefInt64(p.Targets.DBRecordsInScope),
 		sample:   sample,
+		rate:     planRate(opts, adm.Admitted),
 	})
 	return p, nil
 }

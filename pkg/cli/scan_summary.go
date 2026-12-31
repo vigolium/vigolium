@@ -192,7 +192,7 @@ func printScanSummary(opts *types.Options, settings *config.Settings, strategyNa
 	fmt.Fprintf(os.Stderr, "  %s Speed: concurrency=%s | rate-limit=%s | max-per-host=%s\n",
 		terminal.Purple(terminal.SymbolInfo),
 		terminal.HiBlue(fmt.Sprintf("%d", opts.Concurrency)),
-		terminal.HiBlue(fmt.Sprintf("%d", opts.RateLimit)),
+		terminal.HiBlue(runner.RateLimitText(opts)),
 		terminal.HiBlue(fmt.Sprintf("%d", opts.MaxPerHost)))
 	// The proxy and where it came from: an environment proxy silently taking
 	// over a scan reads as an unreachable target otherwise.

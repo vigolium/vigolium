@@ -247,7 +247,7 @@ func TestViewsShareCounter(t *testing.T) {
 	disc.Count(2)
 	rel, _ := g.Acquire(context.Background(), "a.test:80", LaneNormal)
 	rel(Outcome{})
-	if err := g.Token(context.Background()); err != nil {
+	if err := g.Token(context.Background(), "h"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -266,7 +266,7 @@ func TestNilGateAdmits(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel(Outcome{Err: errReset})
-	if g.Sent() != 0 || g.Token(context.Background()) != nil {
+	if g.Sent() != 0 || g.Token(context.Background(), "h") != nil {
 		t.Fatal("nil gate must be a counting-free passthrough")
 	}
 }

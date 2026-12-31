@@ -228,7 +228,7 @@ func registerPaceFlags(flags *pflag.FlagSet) {
 		"Number of concurrent scan workers. Accepts a phase qualifier, repeatable: --concurrency discovery=10")
 	flags.VarP(rateLimitKnob, "rate-limit", "r",
 		"Global requests/second cap, applied to native scanning AND known-issue-scan. "+
-			"Applies at its documented default even when unset; pass 0 for no cap. "+
+			"Unset, the native scan gets 100/s per server address and 500/s in all; pass 0 for no cap. "+
 			"Accepts a phase qualifier, repeatable: --rate-limit known-issue-scan=20")
 	flags.Var(maxPerHostKnob, "max-per-host",
 		"Maximum concurrent requests allowed per host. Accepts a phase qualifier, repeatable: --max-per-host spidering=4")
