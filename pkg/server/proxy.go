@@ -143,6 +143,20 @@ func (c *captureBuffer) Bytes() []byte { return c.buf.Bytes() }
 // captured copy is a prefix and must not be recorded as a complete message.
 func (c *captureBuffer) truncated() bool { return c.total > int64(c.limit) }
 
+// flushWriter sends every write to the client immediately.
+type flushWriter struct {
+	w  io.Writer
+	rc *http.ResponseController
+}
+
+func (f *flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err == nil {
+		err = f.rc.Flush()
+	}
+	return n, err
+}
+
 // responseHasNoBody reports whether resp carries no message body per HTTP rules,
 // so it must be written with its original framing (no chunked body) instead of
 // being streamed.
@@ -196,16 +210,25 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 
+	// The server buffers writes, which would hold back server-sent events until
+	// the stream ends or the buffer fills.
+	var out io.Writer = w
+	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		fw := &flushWriter{w: w, rc: http.NewResponseController(w)}
+		_ = fw.rc.Flush() // the client sees the stream open before the first event
+		out = fw
+	}
+
 	// Fast path for a response the transport already knows is oversize: forward it
 	// straight through without teeing into a capture buffer we'd only fill to the
 	// limit and then discard (recording is skipped for truncated bodies anyway).
 	if resp.ContentLength > maxBody {
-		_, _ = io.Copy(w, resp.Body)
+		_, _ = io.Copy(out, resp.Body)
 		return
 	}
 
 	respCap := &captureBuffer{limit: maxBody}
-	if _, err := io.Copy(w, io.TeeReader(resp.Body, respCap)); err != nil {
+	if _, err := io.Copy(out, io.TeeReader(resp.Body, respCap)); err != nil {
 		// Client hung up or upstream errored mid-stream; the partial body already
 		// reached the client, so there's nothing faithful left to record.
 		zap.L().Debug("Proxy: response stream to client interrupted",

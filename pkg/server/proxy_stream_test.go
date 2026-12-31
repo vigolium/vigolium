@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -131,5 +133,48 @@ func TestIngestProxy_PlainHTTPRecordsNormalBody(t *testing.T) {
 	}
 	if !strings.Contains(string(rec.RawResponse), marker) {
 		t.Errorf("recorded response missing body marker; got %q", rec.RawResponse)
+	}
+}
+
+// TestIngestProxy_StreamsServerSentEvents: each event must reach the client while
+// the stream is still open. The origin sends the next one only after the client
+// has read the previous one, so a buffering proxy never gets past the headers.
+func TestIngestProxy_StreamsServerSentEvents(t *testing.T) {
+	next := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.(http.Flusher).Flush()
+		for i := range 3 {
+			select {
+			case <-next:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = fmt.Fprintf(w, "data: %d\n\n", i)
+			w.(http.Flusher).Flush()
+		}
+	}))
+	defer upstream.Close()
+
+	client := plainProxyClient(t, nil, nil)
+	client.Timeout = 10 * time.Second
+	resp, err := client.Get(upstream.URL)
+	if err != nil {
+		t.Fatalf("GET via proxy: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	br := bufio.NewReader(resp.Body)
+	for i := range 3 {
+		next <- struct{}{}
+		want := fmt.Sprintf("data: %d\n", i)
+		if line, err := br.ReadString('\n'); err != nil || line != want {
+			t.Fatalf("event %d = %q, %v; want %q", i, line, err, want)
+		}
+		if _, err := br.ReadString('\n'); err != nil {
+			t.Fatalf("event %d separator: %v", i, err)
+		}
+	}
+	if rest, err := io.ReadAll(br); err != nil || len(rest) != 0 {
+		t.Fatalf("after last event: %q, %v", rest, err)
 	}
 }
