@@ -297,6 +297,7 @@ func Run(ctx context.Context, cfg Config) error {
 			sentinelStarted = true
 			defer cfg.Edge.sentinel(scanCtx, allTargets, cancel)()
 		}
+		newHostSkip().install(ne)
 		ne.LoadTargets(ps.targets, false)
 
 		var scanErr error
@@ -456,17 +457,18 @@ func buildEngineOptions(ctx context.Context, cfg Config, logger *gologger.Logger
 	opts = append(opts, nuclei.WithNetworkConfig(nuclei.NetworkConfig{
 		Timeout:      reqTimeoutSecs,
 		Retries:      cfg.Retries,
-		MaxHostError: 30, // skip persistently-failing hosts fast (nuclei raises this to concurrency if lower)
+		MaxHostError: maxHostFailures, // must be set for nuclei to consult hostSkip at all
 	}))
 
 	// Concurrency
+	hosts, payloads := queueBounds(len(ps.targets), cfg.Concurrency, cfg.RateLimit)
 	opts = append(opts, nuclei.WithConcurrency(nuclei.Concurrency{
-		TemplateConcurrency:           10,
-		HostConcurrency:               cfg.Concurrency,
+		TemplateConcurrency:           templateConcurrency,
+		HostConcurrency:               hosts,
 		HeadlessHostConcurrency:       1,
 		HeadlessTemplateConcurrency:   1,
 		JavascriptTemplateConcurrency: 1,
-		TemplatePayloadConcurrency:    25,
+		TemplatePayloadConcurrency:    payloads,
 		ProbeConcurrency:              50,
 	}))
 
@@ -500,6 +502,25 @@ func buildEngineOptions(ctx context.Context, cfg Config, logger *gologger.Logger
 	}
 
 	return opts
+}
+
+const (
+	templateConcurrency   = 10
+	maxPayloadConcurrency = 25
+	// rateQueueSeconds is how long a request may wait for its turn at the rate
+	// limit. nuclei starts a request's 30s deadline before that wait, so workers
+	// beyond this only make requests expire unsent and live hosts look dead.
+	rateQueueSeconds = 10
+)
+
+// queueBounds limits how many targets and payloads each template works on at
+// once, so the workers waiting on the rate limiter fit in rateQueueSeconds of
+// it. concurrency stays the upper limit for targets.
+func queueBounds(targets, concurrency, rateLimit int) (hosts, payloads int) {
+	perTemplate := max(rateLimit*rateQueueSeconds/templateConcurrency, 1)
+	hosts = max(min(targets, concurrency, perTemplate), 1)
+	payloads = min(perTemplate/hosts, maxPayloadConcurrency)
+	return hosts, payloads
 }
 
 // convertResult maps a nuclei output.ResultEvent to a vigolium ResultEvent.
