@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - `recon subs` asks every source about a list of domains independently, so a slow source no longer holds up the others. `--max-time` now bounds one source on one domain.
 - `recon urls` covers the listed names below another listed domain with that domain's archive query, starts reading archived files while the index is still arriving, and stops once `max_urls` are kept (reported in `limits`).
 - `surface_score` is weighted instead of a count of signals: exposed admin tools, debug pages, leaked files, API docs, VPN gateways and logins rank first; WAF blocks, parked domains, default pages, maintenance and empty pages rank last. Thresholds such as `--min-surface 50` need another look.
+- An existing database needs `vigolium db migrate` once: records and host facts have new columns.
 - `run probe` is faster: it starts requesting while names and schemes are still being resolved, uses 512 workers by default (100 behind a proxy; `-c`, a config or a profile still decide), asks failed hosts again at the end, and reads the certificate for `--tls-probe` off the request itself. At most 24 connects wait for an answer at once.
 - `run probe` keeps a host whose WAF refused the request, with the remark `blocked:<reason>`, and counts it as answered.
 - `run probe` exits 1 with `no_targets_reachable` when no target answers.
