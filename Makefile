@@ -523,13 +523,21 @@ test-coverage-check: install-gotestsum ensure-jstangle
 # denominators: per-package unit is over packages-with-tests; whole-tree combined
 # is over every package (the e2e leg's untested-package blocks are in the base).
 # `set -e` makes any failing leg or merge abort the target (no silent stale report).
+# COVERAGE_UNIT_PROFILE=<file> reuses a profile that a unit run already wrote
+# (CI passes the unit job's) instead of running the unit leg again.
+COVERAGE_UNIT_PROFILE ?=
 coverage-combined: install-gotestsum ensure-jstangle
 	@echo "$(PREFIX) Combined coverage (unit + no-Docker e2e; report only, not gated)..."
 	@set -e; \
 	pkgs=$$($(GOCMD) list ./... | grep -Ev '$(GOLIST_EXCLUDE)'); \
 	cpkg=$$(echo "$$pkgs" | paste -sd, -); \
-	echo "$(PREFIX)   unit leg (per-package -short)..."; \
-	$(GOCMD) test -short -coverprofile=coverage-unit.out $$pkgs > /dev/null; \
+	if [ -n "$(COVERAGE_UNIT_PROFILE)" ]; then \
+		echo "$(PREFIX)   unit leg: reusing $(COVERAGE_UNIT_PROFILE)"; \
+		cp "$(COVERAGE_UNIT_PROFILE)" coverage-unit.out; \
+	else \
+		echo "$(PREFIX)   unit leg (per-package -short)..."; \
+		$(GOCMD) test -short -coverprofile=coverage-unit.out $$pkgs > /dev/null; \
+	fi; \
 	echo "$(PREFIX)   no-Docker e2e leg (-coverpkg across the tree)..."; \
 	errlog=$$(mktemp); \
 	if ! $(GOCMD) test -tags=e2e -coverpkg="$$cpkg" -coverprofile=coverage-e2e.out -run '$(COVERAGE_E2E_RUN)' ./test/e2e/ >/dev/null 2>"$$errlog"; then \
