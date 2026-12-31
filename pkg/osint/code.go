@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vigolium/vigolium/pkg/modules/infra/mcp"
 )
 
 // CodeSources are the sources CodeSearch asks by default.
@@ -118,65 +119,30 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 // programs; its website has a bot check. The endpoint returns the best 10 files
 // and has no pages.
 func (c *CodeClient) grepapp(ctx context.Context, query string, _ int, emit func(CodeMatch)) error {
-	call, err := json.Marshal(map[string]any{
-		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "searchGitHub", "arguments": map[string]any{"query": query}},
-	})
-	if err != nil {
-		return err
-	}
+	call := mcp.BuildToolsCallRequest(1, "searchGitHub", map[string]any{"query": query})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.grepappURL, bytes.NewReader(call))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := c.http.Do(req)
+	body, err := do(c.http, req, maxBody)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	res, err := mcp.ParseToolsCallResponse(string(body))
 	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return statusError{host: req.URL.Host, code: resp.StatusCode}
-	}
-	// The answer is JSON, alone or as the data line of one server-sent event.
-	for line := range strings.Lines(string(body)) {
-		if data, ok := strings.CutPrefix(line, "data:"); ok {
-			body = []byte(data)
-			break
-		}
-	}
-	var d struct {
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		Result struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(body, &d); err != nil {
 		return fmt.Errorf("unexpected answer: %w", err)
 	}
-	if d.Error != nil {
-		return errors.New(d.Error.Message)
-	}
-	for _, item := range d.Result.Content {
-		if d.Result.IsError {
-			return errors.New(item.Text)
-		}
+	for _, item := range res.Content {
 		m, ok := grepappMatch(item.Text)
-		if !ok && !strings.HasPrefix(item.Text, "No results") {
-			return errors.New("unexpected answer: the result format has changed")
-		}
-		if ok {
+		switch {
+		case res.IsError:
+			return errors.New(item.Text)
+		case ok:
 			emit(m)
+		case !strings.HasPrefix(item.Text, "No results"):
+			return errors.New("unexpected answer: the result format has changed")
 		}
 	}
 	return nil
