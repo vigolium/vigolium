@@ -175,6 +175,14 @@ func randomNotFoundPaths() []string {
 	return []string{"/" + randomHex(12), "/" + randomHex(14), "/" + randomHex(12) + "/" + randomHex(8)}
 }
 
+// randomNotFoundDirPath matches the one random path that sits in a directory.
+var randomNotFoundDirPath = regexp.MustCompile(`^/[0-9a-f]{12}/[0-9a-f]{8}$`)
+
+// IsRandomNotFoundDirPath reports whether path has the shape of the nested
+// random path randomNotFoundPaths asks for. A real path can share the shape, so
+// callers must also know that only a fingerprint requested it.
+func IsRandomNotFoundDirPath(path string) bool { return randomNotFoundDirPath.MatchString(path) }
+
 func randomHex(n int) string {
 	b := make([]byte, n/2+1)
 	_, _ = rand.Read(b)

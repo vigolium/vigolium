@@ -8,6 +8,7 @@ import (
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/types"
 )
 
 func TestBuildKnownIssueScanTargetSets_RankedAndCapped(t *testing.T) {
@@ -89,5 +90,108 @@ func TestKnownIssueScanTechSelectionConfig(t *testing.T) {
 	c.TechSelection = "bogus"
 	if err := c.Validate(); err == nil {
 		t.Fatal("an unknown tech_selection value must fail validation")
+	}
+}
+
+func TestCollapseDeadDirectories(t *testing.T) {
+	path := func(host, p string, notFound bool) database.PathAnswer {
+		return database.PathAnswer{PathTarget: database.PathTarget{Scheme: "https", Hostname: host, Port: 443, Path: p}, NotFound: notFound}
+	}
+	canary := func(p string) database.PathAnswer {
+		a := path("app.test", p, false) // a catch-all site answers it 200
+		a.FingerprintOnly = true
+		return a
+	}
+	answers := []database.PathAnswer{
+		path("app.test", "/", false),
+		path("app.test", "/wp-admin/", true),
+		path("app.test", "/actuator/env", true),
+		path("app.test", "/actuator/health", true),
+		path("app.test", "/api/v1/", true), // named by the operator
+		path("app.test", "/api/gone", true),
+		path("app.test", "/mixed/dead", true),
+		path("app.test", "/mixed/live", false),
+		path("app.test", "/portal/", true), // only a descendant is live
+		path("app.test", "/portal/js/app.js", false),
+		path("app.test", "/portal/old/x", true),
+		canary("/f113a74dbe53/217abad2"),
+		path("app.test", "/a113a74dbe53/217abad2", false), // same shape, real traffic
+		path("dead.test", "/x/y", true),                   // an origin with no live path at all
+		path("dead.test", "/mixed/live", true),            // live on another origin only
+	}
+	got := collapseDeadDirectories(answers, []string{"https://app.test/api/v1/?a=b"})
+	origins, prefixes := buildKnownIssueScanTargetSets(got, kisMaxPrefixesPerHost)
+	if want := []string{"https://app.test", "https://dead.test"}; !slices.Equal(origins, want) {
+		t.Errorf("origins = %v, want %v", origins, want)
+	}
+	slices.Sort(prefixes)
+	want := []string{"https://app.test/a113a74dbe53", "https://app.test/api", "https://app.test/api/v1",
+		"https://app.test/mixed", "https://app.test/portal", "https://app.test/portal/js"}
+	if !slices.Equal(prefixes, want) {
+		t.Errorf("prefixes = %v, want %v", prefixes, want)
+	}
+}
+
+// Dropping dead directories must never cost a live one its place under the
+// per-origin cap: every live prefix probed before is still probed.
+func TestCollapseDeadDirectories_KeepsEveryLivePrefix(t *testing.T) {
+	var answers []database.PathAnswer
+	var all []database.PathTarget
+	isLive := map[string]bool{}
+	for d := range 60 {
+		for f := range d%7 + 1 {
+			a := database.PathAnswer{PathTarget: database.PathTarget{Scheme: "https", Hostname: "app.test", Port: 443,
+				Path: fmt.Sprintf("/d%02d/f%d", d, f)}, NotFound: d%3 == 0 || f > 0}
+			answers = append(answers, a)
+			all = append(all, a.PathTarget)
+			isLive[fmt.Sprintf("https://app.test/d%02d", d)] = d%3 != 0
+		}
+	}
+	_, before := buildKnownIssueScanTargetSets(all, kisMaxPrefixesPerHost)
+	_, after := buildKnownIssueScanTargetSets(collapseDeadDirectories(answers, nil), kisMaxPrefixesPerHost)
+	if len(after) != kisMaxPrefixesPerHost {
+		t.Fatalf("prefixes = %d, want the cap filled", len(after))
+	}
+	for _, p := range before {
+		if isLive[p] && !slices.Contains(after, p) {
+			t.Errorf("live prefix %s was probed before and is not now", p)
+		}
+	}
+	for _, p := range after {
+		if !isLive[p] {
+			t.Errorf("dead prefix %s survived", p)
+		}
+	}
+}
+
+func TestKnownIssueScanPaths(t *testing.T) {
+	repo, _ := newHarvestTestRepo(t)
+	ctx := t.Context()
+	const project = database.DefaultProjectUUID
+	for i, rec := range []struct {
+		path   string
+		status int
+	}{{"/", 200}, {"/actuator/env", 404}, {"/shop/cart", 200}, {"/pending/x", 0}} {
+		_, err := repo.DB().NewInsert().Model(&database.HTTPRecord{UUID: fmt.Sprintf("r%d", i), ProjectUUID: project,
+			Scheme: "https", Hostname: "app.test", Port: 443, Method: "GET", Path: rec.path, URL: "https://app.test" + rec.path,
+			HTTPVersion: "HTTP/1.1", RequestHash: fmt.Sprint(i), StatusCode: rec.status}).Exec(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{options: &types.Options{ProjectUUID: project}, repository: repo}
+	paths, err := r.knownIssueScanPaths(ctx, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, prefixes := buildKnownIssueScanTargetSets(paths, kisMaxPrefixesPerHost)
+	slices.Sort(prefixes)
+	if want := []string{"https://app.test/pending", "https://app.test/shop"}; !slices.Equal(prefixes, want) {
+		t.Errorf("prefixes = %v, want %v", prefixes, want)
+	}
+	// Without enrichment the stored paths pass through unchanged.
+	paths, err = r.knownIssueScanPaths(ctx, nil, false)
+	if err != nil || len(paths) != 4 || !slices.ContainsFunc(paths, func(p database.PathTarget) bool { return p.Path == "/actuator/env" }) {
+		t.Errorf("unenriched paths = %v, %v", paths, err)
 	}
 }

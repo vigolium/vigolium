@@ -1588,6 +1588,39 @@ func (r *Repository) GetDistinctPaths(ctx context.Context, projectUUID string, h
 	return paths, nil
 }
 
+// PathAnswer is a PathTarget with what its stored records say about it.
+type PathAnswer struct {
+	PathTarget
+	// NotFound is true when every stored record of the path answered 404 or 410.
+	// A record without a response counts as unknown, not as not found.
+	NotFound bool `bun:"not_found"`
+	// FingerprintOnly is true when only the fingerprint phase asked for the path.
+	FingerprintOnly bool `bun:"fingerprint_only"`
+}
+
+// GetDistinctPathAnswers returns the paths GetDistinctPaths returns, under the
+// same project and origin filters, each with its aggregated answers.
+func (r *Repository) GetDistinctPathAnswers(ctx context.Context, projectUUID string, hosts ...HostTarget) ([]PathAnswer, error) {
+	var paths []PathAnswer
+	if err := r.distinctPathAnswersQuery(projectUUID, hosts).Scan(ctx, &paths); err != nil {
+		return nil, fmt.Errorf("failed to get distinct path answers: %w", err)
+	}
+	return paths, nil
+}
+
+func (r *Repository) distinctPathAnswersQuery(projectUUID string, hosts []HostTarget) *bun.SelectQuery {
+	q := r.db.NewSelect().
+		TableExpr("http_records").
+		ColumnExpr("scheme, hostname, port, path").
+		ColumnExpr("MIN(CASE WHEN status_code IN (404, 410) THEN 1 ELSE 0 END) = 1 AS not_found").
+		ColumnExpr("MIN(CASE WHEN source = ? THEN 1 ELSE 0 END) = 1 AS fingerprint_only", RecordSourceFingerprint).
+		GroupExpr("scheme, hostname, port, path")
+	if projectUUID != "" {
+		q = q.Where("project_uuid = ?", projectUUID)
+	}
+	return applyHostScopeFilter(q, hosts)
+}
+
 // SetRecordTechnology batch-writes the detected technology stack onto
 // HTTPRecords identified by UUID, replacing whatever the column held.
 //

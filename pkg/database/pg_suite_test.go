@@ -89,6 +89,7 @@ var coreRepositoryScenarios = []struct {
 	{"ScanRowAndHeartbeat", scenarioScanRow},
 	{"ScopesAndHostObservations", scenarioBoolColumns},
 	{"ProjectIsolation", scenarioProjectIsolation},
+	{"DistinctPathAnswers", scenarioDistinctPathAnswers},
 	{"SearchRawCorpus", scenarioSearchRawCorpus},
 	{"FindingAndSoftDedup", scenarioFindingAndSoftDedup},
 	{"SoftNotFoundFilter", scenarioSoftNotFoundFilter},
