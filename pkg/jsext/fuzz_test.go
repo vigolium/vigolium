@@ -56,6 +56,10 @@ func callWithHostileArgs(t *testing.T, def JSFuncDef) {
 	for i, a := range hostileJSArgs {
 		call(a)
 		for j, b := range hostileJSArgs {
+			// Short mode keeps equal pairs and a sixth of the others.
+			if testing.Short() && (i-j)%6 != 0 {
+				continue
+			}
 			call(a, b)
 			call(a, b, hostileJSArgs[(i*7+j)%len(hostileJSArgs)])
 		}

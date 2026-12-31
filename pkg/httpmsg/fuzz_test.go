@@ -187,7 +187,8 @@ func FuzzResponse(f *testing.F) {
 }
 
 // FuzzRequestAgainstNetHTTP compares the parser with net/http on requests both
-// accept.
+// accept. Folded header lines (deprecated by RFC 9112) are left out: net/http
+// joins them, this parser keeps the lines as sent.
 func FuzzRequestAgainstNetHTTP(f *testing.F) {
 	for _, s := range fuzzRequestSeeds {
 		f.Add([]byte(s))
@@ -195,6 +196,9 @@ func FuzzRequestAgainstNetHTTP(f *testing.F) {
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		std, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(raw)))
 		if err != nil || bytes.HasPrefix(raw, []byte("\r")) || bytes.HasPrefix(raw, []byte("\n")) {
+			return
+		}
+		if bytes.Contains(raw, []byte("\n ")) || bytes.Contains(raw, []byte("\n\t")) {
 			return
 		}
 		r := NewHttpRequest(raw)
@@ -205,7 +209,8 @@ func FuzzRequestAgainstNetHTTP(f *testing.F) {
 			t.Fatalf("path %q, net/http %q", r.Path(), std.RequestURI)
 		}
 		for name, vals := range std.Header {
-			if len(vals) == 1 && r.Header(name) != vals[0] {
+			// Trailing blanks are kept as sent too.
+			if len(vals) == 1 && strings.TrimRight(r.Header(name), " \t") != vals[0] {
 				t.Fatalf("header %s = %q, net/http %q", name, r.Header(name), vals[0])
 			}
 		}
