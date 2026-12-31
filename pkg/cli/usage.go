@@ -16,6 +16,9 @@ func init() {
 	cobra.AddTemplateFunc("groupedFlagUsages", groupedFlagUsages)
 	cobra.AddTemplateFunc("localFlagUsages", localFlagUsages)
 	cobra.AddTemplateFunc("pinnedHelpFooter", pinnedHelpFooter)
+	cobra.AddTemplateFunc("listedCommands", listedCommands)
+	cobra.AddTemplateFunc("unlistedNote", unlistedNote)
+	cobra.AddTemplateFunc("exampleSection", exampleSection)
 
 	rootCmd.SetUsageTemplate(coloredUsageTemplate)
 	rootCmd.SetHelpTemplate(coloredHelpTemplate)
@@ -529,7 +532,7 @@ var coloredUsageTemplate = `{{if .HasAvailableInheritedFlags}}{{.InheritedFlags 
   {{ .CommandPath | styleCyan }} [command]{{end}}{{if gt (len .Aliases) 0}}
 
 {{ styleHeading "Aliases:" }}
-  {{.NameAndAliases}}{{end}}{{if .HasAvailableSubCommands}}{{$cmds := .Commands}}{{if eq (len .Groups) 0}}
+  {{.NameAndAliases}}{{end}}{{if .HasAvailableSubCommands}}{{$cmds := listedCommands .}}{{if eq (len .Groups) 0}}
 
 {{ styleHeading "Available Commands:" }}{{range $cmds}}{{if (or .IsAvailableCommand (eq .Name "help"))}}
   {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{else}}{{range $group := .Groups}}
@@ -538,7 +541,7 @@ var coloredUsageTemplate = `{{if .HasAvailableInheritedFlags}}{{.InheritedFlags 
   {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{if not .AllChildCommandsHaveGroup}}
 
 {{ styleHeading "Additional Commands:" }}{{range $cmds}}{{if (and (eq .GroupID "") (or .IsAvailableCommand (eq .Name "help")))}}
-  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{end}}{{end}}{{if .HasAvailableLocalFlags}}
+  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{end}}{{. | unlistedNote}}{{end}}{{if .HasAvailableLocalFlags}}
 
 {{. | localFlagUsages}}{{end}}{{with (or .Long .Short)}}
 
@@ -546,12 +549,12 @@ var coloredUsageTemplate = `{{if .HasAvailableInheritedFlags}}{{.InheritedFlags 
 {{. | trimTrailingWhitespaces}}{{end}}{{if .HasExample}}
 
 {{ styleHeading "Examples:" }}
-{{.Example}}{{end}}{{if .HasHelpSubCommands}}
+{{. | exampleSection}}{{end}}{{if .HasHelpSubCommands}}
 
 {{ styleHeading "Additional help topics:" }}{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
   {{rpad .CommandPath .CommandPathPadding}} {{.Short}}{{end}}{{end}}{{end}}{{if .HasAvailableSubCommands}}
 
-{{ "Use" | styleGray }} "{{.CommandPath | styleCyan}} [command] --help" {{ "for more information about a command." | styleGray }}{{end}}
+{{ "Use" | styleGray }} "{{.CommandPath | styleCyan}} [command] --help" {{ "for more information about a command, or" | styleGray }} "{{ "vigolium man [command]" | styleCyan }}" {{ "for its full page with every example." | styleGray }}{{end}}
 
 ` + terminal.Cyan(terminal.SymbolDiamondSm) + ` {{ "Website:" | styleGray }} {{ "https://www.vigolium.com" | styleMagenta }} {{ "·" | styleGray }} ` + terminal.Cyan(terminal.SymbolMenu) + ` {{ "Docs:" | styleGray }} {{ "https://docs.vigolium.com" | styleMagenta }}
 {{pinnedHelpFooter}}`

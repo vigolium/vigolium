@@ -104,6 +104,7 @@ run `vigolium <command> -h`.
 - [vigolium kit wordlist](#vigolium-kit-wordlist)
 - [vigolium log](#vigolium-log)
 - [vigolium log ls](#vigolium-log-ls)
+- [vigolium man](#vigolium-man)
 - [vigolium match-not-found](#vigolium-match-not-found)
 - [vigolium module](#vigolium-module)
 - [vigolium module disable](#vigolium-module-disable)
@@ -166,6 +167,10 @@ run `vigolium <command> -h`.
 - [vigolium skills get](#vigolium-skills-get)
 - [vigolium skills install](#vigolium-skills-install)
 - [vigolium skills list](#vigolium-skills-list)
+- [vigolium skills remove](#vigolium-skills-remove)
+- [vigolium skills setup](#vigolium-skills-setup)
+- [vigolium skills show](#vigolium-skills-show)
+- [vigolium skills status](#vigolium-skills-status)
 - [vigolium skills uninstall](#vigolium-skills-uninstall)
 - [vigolium status](#vigolium-status)
 - [vigolium storage](#vigolium-storage)
@@ -2032,6 +2037,14 @@ List native scan and agentic scan sessions
 | `--to` | - | string | - | Only sessions started at or before this time — 2d, 12h, 30m, today, yesterday, 2026-08-05, "2026-08-05 14:30", or RFC3339; a time without a zone is local, results print in UTC; a bare date covers the whole day (alias: --until) |
 | `--tui` | - | bool | `false` | Open interactive TUI (arrow keys to navigate, enter to view details, c to copy id) |
 
+## vigolium man
+
+Usage: `vigolium man [command...]`
+
+Show a command's full page: every example, and its subcommands' examples
+
+_No command-specific flags._
+
 ## vigolium match-not-found
 
 Classify responses read from stdin against their origin's stored not-found baseline
@@ -3170,7 +3183,7 @@ Usage: `vigolium skills [subcommand]`
 
 Aliases: `skill`
 
-List, inspect, and install bundled coding-agent skills
+Set up agents such as Claude Code and Codex to use Vigolium
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
@@ -3213,6 +3226,51 @@ Install skill bundle(s) into a coding agent's skills directory
 Aliases: `ls`
 
 List all bundled skills
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop the bulky keys of each row and of the envelope (plan, query, generated_at, db_path) |
+| `--fields` | - | stringSlice | - | Restrict --json items to these keys (comma-separated). An unknown name is an error, not a silent drop |
+| `--limit` | `-n` | int | `0` | With --json, return at most N rows (0 = all; follow output_budget.next_offset with --offset) |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--offset` | - | int | `0` | With --json, skip the first N rows (follow output_budget.next_offset) |
+
+## vigolium skills remove
+
+Usage: `vigolium skills remove [claude|codex...]`
+
+Remove Vigolium's skill and hooks from agents
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--dry-run` | - | bool | `false` | Show what would change, without writing anything |
+| `--scope` | - | string | `global` | Where: global (your account) or project (current folder) |
+
+## vigolium skills setup
+
+Usage: `vigolium skills setup [claude|codex...]`
+
+Install Vigolium's skill and hooks into agents
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--dry-run` | - | bool | `false` | Show what would change, without writing anything |
+| `--no-hook` | - | bool | `false` | Install the skill only, without the session-start hook |
+| `--scope` | - | string | `global` | Where: global (your account) or project (current folder) |
+
+## vigolium skills show
+
+Print the guide that Vigolium's skill gives agents
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--full` | - | bool | `false` | Include every reference file |
+| `--list-refs` | - | bool | `false` | List the guide's files with byte and line counts instead of printing them |
+| `--ref` | - | stringArray | - | Print only this reference file: recipes, recipes.md or references/recipes.md (repeatable) |
+
+## vigolium skills status
+
+Report whether Vigolium's skill and hooks are installed
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|

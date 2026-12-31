@@ -54,16 +54,19 @@ type bundledSkill struct {
 var skillsCmd = &cobra.Command{
 	Use:     "skills [subcommand]",
 	Aliases: []string{"skill"},
-	Short:   "List, inspect, and install bundled coding-agent skills",
-	Long: `List and retrieve the skill bundles shipped with this CLI, and install them
-into a coding agent's skills directory.
+	Short:   "Set up agents such as Claude Code and Codex to use Vigolium",
+	Long: `Set up agents such as Claude Code and Codex to use Vigolium.
 
-The bundled skills teach an AI coding agent (Claude Code, Codex, or any
-agentskills.io-compatible agent) how to drive the vigolium CLI. Because the
-content is embedded in the binary, it always matches the installed version —
-prefer 'vigolium skills install' over copying stale files by hand.
+This installs two things into each agent: a skill that teaches the agent how
+to use Vigolium, and a hook that tells the agent, at the start of each
+session, the context it is in: the database, project, scope and running scans.
 
-Running 'vigolium skills' with no subcommand is a shortcut for 'skills list'.`,
+Both get their content from the vigolium CLI, so updating Vigolium updates
+them in most cases. All the commands are safe to run more than once.
+
+The older verbs still work: 'install' and 'uninstall' copy the full bundle to
+one directory (any agentskills.io agent), 'get' and 'list' read the bundles.
+Running 'vigolium skills' with no subcommand lists the bundles.`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runSkillsList(cmd)
@@ -236,6 +239,15 @@ func findBundle(skills []bundledSkill, name string) (bundledSkill, bool) {
 	return bundledSkill{}, false
 }
 
+// defaultSkillBundle is the bundle a skills command works on when none is named.
+func defaultSkillBundle(skills []bundledSkill) (bundledSkill, error) {
+	b, ok := findBundle(skills, defaultInstallSkill)
+	if !ok {
+		return bundledSkill{}, fmt.Errorf("default skill %q is not bundled (available: %s)", defaultInstallSkill, bundleNames(skills))
+	}
+	return b, nil
+}
+
 // bundleNames joins bundle names for error messages.
 func bundleNames(skills []bundledSkill) string {
 	names := make([]string, len(skills))
@@ -304,8 +316,8 @@ func runSkillsList(cmd *cobra.Command) error {
 	tbl.Print()
 	printInstalledSkills(scanInstalledSkills(skills))
 
-	fmt.Printf("\n%s Read a skill:    %s\n", terminal.InfoSymbol(), terminal.Gray("vigolium skills get "+skills[0].Name+" (then --list-refs, --ref <file>)"))
-	fmt.Printf("%s Install a skill: %s\n", terminal.InfoSymbol(), terminal.Gray("vigolium skills install --agent claude --scope project"))
+	fmt.Printf("\n%s Read a skill:    %s\n", terminal.InfoSymbol(), terminal.Gray("vigolium skills show (then --list-refs, --ref <file>)"))
+	fmt.Printf("%s Set up agents:   %s\n", terminal.InfoSymbol(), terminal.Gray("vigolium skills setup"))
 	return nil
 }
 
@@ -524,6 +536,13 @@ func skillsInstallBaseDir(agent, scope string) (string, error) {
 		}
 		return filepath.Join(cwd, sub), nil
 	case "global":
+		if sub == skill.ClaudeSkillsSubdir {
+			dir, err := claudeConfigDir()
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(dir, "skills"), nil
+		}
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("resolve home directory: %w", err)
@@ -546,9 +565,9 @@ func runSkillsInstall(cmd *cobra.Command, names []string) error {
 	case skillsOpts.All:
 		targets = skills
 	case len(names) == 0:
-		b, ok := findBundle(skills, defaultInstallSkill)
-		if !ok {
-			return fmt.Errorf("default skill %q is not bundled (available: %s)", defaultInstallSkill, bundleNames(skills))
+		b, err := defaultSkillBundle(skills)
+		if err != nil {
+			return err
 		}
 		targets = []bundledSkill{b}
 	default:

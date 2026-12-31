@@ -74,7 +74,18 @@ contract and exit codes.
 
 ## Installation
 
-**Option A: Install via npx / bunx (recommended)**
+**Option A: `vigolium skills setup` (recommended)**
+
+```bash
+vigolium skills setup      # Claude Code and Codex, whichever are installed
+vigolium skills status
+```
+
+Installs the skill and a session-start hook. Both read from the CLI, so they
+follow the version you have. See
+[`public/skills/README.md`](../../public/skills/README.md) for details.
+
+**Option B: Install via npx / bunx**
 
 ```bash
 bunx skills add vigolium/skills --skill vigolium-scanner --agent <agent-name> --yes
@@ -88,7 +99,7 @@ npx skills add vigolium/skills --skill vigolium-scanner --agent <agent-name> --y
 
 Replace `<agent-name>` with your agent (e.g., `claude-code`, `codex`). This fetches the skill from the [vigolium/skills](https://github.com/vigolium/skills) repository and registers it automatically.
 
-**Option B: Clone and copy manually**
+**Option C: Clone and copy manually**
 
 ```bash
 git clone https://github.com/vigolium/skills.git

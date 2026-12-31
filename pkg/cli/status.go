@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -105,13 +107,30 @@ type statusProxyView struct {
 	Source string `json:"source"`
 }
 
+// statusTimeout bounds the store reads of one status.
+const statusTimeout = 10 * time.Second
+
 func runStatus(cmd *cobra.Command, _ []string) error {
 	defer syncLogger()
 	defer closeDatabaseOnExit()
 
-	settings, err := clicommon.LoadSettings(globalConfig)
+	view, err := buildStatusView(statusTimeout)
 	if err != nil {
 		return err
+	}
+	if globalJSON {
+		return emitObject(cmd, "", view, withDBPath(view.DBPath), withProjectScope(view.ProjectUUID))
+	}
+	printStatusHuman(os.Stdout, view)
+	return nil
+}
+
+// buildStatusView reads where vigolium stands. A store that cannot be opened
+// is reported in the view (DBError), not as an error.
+func buildStatusView(timeout time.Duration) (statusView, error) {
+	settings, err := clicommon.LoadSettings(globalConfig)
+	if err != nil {
+		return statusView{}, err
 	}
 	view := statusView{
 		Running:     []statusRunScan{},
@@ -123,14 +142,14 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	route, pSource := effectiveProxy(globalProxy)
 	view.Proxy = statusProxyView{URL: route.Redacted(), Source: pSource}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	db, dbErr := openReadDB(globDBSkipSet{Records: false})
 	projectUUID := ""
 	if dbErr == nil {
 		if !statelessReadRequested() {
 			if projectUUID, err = resolveProjectUUID(); err != nil {
-				return err
+				return statusView{}, err
 			}
 		}
 		view.DBPath = config.ContractPath(resolvedReadDBPath())
@@ -152,12 +171,7 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	if view.SkillStale {
 		view.GeneratedHint = "an installed agent skill is stale: vigolium doctor --fix --only skill"
 	}
-
-	if globalJSON {
-		return emitObject(cmd, "", view, withDBPath(view.DBPath), withProjectScope(projectUUID))
-	}
-	printStatusHuman(view)
-	return nil
+	return view, nil
 }
 
 // statusScopeOf counts the non-default rules per scope component.
@@ -245,39 +259,39 @@ func statusRunning(ctx context.Context, repo *database.Repository, projectUUID, 
 	return out, len(rows)
 }
 
-func printStatusHuman(v statusView) {
+func printStatusHuman(w io.Writer, v statusView) {
 	db := v.DBPath
 	if db == "" {
 		db = "unavailable (" + v.DBError + ")"
 	}
-	fmt.Printf("%-10s %s\n", "database", db)
+	_, _ = fmt.Fprintf(w, "%-10s %s\n", "database", db)
 	project := v.ProjectUUID
 	if v.ProjectName != "" {
 		project = v.ProjectName + " (" + v.ProjectUUID + ")"
 	}
-	fmt.Printf("%-10s %s [%s]\n", "project", project, v.ProjectSource)
+	_, _ = fmt.Fprintf(w, "%-10s %s [%s]\n", "project", project, v.ProjectSource)
 	if len(v.Scope.Components) == 0 {
-		fmt.Printf("%-10s everything (origin mode %s)\n", "scope", v.Scope.OriginMode)
+		_, _ = fmt.Fprintf(w, "%-10s everything (origin mode %s)\n", "scope", v.Scope.OriginMode)
 	} else {
 		var parts []string
 		for name, c := range v.Scope.Components {
 			parts = append(parts, fmt.Sprintf("%s +%d/-%d", name, c.Include, c.Exclude))
 		}
-		fmt.Printf("%-10s %s (origin mode %s)\n", "scope", strings.Join(parts, ", "), v.Scope.OriginMode)
+		_, _ = fmt.Fprintf(w, "%-10s %s (origin mode %s)\n", "scope", strings.Join(parts, ", "), v.Scope.OriginMode)
 	}
 	if v.Counts != nil {
-		fmt.Printf("%-10s %d records, %d findings, %d scans\n", "counts", v.Counts.Records, v.Counts.Findings, v.Counts.Scans)
+		_, _ = fmt.Fprintf(w, "%-10s %d records, %d findings, %d scans\n", "counts", v.Counts.Records, v.Counts.Findings, v.Counts.Scans)
 	}
-	fmt.Printf("%-10s %d\n", "running", v.RunningTotal)
+	_, _ = fmt.Fprintf(w, "%-10s %d\n", "running", v.RunningTotal)
 	for _, r := range v.Running {
-		fmt.Printf("  %s %s %s %s\n", r.ScanUUID, r.EffectiveStatus, r.Phase, r.Target)
+		_, _ = fmt.Fprintf(w, "  %s %s %s %s\n", r.ScanUUID, r.EffectiveStatus, r.Phase, r.Target)
 	}
 	proxy := "direct"
 	if v.Proxy.URL != "" {
 		proxy = v.Proxy.URL + " (" + v.Proxy.Source + ")"
 	}
-	fmt.Printf("%-10s %s\n", "proxy", proxy)
+	_, _ = fmt.Fprintf(w, "%-10s %s\n", "proxy", proxy)
 	if v.SkillStale {
-		fmt.Printf("%s %s\n", terminal.WarningSymbol(), v.GeneratedHint)
+		_, _ = fmt.Fprintf(w, "%s %s\n", terminal.WarningSymbol(), v.GeneratedHint)
 	}
 }
