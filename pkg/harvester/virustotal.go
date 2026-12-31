@@ -15,7 +15,8 @@ type virustotalResponse struct {
 	DetectedURLs []struct {
 		URL string `json:"url"`
 	} `json:"detected_urls"`
-	UndetectedURLs [][]any `json:"undetected_urls"`
+	UndetectedURLs [][]any  `json:"undetected_urls"`
+	Subdomains     []string `json:"subdomains"`
 }
 
 const virustotalReportURL = "https://www.virustotal.com/vtapi/v2/domain/report"
@@ -26,7 +27,12 @@ type VirusTotalSource struct {
 	client *http.Client
 	// baseURL is overridable so tests can stand in for the live service.
 	baseURL string
+	// exhaustive also reports the root of each subdomain in the report, which
+	// can name hosts none of its URLs are on.
+	exhaustive bool
 }
+
+func (s *VirusTotalSource) setExhaustive(on bool) { s.exhaustive = on }
 
 // NewVirusTotalSource creates a new VirusTotal harvester source.
 // proxyURL is optional; pass "" for no proxy.
@@ -102,6 +108,12 @@ func (s *VirusTotalSource) Run(ctx context.Context, domain string) <-chan Result
 					case results <- Result{Source: s.Name(), URL: urlStr}:
 					}
 				}
+			}
+		}
+
+		if s.exhaustive {
+			for _, host := range data.Subdomains {
+				emit(ctx, results, Result{Source: s.Name(), URL: "http://" + host + "/"})
 			}
 		}
 	}()

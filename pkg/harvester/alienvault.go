@@ -6,9 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
-const alienvaultBaseURL = "https://otx.alienvault.com/api/v1/indicators/domain"
+const (
+	alienvaultBaseURL = "https://otx.alienvault.com/api/v1/indicators"
+	// alienvaultPageSize is OTX's maximum; without a limit it sends 10 a page.
+	alienvaultPageSize = 500
+)
 
 type alienvaultResponse struct {
 	URLList []alienvaultURL `json:"url_list"`
@@ -41,6 +47,15 @@ func NewAlienVaultSource(apiKey string, proxyURL ...string) *AlienVaultSource {
 	}
 }
 
+// otxKind is the indicator type OTX files a name under: "domain" for one a
+// registry sells, "hostname" for one below it.
+func otxKind(name string) string {
+	if apex, err := publicsuffix.EffectiveTLDPlusOne(name); err == nil && apex != name {
+		return "hostname"
+	}
+	return "domain"
+}
+
 func (s *AlienVaultSource) Name() string   { return "alienvault" }
 func (s *AlienVaultSource) NeedsKey() bool { return false }
 
@@ -59,7 +74,7 @@ func (s *AlienVaultSource) Run(ctx context.Context, domain string) <-chan Result
 			default:
 			}
 
-			apiURL := fmt.Sprintf("%s/%s/url_list?page=%d", s.baseURL, domain, page)
+			apiURL := fmt.Sprintf("%s/%s/%s/url_list?limit=%d&page=%d", s.baseURL, otxKind(domain), domain, alienvaultPageSize, page)
 
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 			if err != nil {
@@ -71,7 +86,7 @@ func (s *AlienVaultSource) Run(ctx context.Context, domain string) <-chan Result
 				req.Header.Set("X-OTX-API-KEY", s.apiKey)
 			}
 
-			resp, err := s.client.Do(req)
+			resp, err := getRetry(s.client, req)
 			if err != nil {
 				results <- Result{Source: s.Name(), Error: err}
 				return
@@ -110,7 +125,7 @@ func (s *AlienVaultSource) Run(ctx context.Context, domain string) <-chan Result
 				}
 			}
 
-			if !data.HasNext {
+			if !data.HasNext || len(data.URLList) == 0 {
 				break
 			}
 			page++

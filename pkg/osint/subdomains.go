@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -29,7 +30,8 @@ type SubdomainOptions struct {
 	MaxTime time.Duration
 	Proxy   string
 
-	ct *ctClient // tests
+	ct   *ctClient    // tests
+	http *http.Client // tests; asks the native sources
 }
 
 // Host is one subdomain and the sources that reported it.
@@ -60,6 +62,9 @@ var subfinderRateLimits = map[string]struct {
 	"whoisxmlapi":    {50, time.Second},
 }
 
+// deadSources stopped answering. They run only when named or with All.
+var deadSources = []string{"rsecloud", "submd", "threatcrowd"}
+
 // subfinderIndex maps each subfinder source name to its description. The
 // instances are shared package state, so they are only ever inspected.
 var subfinderIndex = sync.OnceValue(func() map[string]subscraping.Source {
@@ -74,6 +79,9 @@ var subfinderIndex = sync.OnceValue(func() map[string]subscraping.Source {
 func SubdomainSources() []string {
 	names := maps.Clone(subfinderIndex())
 	names[sourceCRTSh], names[sourceCertSpotter] = nil, nil
+	for _, s := range nativeSources {
+		names[s.name] = nil
+	}
 	return slices.Sorted(maps.Keys(names))
 }
 
@@ -92,20 +100,26 @@ func UnknownSubdomainSource(names []string) string {
 // <SOURCE>_API_KEY from the environment taking precedence as it does there.
 func SubfinderKeys(cfg *ToolConfig) map[string][]string {
 	keys := maps.Clone(cfg.Providers)
-	for name, s := range subfinderIndex() {
-		if s.KeyRequirement() == subscraping.NoKey {
-			continue
+	fromEnv := func(name string, need subscraping.KeyRequirement) {
+		if need == subscraping.NoKey {
+			return
 		}
 		if v := os.Getenv(strings.ToUpper(name) + "_API_KEY"); v != "" {
 			keys[name] = []string{v}
 		}
+	}
+	for name, s := range subfinderIndex() {
+		fromEnv(name, s.KeyRequirement())
+	}
+	for _, s := range nativeSources {
+		fromEnv(s.name, s.key)
 	}
 	return keys
 }
 
 // subdomainPlan is which sources run, and through which implementation.
 type subdomainPlan struct {
-	native    []string // this package's keyless certificate-log clients
+	native    []string // implemented in this package
 	subfinder []string
 	noKey     []string
 }
@@ -124,8 +138,13 @@ func planSubdomains(sources, exclude []string, all bool, keys map[string][]strin
 	if len(names) == 0 {
 		names = []string{sourceCRTSh, sourceCertSpotter}
 		for name, s := range subfinderIndex() {
-			if all || s.IsDefault() {
+			if all || (s.IsDefault() && !slices.Contains(deadSources, name)) {
 				names = append(names, name)
+			}
+		}
+		for _, s := range nativeSources {
+			if all || !s.slow {
+				names = append(names, s.name)
 			}
 		}
 	}
@@ -136,8 +155,12 @@ func planSubdomains(sources, exclude []string, all bool, keys map[string][]strin
 		if slices.Contains(exclude, name) {
 			continue
 		}
-		s := subfinderIndex()[name]
+		s, own := subfinderIndex()[name], nativeSourceNamed(name)
 		switch {
+		case own != nil && own.key == subscraping.RequiredKey && len(keys[name]) == 0:
+			p.noKey = append(p.noKey, name)
+		case own != nil:
+			p.native = append(p.native, name)
 		case name == sourceCRTSh, name == sourceCertSpotter && len(keys[name]) == 0:
 			p.native = append(p.native, name)
 		case s == nil:
@@ -164,10 +187,15 @@ func Subdomains(ctx context.Context, cfg *ToolConfig, domains []string, o Subdom
 	}
 	quietProjectDiscovery()
 
+	client := o.http
+	if client == nil {
+		client = harvester.NewHTTPClient(o.Timeout, o.Proxy)
+	}
 	ct := o.ct
 	if ct == nil {
 		ct = newCTClient(harvester.NewHTTPClient(max(o.Timeout, 60*time.Second), o.Proxy))
 	}
+	native := newNativeRun(client, keys)
 	c := &hostCollector{seen: map[string]*Host{}, onHost: onHost, redact: newRedactor(keys)}
 	var agent *subfinderAgent
 	if len(plan.subfinder) > 0 {
@@ -193,7 +221,7 @@ func Subdomains(ctx context.Context, cfg *ToolConfig, domains []string, o Subdom
 	tasks := make([]task, len(domains))
 	for i, domain := range domains {
 		tasks[i] = task{query: domain, run: func(ctx context.Context) error {
-			runDomain(ctx, domain, plan, agent, ct, o, c)
+			runDomain(ctx, domain, plan, agent, ct, native, o, c)
 			return nil // c has the failures, by source
 		}}
 	}
@@ -257,15 +285,24 @@ func runCRTSh(ctx context.Context, domain string, ct *ctClient, o SubdomainOptio
 }
 
 // runDomain asks every source but crt.sh about domain.
-func runDomain(ctx context.Context, domain string, plan subdomainPlan, agent *subfinderAgent, ct *ctClient, o SubdomainOptions, c *hostCollector) {
+func runDomain(ctx context.Context, domain string, plan subdomainPlan, agent *subfinderAgent, ct *ctClient, native nativeRun, o SubdomainOptions, c *hostCollector) {
 	ctx, cancel := context.WithTimeout(ctx, o.MaxTime)
 	defer cancel()
 
 	var wg sync.WaitGroup
-	if slices.Contains(plan.native, sourceCertSpotter) {
+	for _, name := range plan.native {
+		var fetch func(ctx context.Context, domain string, emit func(string)) error
+		switch own := nativeSourceNamed(name); {
+		case own != nil:
+			fetch = native.source(own)
+		case name == sourceCertSpotter:
+			fetch = ct.certSpotter
+		default:
+			continue // crt.sh, see runCRTSh
+		}
 		wg.Go(func() {
-			if err := ct.certSpotter(ctx, domain, func(h string) { c.add(domain, sourceCertSpotter, h) }); err != nil {
-				c.fail(domain, sourceCertSpotter, err)
+			if err := fetch(ctx, domain, func(h string) { c.add(domain, name, h) }); err != nil {
+				c.fail(domain, name, err)
 			}
 		})
 	}

@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `ptr`, `cdn`, `cluster`, `related`, `tenant`, `dns`, `apps`, `code` and `keys`. It reads the API keys subfinder and uncover already have. On its own, and in `vigolium man recon`, it lists every source and whether it can run.
+- `recon subs` asks 27 more sources and gets fuller answers from 19 others.
+- `recon urls` filters archived captures with `--from`, `--to`, `--match-status`, `--filter-status`, `--match-type` and `--filter-type`.
 - Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key.
 - `kit harvest -j` lists which sources failed and why (`source_errors`).
 - `vigolium skills setup`, `status`, `remove` and `show` set up Claude Code and Codex with a skill that reads its guide from the CLI and a session-start hook that gives the agent the current database, project, scope and running scans. `skills install`, `uninstall`, `get` and `list` still work.
@@ -20,6 +22,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- URL harvesting reads every page of a urlscan search instead of the first, asks AlienVault OTX for subdomains under the right type, retries server errors, and stops asking Common Crawl after a refusal. `recon urls` also reads every page of a Common Crawl index and all of Arquivo's captures.
 - The Wayback Machine is no longer asked again after it refuses a domain with a 403.
 - AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result.
 

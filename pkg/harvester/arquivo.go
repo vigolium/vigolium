@@ -20,7 +20,9 @@ const (
 	// and ignored — so `limit` is the only thing standing between a large domain
 	// and an unbounded response body.
 	arquivoMaxRows = 5000
-	arquivoTimeout = 60 * time.Second
+	// arquivoServerRows is where the service itself ends an answer without a limit.
+	arquivoServerRows = 100000
+	arquivoTimeout    = 60 * time.Second
 )
 
 // arquivoRecord is one NDJSON row of an Arquivo.pt CDX response.
@@ -39,7 +41,14 @@ type arquivoRecord struct {
 type ArquivoSource struct {
 	client  *http.Client
 	baseURL string
+	// exhaustive drops arquivoMaxRows. Rows are captures, not URLs, so that bound
+	// can hide most of a site's URLs.
+	exhaustive bool
+	filter     CaptureFilter
 }
+
+func (s *ArquivoSource) setExhaustive(on bool)     { s.exhaustive = on }
+func (s *ArquivoSource) setFilter(f CaptureFilter) { s.filter = f }
 
 // NewArquivoSource creates a new Arquivo.pt harvester source.
 // proxyURL is optional; pass "" for no proxy.
@@ -81,15 +90,17 @@ func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<
 	// its match type from them, so encoding either would turn "this domain and
 	// everything under it" into a literal lookup that matches nothing. A domain
 	// is a hostname, so it has nothing to escape.
-	apiURL := fmt.Sprintf("%s?url=*.%s/*&output=json&fl=url,mime,status&limit=%d",
-		s.baseURL, domain, arquivoMaxRows)
+	apiURL := fmt.Sprintf("%s?url=*.%s/*&output=json&fl=url,mime,status", s.baseURL, domain) + s.filter.query(pywbCDX)
+	if !s.exhaustive {
+		apiURL += fmt.Sprintf("&limit=%d", arquivoMaxRows)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return err
 	}
 
-	resp, err := s.client.Do(req)
+	resp, err := getRetry(s.client, req)
 	if err != nil {
 		return err
 	}
@@ -100,7 +111,8 @@ func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	rows := 0
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
@@ -112,6 +124,7 @@ func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<
 		if line == "" {
 			continue
 		}
+		rows++
 
 		var record arquivoRecord
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
@@ -128,6 +141,12 @@ func (s *ArquivoSource) stream(ctx context.Context, domain string, results chan<
 		}
 
 		emit(ctx, results, Result{Source: s.Name(), URL: record.URL})
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("arquivo.pt: %w", err)
+	}
+	if rows >= arquivoServerRows {
+		return fmt.Errorf("arquivo.pt: stopped at its limit of %d captures; the results are incomplete", arquivoServerRows)
 	}
 	return nil
 }

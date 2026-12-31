@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func init() { retryWait = time.Millisecond }
+
 func drain(ch <-chan Result) (urls []string, errs []error) {
 	for r := range ch {
 		if r.Error != nil {
@@ -115,9 +117,9 @@ func TestRefusedSourcesReportErrors(t *testing.T) {
 
 func TestSelectCollections(t *testing.T) {
 	idx := []ccIndexEntry{{ID: "CC-MAIN-2026-50", APIURL: "a"}, {ID: "CC-MAIN-2026-40", APIURL: "b"}, {ID: "CC-MAIN-2025-50", APIURL: "c"}}
-	assert.Equal(t, []string{"a", "c"}, selectCollections(idx, 0, 2026))
-	assert.Equal(t, []string{"a", "b"}, selectCollections(idx, 2, 2026))
-	assert.Equal(t, []string{"a", "b", "c"}, selectCollections(idx, -1, 2026))
+	assert.Equal(t, []string{"a", "c"}, selectCollections(idx, 0, 2026, CaptureFilter{}))
+	assert.Equal(t, []string{"a", "b"}, selectCollections(idx, 2, 2026, CaptureFilter{}))
+	assert.Equal(t, []string{"a", "b", "c"}, selectCollections(idx, -1, 2026, CaptureFilter{}))
 }
 
 // OnlyDomain drops foreign URLs before the caps, so they never use up a

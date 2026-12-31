@@ -5,7 +5,7 @@ sends nothing to the target and stores nothing about it: no database, no project
 
 | Command | Answers | Sources |
 |---|---|---|
-| `recon subs <domain>` | subdomains | subfinder's sources, crt.sh, Cert Spotter |
+| `recon subs <domain>` | subdomains | passive DNS, certificate logs, web archives, public code, search engines |
 | `recon search <query>` | exposed hosts | uncover's engines: Shodan, Censys, FOFA and others |
 | `recon urls <domain>` | known URLs | Wayback, Common Crawl, OTX, Arquivo, GhostArchive, urlscan, VirusTotal, IntelX |
 | `recon ports <ip\|cidr>` | open ports, software, CVE ids | Shodan InternetDB |
@@ -34,6 +34,35 @@ vigolium recon subs example.com | vigolium recon cdn - --exclude-cdn   # possibl
 ```
 
 `--format tsv` prints columns, and `-j` every field.
+
+## Subdomain sources
+
+Without `--sources`, `recon subs` runs the quick sources. `--all` adds the slow
+ones and the ones billed per search, such as `brave`, `sherlockeye` and `tomba`:
+check your plan first.
+
+- `github` searches public code and reads each file found. Past GitHub's limit of
+  1,000 results it repeats the search per language and with common words. Several
+  tokens take turns.
+- Keys go in `provider-config.yaml` (see [API keys](#api-keys)) under the source's name, or in
+  `<NAME>_API_KEY`. `tomba` takes `<key>:<secret>`.
+- Lookups that would touch the target are left out: DNS brute force, takeover and
+  API endpoint checks, and services that start a scan of the domain.
+  So are sources that return only email addresses, people or breaches.
+
+## Filter URLs by capture
+
+`recon urls` can keep only what an archive saw at a certain time, or with a certain
+answer:
+
+```bash
+vigolium recon urls example.com --from 2023 --to 202406 --match-status 200,403
+vigolium recon urls example.com --match-type application/json --filter-status 404
+```
+
+These look at the archived capture, not at the site today. Wayback, Common Crawl,
+Arquivo and urlscan can apply them. The other sources are left out and listed in
+`skipped_no_filter`.
 
 ## When a source fails
 
@@ -118,3 +147,7 @@ failed source after about 10 seconds, once per site and run. `--no-browser` skip
   arrives. `--timeout` and, for `subs`, `--max-time` bound the wait.
 - **`recon urls` thins its output** as a scan does. `--full` lifts the caps and
   reads every Common Crawl index.
+- **Common Crawl blocks callers that keep asking after a refusal.** After the first
+  one it is not asked again in that run, and `source_errors` says so.
+- **Search engines without an API often answer with a bot check.** Baidu, Yahoo and
+  keyless Mojeek then count as failed sources.

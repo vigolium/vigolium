@@ -3,6 +3,7 @@ package harvester
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -28,6 +29,9 @@ const (
 var archiveExtensions = map[string]bool{
 	"zip": true, "gz": true, "tgz": true, "tar": true, "rar": true, "7z": true, "bz2": true,
 }
+
+// documentExtensions are the static assets Options.Exhaustive keeps.
+var documentExtensions = map[string]bool{"css": true, "pdf": true}
 
 // IsArchivePath reports whether a URL path names a download archive.
 func IsArchivePath(path string) bool {
@@ -63,6 +67,9 @@ func isTrackingParam(name string) bool {
 	return false
 }
 
+// strayPercent matches a "%" that does not start an escape, with what follows.
+var strayPercent = regexp.MustCompile(`%([^0-9a-fA-F]|[0-9a-fA-F][^0-9a-fA-F]|[0-9a-fA-F]?$)`)
+
 // normalizeURL canonicalises one harvested URL so equivalent spellings dedup to
 // one entry: lowercase scheme and host, default port dropped, fragment dropped,
 // tracking parameters removed and the remaining query pairs stably sorted by
@@ -70,7 +77,7 @@ func isTrackingParam(name string) bool {
 // becomes "/".
 //
 // It rejects anything that is not an absolute http(s) URL (dropInvalid) and
-// static assets by extension (dropStatic, isStaticPath; JavaScript and source
+// static assets by extension (dropStatic, with the URL; isStaticPath; JavaScript and source
 // maps are kept because jstangle reads them, archives for an existence check).
 func normalizeURL(raw string) (*url.URL, dropReason) {
 	raw = strings.TrimSpace(raw)
@@ -80,7 +87,10 @@ func normalizeURL(raw string) (*url.URL, dropReason) {
 
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, dropInvalid
+		// Archives hold paths with a stray "%", which net/url refuses.
+		if u, err = url.Parse(strayPercent.ReplaceAllString(raw, "%25$1")); err != nil {
+			return nil, dropInvalid
+		}
 	}
 
 	u.Scheme = strings.ToLower(u.Scheme)
@@ -105,12 +115,11 @@ func normalizeURL(raw string) (*url.URL, dropReason) {
 	if u.Path == "" {
 		u.Path, u.RawPath = "/", ""
 	}
-	if isStaticPath(u.Path) {
-		return nil, dropStatic
-	}
-
 	u.RawQuery = canonicalQuery(u.RawQuery)
 	u.ForceQuery = false
+	if isStaticPath(u.Path) {
+		return u, dropStatic
+	}
 	return u, dropNone
 }
 

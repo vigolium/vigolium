@@ -456,6 +456,19 @@
           "type": "null"
         }
       ]
+    },
+    "skipped_no_filter": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "additionalProperties": false,
@@ -475,6 +488,7 @@
     "source_errors",
     "stats",
     "limits",
+    "skipped_no_filter",
     "kind"
   ],
   "title": "vigolium recon urls -j",

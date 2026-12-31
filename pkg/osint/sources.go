@@ -33,6 +33,12 @@ var sourceAbout = map[string]string{
 	"internetdb": "Shodan's free InternetDB",
 	"iptoasn":    "iptoasn.com, kept in the cache folder",
 	"whois":      "ViewDNS reverse WHOIS",
+	"apisguru":   "APIs.guru spec directory",
+	"hunter":     "hunter.io, not hunter.how",
+	"hunterhow":  "hunter.how",
+	"searchapi":  "Google through searchapi.io",
+	"serply":     "Google through serply.io",
+	"tomba":      "tomba.io, <key>:<secret>",
 }
 
 // NewSourceInfo describes a source from whether it has a key and has to have one.

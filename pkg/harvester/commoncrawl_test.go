@@ -175,3 +175,80 @@ func TestCommonCrawlSource_RejectsUnusableRanges(t *testing.T) {
 		}
 	}
 }
+
+// The index sends one page unless asked for others, and answers 5xx in passing.
+func TestCommonCrawlSource_Pages(t *testing.T) {
+	var queries []string
+	failed := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "collinfo.json") {
+			_, _ = fmt.Fprintf(w, `[{"id":"CC-MAIN-1","cdx-api":"http://%s/big"},{"id":"CC-MAIN-0","cdx-api":"http://%s/none"}]`, r.Host, r.Host)
+			return
+		}
+		q := r.URL.Query()
+		switch page := q.Get("page"); {
+		case r.URL.Path == "/none":
+			w.WriteHeader(http.StatusNotFound)
+		case q.Get("showNumPages") != "":
+			queries = append(queries, "count")
+			_, _ = fmt.Fprint(w, `{"pages": 3, "pageSize": 5, "blocks": 12}`)
+		case page == "1" && !failed:
+			failed = true
+			w.WriteHeader(http.StatusGatewayTimeout)
+		default:
+			queries = append(queries, "page"+page)
+			for i := range ccPagedRows {
+				_, _ = fmt.Fprintf(w, `{"url":"https://example.com/%s/%d"}`+"\n", page, i)
+			}
+		}
+	}))
+	defer server.Close()
+
+	for _, tt := range []struct {
+		name       string
+		exhaustive bool
+		maxRows    int
+		want       string
+		limited    bool
+	}{
+		{"scan reads the first page", false, 0, "page", false},
+		{"exhaustive reads all", true, 0, "page count page1 page2", false},
+		{"row cap", true, 2 * ccPagedRows, "page count page1", true},
+	} {
+		queries, failed = nil, false
+		s := &CommonCrawlSource{client: server.Client(), indexURL: server.URL + "/collinfo.json",
+			collections: -1, exhaustive: tt.exhaustive, maxRows: tt.maxRows}
+		urls, limited := 0, false
+		for r := range s.Run(context.Background(), "example.com") {
+			switch {
+			case r.Error != nil:
+				t.Errorf("%s: %v", tt.name, r.Error)
+			case r.Limit != "":
+				limited = true
+			default:
+				urls++
+			}
+		}
+		if got := strings.Join(queries, " "); got != tt.want || limited != tt.limited {
+			t.Errorf("%s: asked %q (limited %v), want %q (%v)", tt.name, got, limited, tt.want, tt.limited)
+		}
+		if want := strings.Count(tt.want, "page") * ccPagedRows; urls != want {
+			t.Errorf("%s: %d URLs, want %d", tt.name, urls, want)
+		}
+	}
+}
+
+func TestCommonCrawlSource_ReportsServerErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "collinfo.json") {
+			_, _ = fmt.Fprintf(w, `[{"id":"CC-MAIN-1","cdx-api":"http://%s/index"}]`, r.Host)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer server.Close()
+	s := &CommonCrawlSource{client: server.Client(), indexURL: server.URL + "/collinfo.json", collections: 1}
+	if _, errs := drain(s.Run(context.Background(), "example.com")); len(errs) != 1 {
+		t.Errorf("errors = %v, want the 502", errs)
+	}
+}

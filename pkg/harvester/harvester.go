@@ -8,6 +8,8 @@ import (
 
 	"github.com/sourcegraph/conc"
 	"go.uber.org/zap"
+
+	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 // Built-in bounds, applied whenever an Options field is zero. They mirror the
@@ -45,6 +47,13 @@ type Options struct {
 	// before any cap: archived redirects and urlscan also name the page that led
 	// to the domain, or that it led to. A scan leaves this to its own scope.
 	OnlyDomain bool
+	// Exhaustive trades time for coverage. Sources read past the bounds that keep
+	// a scan's harvest phase short, and stylesheets and PDFs are kept: not worth a
+	// scan's request, but part of what is known about the domain.
+	Exhaustive bool
+	// Filter limits the sources that can apply it (CanFilter); leave the others
+	// out of a filtered harvest.
+	Filter CaptureFilter
 }
 
 // resolve turns the zero/negative convention into concrete bounds, where 0
@@ -67,6 +76,8 @@ func (o Options) resolve() Options {
 		// Passed through: its zero is a selection rule, not a bound.
 		CCCollections: o.CCCollections,
 		OnlyDomain:    o.OnlyDomain,
+		Exhaustive:    o.Exhaustive,
+		Filter:        o.Filter,
 	}
 }
 
@@ -74,6 +85,12 @@ func (o Options) resolve() Options {
 // the harvest's page size and row cap.
 type cdxTunable interface {
 	setCDXBounds(pageSize, maxRows int)
+}
+
+// exhaustiveSource is implemented by sources that read more under
+// Options.Exhaustive.
+type exhaustiveSource interface {
+	setExhaustive(bool)
 }
 
 // SourceError is one source's failure for one domain.
@@ -136,6 +153,12 @@ func (h *Harvester) WithOptions(o Options) *Harvester {
 	for _, s := range h.sources {
 		if t, ok := s.(cdxTunable); ok {
 			t.setCDXBounds(h.opts.CDXPageSize, h.opts.CDXMaxRows)
+		}
+		if f, ok := s.(filterableSource); ok {
+			f.setFilter(h.opts.Filter)
+		}
+		if e, ok := s.(exhaustiveSource); ok {
+			e.setExhaustive(h.opts.Exhaustive)
 		}
 		if cc, ok := s.(*CommonCrawlSource); ok {
 			cc.collections = h.opts.CCCollections
@@ -286,6 +309,9 @@ func (s *shaper) admit(domain, raw string) (string, bool) {
 	s.stats.Raw++
 
 	u, reason := normalizeURL(raw)
+	if reason == dropStatic && s.opts.Exhaustive && documentExtensions[utils.GetExtensionOfPath(u.Path)] {
+		reason = dropNone
+	}
 	switch reason {
 	case dropInvalid:
 		s.stats.Invalid++

@@ -48,7 +48,13 @@ type waybackClient struct {
 	// package default (see cdxBounds).
 	pageSize int
 	maxRows  int
+	// exhaustive with no row cap also lists what the filters below leave out.
+	exhaustive bool
+	filter     CaptureFilter
 }
+
+// errCDXRead is an index page cut off while it was read.
+var errCDXRead = errors.New("read response")
 
 func newWaybackClient(proxyURL ...string) *waybackClient {
 	var proxy string
@@ -86,6 +92,10 @@ func (c *waybackClient) fetch(ctx context.Context, domain string, results chan<-
 		return err
 	}
 
+	// URLs written in a body have no date, status or type to filter by.
+	if c.filter.Active() {
+		return err
+	}
 	// A later index page failing still leaves the rows earlier pages
 	// produced worth mining; the error is reported after.
 	c.mine(ctx, domain, rows, results, sourceName)
@@ -130,8 +140,17 @@ func (c *waybackClient) indexURL(domain string, pageSize int, resumeKey string, 
 	// timestamp, mimetype and statuscode ride along with the URL the index
 	// already returned: they cost nothing extra on the wire and they are what
 	// lets the mining pass replay a capture and skip the ones with no body.
-	apiURL := fmt.Sprintf("%s/cdx/search/cdx?url=*.%s/*&output=txt&fl=original,timestamp,mimetype,statuscode&collapse=urlkey&filter=%s&filter=%s",
-		c.baseURL, domain, url.QueryEscape(cdxStatusFilter), url.QueryEscape(cdxMimeExclusion))
+	apiURL := fmt.Sprintf("%s/cdx/search/cdx?url=*.%s/*&output=txt&fl=original,timestamp,mimetype,statuscode&collapse=urlkey", c.baseURL, domain)
+	if !c.exhaustive || c.maxRows >= 0 {
+		// What the caller says about statuses or types replaces the default.
+		if len(c.filter.MatchStatus)+len(c.filter.DropStatus) == 0 {
+			apiURL += "&filter=" + url.QueryEscape(cdxStatusFilter)
+		}
+		if len(c.filter.MatchMIME)+len(c.filter.DropMIME) == 0 {
+			apiURL += "&filter=" + url.QueryEscape(cdxMimeExclusion)
+		}
+	}
+	apiURL += c.filter.query(waybackCDX)
 	if !paged {
 		return apiURL
 	}
@@ -195,12 +214,21 @@ func (c *waybackClient) fetchIndex(ctx context.Context, domain string, results c
 		if page == 1 {
 			firstPage = make(map[string]struct{})
 		}
-		next, n, err := c.readIndexPage(ctx, apiURL, func(row cdxRow) (bool, error) {
-			if page == 1 {
-				firstPage[row.URL] = struct{}{}
-			}
-			return emit(row)
-		})
+		readPage := func() (string, int, error) {
+			return c.readIndexPage(ctx, apiURL, func(row cdxRow) (bool, error) {
+				if page == 1 {
+					firstPage[row.URL] = struct{}{}
+				}
+				return emit(row)
+			})
+		}
+		totalBefore, rowsBefore := total, len(rows)
+		next, n, err := readPage()
+		for try := 0; try < c.maxRetries && errors.Is(err, errCDXRead) && ctx.Err() == nil; try++ {
+			// Its rows are sent again; the harvester drops duplicates.
+			total, rows = totalBefore, rows[:rowsBefore]
+			next, n, err = readPage()
+		}
 		if err != nil {
 			if page == 1 || ctx.Err() != nil {
 				return rows, err
@@ -329,7 +357,7 @@ func (c *waybackClient) readIndexPage(ctx context.Context, apiURL string, emit f
 	}
 
 	if err := scanner.Err(); err != nil {
-		return "", n, fmt.Errorf("read response: %w", err)
+		return "", n, fmt.Errorf("%w: %w", errCDXRead, err)
 	}
 	return pending, n, nil
 }
@@ -585,7 +613,7 @@ func (c *waybackClient) fetchWithRetry(ctx context.Context, apiURL string) (*htt
 
 		// A 403 is the archive refusing the domain or the caller; asking again
 		// does not change it.
-		if resp.StatusCode == http.StatusTooManyRequests {
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
 			lastErr = &waybackAPIError{
 				StatusCode: resp.StatusCode,
 				Status:     resp.Status,
@@ -630,6 +658,9 @@ func (s *WaybackSource) setCDXBounds(pageSize, maxRows int) {
 		s.client.maxRows = -1
 	}
 }
+
+func (s *WaybackSource) setExhaustive(on bool)     { s.client.exhaustive = on }
+func (s *WaybackSource) setFilter(f CaptureFilter) { s.client.filter = f }
 
 func (s *WaybackSource) Name() string   { return "wayback" }
 func (s *WaybackSource) NeedsKey() bool { return false }
