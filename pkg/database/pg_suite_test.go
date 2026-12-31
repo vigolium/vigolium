@@ -92,6 +92,8 @@ var coreRepositoryScenarios = []struct {
 	{"SearchRawCorpus", scenarioSearchRawCorpus},
 	{"FindingAndSoftDedup", scenarioFindingAndSoftDedup},
 	{"SoftNotFoundFilter", scenarioSoftNotFoundFilter},
+	{"DuplicateLookupMatchesReference", scenarioDuplicateLookupMatchesReference},
+	{"DuplicateLookupReadsOnlyMatches", scenarioDuplicateLookupReadsOnlyMatches},
 }
 
 func TestCoreRepository_SQLite(t *testing.T) {
