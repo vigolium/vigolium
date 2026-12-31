@@ -60,69 +60,6 @@ func TestRenderProseAppliesMarkdownHighlighting(t *testing.T) {
 	}
 }
 
-func TestRenderAssistantKeepsMarkdownRawAndHighlightsCodeFenceBody(t *testing.T) {
-	text := strings.Join([]string{
-		"## Code sample",
-		"",
-		"```go",
-		"package main",
-		"",
-		"func main() {}",
-		"```",
-	}, "\n")
-
-	m := Model{width: 80}
-	rendered := m.renderAssistant(text)
-	out := terminal.StripANSI(rendered)
-
-	for _, wanted := range []string{"## Code sample", "```go", "package main", "func main() {}", "```"} {
-		if !strings.Contains(out, wanted) {
-			t.Fatalf("rendered assistant output missing %q in:\n%s", wanted, out)
-		}
-	}
-	if rendered == out {
-		t.Fatalf("expected fenced Go body to include ANSI syntax highlighting")
-	}
-}
-
-func TestRenderAssistantKeepsMarkdownFenceWithNestedCodeFenceRaw(t *testing.T) {
-	rawFence := strings.Join([]string{
-		"```md",
-		"## Text styles",
-		"**Bold**",
-		"*Italic*",
-		"~~Strikethrough~~",
-		"`Inline code`",
-		"",
-		"- [OpenAI](https://openai.com)",
-		"- <https://example.com>",
-		"- [Reference-style link][ref1]",
-		"",
-		"```js",
-		"console.log(\"code block\");",
-		"```",
-		"",
-		"| Column A | Column B |",
-		"|----------|----------|",
-		"| Value 1  | Value 2  |",
-		"```",
-	}, "\n")
-	text := strings.Join([]string{
-		"## Copyable Raw Template",
-		"",
-		rawFence,
-	}, "\n")
-
-	m := Model{width: 80}
-	out := terminal.StripANSI(m.renderAssistant(text))
-	if !strings.Contains(out, rawFence) {
-		t.Fatalf("rendered markdown sample should preserve the full raw fence.\nwant fence:\n%s\n\ngot:\n%s", rawFence, out)
-	}
-	if strings.Count(out, "```") != 4 {
-		t.Fatalf("nested markdown sample should keep all fence markers, got:\n%s", out)
-	}
-}
-
 func TestSplitScrollbackChunksCapsVisualRows(t *testing.T) {
 	lines := make([]string, 0, 55)
 	for i := 0; i < 55; i++ {

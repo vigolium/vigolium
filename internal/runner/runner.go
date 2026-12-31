@@ -602,8 +602,3 @@ func (r *Runner) IsPaused() bool {
 	}
 	return false
 }
-
-// ScanLogger returns the scan logger (may be nil if no repository is set).
-func (r *Runner) ScanLogger() *database.ScanLogger {
-	return r.scanLogger
-}

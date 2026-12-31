@@ -471,22 +471,6 @@ func TestServerQueueAccessor(t *testing.T) {
 	}
 }
 
-func TestDefaultServerConfig(t *testing.T) {
-	cfg := DefaultServerConfig()
-	if cfg.ServiceAddr != ":9002" {
-		t.Errorf("ServiceAddr = %q", cfg.ServiceAddr)
-	}
-	if cfg.ReadTimeout != 10*time.Second {
-		t.Errorf("ReadTimeout = %v", cfg.ReadTimeout)
-	}
-	if cfg.WriteTimeout != 0 {
-		t.Errorf("WriteTimeout = %v, want 0 (unlimited for SSE streams)", cfg.WriteTimeout)
-	}
-	if cfg.MaxUploadBytes != defaultMaxUploadBytes {
-		t.Errorf("MaxUploadBytes = %d, want %d", cfg.MaxUploadBytes, defaultMaxUploadBytes)
-	}
-}
-
 // -----------------------------------------------------------------------------
 // Auth handlers (pure logic, no live runtime)
 // -----------------------------------------------------------------------------

@@ -272,15 +272,6 @@ func (s *Server) Bind() error {
 	return nil
 }
 
-// ServiceAddr returns the address the API listener is bound to, or the
-// configured address before Bind.
-func (s *Server) ServiceAddr() string {
-	if s.serviceLn != nil {
-		return s.serviceLn.Addr().String()
-	}
-	return s.config.ServiceAddr
-}
-
 // Start starts the API server (and proxy if configured), binding first when
 // Bind was not called. Blocks until the server is stopped.
 func (s *Server) Start() error {

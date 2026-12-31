@@ -153,45 +153,6 @@ func buildOriginURL(scheme, host string, port int) string {
 	return fmt.Sprintf("%s://%s", scheme, host)
 }
 
-// buildKnownIssueScanTargetsFromPaths takes distinct path records from the DB and returns
-// deduplicated target URLs with path prefixes (last segment stripped).
-func buildKnownIssueScanTargetsFromPaths(paths []database.PathTarget) []string {
-	seen := make(map[string]struct{})
-	var targets []string
-
-	for _, p := range paths {
-		// Build host base URL
-		base := buildOriginURL(p.Scheme, p.Hostname, p.Port)
-
-		// Strip query string and fragment
-		path := p.Path
-		if idx := strings.IndexAny(path, "?#"); idx != -1 {
-			path = path[:idx]
-		}
-
-		// Normalize empty path to "/"
-		if path == "" {
-			path = "/"
-		}
-
-		// Strip last path segment: if path doesn't end with "/", remove everything after the last "/"
-		if !strings.HasSuffix(path, "/") {
-			if idx := strings.LastIndex(path, "/"); idx >= 0 {
-				path = path[:idx+1]
-			}
-		}
-
-		target := base + path
-		target = strings.TrimRight(target, "/")
-		if _, ok := seen[target]; !ok {
-			seen[target] = struct{}{}
-			targets = append(targets, target)
-		}
-	}
-
-	return targets
-}
-
 // buildKnownIssueScanHostTargets returns deduplicated host-level URLs (scheme://host[:port]/)
 // without path-prefix expansion. This is faster but provides less granular coverage.
 func buildKnownIssueScanHostTargets(paths []database.PathTarget) []string {

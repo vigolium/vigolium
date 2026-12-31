@@ -23,18 +23,6 @@ const (
 	IntentEvidence
 )
 
-// String names the intent.
-func (i OpenIntent) String() string {
-	switch i {
-	case IntentRead:
-		return "read"
-	case IntentEvidence:
-		return "evidence"
-	default:
-		return "write"
-	}
-}
-
 // serves reports whether a handle opened for i can be used for want. A writer
 // can read; an evidence handle is what --read-only forced for everything.
 func (i OpenIntent) serves(want OpenIntent) bool {

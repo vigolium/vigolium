@@ -913,14 +913,6 @@ func (e *Engine) TokenUsage() agenttypes.TokenUsage {
 	return e.tokenUsage
 }
 
-// ResetTokenUsage zeroes the accumulator. Useful for tests; production
-// callers get a fresh accumulator from NewEngine.
-func (e *Engine) ResetTokenUsage() {
-	e.tokenUsageMu.Lock()
-	e.tokenUsage = agenttypes.TokenUsage{}
-	e.tokenUsageMu.Unlock()
-}
-
 // InvalidateContextCache clears the context cache. Call after phases
 // that modify scan data (native scan, rescan).
 func (e *Engine) InvalidateContextCache() {

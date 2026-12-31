@@ -259,13 +259,6 @@ func resolveHygieneModules(opts *types.Options, settings *config.Settings) bool 
 	return hygieneModulesEnabled(intensity)
 }
 
-func (r *Runner) resolveHygieneModules() bool {
-	if r == nil {
-		return hygieneModulesEnabled("")
-	}
-	return resolveHygieneModules(r.options, r.settings)
-}
-
 // selectsHygieneModule reports whether an explicit module ID selection names at
 // least one hygiene module. `--module-tag hygiene` resolves to exact IDs for the
 // active category but leaves the passive category on the "all" sentinel, so
@@ -364,14 +357,6 @@ func aboveTier[T modules.Module](ceiling int) func(T) bool {
 	return func(m T) bool { return modules.ModuleTierRank(m.Tags()) > ceiling }
 }
 
-// filterHygieneModules drops modules tagged modules.TagHygiene and logs what was
-// suppressed. Shared by the active and passive filters; kind labels the log line.
-func filterHygieneModules[T modules.Module](r *Runner, mods []T, kind string) []T {
-	kept, dropped := partitionModules(mods, isHygiene[T])
-	logHygieneSuppressed(r.intensityLabel(), kind, dropped)
-	return kept
-}
-
 func logHygieneSuppressed(intensity, kind string, dropped []string) {
 	if len(dropped) > 0 {
 		zap.L().Info(kind+" hardening-advisory modules suppressed (use --intensity deep, --module-tag hygiene, or dynamic-assessment.hygiene_modules)",
@@ -390,15 +375,6 @@ func (r *Runner) intensityLabel() string {
 	return r.options.Intensity
 }
 
-// filterModulesByTier drops modules whose tier rank exceeds the ceiling and logs
-// what was deferred. It is shared by the active and passive filters (both element
-// types embed modules.Module); kind labels the log line ("Active"/"Passive").
-func filterModulesByTier[T modules.Module](r *Runner, mods []T, ceiling int, kind string) []T {
-	kept, dropped := partitionModules(mods, aboveTier[T](ceiling))
-	logTierDeferred(r.intensityLabel(), kind, ceiling, dropped)
-	return kept
-}
-
 func logTierDeferred(intensity, kind string, ceiling int, dropped []string) {
 	if len(dropped) > 0 {
 		zap.L().Info(kind+" modules deferred by intensity tier",
@@ -409,14 +385,6 @@ func logTierDeferred(intensity, kind string, ceiling int, dropped []string) {
 	}
 }
 
-// filterRiskHighModules drops modules tagged modules.TagRiskHigh and logs what
-// was withheld. Shared by the active and passive filters; kind labels the log.
-func filterRiskHighModules[T modules.Module](r *Runner, mods []T, kind string) []T {
-	kept, dropped := partitionModules(mods, isRiskHigh[T])
-	logRiskWithheld(r.intensityLabel(), kind, dropped)
-	return kept
-}
-
 func logRiskWithheld(intensity, kind string, dropped []string) {
 	if len(dropped) > 0 {
 		zap.L().Info(kind+" risk:high modules withheld (use --intensity deep, --allow-risky-payloads, or -m <id>)",
@@ -424,20 +392,4 @@ func logRiskWithheld(intensity, kind string, dropped []string) {
 			zap.Int("withheld", len(dropped)),
 			zap.Strings("ids", dropped))
 	}
-}
-
-// filterActiveModulesByTier drops active modules whose tier rank exceeds the ceiling.
-func (r *Runner) filterActiveModulesByTier(mods []modules.ActiveModule, ceiling int) []modules.ActiveModule {
-	return filterModulesByTier(r, mods, ceiling, "Active")
-}
-
-// filterActiveHygieneModules drops active hardening-advisory modules.
-func (r *Runner) filterActiveHygieneModules(mods []modules.ActiveModule) []modules.ActiveModule {
-	return filterHygieneModules(r, mods, "Active")
-}
-
-// filterPassiveHygieneModules drops passive hardening-advisory modules. Most of
-// the family is passive, so unlike the tier gate this one does real work.
-func (r *Runner) filterPassiveHygieneModules(mods []modules.PassiveModule) []modules.PassiveModule {
-	return filterHygieneModules(r, mods, "Passive")
 }

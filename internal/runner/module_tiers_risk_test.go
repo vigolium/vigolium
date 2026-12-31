@@ -119,3 +119,11 @@ func TestGetModulesToExecute_RiskHighGate(t *testing.T) {
 		}
 	}
 }
+
+// filterRiskHighModules drops modules tagged modules.TagRiskHigh and logs what
+// was withheld. Shared by the active and passive filters; kind labels the log.
+func filterRiskHighModules[T modules.Module](r *Runner, mods []T, kind string) []T {
+	kept, dropped := partitionModules(mods, isRiskHigh[T])
+	logRiskWithheld(r.intensityLabel(), kind, dropped)
+	return kept
+}

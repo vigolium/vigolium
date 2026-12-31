@@ -427,3 +427,43 @@ func TestCostliestModulesAreHeavyTier(t *testing.T) {
 		}
 	}
 }
+
+func (r *Runner) resolveHygieneModules() bool {
+	if r == nil {
+		return hygieneModulesEnabled("")
+	}
+	return resolveHygieneModules(r.options, r.settings)
+}
+
+// filterHygieneModules drops modules tagged modules.TagHygiene and logs what was
+// suppressed. Shared by the active and passive filters; kind labels the log line.
+func filterHygieneModules[T modules.Module](r *Runner, mods []T, kind string) []T {
+	kept, dropped := partitionModules(mods, isHygiene[T])
+	logHygieneSuppressed(r.intensityLabel(), kind, dropped)
+	return kept
+}
+
+// filterModulesByTier drops modules whose tier rank exceeds the ceiling and logs
+// what was deferred. It is shared by the active and passive filters (both element
+// types embed modules.Module); kind labels the log line ("Active"/"Passive").
+func filterModulesByTier[T modules.Module](r *Runner, mods []T, ceiling int, kind string) []T {
+	kept, dropped := partitionModules(mods, aboveTier[T](ceiling))
+	logTierDeferred(r.intensityLabel(), kind, ceiling, dropped)
+	return kept
+}
+
+// filterActiveModulesByTier drops active modules whose tier rank exceeds the ceiling.
+func (r *Runner) filterActiveModulesByTier(mods []modules.ActiveModule, ceiling int) []modules.ActiveModule {
+	return filterModulesByTier(r, mods, ceiling, "Active")
+}
+
+// filterActiveHygieneModules drops active hardening-advisory modules.
+func (r *Runner) filterActiveHygieneModules(mods []modules.ActiveModule) []modules.ActiveModule {
+	return filterHygieneModules(r, mods, "Active")
+}
+
+// filterPassiveHygieneModules drops passive hardening-advisory modules. Most of
+// the family is passive, so unlike the tier gate this one does real work.
+func (r *Runner) filterPassiveHygieneModules(mods []modules.PassiveModule) []modules.PassiveModule {
+	return filterHygieneModules(r, mods, "Passive")
+}

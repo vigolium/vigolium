@@ -74,6 +74,9 @@ func (c wafBlockClassifier) IsHostBlock(host string, status int, header nethttp.
 	return true
 }
 
+// runDiscoveryPhase ingests all input into the database without running modules.
+// It combines the original input source with deparos content discovery (if enabled),
+// expanding deparos targets with hosts discovered by prior phases (ExternalHarvest, Spidering).
 func (r *Runner) runDiscoveryPhase(ctx context.Context, infra *phaseInfra) error {
 	phaseStart := time.Now()
 

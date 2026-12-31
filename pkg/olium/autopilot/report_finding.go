@@ -314,9 +314,6 @@ func ComposeDescription(title, description, remediation string) string {
 	return composeDescription(title, description, remediation)
 }
 
-// ExtractHostname is the exported form of extractHostname.
-func ExtractHostname(rawURL string) string { return extractHostname(rawURL) }
-
 // Truncate is the exported form of truncate.
 func Truncate(s string, max int) string { return truncate(s, max) }
 

@@ -94,33 +94,6 @@ func registerStatelessRootFlag(cmd *cobra.Command) {
 // keeps resolving to the root persistent flag, bound to the same variable.
 const statelessShorthandFlag = "stateless-shorthand"
 
-// addStatelessShorthand gives cmd and every subcommand a local -S (bound to
-// globalStateless, like --stateless) when the letter is free, so it means one
-// thing everywhere.
-//
-// Not the root persistent flag, which is long-only: a shorthand there would
-// collide with the commands that still bind -S themselves, and pflag resolves
-// that by panicking at startup rather than by shadowing. Registering per command
-// is what lets those keep theirs while every other command accepts the letter.
-//
-// One structural guard, no exemption list: the letter is free unless the
-// command, or a persistent flag it inherits, already binds it. That covers the
-// commands with their own -S/--stateless and the `server`/`ingest` retired
-// --scan-on-receive tombstone, and self-heals when the tombstone is finally
-// removed. Inherited flags are read from the ancestors' PersistentFlags rather
-// than from the command's merged flagset, so the guard never depends on whether
-// cobra has merged them yet. A name-keyed exemption list would rot in both
-// directions: rename a command and it silently stops matching; add a third -S
-// owner and the two mechanisms disagree about which is authoritative.
-//
-// On a read command -S is meaningful (read --db with project scoping off);
-// elsewhere it is a documented no-op. Both beat "unknown shorthand flag", which
-// exits non-zero with no output — a control that looks live and can only ever
-// report nothing. Idempotent: a second walk finds the letter taken everywhere.
-func addStatelessShorthand(root *cobra.Command) {
-	walkTree(root, addStatelessShorthandTo)
-}
-
 // addStatelessShorthandTo is addStatelessShorthand for one command.
 func addStatelessShorthandTo(c *cobra.Command) {
 	if shorthandTaken(c, "S") {

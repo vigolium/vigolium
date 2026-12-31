@@ -97,20 +97,6 @@ type ReportRenderFunc func(ctx context.Context, db *database.DB, format, outputP
 // remain capped at 4 MB by that middleware.
 const defaultMaxUploadBytes = 512 << 20 // 512 MiB
 
-func DefaultServerConfig() ServerConfig {
-	return ServerConfig{
-		ServiceAddr: ":9002",
-		ReadTimeout: 10 * time.Second,
-		// WriteTimeout stays 0 (unlimited) so SSE agent/audit streams aren't
-		// severed mid-flight; see the ServerConfig.WriteTimeout doc.
-		WriteTimeout:       0,
-		IdleTimeout:        120 * time.Second,
-		ShutdownTimeout:    30 * time.Second,
-		MaxUploadBytes:     defaultMaxUploadBytes,
-		CORSAllowedOrigins: "",
-	}
-}
-
 // --- Auth Types ---
 
 // LoginRequest is the request body for POST /api/auth/login.
@@ -761,42 +747,6 @@ type AgentBYOK struct {
 // the resolver / staging path when the request doesn't carry any creds.
 func (b AgentBYOK) IsZero() bool {
 	return b.APIKey == "" && b.OAuthToken == "" && b.OAuthCredFile == "" && b.OAuthCredJSON == ""
-}
-
-// AgentAuditDriverRequest is the request body for POST /api/agent/run/audit.
-// Mirrors the autopilot request shape for the fields audit actually consumes
-// (source, intensity/mode, platform, timeout, diff context, scoping, streaming).
-type AgentAuditDriverRequest struct {
-	Source        string   `json:"source,omitempty"`         // local path, git URL, gs:// archive, or local archive (required)
-	Target        string   `json:"target,omitempty"`         // optional target URL — stored on the run row for cross-referencing scans
-	Intensity     string   `json:"intensity,omitempty"`      // quick | balanced (default) | deep — bundles mode + timeout + commit_depth
-	Mode          string   `json:"mode,omitempty"`           // explicit audit mode: lite, balanced, scan, deep, mock, revisit, reinvest, confirm, merge, diff, status (overrides intensity)
-	Modes         []string `json:"modes,omitempty"`          // mode chain run back-to-back via audit's native --modes (e.g. ["deep","refresh","confirm"]); overrides mode/intensity, stops on first non-complete
-	Platform      string   `json:"platform,omitempty"`       // claude | codex (default: from settings, then claude)
-	Agent         string   `json:"agent,omitempty"`          // alias for platform — accepted for parity with the CLI flag
-	Timeout       string   `json:"timeout,omitempty"`        // Go duration string; overrides intensity preset (quick=1h, balanced=6h, deep=12h)
-	Diff          string   `json:"diff,omitempty"`           // focus on changed code: PR URL, git ref range, or HEAD~N
-	LastCommits   int      `json:"last_commits,omitempty"`   // focus on last N commits (shorthand for diff HEAD~N)
-	CommitDepth   int      `json:"commit_depth,omitempty"`   // git clone --depth when source is a git URL; overrides intensity preset (quick/balanced=1, deep=0)
-	Files         []string `json:"files,omitempty"`          // specific files to focus on
-	Stream        bool     `json:"stream,omitempty"`         // enable SSE streaming of agent output
-	UploadResults bool     `json:"upload_results,omitempty"` // upload session bundle to cloud storage on completion
-	ProjectUUID   string   `json:"project_uuid,omitempty"`   // project UUID for data scoping
-	ScanUUID      string   `json:"scan_uuid,omitempty"`      // optional scan UUID
-
-	// AgentBYOK fields (api_key, oauth_token, oauth_cred_file, oauth_cred_json)
-	// are accepted at the top level of the request body via JSON field
-	// promotion. See AgentBYOK doc for resolution semantics.
-	AgentBYOK
-}
-
-// EffectivePlatform resolves the platform field, accepting the legacy `agent`
-// alias used by the CLI flag (`--agent claude|codex`).
-func (r AgentAuditDriverRequest) EffectivePlatform() string {
-	if r.Platform != "" {
-		return r.Platform
-	}
-	return r.Agent
 }
 
 // AgentAuditRequest is the request body for POST /api/agent/run/audit.
