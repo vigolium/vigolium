@@ -164,7 +164,10 @@ func Run(ctx context.Context, cfg Config) error {
 	// Narrow nuclei's own knobs to the per-host verdict the limiter has already
 	// reached, so a CDN-fronted host makes this phase open narrow from its first
 	// request instead of bursting the edge into a rate-based block.
+	fullRate := cfg.RateLimit
 	cfg.Concurrency, cfg.RateLimit = pacedFor(allTargets, cfg.Edge.HostLimit, cfg.Concurrency, cfg.RateLimit)
+	ramp := newRateRamp(cfg.Edge, allTargets, cfg.RateLimit, fullRate)
+	cfg.Edge.Probe = ramp.sparingRaisedRate(cfg.Edge.Probe)
 
 	// Create a properly initialized logger for nuclei to avoid nil pointer
 	// panics from the bare default logger in nuclei's DefaultOptions().
@@ -284,6 +287,7 @@ func Run(ctx context.Context, cfg Config) error {
 		if err != nil {
 			return fmt.Errorf("knownissuescan: failed to create nuclei engine: %w", err)
 		}
+		ramp.attach(scanCtx, ne)
 		// Re-probe while the scan runs: a host that starts filtering mid-phase is
 		// the case the pre-flight cannot catch, and the one that silently hollows
 		// out the results. Each probe rides the shared requester, so the operator

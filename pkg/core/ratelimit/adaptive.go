@@ -69,6 +69,19 @@ func (h *HostRateLimiter) CurrentLimit(host string) (limit int, ceiling int) {
 	return int(entry.limit.Load()), h.ceilingPerHost
 }
 
+// Cautioned reports whether host gave a reason to stay slow: a CDN/WAF edge was
+// fingerprinted, or it blocked, throttled or shed a request. A host held low only
+// by PreArmLocalTarget, which has answered cleanly since, is not cautioned: its
+// limit is a slow start, not a verdict. Like CurrentLimit, it never creates an
+// entry.
+func (h *HostRateLimiter) Cautioned(host string) bool {
+	if h == nil || host == "" {
+		return false
+	}
+	entry := h.existing(host)
+	return entry != nil && entry.cautioned.Load()
+}
+
 // PreArmable reports whether PreArm can throttle a host — true only when hosts use
 // adaptive token pools (plain Adaptive or WafAutoArm) AND proactive pacing has not
 // been disabled (--no-waf-pacing). It lets a caller skip the per-response edge
@@ -110,6 +123,9 @@ func (h *HostRateLimiter) PreArm(host, vendor string) {
 	entry := h.getOrCreateEntry(shard, host)
 	if entry.tokens == nil {
 		return
+	}
+	if vendor != PreArmVendorLocal {
+		entry.cautioned.Store(true)
 	}
 	if !entry.preArmed.CompareAndSwap(false, true) {
 		return // already pre-armed for this entry lifetime
@@ -262,6 +278,10 @@ func (h *HostRateLimiter) Feedback(host string, o FeedbackOutcome) {
 	}
 	if entry == nil || entry.tokens == nil {
 		return
+	}
+
+	if wafBlocked || statusCode == 429 || statusCode == 503 {
+		entry.cautioned.Store(true)
 	}
 
 	// A confirmed WAF block (or a server throttle) arms this host's AIMD control

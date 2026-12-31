@@ -87,6 +87,10 @@ type hostEntry struct {
 	// pinned at full rate.
 	preArmed atomic.Bool
 
+	// cautioned records, for the entry's lifetime, that the host sits behind a
+	// CDN/WAF edge or has blocked or throttled a request (see Cautioned).
+	cautioned atomic.Bool
+
 	// resets counts consecutive connection resets since the host's last
 	// answer; resetStormThreshold of them arm AIMD like a WAF block.
 	resets atomic.Int32

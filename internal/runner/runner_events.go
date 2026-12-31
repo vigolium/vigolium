@@ -1009,6 +1009,7 @@ func (r *Runner) knownIssueScanEdge(infra *phaseInfra) knownissuescan.Edge {
 	if infra.hostLimiter != nil {
 		limiter := infra.hostLimiter
 		edge.HostLimit = limiter.CurrentLimit
+		edge.Cautioned = limiter.Cautioned
 	}
 	return edge
 }
