@@ -48,6 +48,9 @@ const (
 	DefaultMaxSelectionFields = 6
 	// maxLiteralDepth bounds recursive input-object literal rendering.
 	maxLiteralDepth = 4
+	// maxLiteralValues bounds the values in one argument literal. A schema is
+	// server-controlled, and n required fields per input type render n^depth.
+	maxLiteralValues = 1000
 	// maxSelectionDepth bounds nested selection sets (object → object → …).
 	maxSelectionDepth = 3
 )
