@@ -79,7 +79,9 @@ func TestWebSearch(t *testing.T) {
 	assert.Len(t, res.Items, 1)
 
 	// No results is an answer; a bot check is not.
-	res = webSearch(t, "q", "bing", 1, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "<p>There are no results for q</p>") })
+	res = webSearch(t, "q", "bing", 1, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, "<p>There are no results for q</p>")
+	})
 	assert.Empty(t, res.Errors)
 	for _, body := range []string{"Our systems have detected unusual traffic from your computer network", "<script>x='no results found'</script>", ""} {
 		res = webSearch(t, "q", "google", 1, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) })
