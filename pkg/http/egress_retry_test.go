@@ -1,8 +1,11 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,6 +185,44 @@ func TestRequester_RedirectHopTakesToken(t *testing.T) {
 	}
 	if lim.Tokens() > 0.01 {
 		t.Fatal("the redirect hop did not take a token")
+	}
+}
+
+// A hop to another host is paced as traffic to that host.
+func TestRequester_RedirectHopPacedAsItsServer(t *testing.T) {
+	to := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer to.Close()
+	hop := strings.Replace(to.URL, "127.0.0.1", "localhost", 1)
+	from := httptest.NewServer(http.RedirectHandler(hop, http.StatusFound))
+	defer from.Close()
+
+	opts := types.DefaultOptions()
+	opts.RedirectMode = RedirectModeAny
+	if err := network.Init(opts); err != nil {
+		t.Fatalf("network.Init: %v", err)
+	}
+	t.Cleanup(network.Close)
+	var paced []string
+	r, err := NewRequester(opts, &services.Services{Options: opts,
+		ServerRates: egress.NewServerRates(100, func(_ context.Context, host string) []string {
+			paced = append(paced, host)
+			return []string{host}
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.CloseIdleConnections)
+	in, err := httpmsg.GetRawRequestFromURL(from.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, _, err := r.Execute(in, Options{NoClustering: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Close()
+	if !slices.Equal(paced, []string{"127.0.0.1", "localhost"}) {
+		t.Fatalf("paced as %v, want 127.0.0.1 then localhost", paced)
 	}
 }
 

@@ -1,5 +1,5 @@
 // Package egress is the single admission point for scan traffic aimed at a
-// target: the global request-rate token bucket, the per-host concurrency slot,
+// target: the request-rate token buckets, the per-host concurrency slot,
 // the dead-host breaker and the wire-attempt counter, applied in one order by
 // one type.
 //
@@ -64,7 +64,10 @@ const (
 // Config names the shared components a Gate applies. Any of them may be nil,
 // which switches that check off.
 type Config struct {
-	Rate    *rate.Limiter
+	// Rate paces every attempt together.
+	Rate *rate.Limiter
+	// Servers also paces the attempts to each server.
+	Servers *ServerRates
 	Hosts   *ratelimit.HostRateLimiter
 	Breaker *hosterrors.Cache
 }
@@ -107,7 +110,7 @@ func (g *Gate) With(cfg Config) *Gate {
 	return &view
 }
 
-// WithRate returns a view of g that takes its tokens from l instead (nil =
+// WithRate returns a view of g that takes its tokens from l alone (nil =
 // unpaced), sharing g's host slots, breaker and counter. Discovery uses it: its
 // pace is its own (DiscoveryRateLimit) but its hosts are the scan's.
 func (g *Gate) WithRate(l *rate.Limiter) *Gate {
@@ -116,6 +119,7 @@ func (g *Gate) WithRate(l *rate.Limiter) *Gate {
 	}
 	cfg := g.cfg
 	cfg.Rate = l
+	cfg.Servers = nil
 	return g.With(cfg)
 }
 
@@ -169,23 +173,32 @@ func (g *Gate) count(n int64) {
 	}
 }
 
+// waitRate waits for the tokens one attempt to host costs.
+func (g *Gate) waitRate(ctx context.Context, host string) error {
+	switch {
+	case g.cfg.Servers != nil:
+		return g.cfg.Servers.wait(ctx, host, g.cfg.Rate)
+	case g.cfg.Rate != nil:
+		return g.cfg.Rate.Wait(ctx)
+	}
+	return nil
+}
+
 // Token takes one rate token and counts one attempt, without a host slot. A
 // followed redirect hop uses it: the hop is another request on the wire, but
 // the original request's slot is still held.
 //
-// The hop is charged to the scan-wide request budget only: it carries no host
-// key here, so a per-host limit does not see it.
-func (g *Gate) Token(ctx context.Context) error {
+// The hop is paced as traffic to host, but charged to the scan-wide request
+// budget only, so --max-requests-per-host does not see it.
+func (g *Gate) Token(ctx context.Context, host string) error {
 	if g == nil {
 		return nil
 	}
 	if err := g.budget.check(hostBudget{}); err != nil {
 		return err
 	}
-	if g.cfg.Rate != nil {
-		if err := g.cfg.Rate.Wait(ctx); err != nil {
-			return err
-		}
+	if err := g.waitRate(ctx, host); err != nil {
+		return err
 	}
 	if err := g.budget.take(hostBudget{}); err != nil {
 		return err
@@ -250,10 +263,8 @@ func (g *Gate) acquire(ctx context.Context, t target, lane Lane) (Release, bool,
 	if err := g.budget.check(hb); err != nil {
 		return nil, false, err
 	}
-	if g.cfg.Rate != nil {
-		if err := g.cfg.Rate.Wait(ctx); err != nil {
-			return nil, false, err
-		}
+	if err := g.waitRate(ctx, t.host); err != nil {
+		return nil, false, err
 	}
 
 	if hosts := g.cfg.Hosts; hosts != nil && t.host != "" {

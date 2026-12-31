@@ -182,10 +182,10 @@ func TestBudget_TokenAndCount(t *testing.T) {
 	b := NewBudget(2, 1)
 	g := New(Config{}).WithBudget(b)
 	g.Count(1)
-	if err := g.Token(context.Background()); err != nil {
+	if err := g.Token(context.Background(), "h"); err != nil {
 		t.Fatalf("Token within budget: %v", err)
 	}
-	if err := g.Token(context.Background()); !errors.Is(err, ErrBudgetExhausted) {
+	if err := g.Token(context.Background(), "h"); !errors.Is(err, ErrBudgetExhausted) {
 		t.Fatalf("Token over budget = %v", err)
 	}
 	g.Count(1) // already on the wire: counted, not refused

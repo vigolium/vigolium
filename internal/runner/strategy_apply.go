@@ -231,6 +231,7 @@ func ApplyScanStrategy(settings *config.Settings, opts *types.Options, req Strat
 			if !req.Explicit.RateLimit {
 				pace.RateLimit = config.NarrowPace(pace.RateLimit, ceiling.RateLimit)
 				opts.RateLimit = pace.RateLimit
+				pace.RateLimitChosen = pace.RateLimitChosen || ceiling.RateLimit > 0
 			}
 			if !req.Explicit.MaxPerHost {
 				pace.MaxPerHost = config.NarrowPace(pace.MaxPerHost, ceiling.MaxPerHost)
@@ -301,6 +302,7 @@ func ApplyScanPace(settings *config.Settings, opts *types.Options, explicit Expl
 	if !explicit.RateLimit && pace.RateLimit > 0 {
 		opts.RateLimit = pace.RateLimit
 	}
+	opts.RateLimitPerServer = !explicit.RateLimit && !pace.RateLimitChosen && opts.RateLimit > 0
 	if !explicit.MaxRequests && pace.MaxRequests > 0 {
 		opts.MaxRequests = pace.MaxRequests
 	}

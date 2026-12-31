@@ -41,6 +41,7 @@ require (
 	github.com/olekukonko/tablewriter v1.1.5
 	github.com/pkg/errors v0.9.1
 	github.com/pquerna/otp v1.5.0
+	github.com/projectdiscovery/cdncheck v1.4.0
 	github.com/projectdiscovery/fastdialer v0.6.4
 	github.com/projectdiscovery/gologger v1.1.77
 	github.com/projectdiscovery/interactsh v1.4.1
@@ -373,7 +374,6 @@ require (
 	github.com/praetorian-inc/fingerprintx v1.1.19 // indirect
 	github.com/projectdiscovery/asnmap v1.2.0 // indirect
 	github.com/projectdiscovery/blackrock v0.0.4 // indirect
-	github.com/projectdiscovery/cdncheck v1.4.0 // indirect
 	github.com/projectdiscovery/clistats v0.1.11 // indirect
 	github.com/projectdiscovery/dsl v0.9.4 // indirect
 	github.com/projectdiscovery/fasttemplate v0.0.2 // indirect

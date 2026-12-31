@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"math"
+	neturl "net/url"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ type planEstimateInput struct {
 	records int64
 	// sample is the insertion-point sample over those records.
 	sample database.InsertionPointSample
+	// rate is the requests per second to the target hosts together
+	// (0 = the plan's rate limit).
+	rate int64
 }
 
 // Estimator constants. Heuristics, documented in the basis strings.
@@ -58,6 +62,24 @@ const (
 	estKnownIssueHigh = 3000
 )
 
+// planRate is the requests per second the scan can send to the target hosts.
+func planRate(opts *types.Options, targets []string) int64 {
+	perServer, total := effectiveRateLimit(opts), totalRateLimit(opts)
+	if total == 0 {
+		return int64(perServer)
+	}
+	hosts := map[string]bool{}
+	for _, t := range targets {
+		if u, err := neturl.Parse(t); err == nil {
+			hosts[strings.ToLower(u.Hostname())] = true
+		}
+	}
+	if len(hosts) == 0 { // stored records, whose hosts are not counted
+		return int64(total)
+	}
+	return int64(min(total, perServer*len(hosts)))
+}
+
 // tierPayloadFactor is the high-side requests per module × insertion point at
 // a tier ceiling.
 func tierPayloadFactor(ceiling string) int64 {
@@ -76,6 +98,9 @@ func tierPayloadFactor(ceiling string) int64 {
 func estimatePlan(p *scanplan.Plan, in planEstimateInput) scanplan.Estimate {
 	est := scanplan.Estimate{ByPhase: map[string]scanplan.PhaseEstimate{}, Confidence: scanplan.ConfidenceRough}
 	T := in.targets
+	if in.rate == 0 {
+		in.rate = int64(p.Budgets.RateLimit)
+	}
 	ip := estDefaultInsertionPoints
 	ipBasis := fmt.Sprintf("%.0f insertion points/record (default)", ip)
 	if in.sample.Records > 0 {
@@ -111,8 +136,8 @@ func estimatePlan(p *scanplan.Plan, in planEstimateInput) scanplan.Estimate {
 	// else the sum of the phases' own ceilings when every sending phase has
 	// one.
 	switch {
-	case p.Budgets.RateLimit > 0 && p.Budgets.ScanMaxDurationMS > 0:
-		c := int64(p.Budgets.RateLimit) * p.Budgets.ScanMaxDurationMS / 1000
+	case in.rate > 0 && p.Budgets.ScanMaxDurationMS > 0:
+		c := in.rate * p.Budgets.ScanMaxDurationMS / 1000
 		est.CeilingByPace = &c
 	case ceilingKnown && ceilingSum > 0:
 		c := ceilingSum
@@ -126,6 +151,9 @@ func estimatePlan(p *scanplan.Plan, in planEstimateInput) scanplan.Estimate {
 	basis = append(basis, ipBasis)
 	if est.CeilingByPace != nil {
 		basis = append(basis, fmt.Sprintf("pace ceiling %d requests (rate limit × time budget; the only hard number)", *est.CeilingByPace))
+		if total := totalRateLimit(in.opts); total > 0 {
+			basis = append(basis, fmt.Sprintf("rate limit %d req/s for the target hosts (%d per server, %d in all)", in.rate, p.Budgets.RateLimit, total))
+		}
 	}
 
 	// --max-requests: the total never exceeds it, and the plan names the
@@ -167,8 +195,8 @@ func estimateDuration(p *scanplan.Plan, in planEstimateInput, est scanplan.Estim
 		if !ok || !ph.Enabled {
 			continue
 		}
-		rate := int64(p.Budgets.RateLimit)
-		if ph.Pace != nil && ph.Pace.RateLimit > 0 {
+		rate := in.rate
+		if ph.Pace != nil && ph.Pace.RateLimit > 0 && ph.Pace.RateLimit != p.Budgets.RateLimit {
 			rate = int64(ph.Pace.RateLimit)
 		}
 		if rate <= 0 {
@@ -186,8 +214,8 @@ func estimateDuration(p *scanplan.Plan, in planEstimateInput, est scanplan.Estim
 		low += pl
 		high += ph2
 	}
-	if est.ClampedTo != nil && p.Budgets.RateLimit > 0 {
-		high = min(high, *est.ClampedTo*1000/int64(p.Budgets.RateLimit))
+	if est.ClampedTo != nil && in.rate > 0 {
+		high = min(high, *est.ClampedTo*1000/in.rate)
 	}
 	basis := []string{"estimated requests ÷ rate limit per phase"}
 	if unpaced {
@@ -358,8 +386,8 @@ func phasePaceCeiling(p *scanplan.Plan, ph scanplan.Phase, in planEstimateInput,
 	if !ph.SendsTarget || ph.Budget == nil {
 		return nil
 	}
-	rate := int64(p.Budgets.RateLimit)
-	if ph.Pace != nil && ph.Pace.RateLimit > 0 {
+	rate := in.rate
+	if ph.Pace != nil && ph.Pace.RateLimit > 0 && ph.Pace.RateLimit != p.Budgets.RateLimit {
 		rate = int64(ph.Pace.RateLimit)
 	}
 	switch NativePhase(ph.ID) {

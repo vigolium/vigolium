@@ -30,6 +30,11 @@ type Services struct {
 	// token bucket governs the whole scan.
 	RateLimiter *rate.Limiter
 
+	// ServerRates, when non-nil, also paces each server on its own, and
+	// RateLimiter is then the ceiling over all of them. The runner sets it when
+	// nobody chose a rate (Options.RateLimitPerServer).
+	ServerRates *egress.ServerRates
+
 	// HostErrors tracks host failures for circuit breaking
 	HostErrors *hosterrors.Cache
 
@@ -90,7 +95,7 @@ func (s *Services) EgressGate() *egress.Gate {
 	if s == nil {
 		return egress.New(egress.Config{})
 	}
-	cfg := egress.Config{Rate: s.RateLimiter, Hosts: s.HostLimiter, Breaker: s.HostErrors}
+	cfg := egress.Config{Rate: s.RateLimiter, Servers: s.ServerRates, Hosts: s.HostLimiter, Breaker: s.HostErrors}
 	if s.Egress == nil {
 		return egress.New(cfg)
 	}

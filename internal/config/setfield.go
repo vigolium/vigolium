@@ -168,6 +168,9 @@ func commitRaw(raw map[string]any, settings *Settings, key string) error {
 	}
 	carryUnserialized(reflect.ValueOf(&candidate).Elem(), reflect.ValueOf(settings).Elem())
 	*settings = candidate
+	if key == "scanning_pace.rate_limit" {
+		settings.ScanningPace.RateLimitChosen = true
+	}
 	return nil
 }
 

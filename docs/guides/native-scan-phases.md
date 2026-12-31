@@ -412,7 +412,7 @@ Override concurrency and rate limits for individual phases using the config file
 ```yaml
 scanning_pace:
   concurrency: 50
-  rate_limit: 100
+  rate_limit: 100    # one limit for the whole scan
 
   discovery:
     concurrency: 100

@@ -457,6 +457,11 @@ type Options struct {
 	// ask for this rate" can no longer be read off the value.
 	RateLimitExplicitlySet bool
 
+	// RateLimitPerServer applies RateLimit to each server on its own, under a
+	// higher limit for the whole scan, instead of to the whole scan. The runner's pace resolution sets it when RateLimit is
+	// the built-in default, chosen by no flag, config, profile or strategy.
+	RateLimitPerServer bool
+
 	// RateLimit is the global outbound requests-per-second cap for native scanning.
 	// It carries the documented 100 rps default when --rate-limit is not typed
 	// (see RateLimitExplicitlySet), so the cap is on by default; 0 means unlimited.
