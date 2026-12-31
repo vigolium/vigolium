@@ -38,28 +38,28 @@ func newIngestProxy(addr string, db *database.DB, repo *database.Repository, rw 
 		repo:         repo,
 		recordWriter: rw,
 		settings:     settings,
-		transport:    &http.Transport{},
+		transport:    newProxyUpstream(func() *http.Transport { return &http.Transport{} }),
 		scopeFor:     scopeFor,
 		projectUUID:  database.DefaultProjectUUID,
 		mitmCA:       mitmCA,
 	}
 
 	if mitmCA != nil {
-		handler.upstreamTransport = &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				// #nosec G402 — verification is on by default; only skipped when
-				// the operator explicitly passes --proxy-insecure.
-				InsecureSkipVerify: upstreamInsecure,
-				NextProtos:         []string{"http/1.1"}, // keep upstream HTTP/1.1
-			},
-			ForceAttemptHTTP2:     false,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: time.Second,
-		}
+		handler.upstreamTransport = newProxyUpstream(func() *http.Transport {
+			return &http.Transport{
+				Proxy: http.ProxyFromEnvironment,
+				TLSClientConfig: &tls.Config{
+					MinVersion: tls.VersionTLS12,
+					// #nosec G402 — verification is on by default; only skipped when
+					// the operator explicitly passes --proxy-insecure.
+					InsecureSkipVerify: upstreamInsecure,
+					NextProtos:         []string{"http/1.1"}, // keep upstream HTTP/1.1
+				},
+				ForceAttemptHTTP2:     false,
+				TLSHandshakeTimeout:   10 * time.Second,
+				ExpectContinueTimeout: time.Second,
+			}
+		})
 	}
 
 	return &http.Server{
@@ -79,7 +79,7 @@ type proxyHandler struct {
 	repo         *database.Repository
 	recordWriter *database.RecordWriter
 	settings     *config.Settings
-	transport    *http.Transport
+	transport    http.RoundTripper
 	// scopeFor returns the ingest scope of a project (the server's scope with
 	// that project's config overlay); nil admits everything.
 	scopeFor func(projectUUID string) (ingestScope, error)
@@ -91,7 +91,7 @@ type proxyHandler struct {
 	mitmCA *mitm.CA
 	// upstreamTransport re-originates intercepted requests to the real target.
 	// Non-nil only when mitmCA is set.
-	upstreamTransport *http.Transport
+	upstreamTransport http.RoundTripper
 }
 
 func (p *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
