@@ -6,52 +6,6 @@ import (
 	"time"
 )
 
-func TestScanResult_HasRequests(t *testing.T) {
-	tests := []struct {
-		name   string
-		result *ScanResult
-		want   bool
-	}{
-		{
-			name:   "nil requests",
-			result: &ScanResult{Requests: nil},
-			want:   false,
-		},
-		{
-			name:   "empty requests",
-			result: &ScanResult{Requests: []ExtractedRequest{}},
-			want:   false,
-		},
-		{
-			name: "with requests",
-			result: &ScanResult{
-				Requests: []ExtractedRequest{
-					{URL: "/api/test", Method: "GET"},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "multiple requests",
-			result: &ScanResult{
-				Requests: []ExtractedRequest{
-					{URL: "/api/v1", Method: "GET"},
-					{URL: "/api/v2", Method: "POST"},
-				},
-			},
-			want: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.result.HasRequests(); got != tt.want {
-				t.Errorf("HasRequests() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestScanResult_HasCode(t *testing.T) {
 	tests := []struct {
 		name   string

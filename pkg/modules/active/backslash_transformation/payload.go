@@ -96,16 +96,3 @@ func NewBasicReflectionPayload() (payload string, searchAnchor string) {
 	searchAnchor = leftAnchor + "\\" + rightAnchor
 	return
 }
-
-// NewBackslashConsumptionPayload creates a payload to test if backslashes are consumed.
-// Format: leftAnchor + \\ + middleAnchor + \\zz + rightAnchor
-// If "zz" appears without backslash in reflection, backslash is being consumed.
-func NewBackslashConsumptionPayload() (payload string, leftSearch string, middleAnchor string, rightAnchor string) {
-	leftAnchor := randomLowerString(3)
-	middleAnchor = "z" + string('0'+byte(rand.IntN(10)))
-	rightAnchor = "z" + randomLowerString(3)
-
-	payload = leftAnchor + "\\\\" + middleAnchor + "\\\\zz" + rightAnchor
-	leftSearch = leftAnchor + "\\" + middleAnchor
-	return
-}

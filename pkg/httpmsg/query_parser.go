@@ -82,57 +82,6 @@ func ParseQueryParameters(queryString []byte) []*Param {
 	return parseURLEncodedParameters(ParamURL, queryString, 0, len(queryString))
 }
 
-// ExtractQueryParameters extracts query parameters from a URL within an HTTP request.
-// The HTTP request format is: "GET /path?key=value HTTP/1.1\r\n..."
-//
-// Algorithm:
-//  1. Extract URL portion from HTTP request (between method and HTTP version)
-//  2. Find query string boundaries within the URL
-//  3. Parse parameters using parseURLEncodedParameters
-//  4. Adjust offsets to be relative to full request (not just URL)
-//
-// Example:
-//
-//	request := []byte("GET /path?foo=bar&name=value HTTP/1.1\r\nHost: example.com\r\n\r\n")
-//	params, err := ExtractQueryParameters(request, 0, len(request))
-//	// Returns parameters with offsets relative to the full request
-//
-// Parameters:
-//   - request: Full HTTP request bytes
-//   - urlStart: Start position of URL in request
-//   - urlEnd: End position of URL in request
-//
-// Returns:
-//   - List of Param objects with ParamURL type
-//   - Error if parsing fails
-func ExtractQueryParameters(request []byte, urlStart, urlEnd int) ([]*Param, error) {
-	if request == nil || urlStart < 0 || urlEnd > len(request) || urlStart >= urlEnd {
-		return []*Param{}, nil
-	}
-
-	// Extract URL portion from request
-	url := SliceBytes(request, urlStart, urlEnd)
-
-	// Find query string boundaries
-	queryBounds := findQueryBounds(url)
-	if queryBounds == nil {
-		return []*Param{}, nil
-	}
-
-	// Parse parameters (offsets relative to url slice)
-	queryStart := queryBounds[0] + 1
-	queryEnd := queryBounds[1]
-	parsedParams := parseURLEncodedParameters(ParamURL, url, queryStart, queryEnd)
-
-	// Adjust offsets to be relative to full request
-	params := make([]*Param, len(parsedParams))
-	for i, param := range parsedParams {
-		params[i] = param.WithAdjustedOffsets(urlStart)
-	}
-
-	return params, nil
-}
-
 // findQueryBounds finds the start and end positions of the query string in a URL.
 // Returns [startPos, endPos] where startPos is the position of '?' and endPos is before '#' or end.
 //
@@ -331,41 +280,6 @@ func parseURLEncodedParameters(paramType ParamType, data []byte, start, end int)
 	}
 
 	return params
-}
-
-// FindQueryStart finds the position of the '?' character in a URL.
-// Uses simple loop-based search (NO REGEX per requirements).
-// Note: For full query string bounds detection, use findQueryBounds instead.
-//
-// Algorithm:
-//  1. Loop through byte array
-//  2. Return position when '?' (63) found
-//  3. Return -1 if not found
-//
-// Example:
-//
-//	url := []byte("http://example.com/path?foo=bar")
-//	pos := FindQueryStart(url)
-//	// Returns 23 (position of '?')
-//
-// Parameters:
-//   - url: URL byte array
-//
-// Returns:
-//   - Position of '?' character, or -1 if not found
-func FindQueryStart(url []byte) int {
-	if url == nil {
-		return -1
-	}
-
-	// Loop-based search for '?' (63)
-	for i := 0; i < len(url); i++ {
-		if url[i] == 63 { // '?' character
-			return i
-		}
-	}
-
-	return -1
 }
 
 // DecodeQueryValue decodes URL-encoded value using loop-based parsing.
@@ -584,39 +498,8 @@ func DecodePathValue(encoded string) string {
 	return string(result)
 }
 
-// EncodePathValue encodes a string for safe use in URL path segments (RFC 3986).
-// Unlike EncodeQueryValue, this encodes space as '%20' (not '+').
-// Use for path segments; use EncodeQueryValue for query/body/cookie params.
-//
-// RFC 3986 path encoding differs from query string encoding:
-//   - Path: space → %20 (percent encoding only)
-//   - Query: space → + (form-encoding convention)
-//
-// Algorithm:
-//  1. Loop through string byte by byte
-//  2. Encode unreserved characters as-is: A-Z, a-z, 0-9, -, _, ., ~
-//  3. Encode everything else (including space and +) as %XX
-//
-// Example:
-//
-//	EncodePathValue("hello world")   // Returns "hello%20world"
-//	EncodePathValue("v1+2")          // Returns "v1%2B2"
-//	EncodePathValue("user/admin")    // Returns "user%2Fadmin"
-//
-// Parameters:
-//   - decoded: String to encode
-//
-// Returns:
-//   - URL-encoded string for path segment
-func EncodePathValue(decoded string) string {
-	if decoded == "" {
-		return ""
-	}
-	return string(appendPathEncoded(make([]byte, 0, len(decoded)+8), decoded))
-}
-
-// EncodePathValueBytes is the []byte-native form of EncodePathValue, avoiding the
-// []byte→string→[]byte round trips on the path-parameter fuzzing hot path.
+// EncodePathValueBytes percent-encodes a path value. It works on bytes throughout
+// because path-parameter fuzzing is a hot path.
 // Returns nil for empty input.
 func EncodePathValueBytes(src []byte) []byte {
 	if len(src) == 0 {

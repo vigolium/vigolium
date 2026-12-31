@@ -310,15 +310,6 @@ func ParsePatternType(s string) (PatternType, error) {
 	}
 }
 
-// ValidPatternTypes returns all valid pattern type strings.
-func ValidPatternTypes() []string {
-	return []string{
-		"path_contains", "path_prefix", "path_suffix", "path_exact", "path_regex",
-		"segment_exact", "segment_contains", "segment_prefix", "segment_suffix", "segment_regex",
-		"file_extension", "file_name", "file_glob",
-	}
-}
-
 // PatternMatcher provides efficient pattern matching across multiple patterns.
 type PatternMatcher struct {
 	patterns []Pattern

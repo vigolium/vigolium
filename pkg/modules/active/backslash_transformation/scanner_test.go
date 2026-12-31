@@ -233,24 +233,6 @@ func TestBasicReflectionPayload(t *testing.T) {
 	assert.True(t, strings.HasPrefix(searchAnchor, leftAnchor))
 }
 
-func TestBackslashConsumptionPayload(t *testing.T) {
-	payload, leftSearch, middleAnchor, rightAnchor := NewBackslashConsumptionPayload()
-
-	// Payload should contain \\zz pattern
-	assert.Contains(t, payload, "\\\\zz")
-
-	// Middle anchor should be z + digit
-	assert.Len(t, middleAnchor, 2)
-	assert.Equal(t, byte('z'), middleAnchor[0])
-
-	// Right anchor should be z + 3 chars
-	assert.Len(t, rightAnchor, 4)
-	assert.Equal(t, byte('z'), rightAnchor[0])
-
-	// Left search should contain single backslash before middle anchor
-	assert.Contains(t, leftSearch, "\\"+middleAnchor[:1])
-}
-
 func TestDecodeBasedPayloads(t *testing.T) {
 	expected := []string{
 		"\\101",   // Octal
@@ -290,21 +272,6 @@ func TestClassificationString(t *testing.T) {
 			assert.Equal(t, tt.want, tt.c.String())
 		})
 	}
-}
-
-func TestFilterInteresting(t *testing.T) {
-	results := []*TransformResult{
-		{Classification: ClassificationBoring},
-		{Classification: ClassificationInteresting},
-		{Classification: ClassificationBackslashConsumed},
-		{Classification: ClassificationTruncated},
-		{Classification: ClassificationDisappeared},
-	}
-
-	filtered := FilterInteresting(results)
-	assert.Len(t, filtered, 2)
-	assert.Equal(t, ClassificationInteresting, filtered[0].Classification)
-	assert.Equal(t, ClassificationBackslashConsumed, filtered[1].Classification)
 }
 
 func TestRandomLowerString(t *testing.T) {

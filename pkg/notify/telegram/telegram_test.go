@@ -277,7 +277,7 @@ func TestClient_Send_EmptyIsNoop(t *testing.T) {
 
 func TestClient_sendText_MultipleChunks(t *testing.T) {
 	// sendText splits on MaxMessageBytes and sends each chunk. Reached directly
-	// because Send/SendWithFilename gate on the same limit and never hand a
+	// because Send gates on the same limit and never hands a
 	// message larger than MaxMessageBytes to sendText.
 	h := newTelegramHandler()
 	srv := httptest.NewServer(h)
@@ -317,30 +317,6 @@ func TestClient_Send_AutoFileWhenTooLong(t *testing.T) {
 	}
 	if !contains(h.Methods(), "sendDocument") {
 		t.Errorf("expected sendDocument call, got %v", h.Methods())
-	}
-}
-
-func TestClient_SendWithFilename(t *testing.T) {
-	h := newTelegramHandler()
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-
-	cfg := testConfig()
-	cfg.MaxMessageBytes = 5
-	c := newTestClient(t, srv.URL, cfg)
-
-	if err := c.SendWithFilename("", "x.txt"); err != nil {
-		t.Fatalf("empty should be no-op: %v", err)
-	}
-	if h.calls.Load() != 0 {
-		t.Fatal("empty SendWithFilename should not call API")
-	}
-
-	if err := c.SendWithFilename(strings.Repeat("a", 50), "report.txt"); err != nil {
-		t.Fatalf("SendWithFilename failed: %v", err)
-	}
-	if !contains(h.Methods(), "sendDocument") {
-		t.Errorf("expected file send, got %v", h.Methods())
 	}
 }
 
@@ -519,37 +495,6 @@ func TestClient_SendStringAsFile(t *testing.T) {
 	}
 	if !contains(h.Methods(), "sendDocument") {
 		t.Errorf("expected sendDocument, got %v", h.Methods())
-	}
-}
-
-func TestClient_SendBytesAndReaderAsFile(t *testing.T) {
-	h := newTelegramHandler()
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	c := newTestClient(t, srv.URL, testConfig())
-
-	if err := c.SendBytesAsFile(nil, "x.txt"); err != nil {
-		t.Fatalf("empty bytes should be no-op: %v", err)
-	}
-	if h.calls.Load() != 0 {
-		t.Fatal("empty bytes should not call API")
-	}
-
-	if err := c.SendBytesAsFile([]byte("abc"), "b.txt"); err != nil {
-		t.Fatalf("SendBytesAsFile failed: %v", err)
-	}
-	if err := c.SendReaderAsFile(strings.NewReader("def"), "r.txt"); err != nil {
-		t.Fatalf("SendReaderAsFile failed: %v", err)
-	}
-	methods := h.Methods()
-	count := 0
-	for _, m := range methods {
-		if m == "sendDocument" {
-			count++
-		}
-	}
-	if count != 2 {
-		t.Errorf("expected 2 sendDocument calls, got %d in %v", count, methods)
 	}
 }
 

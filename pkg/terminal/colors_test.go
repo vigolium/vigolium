@@ -171,22 +171,6 @@ func TestIsColorEnabled(t *testing.T) {
 	}
 }
 
-func TestCIMode(t *testing.T) {
-	// Save original state
-	originalCIMode := ciMode
-	defer func() { ciMode = originalCIMode }()
-
-	SetCIMode(true)
-	if !IsCIMode() {
-		t.Error("IsCIMode() = false, want true")
-	}
-
-	SetCIMode(false)
-	if IsCIMode() {
-		t.Error("IsCIMode() = true, want false")
-	}
-}
-
 // TestInit verifies the init function behavior
 // This is a basic test that checks if NO_COLOR env var is respected
 func TestInit(t *testing.T) {

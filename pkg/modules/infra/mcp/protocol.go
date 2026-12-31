@@ -254,10 +254,6 @@ type JSONSchema struct {
 	Enum       []any                 `json:"enum,omitempty"`
 }
 
-// JSONSchemaProps is a convenience alias used when only the parameter list is
-// of interest.
-type JSONSchemaProps = map[string]JSONSchema
-
 // Builders ------------------------------------------------------------------
 
 func MarshalRequest(id int, method string, params interface{}) []byte {

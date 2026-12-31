@@ -99,3 +99,12 @@ func TestPayloadsWellFormed(t *testing.T) {
 	}
 	assert.True(t, sawAWSMetadata, "payload set should probe the cloud metadata IP 169.254.169.254")
 }
+
+// checkSSRFMarkers returns the first marker present in the probe body but absent
+// from the baseline, or "" when none match.
+func checkSSRFMarkers(body, origBody string, markers []string) string {
+	if m := matchedSSRFMarkers(body, origBody, markers); len(m) > 0 {
+		return m[0]
+	}
+	return ""
+}

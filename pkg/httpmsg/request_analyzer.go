@@ -464,18 +464,6 @@ func parseCookies(cookieValue string, headerOffset int) []*Param {
 	return params
 }
 
-// mapContentType converts MIME type string to ContentType enum.
-//
-// Parameters:
-//   - mimeType: MIME type string (e.g., "application/json")
-//
-// Returns:
-//   - ContentType enum value
-func mapContentType(mimeType string) ContentType {
-	_, ct := ClassifyMediaType(mimeType, nil)
-	return ct
-}
-
 // StartsWithIgnoreCase checks if string starts with prefix (case-insensitive).
 // Helper function for header matching.
 func StartsWithIgnoreCase(s, prefix string) bool {

@@ -10,9 +10,8 @@ import (
 // scan --format, export, import, REST output_formats, db export — resolves a
 // format and its renderer through one Lookup.
 
-// Kind and Surface re-export the table's types so callers need one import.
+// Surface re-exports the table's type so callers need one import.
 type (
-	Kind    = formats.Kind
 	Surface = formats.Surface
 )
 

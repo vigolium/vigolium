@@ -4,31 +4,6 @@ import (
 	"testing"
 )
 
-func TestTransformType_IsExploitable(t *testing.T) {
-	tests := []struct {
-		name      string
-		transform TransformType
-		expected  bool
-	}{
-		{"Passed", TransformPassed, true},
-		{"DoubleBackslash", TransformDoubleBackslash, true},
-		{"BackslashEsc", TransformBackslashEsc, false},
-		{"TripleBackslash", TransformTripleBackslash, false},
-		{"HTMLEncoded", TransformHTMLEncoded, false},
-		{"URLEncoded", TransformURLEncoded, false},
-		{"Removed", TransformRemoved, false},
-		{"Unknown", TransformUnknown, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.transform.IsExploitable(); got != tt.expected {
-				t.Errorf("TransformType.IsExploitable() = %v, want %v", got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestEscapeAnalysis_HasUnescaped(t *testing.T) {
 	ea := NewEscapeAnalysis(HTMLGeneric, 0)
 	ea.SetTransform("'", &CharTransform{InputChar: '\'', Transform: TransformPassed})

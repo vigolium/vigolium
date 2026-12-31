@@ -902,30 +902,6 @@ func splitPathIntoLevels(urlPath string) []string {
 	return levels
 }
 
-// getParentPath returns the parent path of the given URL path.
-func getParentPath(urlPath string) string {
-	if urlPath == "/" || urlPath == "." || urlPath == "./" || urlPath == "" {
-		return urlPath
-	}
-
-	trimmedPath := strings.TrimSuffix(urlPath, "/")
-
-	if trimmedPath == "" {
-		return "/"
-	}
-
-	lastSlashIndex := strings.LastIndex(trimmedPath, "/")
-
-	switch lastSlashIndex {
-	case -1:
-		return "./"
-	case 0:
-		return "/"
-	default:
-		return trimmedPath[:lastSlashIndex+1]
-	}
-}
-
 // toUpperFirstAlpha uppercases the first alphabetic character after the initial slash.
 func toUpperFirstAlpha(p string) string {
 	if len(p) < 2 {

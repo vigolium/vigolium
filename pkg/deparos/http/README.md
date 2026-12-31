@@ -60,7 +60,7 @@ Methods:
 - `Header(key, value)`, `Headers(map)`
 - `UserAgent(ua)`, `ContentType(ct)`
 - `Body([]byte)`, `BodyString(string)`
-- `Context(ctx)`, `Depth(int)`
+- `Context(ctx)`
 - `Clone()`, `WithPath(path)`, `AppendPath(segment)`
 - `WithQueryParam(key, value)`
 
@@ -85,9 +85,7 @@ Status bytes:
 
 ### Response Utilities ([response.go](response.go))
 Helper functions for response processing:
-- `ParseContentType()`: Extracts media type, charset, classification
 - `IsSuccessStatus()`, `IsRedirectStatus()`, etc.
-- `ExtractMetadata()`: Comprehensive response metadata
 
 ### Connection Pool ([pool.go](pool.go))
 Configures `http.Transport` with:
@@ -99,7 +97,6 @@ Configures `http.Transport` with:
 ### Error Types ([errors.go](errors.go))
 Specialized error types:
 - `RequestError`: HTTP request failures with retry attempt tracking
-- `RateLimitError`: Rate limit violations
 - `IsRetryable(err)`: Determines if error should trigger retry
 
 ## Usage with Discovery Engine

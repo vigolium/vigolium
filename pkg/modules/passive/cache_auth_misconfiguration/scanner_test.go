@@ -230,12 +230,6 @@ func TestFirstSensitiveCookie(t *testing.T) {
 	assert.Equal(t, "", firstSensitiveCookie(nil))
 }
 
-func TestCookieName(t *testing.T) {
-	assert.Equal(t, "session", cookieName("session=abc123; Path=/; HttpOnly"))
-	assert.Equal(t, "_ga", cookieName("_ga=GA1.2.3"))
-	assert.Equal(t, "", cookieName("malformed-no-equals"))
-}
-
 func TestIsCacheable(t *testing.T) {
 	tests := []struct {
 		cc   string

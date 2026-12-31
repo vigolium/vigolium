@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strings"
 	"unicode"
 
 	"github.com/vigolium/vigolium/pkg/deparos/config"
@@ -160,21 +159,4 @@ func HasAlphaChars(path string) bool {
 		}
 	}
 	return false
-}
-
-// ExtractTestableSegment extracts the last path segment that has alpha chars.
-// Example: /api/v1/Users/ → "Users"
-// Returns empty string if no suitable segment found.
-func ExtractTestableSegment(path string) string {
-	// Remove trailing slash for processing
-	path = strings.TrimSuffix(path, "/")
-
-	segments := strings.Split(path, "/")
-	for i := len(segments) - 1; i >= 0; i-- {
-		seg := segments[i]
-		if seg != "" && HasAlphaChars(seg) {
-			return seg
-		}
-	}
-	return ""
 }

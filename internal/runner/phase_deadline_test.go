@@ -218,3 +218,8 @@ func runUntilCtxDone(ctx context.Context) error {
 		return nil
 	}
 }
+
+// phaseDeadline is phaseDeadlineReserved with nothing reserved.
+func phaseDeadline(ctx context.Context, maxDuration time.Duration) (context.Context, context.CancelFunc) {
+	return phaseDeadlineReserved(ctx, maxDuration, 0)
+}

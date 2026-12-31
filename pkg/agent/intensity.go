@@ -124,13 +124,3 @@ func ResolveAuditDriverIntensity(intensity agenttypes.Intensity, current agentty
 
 	return result
 }
-
-// ResolveNativeScanIntensity validates the intensity string and returns the
-// corresponding scanning profile name. It also sets opts.Intensity for logging.
-func ResolveNativeScanIntensity(intensityStr string) (profileName string, resolvedIntensity string, err error) {
-	intensity, err := agenttypes.ValidateIntensity(intensityStr)
-	if err != nil {
-		return "", "", err
-	}
-	return agenttypes.NativeScanIntensityProfiles[intensity], string(intensity), nil
-}

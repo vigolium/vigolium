@@ -14,16 +14,6 @@ const (
 	TransformUnknown         TransformType = "unknown"          // Unrecognized transformation
 )
 
-// IsExploitable returns true if this transform allows breakout
-func (t TransformType) IsExploitable() bool {
-	switch t {
-	case TransformPassed, TransformDoubleBackslash:
-		return true
-	default:
-		return false
-	}
-}
-
 // CharTransform records how a specific character/sequence was transformed
 type CharTransform struct {
 	InputChar byte          // Original char we sent (e.g., ')

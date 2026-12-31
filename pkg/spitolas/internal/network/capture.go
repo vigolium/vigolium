@@ -87,7 +87,7 @@ type Capture struct {
 	// bodies over the worker's own session instead of resolving a *Page.
 	workerSessions map[proto.TargetSessionID]struct{}
 	// shapeVariants counts how many DISTINCT query-value variants of each endpoint
-	// shape (the value-blind computeHash key) have been written, so up to
+	// shape (the value-blind computeShapeHash key) have been written, so up to
 	// maxParamVariants of them survive instead of collapsing to one. Keyed by shape
 	// hash. Only parameterized (has-query) entries touch it.
 	shapeVariants map[string]int
@@ -1063,7 +1063,7 @@ var catchAllAssetExtensions = []string{".js", ".mjs", ".json", ".webmanifest"}
 //
 // Called on the hot capture path (every entry), so it is ordered cheapest-first:
 // a raw string suffix test rejects all non-asset traffic before any URL parse or
-// content-type work, and it never re-parses the URL that computeHash parses on
+// content-type work, and it never re-parses the URL that writeEntry parses on
 // the kept path.
 func isCatchAllAssetShell(entry *TrafficEntry) bool {
 	if entry == nil || entry.Response == nil {
@@ -1326,19 +1326,6 @@ func (c *Capture) cleanupStalePending() {
 		zap.L().Debug("Cleaned up stale pending requests",
 			zap.Int("count", len(toDelete)))
 	}
-}
-
-// computeHash generates the value-blind shape hash for an entry by parsing its
-// URL. It is the convenience entry point used by tests and any caller that does
-// not already have the URL parsed; writeEntry calls computeShapeHash directly to
-// avoid re-parsing on the hot path.
-func computeHash(entry *TrafficEntry) string {
-	parsedURL, err := url.Parse(entry.Request.URL)
-	var query url.Values
-	if err == nil {
-		query = parsedURL.Query()
-	}
-	return computeShapeHash(entry, parsedURL, query, err)
 }
 
 // computeShapeHash generates a SHA256 hash for deduplication based on: method,

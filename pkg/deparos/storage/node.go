@@ -124,11 +124,6 @@ func (n *DiscoveredNode) IsDirectory() bool {
 	return n.nodeType == NodeTypeDirectory
 }
 
-// IsFile returns true if this is a file node
-func (n *DiscoveredNode) IsFile() bool {
-	return n.nodeType == NodeTypeFile
-}
-
 // Tags returns the cached tags for this node
 func (n *DiscoveredNode) Tags() []string {
 	return n.tags

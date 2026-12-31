@@ -805,30 +805,6 @@ func HasParameter(request []byte, name string, paramType ParamType) (bool, error
 	return false, nil
 }
 
-// GetParameterOrDefault returns parameter value or default if not found.
-// Provides parameter access with fallback.
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - name: Parameter name
-//   - paramType: Parameter type
-//   - defaultVal: Default value if parameter not found
-//
-// Returns:
-//   - Parameter value or default
-//
-// Example:
-//
-//	limit := GetParameterOrDefault(request, "limit", ParamURL, "10")
-func GetParameterOrDefault(request []byte, name string, paramType ParamType, defaultVal string) string {
-	value, err := GetParameter(request, name, paramType)
-	if err != nil || value == "" {
-		return defaultVal
-	}
-
-	return value
-}
-
 // GetAllParameters returns all parameters from a request.
 // Wrapper for AnalyzeRequest.
 //
@@ -971,26 +947,6 @@ func orderedParamNames(existing []*Param, params map[string]string) []string {
 	}
 	sort.Strings(rest)
 	return append(names, rest...)
-}
-
-// AppendBodyParameter adds a body parameter without removing existing ones.
-// Provides append operation.
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - name: Parameter name
-//   - value: Parameter value
-//
-// Returns:
-//   - Modified request with appended parameter
-//   - Error if request malformed
-//
-// Example:
-//
-//	modified, _ := AppendBodyParameter(request, "debug", "true")
-func AppendBodyParameter(request []byte, name, value string) ([]byte, error) {
-	param := BuildParameter(name, value, ParamBody)
-	return AddParameter(request, param)
 }
 
 // RemoveAllParametersByType removes all parameters of a specific type.

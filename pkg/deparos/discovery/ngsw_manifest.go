@@ -18,14 +18,6 @@ import (
 // This file holds the Angular-specific detection and ngsw.json parsing. The
 // general, framework-aware harvesting that drives it lives in spa_manifest.go.
 
-// looksLikeAngularApp reports whether an HTML body looks like an Angular (or
-// Angular-PWA) single-page app. It is intentionally conservative — a single
-// strong marker is enough, but generic markers must co-occur — so the harvester
-// only probes Angular-specific manifests (ngsw.json) on Angular pages.
-func looksLikeAngularApp(body []byte) bool {
-	return angularMarkers(strings.ToLower(string(body)))
-}
-
 // angularMarkers reports Angular markers in an already-lowercased body. Callers
 // that test several frameworks lowercase once and call the *Markers helpers
 // directly to avoid re-allocating a lowercase copy of a large HTML body.

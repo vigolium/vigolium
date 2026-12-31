@@ -509,11 +509,6 @@ func (p *MABExp3Policy) GetEta() float64 {
 	return p.eta_r
 }
 
-// GetK returns the number of arms.
-func (p *MABExp3Policy) GetK() int {
-	return p.K
-}
-
 // GetActionStats returns stats for an action (for debugging/logging).
 func (p *MABExp3Policy) GetActionStats(stateID, actionID string) (r, w, prob float64, exists bool) {
 	p.mu.RLock()
@@ -543,32 +538,6 @@ func (p *MABExp3Policy) GetActionCount() int {
 		total += len(actions)
 	}
 	return total
-}
-
-// GetStateActionCount returns the number of actions for a specific state.
-func (p *MABExp3Policy) GetStateActionCount(stateID string) int {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if actions, exists := p.statesActionsMap[stateID]; exists {
-		return len(actions)
-	}
-	return 0
-}
-
-// DumpStats returns a summary of all states and actions for debugging.
-func (p *MABExp3Policy) DumpStats() map[string][]ActionStats {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-
-	result := make(map[string][]ActionStats)
-	for stateID, actions := range p.statesActionsMap {
-		stats := make([]ActionStats, 0, len(actions))
-		for _, s := range actions {
-			stats = append(stats, *s)
-		}
-		result[stateID] = stats
-	}
-	return result
 }
 
 // GetGlobalParams returns global MAB parameters for debugging.

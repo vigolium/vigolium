@@ -83,8 +83,7 @@ type PrefixBreaker struct {
 	tripped map[string]TrippedReason // key = host + "|" + prefix; presence = tripped
 }
 
-// TrippedReason describes why a prefix was marked dead. Returned by IsDeadReason
-// for telemetry/logging.
+// TrippedReason describes why a prefix was marked dead, for telemetry/logging.
 type TrippedReason struct {
 	Host             string
 	Prefix           string
@@ -207,23 +206,6 @@ func (b *PrefixBreaker) IsDead(reqURL *url.URL) bool {
 	_, dead := b.tripped[key]
 	b.mu.RUnlock()
 	return dead
-}
-
-// IsDeadReason is like IsDead but also returns the trip reason. The bool is
-// false when the prefix is not tripped.
-func (b *PrefixBreaker) IsDeadReason(reqURL *url.URL) (TrippedReason, bool) {
-	if b == nil || !b.cfg.Enabled || reqURL == nil {
-		return TrippedReason{}, false
-	}
-	prefix := b.effectivePrefix(reqURL.Path)
-	if prefix == "" {
-		return TrippedReason{}, false
-	}
-	key := reqURL.Host + "|" + prefix
-	b.mu.RLock()
-	r, dead := b.tripped[key]
-	b.mu.RUnlock()
-	return r, dead
 }
 
 // TrippedCount returns the number of prefixes currently in the dead state.

@@ -18,7 +18,6 @@ type RequestBuilder struct {
 	url     string
 	headers map[string]string
 	body    []byte
-	depth   int
 	ctx     context.Context
 	err     error
 }
@@ -62,12 +61,6 @@ func (rb *RequestBuilder) Body(body []byte) *RequestBuilder {
 // BodyString sets the request body from a string.
 func (rb *RequestBuilder) BodyString(body string) *RequestBuilder {
 	rb.body = []byte(body)
-	return rb
-}
-
-// Depth sets the discovery depth (for spider tracking).
-func (rb *RequestBuilder) Depth(depth int) *RequestBuilder {
-	rb.depth = depth
 	return rb
 }
 

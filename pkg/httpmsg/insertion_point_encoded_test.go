@@ -147,10 +147,10 @@ func TestEncodedInsertionPoint_Base64Encoder(t *testing.T) {
 	}
 }
 
-// TestEncodedInsertionPoint_JSONStringEncoder tests with JSON escaping
-func TestEncodedInsertionPoint_JSONStringEncoder(t *testing.T) {
+// TestEncodedInsertionPoint_JSONEscapeEncoder tests with JSON escaping
+func TestEncodedInsertionPoint_JSONEscapeEncoder(t *testing.T) {
 	request := []byte("{\"key\":\"value\"}")
-	encoder := &JSONStringEncoder{}
+	encoder := &JSONEscapeEncoder{}
 
 	ip := NewEncodedInsertionPoint(
 		"key",
@@ -178,55 +178,6 @@ func TestEncodedInsertionPoint_JSONStringEncoder(t *testing.T) {
 	expected = "{\"key\":\"\\\"hello\\\" \\\"world\\\"\"}"
 	if string(newRequest) != expected {
 		t.Errorf("BuildRequest with multiple quotes:\ngot:      %q\nexpected: %q", string(newRequest), expected)
-	}
-}
-
-// TestEncodedInsertionPoint_GzipEncoder tests with Gzip compression
-func TestEncodedInsertionPoint_GzipEncoder(t *testing.T) {
-	request := []byte("POST /api HTTP/1.1\r\nContent-Encoding: gzip\r\n\r\noriginal")
-	encoder := NewGzipEncoder()
-
-	// Body "original" starts at offset 46, ends at 54
-	ip := NewEncodedInsertionPoint(
-		"body",
-		request,
-		46, 54,
-		encoder,
-		nil,
-		INS_ENTIRE_BODY,
-	)
-
-	// Test with compressible payload
-	payload := []byte("test data test data test data")
-	newRequest := ip.BuildRequest(payload)
-
-	// Verify the request structure is correct (has headers and compressed body)
-	if !bytes.HasPrefix(newRequest, []byte("POST /api HTTP/1.1")) {
-		t.Error("BuildRequest with Gzip: request should start with HTTP line")
-	}
-
-	// Extract the compressed portion
-	headerEnd := bytes.Index(newRequest, []byte("\r\n\r\n"))
-	if headerEnd == -1 {
-		t.Fatal("BuildRequest with Gzip: no header/body separator found")
-	}
-	compressedBody := newRequest[headerEnd+4:]
-
-	// Decompress to verify
-	decompressed := encoder.Decode(compressedBody)
-	if string(decompressed) != string(payload) {
-		t.Errorf("Gzip decompression: got %q, expected %q", string(decompressed), string(payload))
-	}
-
-	// Test offset tracking (should reset to 0 and length)
-	offsets := ip.PayloadOffsets(payload)
-	if offsets[0] != 46 {
-		t.Errorf("Gzip start offset: got %d, expected 46", offsets[0])
-	}
-	// End offset should be start + compressed length
-	expectedEnd := 46 + len(compressedBody)
-	if offsets[1] != expectedEnd {
-		t.Errorf("Gzip end offset: got %d, expected %d", offsets[1], expectedEnd)
 	}
 }
 
@@ -801,7 +752,6 @@ func TestEncodedInsertionPoint_MultipleEncoders(t *testing.T) {
 	}{
 		{"Noop", &NoopEncoder{}, "POST /api HTTP/1.1\r\nContent-Length: 14\r\n\r\ndata=test data"},
 		{"URL", NewURLEncoder(), "POST /api HTTP/1.1\r\nContent-Length: 16\r\n\r\ndata=test%20data"},
-		{"JSONString", &JSONStringEncoder{}, "POST /api HTTP/1.1\r\nContent-Length: 14\r\n\r\ndata=test data"},
 		{"Base64", NewBase64Encoder(), "POST /api HTTP/1.1\r\nContent-Length: 17\r\n\r\ndata=dGVzdCBkYXRh"},
 	}
 

@@ -452,52 +452,6 @@ func TestGenerateRandomPathWithVariation(t *testing.T) {
 	})
 }
 
-func TestBuildFullURL(t *testing.T) {
-	tests := []struct {
-		name        string
-		baseURL     string
-		pathVar     string
-		expectedURL string
-	}{
-		{
-			name:        "simple",
-			baseURL:     "https://example.com/api",
-			pathVar:     "/api/test/path",
-			expectedURL: "https://example.com/api/test/path",
-		},
-		{
-			name:        "with_port",
-			baseURL:     "https://example.com:8080/api",
-			pathVar:     "/api/users",
-			expectedURL: "https://example.com:8080/api/users",
-		},
-		{
-			name:        "query_string_preserved",
-			baseURL:     "https://example.com/api?key=value",
-			pathVar:     "/new/path",
-			expectedURL: "https://example.com/new/path?key=value",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			baseURL, err := url.Parse(tt.baseURL)
-			require.NoError(t, err)
-
-			fullURL := BuildFullURL(baseURL, tt.pathVar)
-
-			parsedResult, err := url.Parse(fullURL)
-			require.NoError(t, err)
-
-			expectedParsed, err := url.Parse(tt.expectedURL)
-			require.NoError(t, err)
-
-			assert.Equal(t, expectedParsed.Host, parsedResult.Host, "Host should match")
-			assert.Equal(t, expectedParsed.Path, parsedResult.Path, "Path should match")
-		})
-	}
-}
-
 func TestPathVariations_Uniqueness(t *testing.T) {
 	baseURL, _ := url.Parse("https://example.com/test.php")
 

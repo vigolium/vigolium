@@ -304,20 +304,6 @@ func splitLocalStorageKey(key []byte) (storageKey string, nameBytes []byte, ok b
 	return string(body[:sep]), body[sep+1:], true
 }
 
-// parseLocalStorageKey splits a value key into its storage key and decoded
-// entry name. In a loop prefer splitLocalStorageKey: this decodes the name
-// whether or not the caller keeps the row.
-func parseLocalStorageKey(key []byte) (storageKey, name string, ok bool) {
-	storageKey, nameBytes, ok := splitLocalStorageKey(key)
-	if !ok {
-		return "", "", false
-	}
-	if name = decodeDOMStorageString(nameBytes); name == "" {
-		return "", "", false
-	}
-	return storageKey, name, true
-}
-
 // decodeDOMStorageString decodes the encoding Chromium uses for DOM storage
 // keys and values: a leading byte selects UTF-16 (little endian) or Latin-1.
 //

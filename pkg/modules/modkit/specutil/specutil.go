@@ -8,7 +8,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/input/formats/openapi"
 	"github.com/vigolium/vigolium/pkg/input/formats/postman"
 	"github.com/vigolium/vigolium/pkg/input/formats/wsdl"
-	"github.com/vigolium/vigolium/pkg/modules/modkit"
 )
 
 const (
@@ -62,12 +61,6 @@ func DetectSpecType(data []byte) SpecType {
 	return Unknown
 }
 
-// ParseSpec parses a spec of the given type and returns all extracted endpoints.
-// If specType is Unknown, it auto-detects. Each endpoint is optionally stamped with the given service.
-func ParseSpec(data []byte, baseURL string, service *httpmsg.Service) ([]*httpmsg.HttpRequestResponse, error) {
-	return ParseSpecTyped(DetectSpecType(data), data, baseURL, service)
-}
-
 // ParseSpecTyped parses a spec of a known type, skipping detection.
 func ParseSpecTyped(specType SpecType, data []byte, baseURL string, service *httpmsg.Service) ([]*httpmsg.HttpRequestResponse, error) {
 	if specType == Unknown {
@@ -111,54 +104,6 @@ func ParseSpecTyped(specType SpecType, data []byte, baseURL string, service *htt
 	}
 
 	return results, nil
-}
-
-// ParseAndFeed detects spec type, parses endpoints, and feeds them via the feeder.
-// Returns the count of endpoints fed and any error.
-func ParseAndFeed(data []byte, baseURL string, service *httpmsg.Service, feeder modkit.RequestFeeder) (int, error) {
-	if feeder == nil {
-		return 0, nil
-	}
-
-	specType := DetectSpecType(data)
-	if specType == Unknown {
-		return 0, nil
-	}
-
-	var count int
-	collect := func(rr *httpmsg.HttpRequestResponse) bool {
-		if service != nil {
-			rr = rr.WithService(service)
-		}
-		if feeder.Feed(rr) {
-			count++
-		}
-		return true
-	}
-
-	switch specType {
-	case OpenAPI:
-		opts := openapi.Options{BaseURL: baseURL, PreserveSpecServerPath: true}
-		ext := openapi.DetectFormatFromContent(data)
-		if err := openapi.ParseSwagger(data, ext, opts, collect); err != nil {
-			return count, err
-		}
-	case Postman:
-		f := &postman.Format{}
-		if baseURL != "" {
-			f.SetPostmanOptions(postman.Options{BaseURL: baseURL})
-		}
-		if err := f.ParseFromData(data, collect); err != nil {
-			return count, err
-		}
-
-	case WSDL:
-		if err := wsdl.ParseData(data, wsdl.Options{EndpointURL: baseURL}, collect); err != nil {
-			return count, err
-		}
-	}
-
-	return count, nil
 }
 
 // IsSpecContentType returns true if the content-type header suggests API spec

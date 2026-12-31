@@ -167,15 +167,3 @@ func ClassifyTransformation(probe, received string, expectBackslashConsumption b
 func IsBackslashConsumed(transformations []string) bool {
 	return slices.Contains(transformations, "zz")
 }
-
-// FilterInteresting filters transformation results to only interesting ones.
-func FilterInteresting(results []*TransformResult) []*TransformResult {
-	var interesting []*TransformResult
-	for _, r := range results {
-		if r.Classification == ClassificationInteresting ||
-			r.Classification == ClassificationBackslashConsumed {
-			interesting = append(interesting, r)
-		}
-	}
-	return interesting
-}

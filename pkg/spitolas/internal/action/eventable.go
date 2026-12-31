@@ -60,34 +60,9 @@ func NewElementFromCandidate(candidate *CandidateElement) *Element {
 	}
 }
 
-// GetTag returns the tag name.
-func (e *Element) GetTag() string {
-	return e.Tag
-}
-
-// GetText returns the text content.
-func (e *Element) GetText() string {
-	return e.Text
-}
-
-// GetAttributes returns the attributes map.
-func (e *Element) GetAttributes() map[string]string {
-	return e.Attributes
-}
-
 // GetAttributeOrNull returns an attribute by name or empty string if not found.
 func (e *Element) GetAttributeOrNull(attribute string) string {
 	return e.Attributes[strings.ToLower(attribute)]
-}
-
-// GetElementID returns the id attribute or empty string.
-func (e *Element) GetElementID() string {
-	for key, value := range e.Attributes {
-		if strings.EqualFold(key, "id") {
-			return value
-		}
-	}
-	return ""
 }
 
 // EqualAttributes checks if attributes are the same.
@@ -104,27 +79,6 @@ func (e *Element) EqualAttributes(other *Element) bool {
 		}
 	}
 	return true
-}
-
-// EqualID checks if both IDs are the same.
-func (e *Element) EqualID(other *Element) bool {
-	if other == nil {
-		return false
-	}
-	myID := e.GetElementID()
-	otherID := other.GetElementID()
-	if myID == "" || otherID == "" {
-		return false
-	}
-	return strings.EqualFold(myID, otherID)
-}
-
-// EqualText checks if both texts are the same.
-func (e *Element) EqualText(other *Element) bool {
-	if other == nil {
-		return false
-	}
-	return strings.EqualFold(e.Text, other.Text)
 }
 
 // Equals checks equality with another Element.
@@ -194,34 +148,14 @@ func NewEventableFromCandidate(candidate *CandidateElement, eventType EventType,
 	return e
 }
 
-// GetID returns the ID.
-func (e *Eventable) GetID() int64 {
-	return e.ID
-}
-
 // SetID sets the ID.
 func (e *Eventable) SetID(id int64) {
 	e.ID = id
 }
 
-// GetEventType returns the event type.
-func (e *Eventable) GetEventType() EventType {
-	return e.EventType
-}
-
-// SetEventType sets the event type.
-func (e *Eventable) SetEventType(eventType EventType) {
-	e.EventType = eventType
-}
-
 // GetIdentification returns the identification.
 func (e *Eventable) GetIdentification() *Identification {
 	return e.Identification
-}
-
-// SetIdentification sets the identification.
-func (e *Eventable) SetIdentification(identification *Identification) {
-	e.Identification = identification
 }
 
 // GetElement returns the element.
@@ -249,24 +183,9 @@ func (e *Eventable) SetRelatedFormInputs(inputs []*FormInput) {
 	}
 }
 
-// GetRelatedFrame returns the related frame.
-func (e *Eventable) GetRelatedFrame() string {
-	return e.RelatedFrame
-}
-
-// GetSourceStateID returns the source state ID.
-func (e *Eventable) GetSourceStateID() string {
-	return e.SourceStateID
-}
-
 // SetSourceStateID sets the source state ID.
 func (e *Eventable) SetSourceStateID(stateID string) {
 	e.SourceStateID = stateID
-}
-
-// GetTargetStateID returns the target state ID.
-func (e *Eventable) GetTargetStateID() string {
-	return e.TargetStateID
 }
 
 // SetTargetStateID sets the target state ID.
@@ -313,12 +232,6 @@ func (e *Eventable) Equals(other *Eventable) bool {
 	}
 
 	return true
-}
-
-// String returns a string representation.
-func (e *Eventable) String() string {
-	return fmt.Sprintf("Eventable{eventType=%s, identification=%v, element=%v, source=%s, target=%s}",
-		e.EventType, e.Identification, e.Element, e.SourceStateID, e.TargetStateID)
 }
 
 // HashCode returns a hash code for this Eventable.
@@ -368,11 +281,6 @@ func (e *Eventable) GetSelector() string {
 		return ""
 	}
 	return e.Identification.Value
-}
-
-// GetIDString returns the ID as a string for legacy compatibility.
-func (e *Eventable) GetIDString() string {
-	return fmt.Sprintf("%d", e.ID)
 }
 
 // NewEventableFromCandidateCrawlActionWithID creates an Eventable with a specific ID.

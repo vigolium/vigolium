@@ -9,27 +9,6 @@ import (
 	"strings"
 )
 
-// AuthzVerdict indicates whether authorization was enforced, bypassed, or uncertain.
-type AuthzVerdict int
-
-const (
-	VerdictEnforced  AuthzVerdict = iota // Access was denied
-	VerdictBypassed                      // Access was granted (potential vulnerability)
-	VerdictUncertain                     // Could not determine
-)
-
-// String returns a human-readable label for an AuthzVerdict.
-func (v AuthzVerdict) String() string {
-	switch v {
-	case VerdictEnforced:
-		return "enforced"
-	case VerdictBypassed:
-		return "bypassed"
-	default:
-		return "uncertain"
-	}
-}
-
 // ResponseSummary captures the key attributes of an HTTP response for comparison.
 type ResponseSummary struct {
 	StatusCode      int

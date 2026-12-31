@@ -74,14 +74,6 @@ func (m *Module) ScanPerInsertionPoint(
 		return nil, nil
 	}
 
-	// Skip URL path-based insertion points
-	// if ip.Type() == httpmsg.INS_URL_PATH_FOLDER || ip.Type() == httpmsg.INS_URL_PATH_FILENAME {
-	// 	zap.L().Debug("SmartBehavior: Skipping URL path insertion point",
-	// 		zap.String("param", paramName),
-	// 		zap.Int("type", int(ip.Type())))
-	// 	return nil, nil
-	// }
-
 	// Behavioral diffing on a cache/CDN-fronted response or a large rendered HTML
 	// page is unreliable: cache HIT/MISS swings and per-request dynamic content
 	// (ads, recommendations, rotating blocks) manufacture phantom break-vs-escape

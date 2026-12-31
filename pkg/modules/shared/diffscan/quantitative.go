@@ -34,12 +34,6 @@ func (qm *QuantitativeMeasurements) String() string {
 	return fmt.Sprintf("%v", qm.Measurements)
 }
 
-func (qm *QuantitativeMeasurements) BasicOverlap(o *QuantitativeMeasurements) bool {
-	const OFFSET = 0
-	return minInt64(o.Measurements) < maxInt64(qm.Measurements)+OFFSET &&
-		maxInt64(o.Measurements) > minInt64(qm.Measurements)-OFFSET
-}
-
 func (qm *QuantitativeMeasurements) QuantileOverlap(compareMeasurements *QuantitativeMeasurements) bool {
 	compare := compareMeasurements.Measurements
 	if len(compare) == 0 || len(qm.Measurements) == 0 {
@@ -75,30 +69,4 @@ func (qm *QuantitativeMeasurements) Equals(o interface{}) bool {
 		return qm.QuantileOverlap(otherQm)
 	}
 	return false
-}
-
-func minInt64(slice []int64) int64 {
-	if len(slice) == 0 {
-		return 0
-	}
-	minVal := slice[0]
-	for _, v := range slice {
-		if v < minVal {
-			minVal = v
-		}
-	}
-	return minVal
-}
-
-func maxInt64(slice []int64) int64 {
-	if len(slice) == 0 {
-		return 0
-	}
-	maxVal := slice[0]
-	for _, v := range slice {
-		if v > maxVal {
-			maxVal = v
-		}
-	}
-	return maxVal
 }

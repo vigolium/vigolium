@@ -298,39 +298,6 @@ func TestBuildRequestWithPayloads_SingleParam(t *testing.T) {
 	}
 }
 
-func TestBuildRequestWithSamePayload(t *testing.T) {
-	request := []byte("GET /api?a=1&b=2&c=3 HTTP/1.1\r\nHost: example.com\r\n\r\n")
-
-	points, err := CreateAllInsertionPoints(request, false)
-	if err != nil {
-		t.Fatalf("Failed to create insertion points: %v", err)
-	}
-
-	// Filter to URL params only
-	var urlParams []InsertionPoint
-	for _, p := range points {
-		if p.Type() == INS_PARAM_URL {
-			urlParams = append(urlParams, p)
-		}
-	}
-
-	// Inject same payload into all URL params
-	results, err := BuildRequestWithSamePayload(request, urlParams, []byte("XSS"))
-	if err != nil {
-		t.Fatalf("BuildRequestWithSamePayload failed: %v", err)
-	}
-
-	if len(results) != 1 {
-		t.Fatalf("Expected 1 result, got %d", len(results))
-	}
-
-	// Exact match
-	expected := "GET /api?a=XSS&b=XSS&c=XSS HTTP/1.1\r\nHost: example.com\r\n\r\n"
-	if string(results[0]) != expected {
-		t.Errorf("Result mismatch:\nExpected: %q\nGot:      %q", expected, string(results[0]))
-	}
-}
-
 func TestBuildRequestWithPayloads_JSONBody(t *testing.T) {
 	request := []byte("POST /api HTTP/1.1\r\nHost: example.com\r\nContent-Type: application/json\r\nContent-Length: 24\r\n\r\n{\"user\":\"test\",\"id\":123}")
 
@@ -1365,42 +1332,6 @@ func TestBatchIntegration_JSONBody(t *testing.T) {
 	var parsed map[string]interface{}
 	if err := json.Unmarshal([]byte(jsonBody), &parsed); err != nil {
 		t.Errorf("Invalid JSON: %v", err)
-	}
-}
-
-// TestBatchIntegration_SamePayloadAllParams tests BuildRequestWithSamePayload.
-func TestBatchIntegration_SamePayloadAllParams(t *testing.T) {
-	request := []byte("GET /api?a=1&b=2&c=3 HTTP/1.1\r\n" +
-		"Host: example.com\r\n\r\n")
-
-	points, err := CreateAllInsertionPoints(request, false)
-	if err != nil {
-		t.Fatalf("CreateAllInsertionPoints failed: %v", err)
-	}
-
-	// Filter to only URL query params (type 0)
-	var urlParams []InsertionPoint
-	for _, p := range points {
-		if p.Type() == INS_PARAM_URL {
-			urlParams = append(urlParams, p)
-		}
-	}
-
-	// Inject XSS payload into URL params only
-	results, err := BuildRequestWithSamePayload(request, urlParams, []byte("<script>"))
-	if err != nil {
-		t.Fatalf("BuildRequestWithSamePayload failed: %v", err)
-	}
-
-	if len(results) != 1 {
-		t.Fatalf("Expected 1 result, got %d", len(results))
-	}
-
-	// Exact match - URL encoded XSS
-	expected := "GET /api?a=%3Cscript%3E&b=%3Cscript%3E&c=%3Cscript%3E HTTP/1.1\r\n" +
-		"Host: example.com\r\n\r\n"
-	if string(results[0]) != expected {
-		t.Errorf("Result mismatch:\nExpected: %q\nGot:      %q", expected, string(results[0]))
 	}
 }
 

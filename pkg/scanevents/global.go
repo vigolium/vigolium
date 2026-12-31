@@ -1,11 +1,7 @@
 package scanevents
 
 import (
-	"os"
-	"os/signal"
 	"sync"
-	"syscall"
-	"time"
 )
 
 // The stream has exactly one writer per process — stdout — and its producers are
@@ -51,36 +47,3 @@ func Emit(ev Event) { Default().Emit(ev) }
 // emitter. Installing a fresh emitter (the next scan in a multi-target run)
 // arms a fresh latch — see Emitter.terminalOnce.
 func Finish(ev Event) { Default().Finish(ev) }
-
-// TrapSignals arranges for a terminal scan.finished{status:"interrupted"} on
-// SIGINT/SIGTERM, then lets the process take its normal course.
-//
-// The event is emitted BEFORE any graceful shutdown the caller has registered,
-// not after: a graceful Close can take seconds, and an operator who sent a
-// second Ctrl+C in that window gets a hard exit. Writing first means the
-// consumer learns the run was interrupted even on the impatient path — the one
-// where it most needs to know.
-//
-// Returns a stop function that unregisters the handler.
-func TrapSignals(start time.Time) func() {
-	if !On() {
-		return func() {}
-	}
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ch:
-			Finish(Event{
-				Status:     StatusInterrupted,
-				DurationMS: time.Since(start).Milliseconds(),
-			})
-		case <-done:
-		}
-	}()
-	return func() {
-		signal.Stop(ch)
-		close(done)
-	}
-}

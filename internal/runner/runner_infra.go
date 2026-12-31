@@ -355,27 +355,20 @@ func (r *Runner) reportOASTUnavailable(err error, caveatOnly bool) {
 	r.printPhaseDetail(fmt.Sprintf("%s %s", terminal.Yellow(terminal.SymbolWarning), msg))
 }
 
-// runDiscoveryPhase ingests all input into the database without running modules.
-// It combines the original input source with deparos content discovery (if enabled),
-// expanding deparos targets with hosts discovered by prior phases (ExternalHarvest, Spidering).
-// phaseDeadline derives a phase-scoped context bounded by maxDuration so a phase
-// cannot run past its configured scanning_pace max_duration. It is the single
-// chokepoint for the "wrap the WHOLE phase, not just one leg" invariant that
-// known-issue-scan once regressed on (the Nuclei leg was bounded but the
+// phaseDeadlineReserved derives a phase-scoped context bounded by maxDuration so a
+// phase cannot run past its configured scanning_pace max_duration. It is the
+// single chokepoint for the "wrap the WHOLE phase, not just one leg" invariant
+// that known-issue-scan once regressed on (the Nuclei leg was bounded but the
 // secret-scan leg ran on the raw ctx). When maxDuration <= 0 the phase is
 // unbounded: the parent ctx is returned unchanged with a no-op cancel so callers
 // can always `defer cancel()`. When the parent already has an earlier deadline
 // (e.g. the overall scan budget), context.WithTimeout keeps that earlier
 // deadline, so a phase can never extend the scan.
-func phaseDeadline(ctx context.Context, maxDuration time.Duration) (context.Context, context.CancelFunc) {
-	return phaseDeadlineReserved(ctx, maxDuration, 0)
-}
-
-// phaseDeadlineReserved is phaseDeadline that also keeps reserveAfter (0..1)
-// of the time the parent context has left for the phases that come after this
-// one: when ctx carries the scan's total budget, the phase's deadline
-// is capped at (1 - reserveAfter) of what remains. Without a parent deadline,
-// or with reserveAfter 0, it is phaseDeadline.
+//
+// reserveAfter (0..1) also keeps that share of the time the parent context has
+// left for the phases that come after this one: when ctx carries the scan's
+// total budget, the phase's deadline is capped at (1 - reserveAfter) of what
+// remains. It has no effect without a parent deadline.
 func phaseDeadlineReserved(ctx context.Context, maxDuration time.Duration, reserveAfter float64) (context.Context, context.CancelFunc) {
 	if reserveAfter > 0 && reserveAfter < 1 {
 		if dl, ok := ctx.Deadline(); ok {

@@ -17,16 +17,6 @@ type InsertionPointTypeSet = modkit.InsertionPointTypeSet
 
 const AllInsertionPointTypes = modkit.AllInsertionPointTypes
 
-var (
-	URLParamTypes  = modkit.URLParamTypes
-	BodyParamTypes = modkit.BodyParamTypes
-	CookieTypes    = modkit.CookieTypes
-	HeaderTypes    = modkit.HeaderTypes
-	AllParamTypes  = modkit.AllParamTypes
-)
-
-var NewInsertionPointTypeSet = modkit.NewInsertionPointTypeSet
-
 type PassiveScanScope = modkit.PassiveScanScope
 
 const (
@@ -34,15 +24,6 @@ const (
 	PassiveScanScopeResponse = modkit.PassiveScanScopeResponse
 	PassiveScanScopeBoth     = modkit.PassiveScanScopeBoth
 )
-
-// Re-export base types
-type BaseModule = modkit.BaseModule
-type BaseActiveModule = modkit.BaseActiveModule
-type BasePassiveModule = modkit.BasePassiveModule
-
-var NewBaseModule = modkit.NewBaseModule
-var NewBaseActiveModule = modkit.NewBaseActiveModule
-var NewBasePassiveModule = modkit.NewBasePassiveModule
 
 // Re-export ScanContext
 type ScanContext = modkit.ScanContext

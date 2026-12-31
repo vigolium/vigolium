@@ -10,32 +10,6 @@ func checksumCRC32(s string) uint32 {
 	return checksum
 }
 
-// func toLowerHeaders(header map[string][]string) map[string]string {
-// 	if header == nil {
-// 		return map[string]string{}
-// 	}
-// 	reformatHeaders := make(map[string]string, len(header)) // Pre-allocate map capacity
-// 	for hn, hv := range header {
-// 		if len(hv) > 0 {
-// 			lowerHn := strings.ToLower(hn) // Minimize function calls within the loop
-// 			reformatHeaders[lowerHn] = hv[0]
-// 		}
-// 	}
-// 	return reformatHeaders
-// }
-
-// func toLowerHeaders2(header map[string]string) map[string]string {
-// 	if header == nil {
-// 		return map[string]string{}
-// 	}
-// 	reformatHeaders := make(map[string]string, len(header)) // Pre-allocate map capacity
-// 	for hn, hv := range header {
-// 		lowerHn := strings.ToLower(hn) // Minimize function calls within the loop
-// 		reformatHeaders[lowerHn] = hv
-// 	}
-// 	return reformatHeaders
-// }
-
 func convertMap(inputMap map[string]string) map[string][]string {
 	if inputMap == nil {
 		return map[string][]string{}

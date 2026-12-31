@@ -175,8 +175,8 @@ func TestRemoveHeaderFromList(t *testing.T) {
 }
 
 // ==================== EXTENSION API TESTS ====================
-// Tests for extension functions: ReplaceHeader, AddOrReplaceHeader, AddHeaderIfNotExists,
-// GetHeaderValue, HasHeader, GetAllHeaderValues, GetHeadersByPrefix, GetContentType, SetContentType, GetHost
+// Tests for extension functions: ReplaceHeader, AddOrReplaceHeader,
+// GetHeaderValue, HasHeader, GetContentType, SetContentType, GetHost
 
 // TestReplaceHeader tests atomic header replacement
 func TestReplaceHeader(t *testing.T) {
@@ -305,72 +305,6 @@ func TestAddOrReplaceHeader(t *testing.T) {
 			}
 			if !bytes.Equal(result, tt.expected) {
 				t.Errorf("AddOrReplaceHeader() failed\nExpected: %q\nGot:      %q", tt.expected, result)
-			}
-		})
-	}
-}
-
-// TestAddHeaderIfNotExists tests conditional add operation
-func TestAddHeaderIfNotExists(t *testing.T) {
-	tests := []struct {
-		name     string
-		message  []byte
-		hdrName  string
-		hdrValue string
-		expected []byte
-		wantErr  bool
-	}{
-		{
-			name:     "Add header when not exists",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			hdrName:  "Accept",
-			hdrValue: "application/json",
-			expected: []byte("GET / HTTP/1.1\r\nHost: example.com\r\nAccept: application/json\r\n\r\n"),
-			wantErr:  false,
-		},
-		{
-			name:     "Do not add when exists",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\nAccept: text/html\r\n\r\n"),
-			hdrName:  "Accept",
-			hdrValue: "application/json",
-			expected: []byte("GET / HTTP/1.1\r\nHost: example.com\r\nAccept: text/html\r\n\r\n"),
-			wantErr:  false,
-		},
-		{
-			name:     "Case-insensitive existence check",
-			message:  []byte("GET / HTTP/1.1\r\nhost: example.com\r\n\r\n"),
-			hdrName:  "HOST",
-			hdrValue: "another.com",
-			expected: []byte("GET / HTTP/1.1\r\nhost: example.com\r\n\r\n"),
-			wantErr:  false,
-		},
-		{
-			name:     "Add when empty value exists",
-			message:  []byte("GET / HTTP/1.1\r\nX-Custom:\r\n\r\n"),
-			hdrName:  "X-Custom",
-			hdrValue: "value",
-			expected: []byte("GET / HTTP/1.1\r\nX-Custom:\r\nX-Custom: value\r\n\r\n"),
-			wantErr:  false,
-		},
-		{
-			name:     "Multiple headers - keep original",
-			message:  []byte("GET / HTTP/1.1\r\nCookie: a=1\r\nCookie: b=2\r\n\r\n"),
-			hdrName:  "Cookie",
-			hdrValue: "c=3",
-			expected: []byte("GET / HTTP/1.1\r\nCookie: a=1\r\nCookie: b=2\r\n\r\n"),
-			wantErr:  false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := AddHeaderIfNotExists(tt.message, tt.hdrName, tt.hdrValue)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("AddHeaderIfNotExists() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if !bytes.Equal(result, tt.expected) {
-				t.Errorf("AddHeaderIfNotExists() failed\nExpected: %q\nGot:      %q", tt.expected, result)
 			}
 		})
 	}
@@ -526,154 +460,6 @@ func TestHasHeader(t *testing.T) {
 			}
 			if result != tt.expected {
 				t.Errorf("HasHeader() = %v, want %v", result, tt.expected)
-			}
-		})
-	}
-}
-
-// TestGetAllHeaderValues tests getting all values for multi-value headers
-func TestGetAllHeaderValues(t *testing.T) {
-	tests := []struct {
-		name     string
-		message  []byte
-		hdrName  string
-		expected []string
-		wantErr  bool
-	}{
-		{
-			name:     "Single header value",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			hdrName:  "Host",
-			expected: []string{"example.com"},
-			wantErr:  false,
-		},
-		{
-			name:     "Multiple header values",
-			message:  []byte("GET / HTTP/1.1\r\nCookie: a=1\r\nCookie: b=2\r\nCookie: c=3\r\n\r\n"),
-			hdrName:  "Cookie",
-			expected: []string{"a=1", "b=2", "c=3"},
-			wantErr:  false,
-		},
-		{
-			name:     "No matching header",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			hdrName:  "Cookie",
-			expected: []string(nil),
-			wantErr:  false,
-		},
-		{
-			name:     "Case-insensitive match",
-			message:  []byte("GET / HTTP/1.1\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n\r\n"),
-			hdrName:  "set-cookie",
-			expected: []string{"a=1", "b=2"},
-			wantErr:  false,
-		},
-		{
-			name:     "Header with spaces",
-			message:  []byte("GET / HTTP/1.1\r\nX-Custom:  value1  \r\nX-Custom:  value2  \r\n\r\n"),
-			hdrName:  "X-Custom",
-			expected: []string{" value1  ", " value2  "},
-			wantErr:  false,
-		},
-		{
-			name:     "Mixed with other headers",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\nCookie: a=1\r\nUser-Agent: test\r\nCookie: b=2\r\n\r\n"),
-			hdrName:  "Cookie",
-			expected: []string{"a=1", "b=2"},
-			wantErr:  false,
-		},
-		{
-			name:     "Empty values",
-			message:  []byte("GET / HTTP/1.1\r\nX-Custom:\r\nX-Custom:\r\n\r\n"),
-			hdrName:  "X-Custom",
-			expected: []string{"", ""},
-			wantErr:  false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := GetAllHeaderValues(tt.message, tt.hdrName)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("GetAllHeaderValues() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if !stringSliceEqual(result, tt.expected) {
-				t.Errorf("GetAllHeaderValues() = %v, want %v", result, tt.expected)
-			}
-		})
-	}
-}
-
-// TestGetHeadersByPrefix tests getting headers by prefix
-func TestGetHeadersByPrefix(t *testing.T) {
-	tests := []struct {
-		name     string
-		message  []byte
-		prefix   string
-		expected []string
-		wantErr  bool
-	}{
-		{
-			name:     "Get X- headers",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\nX-Custom: value1\r\nX-Another: value2\r\n\r\n"),
-			prefix:   "X-",
-			expected: []string{"X-Custom: value1", "X-Another: value2"},
-			wantErr:  false,
-		},
-		{
-			name:     "No matching headers",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			prefix:   "X-",
-			expected: []string(nil),
-			wantErr:  false,
-		},
-		{
-			name:     "Case-insensitive prefix match",
-			message:  []byte("GET / HTTP/1.1\r\nContent-Type: text/html\r\nContent-Length: 100\r\n\r\n"),
-			prefix:   "content-",
-			expected: []string{"Content-Type: text/html", "Content-Length: 100"},
-			wantErr:  false,
-		},
-		{
-			name:     "Empty prefix matches all",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: test\r\n\r\n"),
-			prefix:   "",
-			expected: []string{"Host: example.com", "User-Agent: test"},
-			wantErr:  false,
-		},
-		{
-			name:     "Partial name match",
-			message:  []byte("GET / HTTP/1.1\r\nAccept: text/html\r\nAccept-Encoding: gzip\r\n\r\n"),
-			prefix:   "Accept",
-			expected: []string{"Accept: text/html", "Accept-Encoding: gzip"},
-			wantErr:  false,
-		},
-		{
-			name:     "Single character prefix",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: test\r\n\r\n"),
-			prefix:   "H",
-			expected: []string{"Host: example.com"},
-			wantErr:  false,
-		},
-		{
-			name:     "Prefix matches request line is skipped",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			prefix:   "GET",
-			expected: []string(nil),
-			wantErr:  false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := GetHeadersByPrefix(tt.message, tt.prefix)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("GetHeadersByPrefix() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if !stringSliceEqual(result, tt.expected) {
-				t.Errorf("GetHeadersByPrefix() = %v, want %v", result, tt.expected)
 			}
 		})
 	}
@@ -946,11 +732,6 @@ func TestHeaderManipulationEdgeCases(t *testing.T) {
 			t.Errorf("AddOrReplaceHeader(nil) should not error, got: %v", err)
 		}
 
-		_, err = AddHeaderIfNotExists(nilMsg, "Test", "value")
-		if err != nil {
-			t.Errorf("AddHeaderIfNotExists(nil) should not error, got: %v", err)
-		}
-
 		_, err = GetHeaderValue(nilMsg, "Test")
 		if err != nil {
 			t.Errorf("GetHeaderValue(nil) should not error, got: %v", err)
@@ -1003,88 +784,6 @@ func stringSliceEqual(a, b []string) bool {
 }
 
 // ==================== NEW UTILITY FUNCTION TESTS ====================
-
-// TestAppendToHeader tests appending values to existing headers
-func TestAppendToHeader(t *testing.T) {
-	tests := []struct {
-		name        string
-		request     []byte
-		headerName  string
-		appendValue string
-		expected    []byte
-		wantErr     bool
-	}{
-		{
-			name:        "Append to existing Accept header",
-			request:     []byte("GET / HTTP/1.1\r\nAccept: text/plain\r\n\r\n"),
-			headerName:  "Accept",
-			appendValue: ", text/html",
-			expected:    []byte("GET / HTTP/1.1\r\nAccept: text/plain, text/html\r\n\r\n"),
-			wantErr:     false,
-		},
-		{
-			name:        "Append to Host header",
-			request:     []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			headerName:  "Host",
-			appendValue: ":8080",
-			expected:    []byte("GET / HTTP/1.1\r\nHost: example.com:8080\r\n\r\n"),
-			wantErr:     false,
-		},
-		{
-			name:        "Header not found - unchanged",
-			request:     []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			headerName:  "Accept",
-			appendValue: ", text/html",
-			expected:    []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			wantErr:     false,
-		},
-		{
-			name:        "Case-insensitive header match",
-			request:     []byte("GET / HTTP/1.1\r\naccept: text/plain\r\n\r\n"),
-			headerName:  "ACCEPT",
-			appendValue: ", application/json",
-			expected:    []byte("GET / HTTP/1.1\r\naccept: text/plain, application/json\r\n\r\n"),
-			wantErr:     false,
-		},
-		{
-			name:        "Nil request",
-			request:     nil,
-			headerName:  "Accept",
-			appendValue: ", text/html",
-			expected:    nil,
-			wantErr:     false,
-		},
-		{
-			name:        "Empty header name",
-			request:     []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			headerName:  "",
-			appendValue: "test",
-			expected:    []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			wantErr:     false,
-		},
-		{
-			name:        "Preserve body when appending",
-			request:     []byte("POST / HTTP/1.1\r\nHost: example.com\r\n\r\nbody content"),
-			headerName:  "Host",
-			appendValue: ":443",
-			expected:    []byte("POST / HTTP/1.1\r\nHost: example.com:443\r\n\r\nbody content"),
-			wantErr:     false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := AppendToHeader(tt.request, tt.headerName, tt.appendValue)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("AppendToHeader() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if !bytes.Equal(result, tt.expected) {
-				t.Errorf("AppendToHeader() failed\nExpected: %q\nGot:      %q", tt.expected, result)
-			}
-		})
-	}
-}
 
 // TestGetHeaderOffsets tests getting header line offsets
 func TestGetHeaderOffsets(t *testing.T) {

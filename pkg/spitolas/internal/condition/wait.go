@@ -256,8 +256,3 @@ func waitAny(ctx context.Context, page waitPage, conditions []*WaitCondition) Wa
 		return false
 	})
 }
-
-// WaitForElement is a helper to wait for an element to exist.
-func WaitForElement(ctx context.Context, page *browser.Page, selector string, timeout time.Duration) bool {
-	return NewWaitCondition(selector, timeout).Wait(ctx, page) == WaitSuccess
-}

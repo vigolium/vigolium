@@ -377,51 +377,6 @@ func TestParseMultipartBody_LFOnly(t *testing.T) {
 	}
 }
 
-// TestParseMultipartRequest tests the convenience function that extracts boundary automatically.
-func TestParseMultipartRequest(t *testing.T) {
-	boundary := "----WebKitFormBoundary"
-	request := []byte(
-		"POST / HTTP/1.1\r\n" +
-			"Content-Type: multipart/form-data; boundary=" + boundary + "\r\n\r\n" +
-			"------WebKitFormBoundary\r\n" +
-			"Content-Disposition: form-data; name=\"auto\"\r\n\r\n" +
-			"automatic\r\n" +
-			"------WebKitFormBoundary--")
-
-	params, err := ParseMultipartRequest(request)
-
-	if err != nil {
-		t.Fatalf("ParseMultipartRequest() error = %v", err)
-	}
-
-	if len(params) != 1 {
-		t.Fatalf("ParseMultipartRequest() returned %d parameters, want 1", len(params))
-	}
-
-	param := params[0]
-	if param.Name() != "auto" {
-		t.Errorf("param.Name() = %q, want %q", param.Name(), "auto")
-	}
-	if param.Value() != "automatic" {
-		t.Errorf("param.Value() = %q, want %q", param.Value(), "automatic")
-	}
-}
-
-// TestParseMultipartRequest_MissingContentType tests error handling when Content-Type is missing.
-func TestParseMultipartRequest_MissingContentType(t *testing.T) {
-	request := []byte("POST / HTTP/1.1\r\n\r\nbody")
-
-	params, err := ParseMultipartRequest(request)
-
-	if err == nil {
-		t.Fatal("ParseMultipartRequest() expected error for missing Content-Type, got nil")
-	}
-
-	if params != nil {
-		t.Errorf("ParseMultipartRequest() returned %d parameters, want nil on error", len(params))
-	}
-}
-
 // TestParseMultipartBody_ByteOffsetVerification tests that byte offsets are accurate.
 func TestParseMultipartBody_ByteOffsetVerification(t *testing.T) {
 	boundary := "----WebKit"

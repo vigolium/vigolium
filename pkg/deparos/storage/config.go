@@ -108,11 +108,6 @@ func (c *StorageConfig) IsEphemeral() bool {
 	return c.Database.Driver == DriverSQLite && c.Database.FilePath == ""
 }
 
-// IsPostgres returns true if using PostgreSQL
-func (c *StorageConfig) IsPostgres() bool {
-	return c.Database.Driver == DriverPostgres
-}
-
 // ParseDSN parses a database connection string and returns appropriate StorageConfig.
 //
 // Supported formats:

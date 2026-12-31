@@ -43,9 +43,6 @@ type DetectedInput struct {
 	Hidden       bool   // Whether input is visually hidden (display:none, hidden attr, etc.)
 	TriggerXPath string // XPath of trigger element (button/label) for hidden file inputs
 
-	// Orphan input detection (Go extension — pilot mode)
-	SubmitXPath string // XPath of nearest submit-like element for inputs outside <form> tags
-
 	// FormKey names the form that owns the control (its index among
 	// document.forms plus its id and action attributes; the form= attribute is
 	// honored), "" for a control outside any form. Stable within one detection

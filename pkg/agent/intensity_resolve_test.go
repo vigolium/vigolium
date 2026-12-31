@@ -91,33 +91,3 @@ func TestResolveAutopilotIntensity_MultiFieldOverrides(t *testing.T) {
 		t.Errorf("AuditDriverMode = %q, want deep (override)", got.AuditDriverMode)
 	}
 }
-
-func TestResolveNativeScanIntensity(t *testing.T) {
-	t.Run("valid intensities map to profiles", func(t *testing.T) {
-		for _, tc := range []struct {
-			in      string
-			profile string
-		}{
-			{"quick", agenttypes.NativeScanIntensityProfiles[agenttypes.IntensityQuick]},
-			{"balanced", agenttypes.NativeScanIntensityProfiles[agenttypes.IntensityBalanced]},
-			{"deep", agenttypes.NativeScanIntensityProfiles[agenttypes.IntensityDeep]},
-		} {
-			profile, resolved, err := ResolveNativeScanIntensity(tc.in)
-			if err != nil {
-				t.Fatalf("ResolveNativeScanIntensity(%q) error: %v", tc.in, err)
-			}
-			if profile != tc.profile {
-				t.Errorf("profile = %q, want %q", profile, tc.profile)
-			}
-			if resolved != tc.in {
-				t.Errorf("resolved = %q, want %q", resolved, tc.in)
-			}
-		}
-	})
-
-	t.Run("invalid intensity errors", func(t *testing.T) {
-		if _, _, err := ResolveNativeScanIntensity("ludicrous"); err == nil {
-			t.Error("expected error for invalid intensity")
-		}
-	})
-}

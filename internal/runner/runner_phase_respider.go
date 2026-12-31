@@ -455,17 +455,6 @@ func reduceReSpiderRow(row *database.ReSpiderCandidate) respiderEvaluated {
 	return e
 }
 
-// selectReSpiderSeeds reduces rows then selects seeds. Kept as a thin wrapper
-// over selectReSpiderSeedsFromEvaluated so the pure selection stays directly
-// unit-testable from in-memory candidate rows.
-func selectReSpiderSeeds(rows []database.ReSpiderCandidate, perHost, total int) (chosen []respiderSeed, skips map[string]int, kept int) {
-	evals := make([]respiderEvaluated, len(rows))
-	for i := range rows {
-		evals[i] = reduceReSpiderRow(&rows[i])
-	}
-	return selectReSpiderSeedsFromEvaluated(evals, perHost, total)
-}
-
 // selectReSpiderSeedsFromEvaluated picks re-crawl seeds from body-free evaluated
 // candidates: it pre-seeds the shell-dedup set with already-crawled spidering
 // shells, then keeps non-duplicate rich/SPA/interactive candidates, ranks them

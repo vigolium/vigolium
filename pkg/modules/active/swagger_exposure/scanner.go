@@ -260,13 +260,6 @@ func (m *Module) ScanPerRequest(
 	return nil, nil
 }
 
-// looksLikeSwaggerUI reports whether the response body looks like a rendered
-// Swagger/Redoc/RapiDoc documentation page.
-func looksLikeSwaggerUI(body []byte) bool {
-	_, ok := swaggerUIMarker(body)
-	return ok
-}
-
 // swaggerUIMarker returns the first documentation product whose complete loader
 // marker groups are present. A single title, bundle name, or route slug is not a
 // UI and cannot satisfy this predicate.

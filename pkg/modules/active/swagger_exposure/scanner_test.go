@@ -218,3 +218,10 @@ func TestScanPerRequest_DetectsRealReDocSubPath(t *testing.T) {
 	require.NotEmpty(t, res, "a genuine ReDoc UI at /api/redoc (siblings 404) must still yield a finding")
 	assert.Contains(t, res[0].URL, "/api/redoc")
 }
+
+// looksLikeSwaggerUI reports whether the response body looks like a rendered
+// Swagger/Redoc/RapiDoc documentation page.
+func looksLikeSwaggerUI(body []byte) bool {
+	_, ok := swaggerUIMarker(body)
+	return ok
+}

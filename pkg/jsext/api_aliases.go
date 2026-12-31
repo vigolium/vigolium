@@ -7,13 +7,10 @@ import "github.com/vigolium/vigolium/pkg/jsext/api"
 // without importing jsext. These aliases preserve the historical jsext.* names
 // used throughout this package and by external callers.
 type (
-	JSFuncDef      = api.JSFuncDef
-	HandlerFactory = api.HandlerFactory
-	APIOptions     = api.APIOptions
-	APIFunction    = api.APIFunction
-	Effect         = api.Effect
-	EffectCall     = api.EffectCall
-	APIMode        = api.Mode
+	JSFuncDef   = api.JSFuncDef
+	APIOptions  = api.APIOptions
+	APIFunction = api.APIFunction
+	EffectCall  = api.EffectCall
 )
 
 // Effect classes and API modes, re-exported from pkg/jsext/api.

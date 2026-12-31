@@ -86,25 +86,3 @@ func (r *ObservedRepository) DeleteByHostname(hostname string) error {
 		Exec(ctx)
 	return err
 }
-
-// GetAllWithMinFreq returns all observed items with minimum frequency.
-func (r *ObservedRepository) GetAllWithMinFreq(minFreq int) ([]ObservedModel, error) {
-	ctx := context.Background()
-	var items []ObservedModel
-	err := r.db.NewSelect().Model(&items).
-		Where("frequency >= ?", minFreq).
-		Order("hostname ASC", "type ASC", "frequency DESC").
-		Scan(ctx)
-	return items, err
-}
-
-// GetAllByTypeWithMinFreq returns all observed items of a type with minimum frequency.
-func (r *ObservedRepository) GetAllByTypeWithMinFreq(obsType ObservedType, minFreq int) ([]ObservedModel, error) {
-	ctx := context.Background()
-	var items []ObservedModel
-	err := r.db.NewSelect().Model(&items).
-		Where("type = ? AND frequency >= ?", uint8(obsType), minFreq).
-		Order("hostname ASC", "frequency DESC").
-		Scan(ctx)
-	return items, err
-}

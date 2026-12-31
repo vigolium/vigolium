@@ -135,8 +135,6 @@ type Refusal struct {
 	Field  string
 }
 
-func (r *Refusal) Error() string { return r.Code + ": " + r.Detail }
-
 func refuse(code, detail string) *Refusal { return &Refusal{Code: code, Detail: detail} }
 
 // fieldKind is how one op field is decoded.

@@ -686,11 +686,6 @@ type ScanResult struct {
 	BytesScanned      int                       `json:"bytes_scanned"`
 }
 
-// HasRequests returns true if any requests were extracted.
-func (r *ScanResult) HasRequests() bool {
-	return len(r.Requests) > 0
-}
-
 // HasCode returns true if code was extracted.
 func (r *ScanResult) HasCode() bool {
 	return r.Code != nil

@@ -1,22 +1,8 @@
 package condition
 
 import (
-	"strings"
-
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
 )
-
-// HIGH PRIORITY FIX: Escape string for safe embedding in JavaScript single-quoted strings.
-// Prevents JS injection and syntax errors from special characters.
-func escapeJSString(s string) string {
-	// Escape backslashes first, then single quotes, then newlines/tabs
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `\'`)
-	s = strings.ReplaceAll(s, "\n", `\n`)
-	s = strings.ReplaceAll(s, "\r", `\r`)
-	s = strings.ReplaceAll(s, "\t", `\t`)
-	return s
-}
 
 // EvalCondition evaluates a JavaScript expression and returns whether it's truthy.
 // The expression is wrapped in try-catch for safety.
@@ -108,45 +94,3 @@ const JSjQueryReady = `
 		return jq.active === 0;
 	})()
 `
-
-// JSElementInViewport creates a JS expression to check if element is in viewport.
-// HIGH PRIORITY FIX: Uses escapeJSString to prevent JS injection.
-func JSElementInViewport(selector string) string {
-	return `
-		(function() {
-			var el = document.querySelector('` + escapeJSString(selector) + `');
-			if (!el) return false;
-			var rect = el.getBoundingClientRect();
-			return (
-				rect.top >= 0 &&
-				rect.left >= 0 &&
-				rect.bottom <= (window.innerHeight || document.documentElement.clientHeight) &&
-				rect.right <= (window.innerWidth || document.documentElement.clientWidth)
-			);
-		})()
-	`
-}
-
-// JSElementHasText creates a JS expression to check if element contains text.
-// HIGH PRIORITY FIX: Uses escapeJSString to prevent JS injection.
-func JSElementHasText(selector, text string) string {
-	return `
-		(function() {
-			var el = document.querySelector('` + escapeJSString(selector) + `');
-			if (!el) return false;
-			return el.textContent.includes('` + escapeJSString(text) + `');
-		})()
-	`
-}
-
-// JSFormValid creates a JS expression to check if a form is valid.
-// HIGH PRIORITY FIX: Uses escapeJSString to prevent JS injection.
-func JSFormValid(selector string) string {
-	return `
-		(function() {
-			var form = document.querySelector('` + escapeJSString(selector) + `');
-			if (!form) return false;
-			return form.checkValidity();
-		})()
-	`
-}

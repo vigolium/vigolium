@@ -5,16 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/uptrace/bun"
 
-	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/deparos/jstangle/linkfinder"
 )
 
@@ -116,120 +113,6 @@ func (r *Repository) GetNodeByURL(ctx context.Context, urlStr string) (*NodeMode
 	return &node, nil
 }
 
-// GetNodeByID retrieves a node by its database ID
-func (r *Repository) GetNodeByID(ctx context.Context, id int64) (*NodeModel, error) {
-	var node NodeModel
-	err := r.db.NewSelect().Model(&node).
-		Where("id = ?", id).
-		Limit(1).
-		Scan(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &node, nil
-}
-
-// validSortColumns defines allowed sort columns to prevent SQL injection
-var validSortColumns = map[string]string{
-	"id":            "id",
-	"url":           "url",
-	"status_code":   "resp_status",
-	"resp_status":   "resp_status",
-	"mime_type":     "resp_mime",
-	"resp_mime":     "resp_mime",
-	"found_by":      "found_by",
-	"discovered_at": "discovered_at",
-}
-
-// GetNodesPaginated returns paginated nodes with sorting and filtering
-func (r *Repository) GetNodesPaginated(ctx context.Context, page, limit int, sort, order string, filters map[string]string) ([]NodeModel, int, error) {
-	// Validate and set defaults
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 {
-		limit = 100
-	}
-	if limit > 500 {
-		limit = 500
-	}
-
-	// Validate sort column
-	sortCol, ok := validSortColumns[sort]
-	if !ok {
-		sortCol = "discovered_at"
-	}
-
-	// Validate sort order
-	if order != "asc" && order != "ASC" {
-		order = "DESC"
-	} else {
-		order = "ASC"
-	}
-
-	// Helper to apply filters to a query
-	applyFilters := func(q *bun.SelectQuery) *bun.SelectQuery {
-		q = q.Where("resp_status IS NOT NULL")
-
-		if v, ok := filters["url"]; ok && v != "" {
-			q = q.Where(database.WithLikeEscape("url LIKE ?"), database.LikeContains(v))
-		}
-
-		if v, ok := filters["status"]; ok && v != "" {
-			if len(v) == 3 && (v[1] == 'x' || v[1] == 'X') && (v[2] == 'x' || v[2] == 'X') {
-				prefix := v[0:1]
-				startCode := 0
-				switch prefix {
-				case "1":
-					startCode = 100
-				case "2":
-					startCode = 200
-				case "3":
-					startCode = 300
-				case "4":
-					startCode = 400
-				case "5":
-					startCode = 500
-				}
-				q = q.Where("resp_status >= ? AND resp_status < ?", startCode, startCode+100)
-			} else {
-				q = q.Where("resp_status = ?", v)
-			}
-		}
-
-		if v, ok := filters["mime"]; ok && v != "" {
-			q = q.Where("resp_mime = ?", v)
-		}
-
-		if v, ok := filters["found_by"]; ok && v != "" {
-			q = q.Where("found_by = ?", v)
-		}
-
-		if v, ok := filters["tags"]; ok && v != "" {
-			q = q.Where(database.WithLikeEscape("tags LIKE ?"), database.LikeContains(v))
-		}
-
-		return q
-	}
-
-	// Count total
-	total, err := applyFilters(r.db.NewSelect().Model((*NodeModel)(nil))).Count(ctx)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	// Apply pagination and sorting (light query - no body data)
-	offset := (page - 1) * limit
-	var nodes []NodeModel
-	err = applyFilters(r.db.NewSelect().Model(&nodes)).
-		ExcludeColumn("resp_body").
-		OrderExpr(fmt.Sprintf("%s %s", sortCol, order)).
-		Offset(int64(offset)).Limit(int64(limit)).
-		Scan(ctx)
-
-	return nodes, int(total), err
-}
-
 // GetNodesBySessionID returns all nodes for a specific session
 func (r *Repository) GetNodesBySessionID(ctx context.Context, sessionDBID int64) ([]NodeModel, error) {
 	var nodes []NodeModel
@@ -248,16 +131,6 @@ func (r *Repository) GetNewDiscoveriesBySessionID(ctx context.Context, sessionDB
 		Join("JOIN session_nodes AS sn ON sn.node_id = nodes.id").
 		Where("sn.session_id = ? AND sn.action = ?", sessionDBID, "discovered").
 		Order("sn.timestamp").
-		Scan(ctx)
-	return nodes, err
-}
-
-// GetNodesSince returns nodes discovered after a timestamp
-func (r *Repository) GetNodesSince(ctx context.Context, timestamp int64) ([]NodeModel, error) {
-	var nodes []NodeModel
-	err := r.db.NewSelect().Model(&nodes).
-		Where("discovered_at > ?", timestamp).
-		Order("discovered_at").
 		Scan(ctx)
 	return nodes, err
 }
@@ -757,84 +630,6 @@ func NodeModelToDiscoveredNode(m *NodeModel) *DiscoveredNode {
 	return node
 }
 
-// NodeModelToDiscoveredNodeLight converts a NodeModel to a DiscoveredNode without body data
-func NodeModelToDiscoveredNodeLight(m *NodeModel) *DiscoveredNode {
-	parsedURL, _ := url.Parse(m.URL)
-	node := NewDiscoveredNode(parsedURL)
-	node.SetID(m.ID)
-	node.SetNodeType(NodeType(m.NodeType))
-
-	if m.ReqMethod.Valid {
-		headers := make(map[string]string)
-		if m.ReqHeaders.Valid {
-			decodeStoredJSON(m.ReqHeaders.String, &headers)
-		}
-		req := &RequestData{
-			Method:  m.ReqMethod.String,
-			Headers: headers,
-			Body:    m.ReqBody,
-		}
-
-		respHeadersMap := make(map[string]string)
-		if m.RespHeaders.Valid {
-			decodeStoredJSON(m.RespHeaders.String, &respHeadersMap)
-		}
-		resp := &ResponseData{
-			StatusCode: int(m.RespStatus.Int64),
-			Headers:    respHeadersMap,
-			MIMEType:   m.RespMime.String,
-			Location:   m.RespLocation.String,
-			Title:      m.RespTitle.String,
-		}
-
-		// Parse Content-Length from headers
-		if clStr, ok := respHeadersMap["Content-Length"]; ok {
-			if cl, err := strconv.ParseInt(clStr, 10, 64); err == nil {
-				resp.ContentLength = cl
-			}
-		}
-
-		if m.RespDurationMs.Valid {
-			resp.DurationMs = m.RespDurationMs.Int64
-		}
-		// Read Words and Lines from dedicated columns
-		if m.RespWords.Valid {
-			resp.Words = m.RespWords.Int64
-		}
-		if m.RespLines.Valid {
-			resp.Lines = m.RespLines.Int64
-		}
-
-		meta := &DiscoveryMetadata{
-			FoundBy: m.FoundBy.String,
-			Depth:   uint16(m.Depth.Int64),
-		}
-		if m.DiscoveredAt.Valid {
-			meta.Timestamp = time.Unix(m.DiscoveredAt.Int64, 0)
-		}
-
-		node.SetData(req, resp, meta)
-	}
-
-	// Load cached tags
-	if m.Tags.Valid {
-		var tags []string
-		if err := json.Unmarshal([]byte(m.Tags.String), &tags); err == nil {
-			node.SetTags(tags)
-		}
-	}
-
-	// Load secret findings
-	if m.SecretFindings.Valid {
-		var findings []SecretFinding
-		if err := json.Unmarshal([]byte(m.SecretFindings.String), &findings); err == nil {
-			node.SetSecretFindings(findings)
-		}
-	}
-
-	return node
-}
-
 // extractPath extracts the path (and query) from a URL string for spam filtering.
 func extractPath(urlStr string) string {
 	u, err := url.Parse(urlStr)
@@ -857,19 +652,6 @@ func NodeModelsToDiscoveredNodes(models []NodeModel) []*DiscoveredNode {
 			continue
 		}
 		nodes = append(nodes, NodeModelToDiscoveredNode(&models[i]))
-	}
-	return nodes
-}
-
-// NodeModelsToDiscoveredNodesLight converts a slice of NodeModels to DiscoveredNodes without body data.
-// Filters out nodes with spam URLs during conversion.
-func NodeModelsToDiscoveredNodesLight(models []NodeModel) []*DiscoveredNode {
-	nodes := make([]*DiscoveredNode, 0, len(models))
-	for i := range models {
-		if linkfinder.IsSpamURL(extractPath(models[i].URL)) {
-			continue
-		}
-		nodes = append(nodes, NodeModelToDiscoveredNodeLight(&models[i]))
 	}
 	return nodes
 }

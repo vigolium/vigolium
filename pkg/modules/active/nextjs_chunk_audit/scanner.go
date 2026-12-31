@@ -400,14 +400,6 @@ func (m *Module) feedURL(scanCtx *modkit.ScanContext, target string) {
 	feeder.Feed(rr)
 }
 
-func distinctPatterns(matches []SecretMatch) int {
-	seen := make(map[string]struct{}, len(matches))
-	for _, m := range matches {
-		seen[m.Pattern] = struct{}{}
-	}
-	return len(seen)
-}
-
 var publicClientIdentifierPatterns = map[string]bool{
 	"aws-access-key-id":       true,
 	"google-api-key":          true,

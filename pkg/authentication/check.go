@@ -233,7 +233,8 @@ func loginFailf(reason, format string, args ...any) error {
 	return &loginError{reason: reason, err: fmt.Errorf(format, args...)}
 }
 
-// checkExpect is ValidateExpect with the failing constraint named.
+// checkExpect validates a login response against expect and names the constraint
+// that failed.
 func checkExpect(expect *ExpectResponse, statusCode int, body []byte) (string, error) {
 	if expect == nil {
 		return "", nil

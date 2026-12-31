@@ -20,7 +20,7 @@ func firstRequestLine(request []byte) string {
 // This file contains operations for:
 // - Request line: Method, Path, PathOnly, HTTPVersion
 // - Query string: GetQueryString, SetQueryString, URLParameter operations
-// - Body: GetBody, SetBody, AppendBody operations
+// - Body: GetBody, SetBody operations
 
 // ==================== REQUEST LINE OPERATIONS ====================
 
@@ -229,45 +229,6 @@ func lowercaseScheme(target string) string {
 	return strings.ToLower(target[:idx]) + target[idx:]
 }
 
-// GetHTTPVersion extracts the HTTP version from a request.
-// Provides direct version access.
-//
-// Algorithm:
-//  1. Extract first header line (request line)
-//  2. Parse using parseRequestLineString
-//  3. Return version portion
-//
-// Parameters:
-//   - request: HTTP request bytes
-//
-// Returns:
-//   - HTTP version (e.g., "HTTP/1.1")
-//   - Error if request malformed
-//
-// Example:
-//
-//	version, _ := GetHTTPVersion(request)
-//	// Returns: "HTTP/1.1"
-func GetHTTPVersion(request []byte) (string, error) {
-	if request == nil {
-		return "", nil
-	}
-
-	// Extract headers
-	headers, _, _, err := ExtractAllHeaders(request)
-	if err != nil {
-		return "", err
-	}
-
-	if len(headers) == 0 {
-		return "", nil
-	}
-
-	// Parse request line
-	_, _, version := parseRequestLineString(headers[0])
-	return version, nil
-}
-
 // SetMethod replaces the HTTP method in a request.
 // Provides direct method modification.
 //
@@ -420,60 +381,6 @@ func SetPathOnly(request []byte, pathOnly string) ([]byte, error) {
 	}
 
 	return SetPath(request, newPath)
-}
-
-// IsMethodType checks if the request uses a specific HTTP method.
-// Provides method checking.
-//
-// Algorithm:
-//  1. Extract method using GetMethod
-//  2. Compare case-insensitively
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - method: Method to check (e.g., "GET", "POST")
-//
-// Returns:
-//   - true if method matches
-//   - Error if request malformed
-//
-// Example:
-//
-//	isPost, _ := IsMethodType(request, "POST")
-func IsMethodType(request []byte, method string) (bool, error) {
-	currentMethod, err := GetMethod(request)
-	if err != nil {
-		return false, err
-	}
-
-	return EqualsCaseInsensitive(currentMethod, method), nil
-}
-
-// SwitchMethod changes the request to use a different HTTP method.
-// Generalized method switching (beyond GET<->POST).
-//
-// Algorithm:
-//  1. Use SetMethod to change method
-//  2. If switching to GET and has body, optionally move params to URL
-//  3. If switching from GET to POST, keep params where they are
-//
-// Note: Unlike ToggleRequestMethod, this doesn't move parameters.
-// Use ToggleRequestMethod for GET↔POST with parameter conversion.
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - newMethod: Target HTTP method
-//
-// Returns:
-//   - Modified request with new method
-//   - Error if request malformed
-//
-// Example:
-//
-//	modified, _ := SwitchMethod(request, "PUT")
-//	// Changes method to PUT, keeps params in same locations
-func SwitchMethod(request []byte, newMethod string) ([]byte, error) {
-	return SetMethod(request, newMethod)
 }
 
 // ==================== QUERY STRING OPERATIONS ====================
@@ -1004,64 +911,6 @@ func ClearBody(request []byte) ([]byte, error) {
 	return BuildHttpMessage(headers, nil), nil
 }
 
-// AppendBody appends data to the existing request body.
-// Provides body append operation.
-//
-// Algorithm:
-//  1. Get current body
-//  2. Append new data
-//  3. Set combined body
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - data: Data to append
-//
-// Returns:
-//   - Modified request with appended body
-//   - Error if request malformed
-//
-// Example:
-//
-//	modified, _ := AppendBody(request, []byte("&extra=data"))
-func AppendBody(request []byte, data []byte) ([]byte, error) {
-	currentBody, err := GetBody(request)
-	if err != nil {
-		return nil, err
-	}
-
-	newBody := append(currentBody, data...)
-	return SetBody(request, newBody)
-}
-
-// PrependBody prepends data to the existing request body.
-// Provides body prepend operation.
-//
-// Algorithm:
-//  1. Get current body
-//  2. Prepend new data
-//  3. Set combined body
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - data: Data to prepend
-//
-// Returns:
-//   - Modified request with prepended body
-//   - Error if request malformed
-//
-// Example:
-//
-//	modified, _ := PrependBody(request, []byte("prefix_"))
-func PrependBody(request []byte, data []byte) ([]byte, error) {
-	currentBody, err := GetBody(request)
-	if err != nil {
-		return nil, err
-	}
-
-	newBody := append(data, currentBody...)
-	return SetBody(request, newBody)
-}
-
 // GetURLFromRequest constructs a full URL string from a raw HTTP request.
 // Requires the scheme (http/https) since it's not present in raw HTTP request.
 //
@@ -1153,53 +1002,4 @@ func GetExtension(request []byte) (string, error) {
 
 	// Return extension including the dot
 	return pathOnly[lastDot:], nil
-}
-
-// AppendToPath appends a segment to path (before query string).
-//
-// Algorithm:
-//  1. Get current path without query
-//  2. Get query string if present
-//  3. Append segment to path
-//  4. Reattach query string
-//  5. Return modified request
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - segment: Path segment to append (e.g., "/extra")
-//
-// Returns:
-//   - Modified request with appended path
-//   - Error if request malformed
-//
-// Example:
-//
-//	req, _ := AppendToPath(request, "/extra")
-//	// "/api?id=1" → "/api/extra?id=1"
-func AppendToPath(request []byte, segment string) ([]byte, error) {
-	if request == nil {
-		return nil, nil
-	}
-
-	// Get current path without query
-	pathOnly, err := GetPathOnly(request)
-	if err != nil {
-		return nil, err
-	}
-
-	// Get query string
-	query, err := GetQueryString(request)
-	if err != nil {
-		return nil, err
-	}
-
-	// Append segment to path
-	newPath := pathOnly + segment
-
-	// Reattach query if present
-	if query != "" {
-		newPath = newPath + "?" + query
-	}
-
-	return SetPath(request, newPath)
 }

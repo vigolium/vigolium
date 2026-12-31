@@ -57,161 +57,6 @@ func TestNoopEncoder(t *testing.T) {
 	}
 }
 
-// TestJSONStringEncoder tests quote-only escaping
-func TestJSONStringEncoder(t *testing.T) {
-	encoder := &JSONStringEncoder{}
-
-	tests := []struct {
-		name            string
-		payload         []byte
-		expectedEncoded []byte
-		inputOffsets    []int
-		expectedOffsets []int
-	}{
-		{
-			name:            "no quotes",
-			payload:         []byte("hello"),
-			expectedEncoded: []byte("hello"),
-			inputOffsets:    []int{0, 5},
-			expectedOffsets: []int{0, 5},
-		},
-		{
-			name:            "single quote",
-			payload:         []byte(`say "hi"`),
-			expectedEncoded: []byte(`say \"hi\"`),
-			inputOffsets:    []int{0, 8},
-			expectedOffsets: []int{0, 10},
-		},
-		{
-			name:            "multiple quotes",
-			payload:         []byte(`"test" "value"`),
-			expectedEncoded: []byte(`\"test\" \"value\"`),
-			inputOffsets:    []int{0, 14},
-			expectedOffsets: []int{0, 18},
-		},
-		{
-			name:            "offset at quote position",
-			payload:         []byte(`hello"world`),
-			expectedEncoded: []byte(`hello\"world`),
-			inputOffsets:    []int{5, 11},
-			expectedOffsets: []int{5, 12},
-		},
-		{
-			name:            "offset tracking before quote",
-			payload:         []byte(`abc"def`),
-			expectedEncoded: []byte(`abc\"def`),
-			inputOffsets:    []int{3, 7},
-			expectedOffsets: []int{3, 8},
-		},
-		{
-			name:            "offset tracking after quote",
-			payload:         []byte(`"value"`),
-			expectedEncoded: []byte(`\"value\"`),
-			inputOffsets:    []int{1, 6},
-			expectedOffsets: []int{2, 7},
-		},
-		{
-			name:            "empty string",
-			payload:         []byte{},
-			expectedEncoded: []byte{},
-			inputOffsets:    []int{0, 0},
-			expectedOffsets: []int{0, 0},
-		},
-		{
-			name:            "only quotes",
-			payload:         []byte(`"""`),
-			expectedEncoded: []byte(`\"\"\"`),
-			inputOffsets:    []int{0, 3},
-			expectedOffsets: []int{0, 6},
-		},
-		{
-			name:            "backslash not escaped",
-			payload:         []byte(`test\value`),
-			expectedEncoded: []byte(`test\value`),
-			inputOffsets:    []int{0, 10},
-			expectedOffsets: []int{0, 10},
-		},
-		{
-			name:            "newline not escaped",
-			payload:         []byte("test\nvalue"),
-			expectedEncoded: []byte("test\nvalue"),
-			inputOffsets:    []int{0, 10},
-			expectedOffsets: []int{0, 10},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			offsets := make([]int, len(tt.inputOffsets))
-			copy(offsets, tt.inputOffsets)
-
-			// Test encode
-			encoded := encoder.Encode(tt.payload, offsets)
-			if !bytes.Equal(encoded, tt.expectedEncoded) {
-				t.Errorf("Encode() = %q, want %q", encoded, tt.expectedEncoded)
-			}
-
-			// Check offsets
-			if offsets[0] != tt.expectedOffsets[0] || offsets[1] != tt.expectedOffsets[1] {
-				t.Errorf("Offsets = [%d, %d], want [%d, %d]",
-					offsets[0], offsets[1], tt.expectedOffsets[0], tt.expectedOffsets[1])
-			}
-
-			// Test decode (round-trip)
-			decoded := encoder.Decode(encoded)
-			if !bytes.Equal(decoded, tt.payload) {
-				t.Errorf("Decode() = %q, want %q", decoded, tt.payload)
-			}
-		})
-	}
-}
-
-// TestJSONStringEncoderDecode tests specific decode cases
-func TestJSONStringEncoderDecode(t *testing.T) {
-	encoder := &JSONStringEncoder{}
-
-	tests := []struct {
-		name     string
-		encoded  []byte
-		expected []byte
-	}{
-		{
-			name:     "escaped quote",
-			encoded:  []byte(`\"`),
-			expected: []byte(`"`),
-		},
-		{
-			name:     "multiple escaped quotes",
-			encoded:  []byte(`\"test\" \"value\"`),
-			expected: []byte(`"test" "value"`),
-		},
-		{
-			name:     "backslash not followed by quote",
-			encoded:  []byte(`test\nvalue`),
-			expected: []byte(`test\nvalue`),
-		},
-		{
-			name:     "trailing backslash",
-			encoded:  []byte(`test\`),
-			expected: []byte(`test\`),
-		},
-		{
-			name:     "empty",
-			encoded:  []byte{},
-			expected: []byte{},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			decoded := encoder.Decode(tt.encoded)
-			if !bytes.Equal(decoded, tt.expected) {
-				t.Errorf("Decode() = %q, want %q", decoded, tt.expected)
-			}
-		})
-	}
-}
-
 // TestJSONEscapeEncoder tests full JSON escaping
 func TestJSONEscapeEncoder(t *testing.T) {
 	encoder := &JSONEscapeEncoder{}
@@ -445,50 +290,6 @@ func TestJSONEscapeEncoderDecode(t *testing.T) {
 	}
 }
 
-// TestGetEncoder tests the factory function
-func TestGetEncoder(t *testing.T) {
-	tests := []struct {
-		name        string
-		encoderType int
-		wantType    string
-	}{
-		{
-			name:        "noop encoder",
-			encoderType: EncoderNoop,
-			wantType:    "*httpmsg.NoopEncoder",
-		},
-		{
-			name:        "json string encoder",
-			encoderType: EncoderJSONString,
-			wantType:    "*httpmsg.JSONStringEncoder",
-		},
-		{
-			name:        "json escape encoder",
-			encoderType: EncoderJSONEscape,
-			wantType:    "*httpmsg.JSONEscapeEncoder",
-		},
-		{
-			name:        "unknown type defaults to noop",
-			encoderType: 999,
-			wantType:    "*httpmsg.NoopEncoder",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			encoder := GetEncoder(tt.encoderType)
-			if encoder == nil {
-				t.Fatal("GetEncoder() returned nil")
-			}
-
-			// Check type by attempting encoding
-			payload := []byte("test")
-			offsets := []int{0, 4}
-			_ = encoder.Encode(payload, offsets)
-		})
-	}
-}
-
 // TestEncoderRoundTrip tests that all encoders properly round-trip
 func TestEncoderRoundTrip(t *testing.T) {
 	payloads := [][]byte{
@@ -508,7 +309,6 @@ func TestEncoderRoundTrip(t *testing.T) {
 		encoder Encoder
 	}{
 		{"Noop", &NoopEncoder{}},
-		{"JSONString", &JSONStringEncoder{}},
 		{"JSONEscape", &JSONEscapeEncoder{}},
 	}
 
@@ -537,20 +337,6 @@ func TestOffsetTracking(t *testing.T) {
 		inputOffsets    []int
 		expectedOffsets []int
 	}{
-		{
-			name:            "JSONString - start offset at quote",
-			encoder:         &JSONStringEncoder{},
-			payload:         []byte(`"test"`),
-			inputOffsets:    []int{0, 6},
-			expectedOffsets: []int{0, 8}, // Each quote adds 1 byte
-		},
-		{
-			name:            "JSONString - mid offset",
-			encoder:         &JSONStringEncoder{},
-			payload:         []byte(`ab"cd"ef`),
-			inputOffsets:    []int{2, 5},
-			expectedOffsets: []int{2, 6}, // Offset tracks where encoded bytes start
-		},
 		{
 			name:            "JSONEscape - newline offset",
 			encoder:         &JSONEscapeEncoder{},

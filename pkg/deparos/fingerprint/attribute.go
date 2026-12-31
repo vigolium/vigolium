@@ -358,22 +358,10 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	},
 }
 
-// GetMetadata returns metadata for an attribute
-func (a Attribute) GetMetadata() (AttributeMetadata, bool) {
-	meta, ok := AttributeRegistry[a]
-	return meta, ok
-}
-
 // IsActive returns true if the attribute is active (not deprecated)
 func (a Attribute) IsActive() bool {
 	meta, ok := AttributeRegistry[a]
 	return ok && meta.IsActive
-}
-
-// IsMaskable returns true if the attribute can be masked
-func (a Attribute) IsMaskable() bool {
-	meta, ok := AttributeRegistry[a]
-	return ok && meta.IsMaskable
 }
 
 // String returns the attribute name
@@ -394,16 +382,4 @@ func AllActiveAttributes() []Attribute {
 		}
 	}
 	return active
-}
-
-// GetAttributesByCategory returns all active attributes in a category
-func GetAttributesByCategory(category Category) []Attribute {
-	var attrs []Attribute
-	for attr := Attribute(1); attr <= MaxAttributeID; attr++ {
-		meta, ok := AttributeRegistry[attr]
-		if ok && meta.IsActive && meta.Category == category {
-			attrs = append(attrs, attr)
-		}
-	}
-	return attrs
 }

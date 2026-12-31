@@ -3,9 +3,6 @@
 package browser
 
 import (
-	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -378,27 +375,6 @@ func TestPageWaitElement(t *testing.T) {
 	}
 }
 
-// TestPageWaitVisible tests waiting for element visibility.
-func TestPageWaitVisible(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/simple.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	// Wait for visible element
-	if err := page.WaitVisible("h1", 5*time.Second); err != nil {
-		t.Errorf("WaitVisible() for visible element failed: %v", err)
-	}
-}
-
 // TestPageElement tests finding element by CSS selector.
 func TestPageElement(t *testing.T) {
 	server := setupTestServer(t)
@@ -480,33 +456,6 @@ func TestPageElements(t *testing.T) {
 	elems, err := page.Elements("li")
 	if err != nil {
 		t.Fatalf("Elements() failed: %v", err)
-	}
-
-	expectedCount := 3
-	if len(elems) != expectedCount {
-		t.Errorf("Expected exactly %d li elements, got %d", expectedCount, len(elems))
-	}
-}
-
-// TestPageElementsX tests finding multiple elements by XPath.
-func TestPageElementsX(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/underxpath.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	// Find list items by XPath - underxpath.html has exactly 3 li elements in ul
-	elems, err := page.ElementsX("//ul/li")
-	if err != nil {
-		t.Fatalf("ElementsX() failed: %v", err)
 	}
 
 	expectedCount := 3
@@ -599,27 +548,6 @@ func TestPageClick(t *testing.T) {
 	_ = htmlContent
 }
 
-// TestPageHover tests hovering over element.
-func TestPageHover(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/simple.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	// Hover should not error
-	if err := page.Hover("h1"); err != nil {
-		t.Errorf("Hover() failed: %v", err)
-	}
-}
-
 // TestPageEval tests JavaScript execution.
 func TestPageEval(t *testing.T) {
 	server := setupTestServer(t)
@@ -690,83 +618,6 @@ func TestPageEvalWithArgs(t *testing.T) {
 
 	if val, ok := result.(float64); !ok || val != 3 {
 		t.Errorf("Expected 3, got %v", result)
-	}
-}
-
-// TestPageScreenshot tests screenshot capture.
-func TestPageScreenshot(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/simple.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	// Take screenshot
-	data, err := page.Screenshot()
-	if err != nil {
-		t.Fatalf("Screenshot() failed: %v", err)
-	}
-
-	// Verify screenshot is not empty
-	if len(data) == 0 {
-		t.Error("Screenshot data should not be empty")
-	}
-
-	// Verify it's a valid PNG (starts with PNG signature)
-	pngSignature := []byte{0x89, 0x50, 0x4E, 0x47}
-	if !bytes.HasPrefix(data, pngSignature) {
-		t.Error("Screenshot should be valid PNG")
-	}
-}
-
-// TestPageFullScreenshot tests full page screenshot.
-func TestPageFullScreenshot(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/simple.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	// Take full screenshot
-	data, err := page.FullScreenshot()
-	if err != nil {
-		t.Fatalf("FullScreenshot() failed: %v", err)
-	}
-
-	// Verify screenshot is not empty
-	if len(data) == 0 {
-		t.Error("FullScreenshot data should not be empty")
-	}
-
-	// Save to temp file to verify
-	tmpFile := filepath.Join(os.TempDir(), "test-screenshot.png")
-	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
-		t.Fatalf("Failed to write screenshot: %v", err)
-	}
-	defer os.Remove(tmpFile)
-
-	// Verify file was created and has content
-	info, err := os.Stat(tmpFile)
-	if err != nil {
-		t.Fatalf("Failed to stat screenshot file: %v", err)
-	}
-
-	if info.Size() == 0 {
-		t.Error("Screenshot file should not be empty")
 	}
 }
 
@@ -1044,26 +895,5 @@ func TestPageRodPage(t *testing.T) {
 
 	if page.RodPage() == nil {
 		t.Error("RodPage() should not return nil")
-	}
-}
-
-// TestPageWaitDOMStable tests waiting for DOM stability.
-func TestPageWaitDOMStable(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/simple.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	// Wait for DOM to be stable
-	if err := page.WaitDOMStable(500*time.Millisecond, 0.1); err != nil {
-		t.Errorf("WaitDOMStable() failed: %v", err)
 	}
 }

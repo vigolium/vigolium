@@ -133,7 +133,7 @@ type InsertionPoint interface {
 //  1. Call AnalyzeRequest() to extract all parameters
 //  2. Create ParameterInsertionPoint for each parameter
 //  3. If includeNested == true:
-//     a. Call DiscoverNestedInsertionPoints() with all parameters
+//     a. Call discoverNestedInsertionPointsShared() with all parameters
 //     b. Append discovered nested IPs to results
 //  4. Return complete list of insertion points
 //

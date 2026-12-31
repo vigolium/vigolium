@@ -74,16 +74,6 @@ func TestEventablesWithDifferentStatesAreNotEqual(t *testing.T) {
 	}
 }
 
-// TestEventableToString tests that toString returns something.
-func TestEventableToString(t *testing.T) {
-	c := NewEventable(NewIdentification(HowXPath, "/body/div[3]"), EventTypeClick)
-
-	// assertNotNull(c.toString());
-	if c.String() == "" {
-		t.Errorf("toString() should not be empty")
-	}
-}
-
 // TestEventableEqualsObject tests equals comparison.
 func TestEventableEqualsObject(t *testing.T) {
 	c := NewEventable(NewIdentification(HowXPath, "/body/div[3]"), EventTypeClick)

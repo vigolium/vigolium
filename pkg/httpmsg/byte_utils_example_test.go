@@ -32,23 +32,6 @@ func ExampleFindBodyOffset_lf() {
 	// Body content: BODY DATA
 }
 
-// Example demonstrating FindBodyEnd with trailing separators
-func ExampleFindBodyEnd() {
-	response := []byte("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nBODY DATA\r\n\r\n")
-
-	bodyStart := httpmsg.FindBodyOffset(response)
-	bodyEnd := httpmsg.FindBodyEnd(response, bodyStart)
-
-	fmt.Printf("Body starts at: %d\n", bodyStart)
-	fmt.Printf("Body ends at: %d\n", bodyEnd)
-	fmt.Printf("Body content: %s\n", string(response[bodyStart:bodyEnd]))
-
-	// Output:
-	// Body starts at: 44
-	// Body ends at: 53
-	// Body content: BODY DATA
-}
-
 // Example demonstrating SliceBytes for safe byte slicing
 func ExampleSliceBytes() {
 	data := []byte("Hello, World!")

@@ -23,22 +23,6 @@ const (
 	FormatBase64
 )
 
-// String returns the string representation of the format
-func (f ParameterFormat) String() string {
-	switch f {
-	case FormatJSON:
-		return "JSON"
-	case FormatXML:
-		return "XML"
-	case FormatURLEncoded:
-		return "URLEncoded"
-	case FormatBase64:
-		return "Base64"
-	default:
-		return "None"
-	}
-}
-
 // DetectParameterFormat analyzes a parameter value to detect if it contains
 // a nested structure (JSON, XML, Base64, or URL-encoded data).
 //

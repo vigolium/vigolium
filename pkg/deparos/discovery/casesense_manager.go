@@ -144,24 +144,6 @@ func (m *CaseSensitivityManager) DirMode() config.CaseSensitivityMode {
 	return m.dirMode
 }
 
-// IsFileCaseSensitive returns true if files should be treated as case-sensitive.
-// Returns false (case-insensitive) if not yet detected (safe default).
-func (m *CaseSensitivityManager) IsFileCaseSensitive() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	return m.fileMode == config.CaseSensitive
-}
-
-// IsDirCaseSensitive returns true if directories should be treated as case-sensitive.
-// Returns false (case-insensitive) if not yet detected (safe default).
-func (m *CaseSensitivityManager) IsDirCaseSensitive() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	return m.dirMode == config.CaseSensitive
-}
-
 // FileDetected returns true if file case sensitivity has been detected.
 func (m *CaseSensitivityManager) FileDetected() bool {
 	m.mu.RLock()

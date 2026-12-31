@@ -10,13 +10,6 @@ import (
 // Option represents a configuration option for the cookie jar
 type Option func(*CookieJar)
 
-// WithCookieJar sets an existing cookie jar to wrap
-func WithCookieJar(jar http.CookieJar) Option {
-	return func(cj *CookieJar) {
-		cj.jar = jar
-	}
-}
-
 // CookieJar is a thread-safe wrapper around http.CookieJar
 type CookieJar struct {
 	jar http.CookieJar

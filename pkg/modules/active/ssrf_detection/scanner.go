@@ -493,15 +493,6 @@ func matchedSSRFMarkers(body, origBody string, markers []string) []string {
 	return out
 }
 
-// checkSSRFMarkers returns the first marker present in the probe body but absent
-// from the baseline, or "" when none match.
-func checkSSRFMarkers(body, origBody string, markers []string) string {
-	if m := matchedSSRFMarkers(body, origBody, markers); len(m) > 0 {
-		return m[0]
-	}
-	return ""
-}
-
 // weakMarkers are metadata FIELD-NAME tokens that are also ordinary English words
 // (or appear in routine JavaScript), so they trip on HTML and script content that
 // has nothing to do with a proxied internal fetch. The motivating false positive:

@@ -416,11 +416,3 @@ type RepairConfig struct {
 	ModuleTags   []string // module tags from the swarm plan
 	ExploreNotes string   // session explore notes for context-aware session repair (optional)
 }
-
-// AgentExtensionsOutput wraps a list of extensions for JSON parsing.
-type AgentExtensionsOutput struct {
-	Extensions []GeneratedExtension `json:"extensions"`
-	// These fields may appear in the same JSON block (from swarm plan output)
-	QuickChecks []QuickCheck `json:"quick_checks,omitempty"`
-	Snippets    []Snippet    `json:"snippets,omitempty"`
-}

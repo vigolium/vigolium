@@ -62,62 +62,6 @@ func BuildHttpMessage(headers []string, body []byte) []byte {
 	return result
 }
 
-// BuildHttpRequest builds a basic HTTP GET request for a URL.
-//
-// Parameters:
-//   - urlStr: Complete URL string (e.g., "http://example.com:8080/path")
-//
-// Returns:
-//   - HTTP GET request bytes
-//   - Error if URL parsing fails
-//
-// Example:
-//
-//	request, _ := BuildHttpRequest("http://example.com/api")
-//	// Returns: "GET /api HTTP/1.1\r\nHost: example.com\r\n\r\n"
-func BuildHttpRequest(urlStr string) ([]byte, error) {
-	// Parse URL using our loop-based parser
-	parsed, err := ParseURL([]byte(urlStr))
-	if err != nil {
-		return nil, err
-	}
-	if parsed == nil {
-		return nil, nil
-	}
-
-	// Build request line: "GET /path HTTP/1.1"
-	path := parsed.Path
-	if path == "" {
-		path = "/"
-	}
-
-	// Add query string if present
-	if parsed.Query != "" {
-		path = path + "?" + parsed.Query
-	}
-
-	requestLine := "GET " + path + " HTTP/1.1"
-
-	// Build Host header
-	host := parsed.Host
-	if parsed.Port > 0 {
-		// Only include port if non-default
-		isDefaultPort := (parsed.Protocol == "http" && parsed.Port == 80) ||
-			(parsed.Protocol == "https" && parsed.Port == 443)
-		if !isDefaultPort {
-			host = host + ":" + intToString(parsed.Port)
-		}
-	}
-
-	headers := []string{
-		requestLine,
-		"Host: " + host,
-	}
-
-	// Build message with no body
-	return BuildHttpMessage(headers, nil), nil
-}
-
 // ==================== SHARED HELPER FUNCTIONS ====================
 
 // buildHeaderLine creates a "Name: Value" header line.

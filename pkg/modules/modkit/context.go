@@ -374,15 +374,6 @@ func (sc *ScanContext) Feeder() RequestFeeder {
 	return sc.RequestFeeder
 }
 
-// RecordResponseRewriterOrNil returns the RecordResponseRewriter or nil safely
-// (unset in stateless scans and bare-ScanContext tests).
-func (sc *ScanContext) RecordResponseRewriterOrNil() RecordResponseRewriter {
-	if sc == nil {
-		return nil
-	}
-	return sc.RecordRewriter
-}
-
 // IsScanTarget reports whether host is within the scan's configured scope (i.e.
 // the scan is targeting that host). Returns false when no scope checker is wired
 // (ingested traffic / no-scope scans / tests) — so a known-vendor host is then

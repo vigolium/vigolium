@@ -989,3 +989,9 @@ func TestMeasureDuration_IdenticalProbesBothSent(t *testing.T) {
 		t.Errorf("server hits = %d, want 2", n)
 	}
 }
+
+// confirmBooleanDiff is the two-true/one-false shorthand retained for callers and
+// tests that only have a single re-probe; it delegates to the multi-sample logic.
+func confirmBooleanDiff(trueBody1, trueBody2, falseBody, baselineBody string) bool {
+	return confirmBooleanDiffMulti([]string{trueBody1, trueBody2}, []string{falseBody}, baselineBody)
+}

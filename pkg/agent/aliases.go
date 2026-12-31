@@ -16,11 +16,10 @@ import (
 
 // Core types
 type (
-	Options        = agenttypes.Options
-	Result         = agenttypes.Result
-	PromptTemplate = agenttypes.PromptTemplate
-	TemplateData   = agenttypes.TemplateData
-	RetryConfig    = agenttypes.RetryConfig
+	Options      = agenttypes.Options
+	Result       = agenttypes.Result
+	TemplateData = agenttypes.TemplateData
+	RetryConfig  = agenttypes.RetryConfig
 )
 
 // Audit invocation
@@ -40,51 +39,41 @@ const (
 
 // Findings & HTTP records
 type (
-	AgentFinding           = agenttypes.AgentFinding
-	AgentFindingsOutput    = agenttypes.AgentFindingsOutput
-	AgentHTTPRecord        = agenttypes.AgentHTTPRecord
-	AgentHTTPRecordsOutput = agenttypes.AgentHTTPRecordsOutput
+	AgentFinding    = agenttypes.AgentFinding
+	AgentHTTPRecord = agenttypes.AgentHTTPRecord
 )
-
-// Exploitation evidence
-type ExploitationEvidence = agenttypes.ExploitationEvidence
 
 // Pipeline types
 type (
-	AttackPlan            = agenttypes.AttackPlan
-	PlannedEndpoint       = agenttypes.PlannedEndpoint
-	TriageResult          = agenttypes.TriageResult
-	TriagedFinding        = agenttypes.TriagedFinding
-	TriageConfirmResult   = agenttypes.TriageConfirmResult
-	FollowUpScan          = agenttypes.FollowUpScan
-	SourceAnalysisResult  = agenttypes.SourceAnalysisResult
-	AgentSessionConfig    = agenttypes.AgentSessionConfig
-	AgentSessionEntry     = agenttypes.AgentSessionEntry
-	AgentLoginFlow        = agenttypes.AgentLoginFlow
-	AgentExpectResponse   = agenttypes.AgentExpectResponse
-	AgentExtractRule      = agenttypes.AgentExtractRule
-	GeneratedExtension    = agenttypes.GeneratedExtension
-	QuickCheck            = agenttypes.QuickCheck
-	QuickCheckRequest     = agenttypes.QuickCheckRequest
-	QuickCheckMatch       = agenttypes.QuickCheckMatch
-	Snippet               = agenttypes.Snippet
-	SwarmPlan             = agenttypes.SwarmPlan
-	BatchProvenance       = agenttypes.BatchProvenance
-	TokenUsage            = agenttypes.TokenUsage
-	ProgressEvent         = agenttypes.ProgressEvent
-	SwarmResult           = agenttypes.SwarmResult
-	SwarmCheckpoint       = agenttypes.SwarmCheckpoint
-	ScanRequest           = agenttypes.ScanRequest
-	ScanFunc              = agenttypes.ScanFunc
-	SourceAnalysisConfig  = agenttypes.SourceAnalysisConfig
-	AgentExtensionsOutput = agenttypes.AgentExtensionsOutput
-	RepairConfig          = agenttypes.RepairConfig
+	AttackPlan           = agenttypes.AttackPlan
+	TriageResult         = agenttypes.TriageResult
+	TriagedFinding       = agenttypes.TriagedFinding
+	TriageConfirmResult  = agenttypes.TriageConfirmResult
+	FollowUpScan         = agenttypes.FollowUpScan
+	SourceAnalysisResult = agenttypes.SourceAnalysisResult
+	AgentSessionConfig   = agenttypes.AgentSessionConfig
+	AgentSessionEntry    = agenttypes.AgentSessionEntry
+	AgentLoginFlow       = agenttypes.AgentLoginFlow
+	AgentExpectResponse  = agenttypes.AgentExpectResponse
+	AgentExtractRule     = agenttypes.AgentExtractRule
+	GeneratedExtension   = agenttypes.GeneratedExtension
+	QuickCheck           = agenttypes.QuickCheck
+	QuickCheckMatch      = agenttypes.QuickCheckMatch
+	Snippet              = agenttypes.Snippet
+	SwarmPlan            = agenttypes.SwarmPlan
+	BatchProvenance      = agenttypes.BatchProvenance
+	ProgressEvent        = agenttypes.ProgressEvent
+	SwarmResult          = agenttypes.SwarmResult
+	SwarmCheckpoint      = agenttypes.SwarmCheckpoint
+	ScanRequest          = agenttypes.ScanRequest
+	ScanFunc             = agenttypes.ScanFunc
+	SourceAnalysisConfig = agenttypes.SourceAnalysisConfig
+	RepairConfig         = agenttypes.RepairConfig
 )
 
 // Extension validation types
 type (
-	InvalidExtension    = agenttypes.InvalidExtension
-	QuickCheckLintIssue = agenttypes.QuickCheckLintIssue
+	InvalidExtension = agenttypes.InvalidExtension
 )
 
 // Autopilot types
@@ -92,7 +81,6 @@ type AutopilotPipelineResult = agenttypes.AutopilotPipelineResult
 
 // Intensity types
 type (
-	Intensity                  = agenttypes.Intensity
 	AutopilotIntensityPreset   = agenttypes.AutopilotIntensityPreset
 	SwarmIntensityPreset       = agenttypes.SwarmIntensityPreset
 	AuditDriverIntensityPreset = agenttypes.AuditDriverIntensityPreset
@@ -167,11 +155,10 @@ const (
 
 // Re-export functions with external consumers.
 var (
-	NormalizeSwarmPhase         = agenttypes.NormalizeSwarmPhase
-	PhaseSkipped                = agenttypes.PhaseSkipped
-	WithSessionsDir             = agenttypes.WithSessionsDir
-	ValidateIntensity           = agenttypes.ValidateIntensity
-	NativeScanIntensityProfiles = agenttypes.NativeScanIntensityProfiles
+	NormalizeSwarmPhase = agenttypes.NormalizeSwarmPhase
+	PhaseSkipped        = agenttypes.PhaseSkipped
+	WithSessionsDir     = agenttypes.WithSessionsDir
+	ValidateIntensity   = agenttypes.ValidateIntensity
 )
 
 // Re-export backend utilities with external consumers. These are session /
