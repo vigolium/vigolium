@@ -7,11 +7,30 @@ command, construct correct flags, triage findings, and confirm them.
 
 ## Install
 
-The skill is embedded in the `vigolium` binary, so the installed copy always
-matches your CLI version. Prefer this over copying files by hand:
+Set up Claude Code and Codex, whichever are on the machine:
 
 ```bash
-vigolium skills install --agent claude --scope project   # --agent claude|codex|agents
+vigolium skills setup                     # or: setup claude, setup codex --scope project
+vigolium skills status                    # what is installed, and whether it is current
+vigolium skills show                      # the guide the skill gives agents
+vigolium skills remove                    # undo it
+```
+
+`setup` installs two things: a short `SKILL.md` that has the agent run `vigolium
+skills show`, and a session-start hook (`~/.claude/settings.json`,
+`~/.codex/hooks.json`) that runs `vigolium skills context` to tell the agent the
+current database, project, scope and running scans. Both read from the CLI, so
+updating vigolium updates them; `setup` again when `status` says `stale`. Your
+other settings are kept. Codex asks you to trust a new hook: open `/hooks` in it.
+
+### A full copy instead
+
+For another [agentskills.io](https://agentskills.io) agent, or to have every
+file on disk, copy the whole bundle. It is embedded in the binary, so the copy
+matches your CLI version when you install it:
+
+```bash
+vigolium skills install --agent agents --scope project   # --agent claude|codex|agents
 vigolium skills                                          # list bundled skills
 vigolium skills get vigolium-scanner --full              # print SKILL.md + every reference
 ```

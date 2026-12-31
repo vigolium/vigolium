@@ -340,10 +340,13 @@ func TestSkillsInstallAndInitJSON(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 	requireMutation(t, oneDoc(t, stdout, stderr), "skills install", false)
 
-	// The first command above already initialized this HOME, so init is a no-op.
-	code, stdout, stderr = e.run(t, nil, "init", "-j")
-	require.Equal(t, 0, code, stderr)
-	requireMutation(t, oneDoc(t, stdout, stderr), "init", false)
+	// The skills commands need no config or database, so they leave a new HOME
+	// uninitialized; init does it once.
+	for _, changed := range []bool{true, false} {
+		code, stdout, stderr = e.run(t, nil, "init", "-j")
+		require.Equal(t, 0, code, stderr)
+		requireMutation(t, oneDoc(t, stdout, stderr), "init", changed)
+	}
 }
 
 func TestStorageDownloadJSONNeedsOutputFile(t *testing.T) {
