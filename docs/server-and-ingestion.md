@@ -287,7 +287,8 @@ vigolium ingest -s http://localhost:9002 --input targets.txt
 vigolium ingest -s http://localhost:9002 \
   --input api.yaml -I openapi -t https://api.example.com
 
-# Control submission rate
+# Cap submissions per second (no cap by default; with --fetch-responses
+# the default is 100)
 vigolium ingest -s http://localhost:9002 \
   --input urls.txt --concurrency 20 -r 200
 ```
