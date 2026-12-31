@@ -301,6 +301,9 @@ func validateDocArgv(root *cobra.Command, argv []string, deprecatedOK bool, dept
 		if orig.Deprecated != "" && !deprecatedOK && flagErr == nil {
 			flagErr = fmt.Errorf("--%s is deprecated: %s (mark the line `doccheck: deprecated-ok` if it documents that)", f.Name, orig.Deprecated)
 		}
+		if f.Name == "ci-output-format" && flagErr == nil {
+			flagErr = errors.New("--ci-output-format was removed; typing it is exit 2 (rejectCIOutputFlag)")
+		}
 		if orig.Hidden {
 			warnings = append(warnings, fmt.Sprintf("uses hidden flag --%s", f.Name))
 		}
@@ -643,7 +646,7 @@ func inlineSkillSpans(src, body string) []doclex.Command {
 }
 
 func docInlineSynopsis(span string) bool {
-	if strings.ContainsAny(span, "[|…") || strings.Contains(span, "...") ||
+	if strings.ContainsAny(span, "[|{…") || strings.Contains(span, "...") ||
 		strings.Contains(span, "<command>") || strings.Contains(span, "<subcommand>") {
 		return true
 	}
