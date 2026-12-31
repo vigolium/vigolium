@@ -5,7 +5,7 @@
 # Multi-arch via `docker buildx build --platform linux/amd64,linux/arm64`.
 # Each platform gets its own native build VM; install-deps.sh and the
 # Vigolium install script handle arch detection internally via `uname -m`.
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 

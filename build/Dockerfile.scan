@@ -8,7 +8,7 @@
 #     -t vigolium-scan .
 #   docker run --rm --read-only --tmpfs /tmp vigolium-scan \
 #     scan -S -t https://app.example --format sarif -o /tmp/out --fail-on high
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ARG TEMPLATES_VERSION=""
 ARG TEMPLATES_SHA256=""

@@ -29,10 +29,10 @@ jobs:
       validate: ${{ steps.prepare.outputs.validate }}
       version: ${{ steps.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Download and verify upstream release
@@ -46,7 +46,7 @@ jobs:
           if [ "$FORCE" = true ]; then args+=(--force); fi
           python3 .github/packaging/channel_release.py prepare \
             --channel @CHANNEL@ --tag "$RELEASE_TAG" "${args[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.prepare.outputs.validate == 'true'
         with:
           name: candidate
@@ -63,14 +63,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: candidate
           path: .
