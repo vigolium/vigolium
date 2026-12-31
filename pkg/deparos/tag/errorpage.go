@@ -8,7 +8,7 @@ import (
 // ErrorPageMatcher detects error messages and stack traces in response body.
 type ErrorPageMatcher struct {
 	// Patterns for stack traces and error messages
-	stackTracePatterns []*regexp.Regexp
+	stackTracePatterns []gatedPattern
 
 	// Pre-lowercased keywords for fast substring checks (no allocations in Match)
 	errorKeywords [][]byte
@@ -17,58 +17,61 @@ type ErrorPageMatcher struct {
 // NewErrorPageMatcher creates a new error page matcher.
 func NewErrorPageMatcher() *ErrorPageMatcher {
 	return &ErrorPageMatcher{
-		stackTracePatterns: []*regexp.Regexp{
+		stackTracePatterns: []gatedPattern{
 			// Java/JVM stack traces
-			regexp.MustCompile(`(?i)at [a-z0-9_.$]+\([^)]+\.java:\d+\)`),
-			regexp.MustCompile(`(?i)java\.(lang|io|util|sql)\.[A-Z][a-zA-Z]+Exception`),
-			regexp.MustCompile(`(?i)org\.springframework\.[a-z.]+Exception`),
-			regexp.MustCompile(`(?i)javax\.[a-z.]+Exception`),
+			gated(`(?i)at [a-z0-9_.$]+\([^)]+\.java:\d+\)`, anyOf(".java:")),
+			gated(`(?i)java\.(lang|io|util|sql)\.[A-Z][a-zA-Z]+Exception`, anyOf("java.lang.", "java.io.", "java.util.", "java.sql."), anyOf("exception")),
+			gated(`(?i)org\.springframework\.[a-z.]+Exception`, anyOf("org.springframework."), anyOf("exception")),
+			gated(`(?i)javax\.[a-z.]+Exception`, anyOf("javax."), anyOf("exception")),
 
 			// Python stack traces
-			regexp.MustCompile(`(?i)File "[^"]+\.py", line \d+`),
-			regexp.MustCompile(`(?i)Traceback \(most recent call last\)`),
-			regexp.MustCompile(`(?i)(ValueError|TypeError|KeyError|AttributeError|ImportError|RuntimeError|NameError|IndexError|ZeroDivisionError):`),
+			gated(`(?i)File "[^"]+\.py", line \d+`, anyOf(".py\", line ")),
+			gated(`(?i)Traceback \(most recent call last\)`, anyOf("traceback (most recent call last)")),
+			gated(`(?i)(ValueError|TypeError|KeyError|AttributeError|ImportError|RuntimeError|NameError|IndexError|ZeroDivisionError):`, anyOf("error:"),
+				anyOf("valueerror:", "typeerror:", "keyerror:", "attributeerror:", "importerror:", "runtimeerror:", "nameerror:", "indexerror:", "zerodivisionerror:")),
 
 			// PHP stack traces
-			regexp.MustCompile(`(?i)Fatal error:.*on line \d+`),
-			regexp.MustCompile(`(?i)Stack trace:[\s\S]{0,100}#\d+ `),
-			regexp.MustCompile(`(?i)PHP (Warning|Error|Notice|Fatal error|Parse error):`),
-			regexp.MustCompile(`(?i)Uncaught (Exception|Error|TypeError) in`),
+			gated(`(?i)Fatal error:.*on line \d+`, anyOf("fatal error:"), anyOf("on line ")),
+			gated(`(?i)Stack trace:[\s\S]{0,100}#\d+ `, anyOf("stack trace:")),
+			gated(`(?i)PHP (Warning|Error|Notice|Fatal error|Parse error):`, anyOf("php warning:", "php error:", "php notice:", "php fatal error:", "php parse error:")),
+			gated(`(?i)Uncaught (Exception|Error|TypeError) in`, anyOf("uncaught exception in", "uncaught error in", "uncaught typeerror in")),
 
 			// .NET/C# stack traces
-			regexp.MustCompile(`(?i)at [A-Za-z0-9_.<>]+\([^)]*\) in [^:]+:\s*line \d+`),
-			regexp.MustCompile(`(?i)System\.(NullReferenceException|ArgumentException|InvalidOperationException|FormatException)`),
-			regexp.MustCompile(`(?i)Microsoft\.[A-Za-z.]+Exception`),
+			gated(`(?i)at [A-Za-z0-9_.<>]+\([^)]*\) in [^:]+:\s*line \d+`, anyOf(") in "), anyOf("line ")),
+			gated(`(?i)System\.(NullReferenceException|ArgumentException|InvalidOperationException|FormatException)`, anyOf("system."), anyOf("system.nullreferenceexception", "system.argumentexception", "system.invalidoperationexception", "system.formatexception")),
+			gated(`(?i)Microsoft\.[A-Za-z.]+Exception`, anyOf("microsoft."), anyOf("exception")),
 
 			// Node.js/JavaScript stack traces
-			regexp.MustCompile(`(?i)at [A-Za-z0-9_.<>$]+ \([^)]+:\d+:\d+\)`),
-			regexp.MustCompile(`(?i)(TypeError|ReferenceError|SyntaxError|RangeError|URIError): `),
-			regexp.MustCompile(`(?i)at (Object|Module|Function)\.<anonymous>`),
+			{re: regexp.MustCompile(`(?i)at [A-Za-z0-9_.<>$]+ \([^)]+:\d+:\d+\)`), also: hasLineColumn},
+			gated(`(?i)(TypeError|ReferenceError|SyntaxError|RangeError|URIError): `, anyOf("error: "),
+				anyOf("typeerror: ", "referenceerror: ", "syntaxerror: ", "rangeerror: ", "urierror: ")),
+			gated(`(?i)at (Object|Module|Function)\.<anonymous>`, anyOf("at object.<anonymous>", "at module.<anonymous>", "at function.<anonymous>")),
 
 			// Ruby stack traces
-			regexp.MustCompile(`(?i)[^:]+\.rb:\d+:in `),
-			regexp.MustCompile(`(?i)(NoMethodError|NameError|ArgumentError|RuntimeError|StandardError): `),
+			gated(`(?i)[^:]+\.rb:\d+:in `, anyOf(".rb:")),
+			gated(`(?i)(NoMethodError|NameError|ArgumentError|RuntimeError|StandardError): `, anyOf("error: "),
+				anyOf("nomethoderror: ", "nameerror: ", "argumenterror: ", "runtimeerror: ", "standarderror: ")),
 
 			// Go stack traces
-			regexp.MustCompile(`(?i)goroutine \d+ \[`),
-			regexp.MustCompile(`\t[a-zA-Z0-9_/]+\.go:\d+`),
-			regexp.MustCompile(`(?i)panic: `),
-			regexp.MustCompile(`(?i)runtime error:`),
+			gated(`(?i)goroutine \d+ \[`, anyOf("goroutine ")),
+			gated(`\t[a-zA-Z0-9_/]+\.go:\d+`, anyOf(".go:")),
+			gated(`(?i)panic: `, anyOf("panic: ")),
+			gated(`(?i)runtime error:`, anyOf("runtime error:")),
 
 			// SQL errors
-			regexp.MustCompile(`(?i)SQL syntax.*MySQL`),
-			regexp.MustCompile(`(?i)ORA-\d{5}:`), // Oracle
-			regexp.MustCompile(`(?i)SQLSTATE\[\w+\]`),
-			regexp.MustCompile(`(?i)pg_query\(\): Query failed`), // PostgreSQL
-			regexp.MustCompile(`(?i)sqlite3?\.OperationalError`), // SQLite
-			regexp.MustCompile(`(?i)Incorrect syntax near`),      // SQL Server
-			regexp.MustCompile(`(?i)You have an error in your SQL syntax`),
+			gated(`(?i)SQL syntax.*MySQL`, anyOf("sql syntax"), anyOf("mysql")),
+			gated(`(?i)ORA-\d{5}:`, anyOf("ora-")), // Oracle
+			gated(`(?i)SQLSTATE\[\w+\]`, anyOf("sqlstate[")),
+			gated(`(?i)pg_query\(\): Query failed`, anyOf("pg_query(): query failed")), // PostgreSQL
+			gated(`(?i)sqlite3?\.OperationalError`, anyOf(".operationalerror")),        // SQLite
+			gated(`(?i)Incorrect syntax near`, anyOf("incorrect syntax near")),         // SQL Server
+			gated(`(?i)You have an error in your SQL syntax`, anyOf("you have an error in your sql syntax")),
 
 			// Generic debug/error patterns
-			regexp.MustCompile(`(?i)<b>(Warning|Fatal error|Parse error)</b>:`),
-			regexp.MustCompile(`(?i)ASPNETCORE_ENVIRONMENT.*Development`),
-			regexp.MustCompile(`(?i)Laravel.*Exception`),
-			regexp.MustCompile(`(?i)Django.*Error`),
+			gated(`(?i)<b>(Warning|Fatal error|Parse error)</b>:`, anyOf("<b>"), anyOf("warning</b>:", "error</b>:")),
+			gated(`(?i)ASPNETCORE_ENVIRONMENT.*Development`, anyOf("aspnetcore_environment"), anyOf("development")),
+			gated(`(?i)Laravel.*Exception`, anyOf("laravel"), anyOf("exception")),
+			gated(`(?i)Django.*Error`, anyOf("django"), anyOf("error")),
 		},
 		// Pre-lowercased keywords for O(1) comparison (no allocation in Match)
 		errorKeywords: [][]byte{
@@ -114,16 +117,16 @@ func (m *ErrorPageMatcher) Match(input *MatchInput) bool {
 
 	// Fast path: check simple keywords first (case-insensitive)
 	// Keywords are pre-lowercased in constructor - no allocation per keyword
-	bodyLower := bytes.ToLower(body)
+	lower := input.lowerResponseBody()
 	for _, keyword := range m.errorKeywords {
-		if bytes.Contains(bodyLower, keyword) {
+		if bytes.Contains(lower.text, keyword) {
 			return true
 		}
 	}
 
 	// Regex patterns for stack traces
-	for _, pattern := range m.stackTracePatterns {
-		if pattern.Match(body) {
+	for i := range m.stackTracePatterns {
+		if m.stackTracePatterns[i].match(body, lower) {
 			return true
 		}
 	}
