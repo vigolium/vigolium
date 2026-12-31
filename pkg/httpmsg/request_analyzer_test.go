@@ -1,6 +1,7 @@
 package httpmsg
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -737,5 +738,24 @@ func TestMapContentType(t *testing.T) {
 				t.Errorf("Expected %d, got %d", tt.expectedType, result)
 			}
 		})
+	}
+}
+
+// A control character inside a cookie name used to keep the cookie parser in an
+// endless loop.
+func TestParseCookiesControlCharacters(t *testing.T) {
+	for value, want := range map[string][]string{
+		"\x01":           nil,
+		"a\x01b; c=d":    {"b; c=d"},
+		"a=1\x00b=2;c=3": {"a=1", "b=2", "c=3"},
+		"=\x02=;\x7f=1":  {"\x7f=1"},
+	} {
+		var got []string
+		for _, p := range parseCookies(value, 0) {
+			got = append(got, p.Name()+"="+p.Value())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("parseCookies(%q) = %q, want %q", value, got, want)
+		}
 	}
 }
