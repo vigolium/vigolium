@@ -26,17 +26,16 @@ import (
 // (which decides when an agent loads it) and otherwise says to run `vigolium
 // skills show`, so its content is always this binary's. The hook runs
 // `vigolium skills context`. An update therefore needs no reinstall unless the
-// frontmatter or the hook command itself changed, which `skills status` and
-// `doctor` report as stale.
+// frontmatter or the hook command itself changed, which `skills status` reports
+// as stale (`doctor` checks the skill only).
 
 // skillKindLinked is skillManifest.Kind of the short SKILL.md setup writes.
 const skillKindLinked = "linked"
 
 // setupAgent is a coding agent `skills setup` knows how to set up.
 type setupAgent struct {
-	Name      string // the argument, and the --agent value of skills install
+	Name      string // the argument, the --agent value of skills install, and the command
 	Title     string
-	bin       string
 	configDir func() (string, error)
 	// hooksFile is the settings file the hook goes into, relative to the
 	// agent's directory.
@@ -48,9 +47,9 @@ type setupAgent struct {
 }
 
 var setupAgents = []setupAgent{
-	{Name: "claude", Title: "Claude Code", bin: "claude", configDir: claudeConfigDir,
+	{Name: "claude", Title: "Claude Code", configDir: claudeConfigDir,
 		hooksFile: "settings.json", projectDir: ".claude"},
-	{Name: "codex", Title: "Codex", bin: "codex", configDir: codexConfigDir,
+	{Name: "codex", Title: "Codex", configDir: codexConfigDir,
 		hooksFile: "hooks.json", projectDir: ".codex",
 		afterHook: "Codex runs a new hook only after you trust it: open /hooks in Codex"},
 }
@@ -72,7 +71,7 @@ func (a setupAgent) detected() bool {
 			return true
 		}
 	}
-	_, err := exec.LookPath(a.bin)
+	_, err := exec.LookPath(a.Name)
 	return err == nil
 }
 
@@ -215,7 +214,11 @@ func init() {
 	}
 
 	for _, c := range []*cobra.Command{skillsSetupCmd, skillsRemoveCmd} {
-		c.ValidArgs = []string{"claude", "codex"}
+		for _, a := range setupAgents {
+			c.ValidArgs = append(c.ValidArgs, a.Name)
+		}
+		registerCommandSchema(contract.Command{Name: "skills " + c.Name(), Item: agentSetupView{},
+			Description: "One item per agent: the skill and hook states found (status) and left (status_after)."})
 		c.Flags().StringVar(&skillsSetupOpts.Scope, "scope", "global", "Where: global (your account) or project (current folder)")
 		c.Flags().BoolVar(&skillsSetupOpts.DryRun, "dry-run", false, "Show what would change, without writing anything")
 	}
@@ -225,10 +228,6 @@ func init() {
 	skillsShowCmd.Flags().StringArrayVar(&skillsOpts.Refs, "ref", nil, "Print only this reference file: recipes, recipes.md or references/recipes.md (repeatable)")
 	skillsShowCmd.Flags().BoolVar(&skillsOpts.ListRefs, "list-refs", false, "List the guide's files with byte and line counts instead of printing them")
 
-	registerCommandSchema(contract.Command{Name: "skills setup", Item: agentSetupView{},
-		Description: "One item per agent: the skill and hook states found (status) and left (status_after)."})
-	registerCommandSchema(contract.Command{Name: "skills remove", Item: agentSetupView{},
-		Description: "One item per agent: the skill and hook states found (status) and left (status_after)."})
 	registerCommandSchema(contract.Command{Name: "skills status", Item: agentStatusView{},
 		Description: "One item per agent and scope: whether the skill and the session-start hook are installed and current."})
 	registerCommandSchema(contract.Command{Name: "skills show", Item: skillGetItem{},
@@ -277,11 +276,10 @@ func linkedSkillMarkdown(b bundledSkill) ([]byte, error) {
 // linkedSkillDigest is the digest a current linked install of name records, ""
 // when no such bundle ships.
 func linkedSkillDigest(name string) string {
-	b, ok := findBundle([]bundledSkill{{Name: defaultInstallSkill, EmbedDir: embedSkillsRoot + "/" + defaultInstallSkill}}, name)
-	if !ok {
+	if name != defaultInstallSkill { // the one skill setup installs
 		return ""
 	}
-	md, err := linkedSkillMarkdown(b)
+	md, err := linkedSkillMarkdown(bundledSkill{Name: name, EmbedDir: embedSkillsRoot + "/" + name})
 	if err != nil {
 		return ""
 	}
@@ -290,12 +288,6 @@ func linkedSkillDigest(name string) string {
 
 func linkedSkillFiles(md []byte) []skillManifestFile {
 	return []skillManifestFile{{Path: "SKILL.md", SHA256: sha256Hex(md)}}
-}
-
-// isLinkedInstall reports whether the install at dest is one setup wrote.
-func isLinkedInstall(dest string) bool {
-	m, err := readSkillManifest(dest)
-	return err == nil && m != nil && m.Kind == skillKindLinked
 }
 
 // skillDirIsSymlink reports whether dest itself is a link: the user pointed
@@ -313,7 +305,7 @@ func linkedInstallReason(dest string, prev skillInstallState, force bool) string
 		return "symlink"
 	case prev.Status == skillStatusModified && !force:
 		return skillStatusModified
-	case prev.Status == skillStatusCurrent && isLinkedInstall(dest):
+	case prev.Status == skillStatusCurrent && prev.linked():
 		return skillStatusCurrent
 	}
 	return ""
@@ -340,28 +332,15 @@ func installLinkedSkill(b bundledSkill, dest string, force bool, version, commit
 		return out, err
 	}
 	files := linkedSkillFiles(md)
-	if prev.Status != skillStatusMissing {
-		if prev.Manifest != nil {
-			out.Pruned, err = pruneDroppedSkillFiles(dest, prev.Manifest, files)
-		} else {
-			out.Backup, err = backupLegacySkill(b.Name, dest, now)
-		}
-		if err != nil {
-			return out, err
-		}
-	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return out, err
-	}
-	if err := os.WriteFile(filepath.Join(dest, "SKILL.md"), md, 0o644); err != nil {
-		return out, err
-	}
-	if err := writeSkillManifest(dest, &skillManifest{Name: b.Name, Kind: skillKindLinked, BinaryVersion: version,
-		Commit: commit, BundleSHA256: bundleDigest(files), Files: files, InstalledAt: now.UTC().Format(time.RFC3339)}); err != nil {
-		return out, fmt.Errorf("write %s: %w", skillManifestName, err)
-	}
-	out.Installed = true
-	return out, nil
+	err = replaceSkillInstall(dest, prev, &skillManifest{Name: b.Name, Kind: skillKindLinked, BinaryVersion: version,
+		Commit: commit, BundleSHA256: bundleDigest(files), Files: files, InstalledAt: now.UTC().Format(time.RFC3339)},
+		now, &out, func() error {
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dest, "SKILL.md"), md, 0o644)
+		})
+	return out, err
 }
 
 // ---------------------------------------------------------------- setup, remove
@@ -420,16 +399,13 @@ func setupTargets(names []string, all bool) ([]setupAgent, error) {
 	return out, nil
 }
 
-func defaultSkillBundle() (bundledSkill, error) {
+// setupSkillBundle is the bundle setup installs.
+func setupSkillBundle() (bundledSkill, error) {
 	skills, err := loadBundledSkills()
 	if err != nil {
 		return bundledSkill{}, err
 	}
-	b, ok := findBundle(skills, defaultInstallSkill)
-	if !ok {
-		return bundledSkill{}, fmt.Errorf("skill %q is not bundled", defaultInstallSkill)
-	}
-	return b, nil
+	return defaultSkillBundle(skills)
 }
 
 func runSkillsSetup(cmd *cobra.Command, names []string) error {
@@ -452,7 +428,7 @@ func runSkillsRemove(cmd *cobra.Command, names []string) error {
 // the others; the errors are returned together.
 func runAgentSetup(cmd *cobra.Command, action string, targets []setupAgent,
 	one func(setupAgent, bundledSkill) (agentSetupView, error)) error {
-	b, err := defaultSkillBundle()
+	b, err := setupSkillBundle()
 	if err != nil {
 		return err
 	}
@@ -484,10 +460,11 @@ func runAgentSetup(cmd *cobra.Command, action string, targets []setupAgent,
 }
 
 func setupOneAgent(a setupAgent, b bundledSkill) (agentSetupView, error) {
-	view, skillDir, hookFile, err := newAgentSetupView(a)
+	view, err := newAgentSetupView(a)
 	if err != nil {
 		return view, err
 	}
+	skillDir, hookFile := view.Skill.Path, view.Hook.Path
 	_, digest, err := bundleContents(b)
 	if err != nil {
 		return view, err
@@ -530,10 +507,11 @@ func setupOneAgent(a setupAgent, b bundledSkill) (agentSetupView, error) {
 }
 
 func removeOneAgent(a setupAgent, b bundledSkill) (agentSetupView, error) {
-	view, skillDir, hookFile, err := newAgentSetupView(a)
+	view, err := newAgentSetupView(a)
 	if err != nil {
 		return view, err
 	}
+	skillDir, hookFile := view.Skill.Path, view.Hook.Path
 	// The hook goes first: it is the half that runs on its own.
 	before, changed, hookErr := removeHook(hookFile, skillsSetupOpts.DryRun)
 	if hookErr == nil {
@@ -558,13 +536,13 @@ func removeOneAgent(a setupAgent, b bundledSkill) (agentSetupView, error) {
 
 // newAgentSetupView starts a's view with both states unknown, which is what an
 // error leaves behind.
-func newAgentSetupView(a setupAgent) (view agentSetupView, skillDir, hookFile string, err error) {
+func newAgentSetupView(a setupAgent) (agentSetupView, error) {
 	scope := strings.ToLower(skillsSetupOpts.Scope)
-	skillDir, hookFile, err = a.paths(scope)
+	skillDir, hookFile, err := a.paths(scope)
 	unknown := func(p string) agentPartView {
 		return agentPartView{Path: p, Status: "unknown", StatusAfter: "unknown"}
 	}
-	return agentSetupView{Agent: a.Name, Scope: scope, Skill: unknown(skillDir), Hook: unknown(hookFile)}, skillDir, hookFile, err
+	return agentSetupView{Agent: a.Name, Scope: scope, Skill: unknown(skillDir), Hook: unknown(hookFile)}, err
 }
 
 func printAgentSetup(a setupAgent, v agentSetupView) {
@@ -635,7 +613,7 @@ type agentStatusView struct {
 }
 
 func agentStatuses() ([]agentStatusView, error) {
-	b, err := defaultSkillBundle()
+	b, err := setupSkillBundle()
 	if err != nil {
 		return nil, err
 	}
@@ -655,11 +633,12 @@ func agentStatuses() ([]agentStatusView, error) {
 				continue
 			}
 			seen[skillDir] = true
+			st := inspectSkillInstall(skillDir, digest)
 			v := agentStatusView{Agent: a.Name, Scope: scope, Detected: a.detected(), SkillPath: skillDir, HookPath: hookFile,
-				Skill: inspectSkillInstall(skillDir, digest).Status}
+				Skill: st.Status}
 			if v.Skill != skillStatusMissing {
 				v.SkillKind = "copy"
-				if isLinkedInstall(skillDir) {
+				if st.linked() {
 					v.SkillKind = skillKindLinked
 				}
 			}
@@ -723,8 +702,8 @@ type skillsContextView struct {
 	Context string `json:"context"`
 }
 
-// skillsContextTimeout bounds the store reads, well inside the hook's own
-// timeout: a session waits for this.
+// skillsContextTimeout bounds the queries, because a session waits for them.
+// Opening the store is not covered; the hook's own timeout is.
 const skillsContextTimeout = 3 * time.Second
 
 func runSkillsContext(cmd *cobra.Command, _ []string) error {

@@ -152,6 +152,11 @@ type skillInstallState struct {
 	Manifest *skillManifest // nil for a legacy (or unreadable-manifest) install
 }
 
+// linked reports whether `skills setup` wrote the install.
+func (s skillInstallState) linked() bool {
+	return s.Manifest != nil && s.Manifest.Kind == skillKindLinked
+}
+
 // inspectSkillInstall classifies the install at dest against the bundle digest
 // this binary ships. Local edits win over staleness: a modified install is
 // reported as modified even when it is also old, so nothing that reinstalls
@@ -234,34 +239,41 @@ func installSkillBundle(b bundledSkill, dest string, force bool, version, commit
 		return out, nil
 	}
 
-	if prev.Status != skillStatusMissing {
-		if prev.Manifest != nil {
-			out.Pruned, err = pruneDroppedSkillFiles(dest, prev.Manifest, files)
-			if err != nil {
-				return out, err
-			}
-		} else {
-			if out.Backup, err = backupLegacySkill(b.Name, dest, now); err != nil {
-				return out, err
-			}
-		}
-	}
-
-	if err := copyEmbeddedSkillBundle(b.EmbedDir, dest); err != nil {
-		return out, err
-	}
-	if err := writeSkillManifest(dest, &skillManifest{
+	err = replaceSkillInstall(dest, prev, &skillManifest{
 		Name:          b.Name,
 		BinaryVersion: version,
 		Commit:        commit,
 		BundleSHA256:  digest,
 		Files:         files,
 		InstalledAt:   now.UTC().Format(time.RFC3339),
-	}); err != nil {
-		return out, fmt.Errorf("write %s: %w", skillManifestName, err)
+	}, now, &out, func() error { return copyEmbeddedSkillBundle(b.EmbedDir, dest) })
+	return out, err
+}
+
+// replaceSkillInstall is the half every installer shares once it has decided to
+// write: clear what prev left at dest (a stamped install loses the files next
+// does not list, an unstamped one is moved aside), write the new files, and
+// stamp them with next. It records what it did in out.
+func replaceSkillInstall(dest string, prev skillInstallState, next *skillManifest, now time.Time,
+	out *skillInstallOutcome, write func() error) (err error) {
+	switch {
+	case prev.Status == skillStatusMissing:
+	case prev.Manifest != nil:
+		out.Pruned, err = pruneDroppedSkillFiles(dest, prev.Manifest, next.Files)
+	default:
+		out.Backup, err = backupLegacySkill(next.Name, dest, now)
+	}
+	if err != nil {
+		return err
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	if err := writeSkillManifest(dest, next); err != nil {
+		return fmt.Errorf("write %s: %w", skillManifestName, err)
 	}
 	out.Installed = true
-	return out, nil
+	return nil
 }
 
 // pruneDroppedSkillFiles deletes the files the old manifest lists that the new

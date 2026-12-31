@@ -239,6 +239,15 @@ func findBundle(skills []bundledSkill, name string) (bundledSkill, bool) {
 	return bundledSkill{}, false
 }
 
+// defaultSkillBundle is the bundle a skills command works on when none is named.
+func defaultSkillBundle(skills []bundledSkill) (bundledSkill, error) {
+	b, ok := findBundle(skills, defaultInstallSkill)
+	if !ok {
+		return bundledSkill{}, fmt.Errorf("default skill %q is not bundled (available: %s)", defaultInstallSkill, bundleNames(skills))
+	}
+	return b, nil
+}
+
 // bundleNames joins bundle names for error messages.
 func bundleNames(skills []bundledSkill) string {
 	names := make([]string, len(skills))
@@ -556,9 +565,9 @@ func runSkillsInstall(cmd *cobra.Command, names []string) error {
 	case skillsOpts.All:
 		targets = skills
 	case len(names) == 0:
-		b, ok := findBundle(skills, defaultInstallSkill)
-		if !ok {
-			return fmt.Errorf("default skill %q is not bundled (available: %s)", defaultInstallSkill, bundleNames(skills))
+		b, err := defaultSkillBundle(skills)
+		if err != nil {
+			return err
 		}
 		targets = []bundledSkill{b}
 	default:

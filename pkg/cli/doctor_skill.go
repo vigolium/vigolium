@@ -138,7 +138,7 @@ func fixStaleSkills(version, commit string) []diagnostics.FixResult {
 		}
 		res := diagnostics.FixResult{Key: doctorSkillFixKey, Label: "Agent skill"}
 		install := installSkillBundle
-		if m, _ := readSkillManifest(v.Path); m != nil && m.Kind == skillKindLinked {
+		if inspectSkillInstall(v.Path, "").linked() {
 			install = installLinkedSkill
 		}
 		out, instErr := install(b, v.Path, true, version, commit, now)

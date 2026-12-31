@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -88,7 +87,6 @@ type manExample struct {
 func commandExamples(c *cobra.Command) []manExample {
 	out := []manExample{}
 	var comment []string
-	commented := false // the comment has already been given to a command
 	continued := false
 	for _, line := range strings.Split(terminal.StripANSI(c.Example), "\n") {
 		line = strings.TrimSpace(line)
@@ -96,21 +94,14 @@ func commandExamples(c *cobra.Command) []manExample {
 		case continued:
 			out[len(out)-1].Command += "\n" + line
 		case line == "":
-			comment, commented = nil, false
+			comment = nil
 			continue
 		case strings.HasPrefix(line, "#"):
-			if commented {
-				comment, commented = nil, false
-			}
 			comment = append(comment, strings.TrimSpace(strings.TrimPrefix(line, "#")))
 			continue
 		default:
-			ex := manExample{Command: line}
-			if !commented {
-				ex.Comment = strings.Join(comment, " ")
-			}
-			commented = true
-			out = append(out, ex)
+			out = append(out, manExample{Comment: strings.Join(comment, " "), Command: line})
+			comment = nil // it describes the first command below it only
 		}
 		continued = strings.HasSuffix(line, `\`)
 	}
@@ -236,17 +227,17 @@ func resolveManTarget(root *cobra.Command, words []string) (*cobra.Command, erro
 	return cur, nil
 }
 
-// manDescendants lists every visible command below c, sorted by path.
+// manDescendants lists every visible command below c, in path order (cobra
+// keeps siblings sorted by name).
 func manDescendants(c *cobra.Command) []*cobra.Command {
 	var out []*cobra.Command
 	for _, sub := range c.Commands() {
-		if !sub.IsAvailableCommand() || sub.Name() == "help" {
+		if !sub.IsAvailableCommand() {
 			continue
 		}
 		out = append(out, sub)
 		out = append(out, manDescendants(sub)...)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CommandPath() < out[j].CommandPath() })
 	return out
 }
 

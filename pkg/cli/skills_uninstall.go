@@ -93,9 +93,9 @@ func runSkillsUninstall(cmd *cobra.Command, names []string) error {
 	case skillsOpts.All:
 		targets = skills
 	case len(names) == 0:
-		b, ok := findBundle(skills, defaultInstallSkill)
-		if !ok {
-			return fmt.Errorf("default skill %q is not bundled (available: %s)", defaultInstallSkill, bundleNames(skills))
+		b, err := defaultSkillBundle(skills)
+		if err != nil {
+			return err
 		}
 		targets = []bundledSkill{b}
 	default:

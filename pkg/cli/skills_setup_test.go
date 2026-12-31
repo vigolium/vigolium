@@ -169,7 +169,7 @@ func TestEnsureHookReplacesAnOlderSpelling(t *testing.T) {
 // and doctor refreshes a stale linked skill as a linked one.
 func TestLinkedSkillInstallStates(t *testing.T) {
 	home := setupTestEnv(t)
-	b, err := defaultSkillBundle()
+	b, err := setupSkillBundle()
 	require.NoError(t, err)
 	dest := filepath.Join(home, ".claude", "skills", b.Name)
 	now := time.Now()
@@ -178,7 +178,7 @@ func TestLinkedSkillInstallStates(t *testing.T) {
 
 	_, err = installLinkedSkill(b, dest, false, "v2", "", now)
 	require.NoError(t, err)
-	assert.True(t, isLinkedInstall(dest))
+	assert.True(t, inspectSkillInstall(dest, "").linked())
 	assert.NoDirExists(t, filepath.Join(dest, "references"))
 
 	// Stale: another binary's linked skill, unedited.
@@ -192,7 +192,7 @@ func TestLinkedSkillInstallStates(t *testing.T) {
 	res := fixStaleSkills("v3", "")
 	require.Len(t, res, 1)
 	assert.True(t, res[0].Success)
-	assert.True(t, isLinkedInstall(dest))
+	assert.True(t, inspectSkillInstall(dest, "").linked())
 	assert.Equal(t, skillStatusCurrent, inspectSkillInstall(dest, "").Status)
 
 	require.NoError(t, os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte("edited"), 0o644))

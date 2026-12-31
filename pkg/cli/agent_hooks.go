@@ -136,11 +136,8 @@ func (o jsonObject) raw() json.RawMessage {
 
 // rawJSON encodes v without escaping &, < and >, which a hook command holds.
 func rawJSON(v any) json.RawMessage {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
-	return bytes.TrimSpace(b.Bytes())
+	b, _ := jsonMarshalNoEscape(v)
+	return b
 }
 
 // hookHandler is the entry setup writes.
@@ -271,7 +268,7 @@ func (f *hookFile) add() {
 // hook was the only entry of are dropped.
 func (f *hookFile) save() error {
 	if len(f.groups) > 0 {
-		f.hooks = f.hooks.set(hookEvent, joinJSONArray(f.groups))
+		f.hooks = f.hooks.set(hookEvent, rawJSON(f.groups))
 	} else {
 		f.hooks = f.hooks.without(hookEvent)
 	}
@@ -298,19 +295,6 @@ func (f *hookFile) save() error {
 	})
 }
 
-func joinJSONArray(items []json.RawMessage) json.RawMessage {
-	var b bytes.Buffer
-	b.WriteByte('[')
-	for i, it := range items {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.Write(it)
-	}
-	b.WriteByte(']')
-	return b.Bytes()
-}
-
 var jsonFirstIndent = regexp.MustCompile(`^\s*\{\r?\n([ \t]+)"`)
 
 // jsonIndentOf is the indentation raw uses, two spaces when it has none.
@@ -324,30 +308,29 @@ func jsonIndentOf(raw []byte) string {
 // ensureHook makes path hold exactly our current hook. It returns the state
 // found and whether the file changed (or, on a dry run, would).
 func ensureHook(path string, dryRun bool) (before string, changed bool, err error) {
-	f, err := loadHookFile(path)
-	if err != nil {
-		return "", false, err
-	}
-	before = f.status()
-	if before == hookStatusCurrent || dryRun {
-		return before, before != hookStatusCurrent, nil
-	}
-	f.drop()
-	f.add()
-	return before, true, f.save()
+	return editHook(path, hookStatusCurrent, dryRun)
 }
 
-// removeHook takes every spelling of our hook out of path.
+// removeHook takes every spelling of our hook out of path, and returns what
+// ensureHook does.
 func removeHook(path string, dryRun bool) (before string, changed bool, err error) {
+	return editHook(path, hookStatusMissing, dryRun)
+}
+
+// editHook brings our hook in path to want: current or missing.
+func editHook(path, want string, dryRun bool) (before string, changed bool, err error) {
 	f, err := loadHookFile(path)
 	if err != nil {
 		return "", false, err
 	}
 	before = f.status()
-	if before == hookStatusMissing || dryRun {
-		return before, before != hookStatusMissing, nil
+	if before == want || dryRun {
+		return before, before != want, nil
 	}
 	f.drop()
+	if want == hookStatusCurrent {
+		f.add()
+	}
 	return before, true, f.save()
 }
 
