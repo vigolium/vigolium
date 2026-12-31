@@ -238,10 +238,24 @@ func (c *PayloadCoordinator) runWorker(ctx context.Context, ch <-chan *WorkItem)
 			// Track in-flight items to prevent premature idle detection.
 			// This ensures verification requests complete before engine shutdown.
 			c.metrics.InFlightItems.Add(1)
-			c.executeWorkItem(ctx, item)
+			c.guard("work item", item.URL, func() { c.executeWorkItem(ctx, item) })
 			c.metrics.InFlightItems.Add(-1)
 		}
 	}
+}
+
+// guard runs fn and turns a panic into an error log. A worker handles bytes the
+// scanned server controls; without this, one page that trips a parser bug would
+// end the worker and leave its in-flight counter raised, so the crawl would
+// never go idle.
+func (c *PayloadCoordinator) guard(what, detail string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("Recovered panic in discovery "+what,
+				zap.String("item", detail), zap.Any("panic", r), zap.Stack("stack"))
+		}
+	}()
+	fn()
 }
 
 // executeWorkItem executes a single HTTP request.

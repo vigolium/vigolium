@@ -210,3 +210,21 @@ func TestTargetConcurrencyResolution(t *testing.T) {
 	assert.Equal(t, 4, DeparosDiscoveryConfig{TargetConcurrency: 8}.targetConcurrency(4))
 	assert.Equal(t, 1, DeparosDiscoveryConfig{}.targetConcurrency(0))
 }
+
+// A panic while discovering one target fails that target and no other.
+func TestRunDiscovery_PanicFailsOnlyItsTarget(t *testing.T) {
+	var calls atomic.Int32
+	d := newLifecycleSource(t, context.Background(), []string{"https://a.example/", "https://b.example/"},
+		func(_ context.Context, target string) error {
+			calls.Add(1)
+			if target == "https://a.example/" {
+				panic("boom")
+			}
+			return nil
+		})
+	_, err := d.Next(context.Background())
+	assert.ErrorIs(t, err, io.EOF)
+	require.NoError(t, d.Close())
+	assert.Equal(t, int32(2), calls.Load())
+	assert.Equal(t, 1, d.Stats().TargetsFailed)
+}

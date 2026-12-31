@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"github.com/vigolium/vigolium/pkg/utils/textutil"
 )
 
 // MetaRefreshExtractor extracts URLs from <meta http-equiv="refresh"> tags.
@@ -69,7 +71,7 @@ func (e *MetaRefreshExtractor) extractFromMetaTag(ctx context.Context, n *html.N
 	}
 
 	// Find "url=" in content (case-insensitive)
-	urlIndex := strings.Index(strings.ToLower(content), "url=")
+	urlIndex := textutil.IndexFoldASCII(content, "url=")
 	if urlIndex == -1 {
 		return
 	}

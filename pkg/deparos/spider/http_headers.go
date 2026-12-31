@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/url"
 	"strings"
+
+	"github.com/vigolium/vigolium/pkg/utils/textutil"
 )
 
 // HTTPHeaderExtractor extracts URLs from HTTP response headers.
@@ -186,8 +188,7 @@ func (e *HTTPHeaderExtractor) parseRefreshHeader(value string) string {
 	}
 
 	// Find url= (case-insensitive)
-	lowerValue := strings.ToLower(value)
-	idx := strings.Index(lowerValue, "url=")
+	idx := textutil.IndexFoldASCII(value, "url=")
 	if idx == -1 {
 		return ""
 	}
