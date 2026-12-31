@@ -23,6 +23,11 @@ The Nuclei and secret-detector legs each receive a fresh phase-duration budget,
 but both remain bounded by `--scanning-max-duration` when a total scan cap is
 set.
 
+A host is skipped for the rest of the Nuclei run only when 30 requests in a row
+to it get no answer, over at least 10 seconds. A logged warning then names the
+host. Failures of other hosts that a template or a redirect contacts do not
+count against the target.
+
 ## Configuration
 
 ```yaml
