@@ -2,13 +2,13 @@ package dom_clobbering
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 // clobberSinkRe matches a sink assignment sourced from a named-property global:
@@ -16,7 +16,7 @@ import (
 // `location.href = window.next`. The captured group is the global's property name,
 // which is then checked against the standard-DOM set (a real gadget reads a
 // custom, clobberable name — location/cookie/etc. are legitimate).
-var clobberSinkRe = regexp.MustCompile(`(?is)(?:[\w$][\w$.]*\.(?:src|href|innerHTML|outerHTML|action)|location(?:\.href)?)\s*=\s*(?:window|document|self|top)\.([a-zA-Z_$][\w$]*)`)
+var clobberSinkRe = regexgate.MustCompile(`(?is)(?:[\w$][\w$.]*\.(?:src|href|innerHTML|outerHTML|action)|location(?:\.href)?)\s*=\s*(?:window|document|self|top)\.([a-zA-Z_$][\w$]*)`)
 
 // standardDOMProps are legitimate window/document properties; reading them is not a
 // clobbering gadget. Matched lowercased.
@@ -68,10 +68,9 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	body := ctx.Response().BodyToString()
 	var gadgets []string
 	seen := map[string]struct{}{}
-	for _, mm := range clobberSinkRe.FindAllStringSubmatch(body, -1) {
+	for _, mm := range clobberSinkRe.FindAllTextSubmatch(ctx.Response().BodyText(), -1) {
 		if len(mm) < 2 {
 			continue
 		}

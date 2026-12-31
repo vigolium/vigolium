@@ -1,7 +1,6 @@
 package rails_action_cable_detect
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -9,10 +8,11 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 )
 
-var cableURLRe = regexp.MustCompile(`(?:action-cable-url|cable_url|cableUrl)[^"']*["']([^"']+)["']`)
+var cableURLRe = regexgate.MustCompile(`(?:action-cable-url|cable_url|cableUrl)[^"']*["']([^"']+)["']`)
 
 type Module struct {
 	modkit.BasePassiveModule
@@ -80,7 +80,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	// Extract cable URL if present
-	if matches := cableURLRe.FindStringSubmatch(body); len(matches) > 1 {
+	if matches := cableURLRe.FindTextSubmatch(ctx.Response().BodyText()); len(matches) > 1 {
 		detected = true
 		extracted = append(extracted, "Cable URL: "+matches[1])
 	}
