@@ -704,9 +704,6 @@ func (s *SiteMap) CompareSessions(session1Name, session2Name string) (*SessionDi
 	return diff, nil
 }
 
-// TagAnalyzerFunc defines a function that analyzes a node and returns tags.
-type TagAnalyzerFunc func(node *DiscoveredNode) []string
-
 // UpdateNodeTagsByURL updates the cached tags for a single node identified by URL.
 func (s *SiteMap) UpdateNodeTagsByURL(urlStr string, tags []string) error {
 	s.mu.Lock()
@@ -727,49 +724,6 @@ func (s *SiteMap) UpdateNodeTagsByURL(urlStr string, tags []string) error {
 	}
 
 	return s.repo.UpdateNodeTags(ctx, model.ID, tagsJSON)
-}
-
-// RecomputeTags re-analyzes all nodes in a session and updates cached tags in the database.
-func (s *SiteMap) RecomputeTags(sessionName string, analyzeFunc TagAnalyzerFunc) error {
-	ctx := context.Background()
-	session, err := s.repo.GetSessionByName(ctx, sessionName)
-	if err != nil {
-		return fmt.Errorf("session not found: %s", sessionName)
-	}
-
-	models, err := s.repo.GetNodesBySessionID(ctx, session.ID)
-	if err != nil {
-		return err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return s.bunDB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		repo := NewRepository(tx)
-
-		for i := range models {
-			if linkfinder.IsSpamURL(extractPath(models[i].URL)) {
-				continue
-			}
-			node := NodeModelToDiscoveredNode(&models[i])
-			tags := analyzeFunc(node)
-
-			var tagsJSON string
-			if len(tags) == 0 {
-				tagsJSON = "[]"
-			} else {
-				tagsBytes, _ := json.Marshal(tags)
-				tagsJSON = string(tagsBytes)
-			}
-
-			if err := repo.UpdateNodeTags(ctx, models[i].ID, tagsJSON); err != nil {
-				return fmt.Errorf("failed to update tags for node %d: %w", models[i].ID, err)
-			}
-		}
-
-		return nil
-	})
 }
 
 // NodeWithID pairs a DiscoveredNode with its database ID for anomaly filtering

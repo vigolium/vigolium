@@ -1,7 +1,6 @@
 package discovery
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"net/url"
 	"sort"
@@ -27,11 +26,10 @@ const (
 )
 
 type JSAssetNode struct {
-	URL         string
-	ContentHash string
-	Depth       int
-	Parents     []string
-	Kind        AssetKind
+	URL     string
+	Depth   int
+	Parents []string
+	Kind    AssetKind
 }
 
 type JSAssetGraphConfig struct {
@@ -180,29 +178,6 @@ func (g *JSAssetGraph) addParentLocked(node *JSAssetNode, parent string) bool {
 	g.edges[parent][node.URL] = struct{}{}
 	node.Parents = append(node.Parents, parent)
 	sort.Strings(node.Parents)
-	return true
-}
-
-// MarkContent returns false when another URL already supplied identical bytes.
-func (g *JSAssetGraph) MarkContent(rawURL string, content []byte) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	key := normalizeAssetURL(u)
-	digest := fmt.Sprintf("%x", sha256.Sum256(content))
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if firstURL, exists := g.content[digest]; exists && firstURL != key {
-		if node := g.nodes[key]; node != nil {
-			node.ContentHash = digest
-		}
-		return false
-	}
-	g.content[digest] = key
-	if node := g.nodes[key]; node != nil {
-		node.ContentHash = digest
-	}
 	return true
 }
 

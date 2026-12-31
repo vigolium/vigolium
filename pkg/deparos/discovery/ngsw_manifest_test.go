@@ -3,6 +3,7 @@ package discovery
 import (
 	"net/url"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -185,4 +186,12 @@ func TestParseNgswManifestAssetsGarbage(t *testing.T) {
 	if got := parseNgswManifestAssets(base, nil); got != nil {
 		t.Errorf("nil body: got %v, want nil", sortedURLStrings(got))
 	}
+}
+
+// looksLikeAngularApp reports whether an HTML body looks like an Angular (or
+// Angular-PWA) single-page app. It is intentionally conservative — a single
+// strong marker is enough, but generic markers must co-occur — so the harvester
+// only probes Angular-specific manifests (ngsw.json) on Angular pages.
+func looksLikeAngularApp(body []byte) bool {
+	return angularMarkers(strings.ToLower(string(body)))
 }

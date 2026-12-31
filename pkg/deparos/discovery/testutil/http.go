@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/vigolium/vigolium/pkg/deparos/fingerprint"
 	"github.com/vigolium/vigolium/pkg/deparos/responsechain"
 )
 
@@ -83,38 +82,6 @@ func (m *MockHTTPClient) GetRequests() []*stdhttp.Request {
 	return result
 }
 
-// MockAnalyzer provides a simple mock analyzer for testing.
-type MockAnalyzer struct {
-	// AnalyzeFunc allows custom analysis logic
-	AnalyzeFunc func(ctx context.Context, req *stdhttp.Request, rc *responsechain.ResponseChain) (bool, error)
-}
-
-// NewMockAnalyzer creates a mock analyzer with simple logic:
-// - 404 -> false (not found)
-// - everything else -> true (found).
-func NewMockAnalyzer() *MockAnalyzer {
-	return &MockAnalyzer{
-		AnalyzeFunc: func(ctx context.Context, req *stdhttp.Request, rc *responsechain.ResponseChain) (bool, error) {
-			if rc == nil || !rc.Has() {
-				return true, nil // error responses are "found" for discovery purposes
-			}
-			resp := rc.Response()
-			if resp.StatusCode == 404 {
-				return false, nil
-			}
-			return true, nil
-		},
-	}
-}
-
-// Analyze analyzes a response and returns whether it was found.
-func (m *MockAnalyzer) Analyze(ctx context.Context, req *stdhttp.Request, rc *responsechain.ResponseChain) (bool, error) {
-	if m.AnalyzeFunc != nil {
-		return m.AnalyzeFunc(ctx, req, rc)
-	}
-	return false, nil
-}
-
 // NewMockResponseChain creates a ResponseChain from status code and body string for testing.
 func NewMockResponseChain(statusCode int, body string) *responsechain.ResponseChain {
 	resp := &stdhttp.Response{
@@ -140,27 +107,4 @@ func NewMockRedirectResponse(statusCode int, location string, body string) *resp
 	rc := responsechain.NewResponseChain(resp, 0)
 	_ = rc.Fill()
 	return rc
-}
-
-// MockComparator provides a configurable mock fingerprint comparator for testing.
-type MockComparator struct {
-	// CompareFunc allows custom comparison logic
-	CompareFunc func(ctx context.Context, req *stdhttp.Request, rc *responsechain.ResponseChain) (fingerprint.MatchResult, error)
-}
-
-// NewMockComparator creates a mock comparator that returns the specified result.
-func NewMockComparator(result fingerprint.MatchResult) *MockComparator {
-	return &MockComparator{
-		CompareFunc: func(ctx context.Context, req *stdhttp.Request, rc *responsechain.ResponseChain) (fingerprint.MatchResult, error) {
-			return result, nil
-		},
-	}
-}
-
-// Compare implements the comparison method.
-func (m *MockComparator) Compare(ctx context.Context, req *stdhttp.Request, rc *responsechain.ResponseChain) (fingerprint.MatchResult, error) {
-	if m.CompareFunc != nil {
-		return m.CompareFunc(ctx, req, rc)
-	}
-	return fingerprint.Unknown, nil
 }

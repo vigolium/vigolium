@@ -222,13 +222,6 @@ func generateRandomHex(length int) (string, error) {
 	return hexStr, nil
 }
 
-// BuildFullURL constructs full URL from base URL and path variation.
-func BuildFullURL(baseURL *url.URL, pathVariation string) string {
-	newURL := *baseURL // Copy
-	SetWirePath(&newURL, pathVariation)
-	return newURL.String()
-}
-
 // splitLastSegment splits an escaped path into its directory prefix (including the
 // trailing slash) and last non-empty segment WITHOUT resolving dot-segments or
 // collapsing slashes, so a path-normalization bypass prefix ("/%23/../", "//",

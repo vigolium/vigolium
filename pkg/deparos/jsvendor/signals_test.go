@@ -32,7 +32,7 @@ func TestIsVendorDomain(t *testing.T) {
 		{"api.friendlycaptcha.com", true},
 		{"human-security.com", true},
 		{"cdn.kasada.io", true},
-		// CDN (delegates to IsCDNDomain)
+		// CDN
 		{"cdn.jsdelivr.net", true},
 		// First-party
 		{"app.target.com", false},

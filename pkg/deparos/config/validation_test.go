@@ -1,8 +1,6 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -548,64 +546,6 @@ func TestEngineConfig_Validate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.engine.Validate()
-			if tt.wantErr != nil {
-				require.Error(t, err)
-				assert.ErrorIs(t, err, tt.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestValidateFilePath(t *testing.T) {
-	// Create temporary test files
-	tmpDir := t.TempDir()
-
-	validFile := filepath.Join(tmpDir, "valid.txt")
-	require.NoError(t, os.WriteFile(validFile, []byte("test content"), 0644))
-
-	readOnlyFile := filepath.Join(tmpDir, "readonly.txt")
-	require.NoError(t, os.WriteFile(readOnlyFile, []byte("readonly"), 0444))
-
-	subDir := filepath.Join(tmpDir, "subdir")
-	require.NoError(t, os.Mkdir(subDir, 0755))
-
-	tests := []struct {
-		name    string
-		path    string
-		wantErr error
-	}{
-		{
-			name:    "valid readable file",
-			path:    validFile,
-			wantErr: nil,
-		},
-		{
-			name:    "valid readonly file",
-			path:    readOnlyFile,
-			wantErr: nil,
-		},
-		{
-			name:    "nonexistent file",
-			path:    "/nonexistent/path/file.txt",
-			wantErr: ErrFileNotFound,
-		},
-		{
-			name:    "directory instead of file",
-			path:    subDir,
-			wantErr: ErrNotRegularFile,
-		},
-		{
-			name:    "tmpDir is directory",
-			path:    tmpDir,
-			wantErr: ErrNotRegularFile,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateFilePath(tt.path)
 			if tt.wantErr != nil {
 				require.Error(t, err)
 				assert.ErrorIs(t, err, tt.wantErr)

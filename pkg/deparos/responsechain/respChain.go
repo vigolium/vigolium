@@ -16,8 +16,6 @@ import (
 const (
 	// DefaultBufferSize is the default size of bytes buffer used for response
 	// body storage.
-	//
-	// Use [SetBufferSize] to adjust the size.
 	DefaultBufferSize = int64(10000)
 
 	// DefaultMaxBodySize is the default maximum size of HTTP response body to
@@ -59,23 +57,8 @@ const (
 )
 
 var (
-	bufferSize      = DefaultBufferSize
 	maxLargeBuffers = DefaultMaxLargeBuffers
 )
-
-// SetBufferSize sets the size of bytes buffer used for response body storage.
-//
-// Changing the size will reset the buffer pool.
-//
-// If size is less than 1000, it will be set to 1000.
-func SetBufferSize(size int64) {
-	if size < 1000 {
-		size = 1000
-	}
-	bufferSize = size
-
-	resetBuffer()
-}
 
 // SetMaxLargeBuffers adjusts the maximum number of large buffers that can be
 // pooled.
@@ -100,14 +83,6 @@ func SetMaxLargeBuffers(maxBuffers int) {
 // and reuse it for each request
 var bufPool *sizedpool.SizedPool[*bytes.Buffer]
 
-func ChangePoolSize(x int64) error {
-	return bufPool.Vary(context.Background(), x)
-}
-
-func GetPoolSize() int64 {
-	return bufPool.Size()
-}
-
 // largeBufferSem limits the number of large buffers in the pool
 var largeBufferSem chan struct{}
 
@@ -127,7 +102,7 @@ func init() {
 	var err error
 	bufPool, err = sizedpool.New(
 		sizedpool.WithPool[*bytes.Buffer](p),
-		sizedpool.WithSize[*bytes.Buffer](bufferSize),
+		sizedpool.WithSize[*bytes.Buffer](DefaultBufferSize),
 	)
 	if err != nil {
 		panic(err)

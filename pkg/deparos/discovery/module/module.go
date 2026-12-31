@@ -63,9 +63,6 @@ type DirectoryEvent struct {
 	// ResponseStatusCode is the HTTP status code.
 	ResponseStatusCode int
 
-	// ResponseBodyHash is a hash of the response body.
-	ResponseBodyHash uint64
-
 	// ProbePrefix asks the engine whether the host serves a random,
 	// nonexistent sibling under prefixPath (a URL path prefix such as
 	// "/admin") the way it serves this directory, while not serving every

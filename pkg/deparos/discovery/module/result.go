@@ -98,28 +98,3 @@ func (r *ModuleResult) MergeResult(other *ModuleResult) {
 		r.QueueCleanup = other.QueueCleanup
 	}
 }
-
-// NewStopRecursionResult creates a result that stops recursion.
-func NewStopRecursionResult() *ModuleResult {
-	return &ModuleResult{
-		StopRecursion:    true,
-		SkipDefaultLogic: true,
-	}
-}
-
-// NewBlockTaskResult creates a result that blocks tasks matching patterns.
-func NewBlockTaskResult(patterns ...string) *ModuleResult {
-	return &ModuleResult{
-		BlockTaskPatterns: patterns,
-	}
-}
-
-// NewQueueCleanupResult creates a result that requests queue cleanup.
-func NewQueueCleanupResult(pattern string, action QueueCleanupAction) *ModuleResult {
-	return &ModuleResult{
-		QueueCleanup: &QueueCleanupRequest{
-			Pattern: pattern,
-			Action:  action,
-		},
-	}
-}

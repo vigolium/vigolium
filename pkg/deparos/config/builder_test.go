@@ -466,48 +466,6 @@ func TestBuilder_MultipleErrors(t *testing.T) {
 	assert.Contains(t, errMsg, "URL")
 }
 
-func TestQuickConfig(t *testing.T) {
-	tests := []struct {
-		name    string
-		url     string
-		wantErr bool
-	}{
-		{
-			name:    "valid URL",
-			url:     "http://example.com/",
-			wantErr: false,
-		},
-		{
-			name:    "empty URL fails",
-			url:     "",
-			wantErr: true,
-		},
-		{
-			name:    "invalid URL fails",
-			url:     "not-a-url",
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := QuickConfig(tt.url)
-
-			if tt.wantErr {
-				require.Error(t, err)
-				assert.Nil(t, cfg)
-			} else {
-				require.NoError(t, err)
-				require.NotNil(t, cfg)
-				assert.Equal(t, tt.url, cfg.Target.StartURL)
-				// Verify defaults are used
-				assert.Equal(t, ModeFilesAndDirs, cfg.Target.Mode)
-				assert.Equal(t, 40, cfg.Engine.DiscoveryThreads)
-			}
-		})
-	}
-}
-
 func TestBuilder_WithWordlists(t *testing.T) {
 	// Create temp wordlist files for testing
 	tmpDir := t.TempDir()

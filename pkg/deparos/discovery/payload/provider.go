@@ -26,13 +26,3 @@ type Provider interface {
 	// Used for task deduplication - providers with same content should return same hash.
 	HashContent() uint64
 }
-
-// ProviderType identifies the payload source.
-type ProviderType int
-
-const (
-	TypeObserved  ProviderType = iota // Filenames discovered during spidering
-	TypeCustom                        // User-provided wordlist file
-	TypeBuiltIn                       // Embedded short/long wordlist
-	TypeExtension                     // Extension variants (.bak, .old, etc.)
-)

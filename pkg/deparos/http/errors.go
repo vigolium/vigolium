@@ -92,14 +92,3 @@ func IsRetryable(err error) bool {
 
 	return false
 }
-
-// RateLimitError represents a rate limit violation.
-type RateLimitError struct {
-	Limit int
-	Wait  string
-}
-
-// Error implements the error interface.
-func (e *RateLimitError) Error() string {
-	return fmt.Sprintf("rate limit exceeded (%d req/s), wait %s", e.Limit, e.Wait)
-}

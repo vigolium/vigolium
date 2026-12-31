@@ -276,11 +276,6 @@ func hostMatchesAny(host string, list []string) bool {
 	return false
 }
 
-// IsCDNDomain reports whether host is a known third-party CDN domain.
-func IsCDNDomain(host string) bool {
-	return hostMatchesAny(strings.ToLower(host), cdnDomains)
-}
-
 // IsLibraryFile reports whether the URL path's filename matches a known
 // third-party library / analytics / captcha / SDK pattern.
 func IsLibraryFile(urlPath string) bool {

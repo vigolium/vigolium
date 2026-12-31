@@ -364,17 +364,3 @@ func (s *Sample) extractContent(body []byte) {
 		s.attributes[LastContent] = HashBytes(body)
 	}
 }
-
-// NewSampleFromAttrs creates a Sample from pre-stored fingerprint attributes.
-// Used for anomaly filtering where attributes are loaded directly from database.
-func NewSampleFromAttrs(attrs map[uint8]uint32) *Sample {
-	s := &Sample{
-		attributes: make(map[Attribute]uint32, len(attrs)),
-		debug:      "from-db",
-		bodyLen:    -1,
-	}
-	for id, hash := range attrs {
-		s.attributes[Attribute(id)] = hash
-	}
-	return s
-}

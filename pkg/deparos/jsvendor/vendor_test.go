@@ -2,27 +2,6 @@ package jsvendor
 
 import "testing"
 
-func TestIsCDNDomain(t *testing.T) {
-	cases := []struct {
-		host string
-		want bool
-	}{
-		{"cdn.jsdelivr.net", true},
-		{"unpkg.com", true},
-		{"www.googletagmanager.com", true},
-		{"sub.cdnjs.cloudflare.com", true}, // suffix match
-		{"CDN.JSDELIVR.NET", true},         // case-insensitive
-		{"app.target.com", false},
-		{"api.example.com", false},
-		{"", false},
-	}
-	for _, c := range cases {
-		if got := IsCDNDomain(c.host); got != c.want {
-			t.Errorf("IsCDNDomain(%q) = %v, want %v", c.host, got, c.want)
-		}
-	}
-}
-
 func TestIsLibraryFile(t *testing.T) {
 	cases := []struct {
 		path string
