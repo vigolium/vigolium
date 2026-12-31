@@ -93,16 +93,6 @@ func TestExtractAbsoluteURLsTrimsPunctuation(t *testing.T) {
 	}
 }
 
-func TestExtractSourceMapRefs(t *testing.T) {
-	js := `(()=>{})();
-//# sourceMappingURL=main-app.js.map
-`
-	got := ExtractSourceMapRefs([]byte(js))
-	if len(got) != 1 || got[0] != "main-app.js.map" {
-		t.Errorf("got %v, want [main-app.js.map]", got)
-	}
-}
-
 func TestFindSecretsBasic(t *testing.T) {
 	body := []byte(`
 const AWS_KEY = "AKIA1234AB` + `CD5678EFGH";
@@ -183,14 +173,5 @@ func TestSnippetAround(t *testing.T) {
 	}
 	if !strings.Contains(got, "SECRET") {
 		t.Errorf("snippet missing match marker: %q", got)
-	}
-}
-
-func TestDistinctPatterns(t *testing.T) {
-	matches := []SecretMatch{
-		{Pattern: "a"}, {Pattern: "a"}, {Pattern: "b"},
-	}
-	if got := distinctPatterns(matches); got != 2 {
-		t.Errorf("distinctPatterns = %d, want 2", got)
 	}
 }

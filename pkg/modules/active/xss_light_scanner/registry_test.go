@@ -294,46 +294,6 @@ func TestIsURLAttribute_NotURLAttributes(t *testing.T) {
 	}
 }
 
-func TestGetAllEventHandlers(t *testing.T) {
-	handlers := GetAllEventHandlers()
-
-	// Should return non-empty list
-	if len(handlers) == 0 {
-		t.Fatal("GetAllEventHandlers returned empty list")
-	}
-
-	// Should match the count in EventHandlers map
-	if len(handlers) != len(EventHandlers) {
-		t.Errorf("GetAllEventHandlers returned %d handlers, EventHandlers has %d",
-			len(handlers), len(EventHandlers))
-	}
-
-	// All returned handlers should be in the map
-	for _, handler := range handlers {
-		if !EventHandlers[handler] {
-			t.Errorf("Handler %s returned but not in EventHandlers map", handler)
-		}
-	}
-}
-
-func TestGetAllEventHandlers_ContainsCommon(t *testing.T) {
-	handlers := GetAllEventHandlers()
-	handlerSet := make(map[string]bool)
-	for _, h := range handlers {
-		handlerSet[h] = true
-	}
-
-	required := []string{
-		"onclick", "onload", "onerror", "onmouseover", "onfocus",
-	}
-
-	for _, r := range required {
-		if !handlerSet[r] {
-			t.Errorf("GetAllEventHandlers missing required handler: %s", r)
-		}
-	}
-}
-
 func TestEventHandlers_AllStartWithOn(t *testing.T) {
 	for handler := range EventHandlers {
 		if !strings.HasPrefix(handler, "on") {
@@ -419,12 +379,5 @@ func BenchmarkIsURLAttribute(b *testing.B) {
 		for _, tt := range tests {
 			IsURLAttribute(tt.tag, tt.attr)
 		}
-	}
-}
-
-func BenchmarkGetAllEventHandlers(b *testing.B) {
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		GetAllEventHandlers()
 	}
 }

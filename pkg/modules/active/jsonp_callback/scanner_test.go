@@ -1,8 +1,10 @@
 package jsonp_callback
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -144,4 +146,12 @@ func TestJSONMIMEWithNosniffIsNotBrowserFinding(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.Equal(t, output.RecordKindObservation, results[0].RecordKind)
 	assert.Equal(t, false, results[0].Metadata["browser_executable"])
+}
+
+func containsSensitiveData(body string) bool {
+	if document, ok := parseJSONP(body); ok {
+		return len(sensitiveEvidence(document.value)) > 0
+	}
+	var value any
+	return json.Unmarshal([]byte(strings.TrimSpace(body)), &value) == nil && len(sensitiveEvidence(value)) > 0
 }

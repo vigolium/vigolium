@@ -105,12 +105,6 @@ func TestCompareResponses_UserFieldsDiffer(t *testing.T) {
 	assert.True(t, comp.UserFieldsDiffer)
 }
 
-func TestAuthzVerdict_String(t *testing.T) {
-	assert.Equal(t, "enforced", VerdictEnforced.String())
-	assert.Equal(t, "bypassed", VerdictBypassed.String())
-	assert.Equal(t, "uncertain", VerdictUncertain.String())
-}
-
 func TestDefaultCompareOptions(t *testing.T) {
 	opts := DefaultCompareOptions()
 	assert.Equal(t, 0.8, opts.SimilarityThreshold)

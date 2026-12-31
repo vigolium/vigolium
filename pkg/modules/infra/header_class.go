@@ -27,21 +27,6 @@ const (
 	HeaderClassRouting
 )
 
-func (c HeaderClass) String() string {
-	switch c {
-	case HeaderClassNoise:
-		return "noise"
-	case HeaderClassNegotiation:
-		return "negotiation"
-	case HeaderClassLogged:
-		return "logged"
-	case HeaderClassRouting:
-		return "routing"
-	default:
-		return "app"
-	}
-}
-
 var headerClassByName = map[string]HeaderClass{
 	"priority":                  HeaderClassNoise,
 	"upgrade-insecure-requests": HeaderClassNoise,

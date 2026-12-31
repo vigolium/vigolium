@@ -206,16 +206,3 @@ func (g *PathInjectionGenerator) findSegmentPosition(request []byte, pathOnly st
 
 	return start, end
 }
-
-// CreatePathInsertionPoint creates an insertion point for a specific path position.
-func CreatePathInsertionPoint(request []byte, start, end int, name string) httpmsg.InsertionPoint {
-	return httpmsg.NewEncodedInsertionPoint(
-		name,
-		request,
-		start,
-		end,
-		&httpmsg.NoopEncoder{},
-		nil,
-		httpmsg.INS_URL_PATH_FOLDER,
-	)
-}

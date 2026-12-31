@@ -231,15 +231,6 @@ func varyContains(vary, wanted string) bool {
 	return false
 }
 
-// cookieName extracts the cookie name from a Set-Cookie header value
-// ("NAME=value; Path=/; ..." -> "NAME").
-func cookieName(setCookie string) string {
-	if i := strings.IndexByte(setCookie, '='); i >= 0 {
-		return strings.TrimSpace(setCookie[:i])
-	}
-	return ""
-}
-
 // isNonSensitiveCookie reports whether a cookie name belongs to a well-known
 // load-balancer, analytics, or consent family that carries no user secret.
 func isNonSensitiveCookie(name string) bool {

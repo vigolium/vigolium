@@ -20,10 +20,6 @@ func newResponseSignature(statusCode int, body, reflect string) responseSignatur
 	return modkit.NewResponseSignature(statusCode, body, reflect)
 }
 
-func normalizeForRatio(body, reflect string) string { return modkit.NormalizeForRatio(body, reflect) }
-
-func tokenize(normalized string) (map[string]int, int) { return modkit.Tokenize(normalized) }
-
 func quickRatio(a, b responseSignature) float64 { return modkit.QuickRatio(a, b) }
 
 func ratioSimilar(a, b responseSignature) bool { return modkit.RatioSimilar(a, b) }

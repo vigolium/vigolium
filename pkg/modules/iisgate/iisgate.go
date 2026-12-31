@@ -51,11 +51,6 @@ func ConfirmIISBehavior(host string, ctx *httpmsg.HttpRequestResponse, client *h
 	return v
 }
 
-// ResetCache clears the per-host verdict cache (test helper).
-func ResetCache() {
-	getCache().Purge()
-}
-
 // RespLooksIIS reports whether a response's headers advertise IIS/ASP.NET.
 func RespLooksIIS(resp *httpmsg.HttpResponse) bool {
 	if resp == nil {
