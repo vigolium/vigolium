@@ -139,6 +139,7 @@ func registerRoutes(app *fiber.App, handlers *Handlers, cfg ServerConfig) {
 
 	// API group
 	api := app.Group("/api")
+	api.Use(CompressJSONMiddleware())
 
 	// In demo-only mode, expose only the narrow read-only allowlist below and
 	// block every other API route with a 403 "disabled in demo mode" response.
