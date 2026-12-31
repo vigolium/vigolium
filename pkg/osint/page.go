@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -73,7 +72,7 @@ func NewPageFetcher(timeout time.Duration, proxy string, useBrowser bool, browse
 			browserPath = p
 		}
 	}
-	return &PageFetcher{client: harvester.NewHTTPClient(timeout, proxy), proxy: proxy, timeout: timeout, browserPath: browserPath}
+	return &PageFetcher{client: harvester.NewHTTPClient(timeout, proxy), proxy: proxy, timeout: timeout, browserPath: browserPath, blocked: map[string]bool{}}
 }
 
 // Get returns the page at rawURL once ready accepts it. ready sees the raw body
@@ -95,16 +94,15 @@ func (f *PageFetcher) Get(ctx context.Context, rawURL string, ready func(string)
 		}
 		return "", fmt.Errorf("%w (HTTP %d, and no browser to retry with)", errBotCheck, status)
 	}
-	return f.viaBrowser(ctx, rawURL, ready)
+	return f.viaBrowser(ctx, rawURL, ready, err != nil)
 }
 
-func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready func(string) bool) (string, error) {
+// viaBrowser opens rawURL in Chrome. refused says the plain request was turned
+// away, rather than answered with a page ready does not accept.
+func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready func(string) bool, refused bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	host := ""
-	if u, err := url.Parse(rawURL); err == nil {
-		host = u.Host
-	}
+	host := httpmsg.HostnameFromURL(rawURL)
 	if f.blocked[host] {
 		return "", fmt.Errorf("%w (as on an earlier page)", errBotCheck)
 	}
@@ -135,10 +133,9 @@ func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready func(
 			return "", fmt.Errorf("open page in browser: %w", navErr)
 		}
 		if waited := time.Since(opened); waited > pageSettle {
-			if f.blocked == nil {
-				f.blocked = map[string]bool{}
+			if refused {
+				f.blocked[host] = true
 			}
-			f.blocked[host] = true
 			return "", fmt.Errorf("%w (also in a browser, after %s)", errBotCheck, waited.Round(time.Second))
 		}
 		if !sleep(page.GetContext(), pagePoll) {

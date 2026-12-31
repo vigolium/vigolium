@@ -120,11 +120,10 @@ func parseASNTable(r io.Reader) ([]asnRange, error) {
 		return nil, err
 	}
 	var (
-		wg     sync.WaitGroup
-		parts  []*[]asnRange
-		sem    = make(chan struct{}, runtime.GOMAXPROCS(0))
-		rest   []byte
-		intern sync.Map // few distinct AS lines cover many ranges
+		wg    sync.WaitGroup
+		parts []*[]asnRange
+		sem   = make(chan struct{}, runtime.GOMAXPROCS(0))
+		rest  []byte
 	)
 	for err == nil {
 		block := make([]byte, len(rest)+asnTableBlock)
@@ -142,7 +141,7 @@ func parseASNTable(r io.Reader) ([]asnRange, error) {
 		sem <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			*part = parseASNLines(block, &intern)
+			*part = parseASNLines(string(block))
 		})
 	}
 	wg.Wait()
@@ -164,41 +163,51 @@ func parseASNTable(r io.Reader) ([]asnRange, error) {
 	out := make([]asnRange, 0, size)
 	for _, p := range parts {
 		out = append(out, *p...)
+		*p = nil // the two copies are tens of megabytes each
 	}
-	byFrom := func(a, b asnRange) int { return a.from.Compare(b.from) }
-	if !slices.IsSortedFunc(out, byFrom) {
-		slices.SortFunc(out, byFrom)
-	}
+	slices.SortFunc(out, func(a, b asnRange) int { return a.from.Compare(b.from) })
 	return out, nil
 }
 
 // asnTableBlock is how much of the table one goroutine parses at a time.
 const asnTableBlock = 2 << 20
 
-func parseASNLines(block []byte, intern *sync.Map) []asnRange {
-	out := make([]asnRange, 0, bytes.Count(block, []byte{'\n'})+1)
-	// The shared map settles which copy is kept; this one saves going there for
-	// every line.
-	local := map[string]string{}
-	keep := func(b []byte, prefix string) string {
-		if v, ok := local[string(b)]; ok {
-			return v
+func parseASNLines(block string) []asnRange {
+	out := make([]asnRange, 0, strings.Count(block, "\n")+1)
+	// Few distinct AS lines cover many ranges. The copies also keep the ranges from
+	// holding on to the block.
+	kept := map[string]string{}
+	keep := func(s string) string {
+		v, ok := kept[s]
+		if !ok {
+			v = strings.Clone(s)
+			kept[v] = v
 		}
-		v, _ := intern.LoadOrStore(prefix+string(b), prefix+string(b))
-		local[string(b)] = v.(string)
-		return v.(string)
+		return v
 	}
-	for line := range bytes.Lines(block) {
-		f := bytes.SplitN(bytes.TrimRight(line, "\r\n"), []byte{'\t'}, 5)
-		if len(f) < 5 || string(f[2]) == "0" {
+	numbers := map[string]string{} // "13335" to "AS13335"
+	for line := range strings.Lines(block) {
+		first, rest, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "\t")
+		last, rest, _ := strings.Cut(rest, "\t")
+		number, rest, _ := strings.Cut(rest, "\t")
+		country, org, ok := strings.Cut(rest, "\t")
+		if !ok || number == "0" {
 			continue
 		}
-		from, errFrom := netip.ParseAddr(string(f[0]))
-		to, errTo := netip.ParseAddr(string(f[1]))
-		if _, err := strconv.ParseUint(string(f[2]), 10, 32); err != nil || errFrom != nil || errTo != nil {
+		from, errFrom := netip.ParseAddr(first)
+		to, errTo := netip.ParseAddr(last)
+		if errFrom != nil || errTo != nil {
 			continue
 		}
-		out = append(out, asnRange{from: from, to: to, asn: keep(f[2], "AS"), country: keep(f[3], ""), org: keep(f[4], "")})
+		asn := numbers[number]
+		if asn == "" {
+			if _, err := strconv.ParseUint(number, 10, 32); err != nil {
+				continue
+			}
+			asn = "AS" + number
+			numbers[number] = asn
+		}
+		out = append(out, asnRange{from: from, to: to, asn: asn, country: keep(country), org: keep(org)})
 	}
 	return out
 }
@@ -283,17 +292,22 @@ func Cluster(ctx context.Context, client *http.Client, inputs []string) (*Result
 }
 
 func cluster(ctx context.Context, doh *dohClient, table *asnTable, inputs []string) (*Result[AddressCluster], error) {
-	// The table is read while the names resolve; load shares the one read.
+	// The table is read while the names resolve.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() { _, _ = table.load(ctx) }()
+	var ranges []asnRange
+	loaded := make(chan error, 1)
+	go func() {
+		var err error
+		ranges, err = table.load(ctx)
+		loaded <- err
+	}()
 	found, err := doh.addresses(ctx, inputs)
 	if err != nil {
 		return nil, err
 	}
 	res := &Result[AddressCluster]{Items: []AddressCluster{}, Sources: append(found.Sources, "iptoasn"), Errors: found.Errors}
-	ranges, err := table.load(ctx)
-	if err != nil {
+	if err := <-loaded; err != nil {
 		res.Errors = append(res.Errors, SourceError{Source: "iptoasn", Error: newRedactor(nil).text(err.Error())})
 		return res, nil
 	}

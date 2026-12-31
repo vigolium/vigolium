@@ -58,16 +58,11 @@ type crtShRow struct {
 	NameValue  string `json:"name_value"`
 }
 
-// crtShSearch runs one crt.sh JSON search when its turn comes.
+// crtShSearch runs one crt.sh JSON search when its turn comes. The site sheds load
+// with 502s that clear within seconds, so server errors are retried.
 func (c *ctClient) crtShSearch(ctx context.Context, q url.Values) ([]crtShRow, error) {
 	c.crtShMu.Lock()
 	defer c.crtShMu.Unlock()
-	return c.crtShQuery(ctx, q)
-}
-
-// crtShQuery is crtShSearch for a caller that holds crtShMu. The site sheds load
-// with 502s that clear within seconds, so server errors are retried.
-func (c *ctClient) crtShQuery(ctx context.Context, q url.Values) ([]crtShRow, error) {
 	attempts := crtShAttempts
 	if c.crtShFailing {
 		attempts--
@@ -79,17 +74,12 @@ func (c *ctClient) crtShQuery(ctx context.Context, q url.Values) ([]crtShRow, er
 	return rows, err
 }
 
-// crtSh lists the certificate names under domain within maxTime, which starts
-// when the other domains' turns are over.
-func (c *ctClient) crtSh(ctx context.Context, domain string, maxTime time.Duration, emit func(string)) error {
-	c.crtShMu.Lock()
-	defer c.crtShMu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, maxTime)
-	defer cancel()
+// crtSh lists the certificate names under domain.
+func (c *ctClient) crtSh(ctx context.Context, domain string, emit func(string)) error {
 	search := func(q url.Values) (int, error) {
 		q.Set("q", "%."+domain)
 		q.Set("output", "json")
-		rows, err := c.crtShQuery(ctx, q)
+		rows, err := c.crtShSearch(ctx, q)
 		for _, r := range rows {
 			for name := range strings.SplitSeq(r.NameValue, "\n") {
 				emit(name)

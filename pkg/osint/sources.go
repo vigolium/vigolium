@@ -1,6 +1,9 @@
 package osint
 
-import "slices"
+import (
+	"os"
+	"slices"
+)
 
 // SourceState says whether a source can run as things are configured.
 type SourceState string
@@ -32,7 +35,8 @@ var sourceAbout = map[string]string{
 	"whois":      "ViewDNS reverse WHOIS",
 }
 
-func sourceInfo(name string, hasKey, needsKey bool) SourceInfo {
+// NewSourceInfo describes a source from whether it has a key and has to have one.
+func NewSourceInfo(name string, hasKey, needsKey bool) SourceInfo {
 	s := SourceInfo{Name: name, State: SourceFree, About: sourceAbout[name]}
 	switch {
 	case hasKey:
@@ -52,7 +56,7 @@ func SubdomainSourceInfo(cfg *ToolConfig) []SourceInfo {
 	runs := slices.Concat(byDefault.native, byDefault.subfinder, byDefault.noKey)
 	out := make([]SourceInfo, len(names))
 	for i, n := range names {
-		out[i] = sourceInfo(n, len(keys[n]) > 0, slices.Contains(noKey, n))
+		out[i] = NewSourceInfo(n, len(keys[n]) > 0, slices.Contains(noKey, n))
 		out[i].Optional = !slices.Contains(runs, n)
 	}
 	return out
@@ -66,7 +70,7 @@ func EngineInfo(cfg *ToolConfig) ([]SourceInfo, error) {
 	}
 	var out []SourceInfo
 	for _, e := range Engines() {
-		out = append(out, sourceInfo(e, len(keys[e]) > 0, e != engineInternetDB))
+		out = append(out, NewSourceInfo(e, len(keys[e]) > 0, e != engineInternetDB))
 	}
 	return out, nil
 }
@@ -76,7 +80,16 @@ func CodeSourceInfo(cfg *ToolConfig) []SourceInfo {
 	var out []SourceInfo
 	for _, s := range CodeSources {
 		github := s == "github"
-		out = append(out, sourceInfo(s, github && len(GitHubTokens(cfg)) > 0, github))
+		out = append(out, NewSourceInfo(s, github && len(GitHubTokens(cfg)) > 0, github))
+	}
+	return out
+}
+
+// RelatedSourceInfo describes the sources of Related.
+func RelatedSourceInfo() []SourceInfo {
+	var out []SourceInfo
+	for _, s := range RelatedSources {
+		out = append(out, NewSourceInfo(s, s == "whois" && os.Getenv(ViewDNSKeyEnv) != "", false))
 	}
 	return out
 }
@@ -85,7 +98,7 @@ func CodeSourceInfo(cfg *ToolConfig) []SourceInfo {
 func FreeSourceInfo(names ...string) []SourceInfo {
 	out := make([]SourceInfo, len(names))
 	for i, n := range names {
-		out[i] = sourceInfo(n, false, false)
+		out[i] = NewSourceInfo(n, false, false)
 	}
 	return out
 }

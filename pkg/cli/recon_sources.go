@@ -2,8 +2,8 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -19,89 +19,108 @@ type reconSourceGroup struct {
 	Sources []osint.SourceInfo `json:"sources"`
 }
 
-// reconSourceGroups lists the sources of every recon command, read from the
-// tables the lookups themselves use, and whether each has the key it needs.
-func reconSourceGroups() ([]reconSourceGroup, error) {
-	subfinder, err := osint.LoadToolConfig(osint.ToolSubfinder, "")
+// reconSourceRow is one lookup; sources reads the config files it needs.
+type reconSourceRow struct {
+	name    string
+	sources func() ([]osint.SourceInfo, error)
+}
+
+// reconSourceTable is the sources of every recon lookup, from the tables the
+// lookups themselves use where there is one.
+func reconSourceTable() []reconSourceRow {
+	subfinder := sync.OnceValues(func() (*osint.ToolConfig, error) { return osint.LoadToolConfig(osint.ToolSubfinder, "") })
+	withSubfinder := func(list func(*osint.ToolConfig) []osint.SourceInfo) func() ([]osint.SourceInfo, error) {
+		return func() ([]osint.SourceInfo, error) {
+			cfg, err := subfinder()
+			if err != nil {
+				return nil, err
+			}
+			return list(cfg), nil
+		}
+	}
+	free := func(names ...string) func() ([]osint.SourceInfo, error) {
+		return func() ([]osint.SourceInfo, error) { return osint.FreeSourceInfo(names...), nil }
+	}
+	return []reconSourceRow{
+		{"subs", withSubfinder(osint.SubdomainSourceInfo)},
+		{"search", reconEngineInfo},
+		{"urls", func() ([]osint.SourceInfo, error) {
+			cfg, err := subfinder()
+			if err != nil {
+				return nil, err
+			}
+			return reconHarvestInfo(cfg)
+		}},
+		{"ports", free("internetdb")},
+		{"asn", free(osint.NetworkSources...)},
+		{"ptr", free("doh")},
+		{"cdn", free("cdncheck", "doh")},
+		{"cluster", free("doh", "iptoasn")},
+		{"related", func() ([]osint.SourceInfo, error) { return osint.RelatedSourceInfo(), nil }},
+		{"tenant", free(osint.TenantSources...)},
+		{"dns", free("doh")},
+		{"apps", free("assetlinks")},
+		{"code", withSubfinder(osint.CodeSourceInfo)},
+	}
+}
+
+func reconEngineInfo() ([]osint.SourceInfo, error) {
+	cfg, err := osint.LoadToolConfig(osint.ToolUncover, "")
 	if err != nil {
 		return nil, err
 	}
-	uncover, err := osint.LoadToolConfig(osint.ToolUncover, "")
-	if err != nil {
-		return nil, err
-	}
-	engines, err := osint.EngineInfo(uncover)
-	if err != nil {
-		return nil, err
-	}
+	return osint.EngineInfo(cfg)
+}
+
+func reconHarvestInfo(subfinder *osint.ToolConfig) ([]osint.SourceInfo, error) {
 	settings, err := clicommon.LoadSettings(globalConfig)
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
-	keys, err := reconHarvestKeys(settings, true)
-	if err != nil {
-		return nil, err
+	keys := reconHarvestKeys(settings, subfinder)
+	var out []osint.SourceInfo
+	for _, n := range harvester.SourceNames() {
+		out = append(out, osint.NewSourceInfo(n, keys.HasKey(n), keys.MissingKey(n)))
 	}
-	urls := osint.FreeSourceInfo(harvester.SourceNames()...)
-	for i, s := range urls {
-		switch {
-		case keys.HasKey(s.Name):
-			urls[i].State = osint.SourceKeyed
-		case keys.MissingKey(s.Name):
-			urls[i].State = osint.SourceNeedsKey
-		}
-	}
-	related := osint.FreeSourceInfo(osint.RelatedSources...)
-	for i, s := range related {
-		if s.Name == "whois" && os.Getenv(osint.ViewDNSKeyEnv) != "" {
-			related[i].State = osint.SourceKeyed
-		}
-	}
-	return []reconSourceGroup{
-		{"recon subs", osint.SubdomainSourceInfo(subfinder)},
-		{"recon search", engines},
-		{"recon urls", urls},
-		{"recon ports", osint.FreeSourceInfo("internetdb")},
-		{"recon asn", osint.FreeSourceInfo(osint.NetworkSources...)},
-		{"recon ptr", osint.FreeSourceInfo("doh")},
-		{"recon cdn", osint.FreeSourceInfo("cdncheck", "doh")},
-		{"recon cluster", osint.FreeSourceInfo("doh", "iptoasn")},
-		{"recon related", related},
-		{"recon tenant", osint.FreeSourceInfo(osint.TenantSources...)},
-		{"recon dns", osint.FreeSourceInfo("doh")},
-		{"recon apps", osint.FreeSourceInfo("assetlinks")},
-		{"recon code", osint.CodeSourceInfo(subfinder)},
-	}, nil
+	return out, nil
 }
 
-// reconSourcesOf narrows the listing to command: all of it for the group, one
-// entry for a subcommand, none for a command that asks no source.
+// reconSourcesOf lists the sources of command, a path: every lookup's for recon
+// itself, one lookup's for a subcommand, and none for any other command.
 func reconSourcesOf(command string) ([]reconSourceGroup, error) {
 	if command != "recon" && !strings.HasPrefix(command, "recon ") {
 		return nil, nil
 	}
-	groups, err := reconSourceGroups()
-	if err != nil || command == "recon" {
-		return groups, err
-	}
-	for _, g := range groups {
-		if g.Command == command {
-			return []reconSourceGroup{g}, nil
+	var groups []reconSourceGroup
+	for _, row := range reconSourceTable() {
+		path := "recon " + row.name
+		if command != "recon" && command != path {
+			continue
 		}
+		sources, err := row.sources()
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, reconSourceGroup{Command: path, Sources: sources})
 	}
-	return nil, nil
+	return groups, nil
 }
 
-// reconSourceLines are the rows of one command's sources, in this order.
-var reconSourceLines = []struct {
-	label string
-	has   func(osint.SourceInfo) bool
-}{
-	{"free", func(s osint.SourceInfo) bool { return !s.Optional && s.State == osint.SourceFree }},
-	{"key found", func(s osint.SourceInfo) bool { return !s.Optional && s.State == osint.SourceKeyed }},
-	{"needs a key", func(s osint.SourceInfo) bool { return !s.Optional && s.State == osint.SourceNeedsKey }},
-	{"--all", func(s osint.SourceInfo) bool { return s.Optional && s.State != osint.SourceNeedsKey }},
-	{"--all + key", func(s osint.SourceInfo) bool { return s.Optional && s.State == osint.SourceNeedsKey }},
+// reconSourceLabels are the rows of one lookup's sources, in order.
+var reconSourceLabels = []string{"free", "key found", "needs a key", "--all", "--all + key"}
+
+func reconSourceLabel(s osint.SourceInfo) string {
+	switch {
+	case s.Optional && s.State == osint.SourceNeedsKey:
+		return "--all + key"
+	case s.Optional:
+		return "--all"
+	case s.State == osint.SourceNeedsKey:
+		return "needs a key"
+	case s.State == osint.SourceKeyed:
+		return "key found"
+	}
+	return "free"
 }
 
 // renderReconSources draws the Sources section of a recon page.
@@ -112,19 +131,17 @@ func renderReconSources(groups []reconSourceGroup) string {
 		terminal.Gray("--all: only runs with that flag, or when named with --sources. Keys: vigolium recon keys"))
 	for _, g := range groups {
 		fmt.Fprintf(&sb, "\n  %s  %s\n", terminal.BoldCyan(g.Command), terminal.Gray(fmt.Sprint(len(g.Sources))))
-		for _, l := range reconSourceLines {
-			var names []string
-			for _, s := range g.Sources {
-				if !l.has(s) {
-					continue
-				}
-				if s.About != "" {
-					s.Name += " (" + s.About + ")"
-				}
-				names = append(names, s.Name)
+		rows := map[string][]string{}
+		for _, s := range g.Sources {
+			name := s.Name
+			if s.About != "" {
+				name += " (" + s.About + ")"
 			}
-			if len(names) > 0 {
-				fmt.Fprintf(&sb, "    %-*s%s\n", label, l.label, wrapList(names, width-4-label, "\n"+strings.Repeat(" ", 4+label)))
+			rows[reconSourceLabel(s)] = append(rows[reconSourceLabel(s)], name)
+		}
+		for _, l := range reconSourceLabels {
+			if len(rows[l]) > 0 {
+				fmt.Fprintf(&sb, "    %-*s%s\n", label, l, wrapList(rows[l], width-4-label, "\n"+strings.Repeat(" ", 4+label)))
 			}
 		}
 	}
