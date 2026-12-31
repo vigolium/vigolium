@@ -315,7 +315,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           go vet $(go list ./... | grep -Ev '/platform/|/node_modules/')
-          go build -o vigolium-${{ matrix.goos }}-${{ matrix.goarch }}.exe ./cmd/vigolium
+          go build -tags nomsgpack -o vigolium-${{ matrix.goos }}-${{ matrix.goarch }}.exe ./cmd/vigolium
 
       - name: Upload binary for the runtime smoke test
         uses: actions/upload-artifact@v7
@@ -415,7 +415,7 @@ jobs:
       # Built without the release's -s -w, because govulncheck needs the symbol
       # table to tell which vulnerable functions the binary contains.
       - name: Build the binary to scan
-        run: go build -o "$RUNNER_TEMP/vigolium" ./cmd/vigolium
+        run: go build -tags nomsgpack -o "$RUNNER_TEMP/vigolium" ./cmd/vigolium
 
       - name: Run govulncheck
         run: build/scripts/vulncheck.sh "$RUNNER_TEMP/vigolium"
