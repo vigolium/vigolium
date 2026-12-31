@@ -92,9 +92,7 @@ func (u *uiAssets) modifyResponse(c fiber.Ctx) error {
 	etag, useGzip := asset.etag, false
 	if asset.gzip != nil {
 		c.Vary(fiber.HeaderAcceptEncoding)
-		// AcceptsEncodings takes a missing header as "anything goes", but a
-		// client that sends none, such as curl, does not decode gzip.
-		if c.Get(fiber.HeaderAcceptEncoding) != "" && c.AcceptsEncodings("gzip") != "" {
+		if acceptsGzip(c) {
 			// Its own bytes, so its own strong ETag.
 			etag, useGzip = strings.TrimSuffix(etag, `"`)+`-gzip"`, true
 		}

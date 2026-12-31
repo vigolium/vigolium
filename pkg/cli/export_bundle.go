@@ -506,15 +506,15 @@ func writeTarFile(tw *tar.Writer, name, path string, mtime time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := tw.WriteHeader(&tar.Header{
-		Name:    name,
-		Mode:    0o644,
-		Size:    info.Size(),
-		ModTime: mtime,
-	}); err != nil {
+	return writeTarStream(tw, name, f, info.Size(), mtime)
+}
+
+// writeTarStream adds a member of size bytes read from r.
+func writeTarStream(tw *tar.Writer, name string, r io.Reader, size int64, mtime time.Time) error {
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: size, ModTime: mtime}); err != nil {
 		return err
 	}
-	_, err = io.Copy(tw, f)
+	_, err := io.Copy(tw, r)
 	return err
 }
 
@@ -532,14 +532,5 @@ func writeTarZstdFile(tw *tar.Writer, name, path string, size int64, mtime time.
 		return err
 	}
 	defer zr.Close()
-	if err := tw.WriteHeader(&tar.Header{
-		Name:    name,
-		Mode:    0o644,
-		Size:    size,
-		ModTime: mtime,
-	}); err != nil {
-		return err
-	}
-	_, err = io.Copy(tw, zr)
-	return err
+	return writeTarStream(tw, name, zr, size, mtime)
 }

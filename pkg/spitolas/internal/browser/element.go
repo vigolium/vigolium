@@ -112,7 +112,6 @@ func (e *Element) Input(text string) error {
 
 // Clear clears the element value.
 func (e *Element) Clear() error {
-	defer e.page.touched()
 	return e.repaintOp("Clear", (*rod.Element).SelectAllText)
 }
 
