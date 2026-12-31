@@ -685,7 +685,7 @@ func utilsFuncDefs() []JSFuncDef {
 					engine := anomaly.NewDefaultEngine()
 					records := make([]*anomaly.ResponseRecord, 0, n)
 					for i := range n {
-						item := arr.Get(fmt.Sprintf("%d", i)).ToObject(vm)
+						item := jsArrayItem(arr, i).ToObject(vm)
 						statusCode := 0
 						body := ""
 						headers := make(map[string][]string)
