@@ -179,6 +179,13 @@ var commandReach = map[string]reachTrait{
 		Targets: []targetSpec{{Positional: positionalEach, Kind: targetHost}},
 		Note:    "asks URL archives about the domains; nothing is sent to them",
 	},
+	"recon asn":     reconReach(false),
+	"recon code":    reconReach(false),
+	"recon ports":   reconReach(true),
+	"recon related": reconReach(true),
+	"recon search":  reconReach(false),
+	"recon subs":    reconReach(true),
+	"recon urls":    reconReach(true),
 	"dns": {
 		Reach:   reachNone,
 		Targets: []targetSpec{{Positional: positionalEach, Kind: targetHost}, {Flag: "target", Kind: targetHost}, {Flag: "target-file", Kind: targetFile}},

@@ -55,13 +55,17 @@ type ExternalHarvesterCDXConfig struct {
 type ExternalHarvesterAPIKeys struct {
 	URLScan    string `yaml:"urlscan"`
 	VirusTotal string `yaml:"virustotal"`
+	// AlienVault is optional: the source also runs without it, though OTX may
+	// refuse anonymous callers.
+	AlienVault string `yaml:"alienvault"`
+	IntelX     string `yaml:"intelx"`
 }
 
 // DefaultExternalHarvesterConfig returns default external harvester configuration.
 //
 // Only keyless sources are enabled by default, so the phase runs the same way
 // whether or not any credential is configured. urlscan and virustotal join in
-// only when their key is set.
+// only when their key is set; ghostarchive and intelx only when listed.
 func DefaultExternalHarvesterConfig() *ExternalHarvesterConfig {
 	return &ExternalHarvesterConfig{
 		Sources:  []string{"wayback", "commoncrawl", "alienvault", "arquivo"},
@@ -82,6 +86,9 @@ var validExternalHarvesterSources = map[string]bool{
 	"urlscan":     true,
 	"alienvault":  true,
 	"virustotal":  true,
+	// Off by default: one archive with no API, read page by page.
+	"ghostarchive": true,
+	"intelx":       true,
 }
 
 // keyedSources maps each source that cannot run without a credential to the
@@ -94,6 +101,7 @@ var keyedSources = map[string]struct {
 }{
 	"urlscan":    {"api_keys.urlscan", func(k ExternalHarvesterAPIKeys) string { return k.URLScan }},
 	"virustotal": {"api_keys.virustotal", func(k ExternalHarvesterAPIKeys) string { return k.VirusTotal }},
+	"intelx":     {"api_keys.intelx", func(k ExternalHarvesterAPIKeys) string { return k.IntelX }},
 }
 
 // Validate checks external harvester configuration for errors.
@@ -117,6 +125,16 @@ func (c *ExternalHarvesterConfig) Validate() error {
 	}
 
 	return nil
+}
+
+// SourceKeys converts the configured credentials into the harvester's form.
+func (c *ExternalHarvesterConfig) SourceKeys() harvester.SourceKeys {
+	return harvester.SourceKeys{
+		URLScan:    c.APIKeys.URLScan,
+		VirusTotal: c.APIKeys.VirusTotal,
+		AlienVault: c.APIKeys.AlienVault,
+		IntelX:     c.APIKeys.IntelX,
+	}
 }
 
 // HarvesterOptions converts the shaping and CDX bounds into the harvester's

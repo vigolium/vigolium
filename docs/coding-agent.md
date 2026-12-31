@@ -500,7 +500,10 @@ row name, or flattens a single object back to the top level, for one release.
 | `skills list` | read | skills | `installed`: `[{name, agent, scope, path, version, status}]` per install location (`./.claude/skills`, `~/.claude/skills`, `./.agents/skills`, `~/.agents/skills`), `status` one of `current`, `stale`, `modified`, `missing` | `skills` |
 | `skills get` | read | `[{name, description, embed_path, content, references?}]`; `--ref <file>` (or `<skill>/references/<file>.md`): `[{name, path, content}]` per reference; `--list-refs`: `[{name, path, bytes, lines}]` | — | — (was raw markdown; still is without `-j`) |
 | `kit secret-scan` | read | matches | `files_scanned`, `count` | `matches` |
-| `kit harvest` | read | urls | `domains`, `sources`, `count`, `stats`, `limits` | `urls` |
+| `kit harvest` | read | urls | `domains`, `sources`, `count`, `stats`, `limits`, `source_errors` | `urls` |
+| `recon subs` / `search` / `ports` / `asn` / `related` / `code` | read | one row per host, exposure, address, range, domain or file, each with its source(s) | `queries`, `sources`, `skipped_no_key`, `source_errors` (`[{source, query?, error}]`) | — |
+| `recon urls` | read | `[{url}]` | as the other `recon` lookups, plus `stats`, `limits` | — |
+| `recon keys` | read | `[{tool, provider, keys, from}]`, `keys` being a count; never a key | `files`, `searched_dirs` | — |
 | `kit oast new` / `poll` | read | urls / interactions | `server`, `session`, `count` | `urls` / `interactions` |
 | `kit wordlist` | read | wordlists, or entries with a name | `name`, `count` | `wordlists` / `entries` |
 | `kit payload` | read | payloads (class names with `--list`) | `classes`, `count` | `payloads` / `classes` |
@@ -659,7 +662,7 @@ renders at most 20 commands without `-a`.
 
 ### Terse rows and one field vocabulary
 
-`--format tsv` on `traffic`, `finding`, `endpoints`, `params`, `hosts` and `dns`
+`--format tsv` on `traffic`, `finding`, `endpoints`, `params`, `hosts`, `dns` and the `recon` lookups
 prints a header line and one line per row — nothing else on stdout. Columns are
 the `--fields` names. Tabs, newlines and backslashes in a value are escaped.
 

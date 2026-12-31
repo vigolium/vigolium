@@ -9,6 +9,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/dnsresolve"
 	"github.com/vigolium/vigolium/pkg/fuzz"
 	"github.com/vigolium/vigolium/pkg/oast"
+	"github.com/vigolium/vigolium/pkg/osint"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/scanevents"
 	"github.com/vigolium/vigolium/pkg/scanplan"
@@ -457,6 +458,22 @@ func init() {
 		Description: "The scan document of a fingerprint run whose items are the origins it fingerprinted (the `hosts` view)."})
 	registerCommandSchema(contract.Command{Name: "dns", Item: dnsresolve.Answer{}, Extras: dnsExtras{},
 		Description: "One answer per name: every record type asked for, each record with its TTL, and how many answers were stored."})
+	registerCommandSchema(contract.Command{Name: "recon subs", Item: osint.Host{}, Extras: reconExtras{},
+		Description: "One row per subdomain with the sources that reported it. source_errors lists the sources that failed; the items cover the others."})
+	registerCommandSchema(contract.Command{Name: "recon search", Item: osint.Exposure{}, Extras: reconExtras{},
+		Description: "One row per host or service an engine returned for a query."})
+	registerCommandSchema(contract.Command{Name: "recon urls", Item: reconURL{}, Extras: reconURLsExtras{},
+		Description: "One row per URL known to archives and indexes; stats says why URLs were dropped and limits which caps were hit."})
+	registerCommandSchema(contract.Command{Name: "recon ports", Item: osint.HostPorts{}, Extras: reconExtras{},
+		Description: "One row per address InternetDB has data for. The CVEs are inferred from versions, not verified."})
+	registerCommandSchema(contract.Command{Name: "recon asn", Item: osint.Network{}, Extras: reconExtras{},
+		Description: "One row per address range, or per AS number (no cidr) from an organization search or an address lookup."})
+	registerCommandSchema(contract.Command{Name: "recon related", Item: osint.RelatedDomain{}, Extras: reconExtras{},
+		Description: "One row per domain that may share an owner with the query, with what connects them. Leads, not scope."})
+	registerCommandSchema(contract.Command{Name: "recon code", Item: osint.CodeMatch{}, Extras: reconExtras{},
+		Description: "One row per public file that contains the text."})
+	registerCommandSchema(contract.Command{Name: "recon keys", Item: reconKey{}, Extras: reconKeysExtras{},
+		Description: "One row per provider with a key in subfinder's or uncover's config or environment; never the key itself. files lists the config files read."})
 	registerCommandSchema(contract.Command{Name: "hosts", Item: hostView{},
 		Description: "Stored host facts per host:port: DNS, TLS certificate, fingerprint report and not-found baseline, with the survey facts lifted to the top."})
 	registerCommandSchema(contract.Command{Name: "match-not-found", Item: matchNotFoundItem{}, Extras: matchNotFoundExtras{},

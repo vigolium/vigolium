@@ -13,6 +13,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/deparos/waf"
 	"github.com/vigolium/vigolium/pkg/dnsresolve"
 	"github.com/vigolium/vigolium/pkg/fuzz"
+	"github.com/vigolium/vigolium/pkg/osint"
 )
 
 // commandTraits declares, for every runnable command, everything the machine
@@ -140,6 +141,15 @@ var commandTraits = map[string]commandTrait{
 	"js":                   {Kind: kindRead, DB: dbWrite, Shape: noShape("one script result")},
 	"katana":               {Kind: kindInteractive, DB: dbNone, SendsTraffic: true},
 	"kit":                  {Kind: kindInteractive, DB: dbNone},
+	"recon":                {Kind: kindInteractive, DB: dbNone},
+	"recon asn":            {Kind: kindRead, DB: dbNone, SendsTraffic: true, Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(osint.Network{})},
+	"recon code":           {Kind: kindRead, DB: dbNone, SendsTraffic: true, Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(osint.CodeMatch{}).drop("snippet")},
+	"recon keys":           {Kind: kindRead, DB: dbNone, Shape: rowsShape().owned().unpaged("one short listing").vocabFrom(reconKey{})},
+	"recon ports":          {Kind: kindRead, DB: dbNone, SendsTraffic: true, Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(osint.HostPorts{}).drop("cpes", "vulns")},
+	"recon related":        {Kind: kindRead, DB: dbNone, SendsTraffic: true, Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(osint.RelatedDomain{}).drop("evidence")},
+	"recon search":         {Kind: kindRead, DB: dbNone, SendsTraffic: true, Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(osint.Exposure{})},
+	"recon subs":           {Kind: kindRead, DB: dbNone, SendsTraffic: true, Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(osint.Host{}).drop("sources")},
+	"recon urls":           {Kind: kindRead, DB: dbNone, SendsTraffic: true, Shape: rowsShape().owned().unpaged(reconUnpaged).vocabFrom(reconURL{})},
 	"kit cookies":          {Kind: kindRead, DB: dbNone, WritesGlobal: true, Shape: rowsShape().vocabFrom(browsercookie.Cookie{})},
 	"kit cookies doctor":   {Kind: kindRead, DB: dbNone, WritesGlobal: true, Shape: rowsShape().vocabFrom(browsercookie.Check{})},
 	"kit cookies profiles": {Kind: kindRead, DB: dbNone, Shape: rowsShape().vocabFrom(browsercookie.StoreInfo{})},

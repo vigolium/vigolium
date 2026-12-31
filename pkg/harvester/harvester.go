@@ -37,6 +37,10 @@ type Options struct {
 	CDXPageSize int
 	// CDXMaxRows caps the Wayback CDX index rows read per domain.
 	CDXMaxRows int
+	// CCCollections is how many Common Crawl index collections are searched,
+	// newest first. Zero keeps the default (the newest of each recent year); a
+	// negative value searches every collection back to 2008.
+	CCCollections int
 }
 
 // resolve turns the zero/negative convention into concrete bounds, where 0
@@ -56,6 +60,8 @@ func (o Options) resolve() Options {
 		MaxURLs:     pick(o.MaxURLs, DefaultMaxURLs),
 		CDXPageSize: pick(o.CDXPageSize, DefaultCDXPageSize),
 		CDXMaxRows:  pick(o.CDXMaxRows, DefaultCDXMaxRows),
+		// Passed through: its zero is a selection rule, not a bound.
+		CCCollections: o.CCCollections,
 	}
 }
 
@@ -64,6 +70,16 @@ func (o Options) resolve() Options {
 type cdxTunable interface {
 	setCDXBounds(pageSize, maxRows int)
 }
+
+// SourceError is one source's failure for one domain.
+type SourceError struct {
+	Source string `json:"source"`
+	Domain string `json:"domain"`
+	Error  string `json:"error"`
+}
+
+// maxSourceErrors bounds Stats.SourceErrors; Stats.Errors keeps the full count.
+const maxSourceErrors = 50
 
 // Stats describes what one Harvest run received and what it kept. Raw counts
 // every URL the sources reported; each later field is a disjoint reason a URL
@@ -78,6 +94,9 @@ type Stats struct {
 	OverDomainCap int
 	Kept          int
 	Errors        int
+	// SourceErrors are the distinct failures behind Errors. A source listed here
+	// may still have contributed URLs before it failed.
+	SourceErrors []SourceError
 	// Limits are the phase limit codes sources reported (sorted, unique).
 	Limits []string
 }
@@ -113,6 +132,9 @@ func (h *Harvester) WithOptions(o Options) *Harvester {
 		if t, ok := s.(cdxTunable); ok {
 			t.setCDXBounds(h.opts.CDXPageSize, h.opts.CDXMaxRows)
 		}
+		if cc, ok := s.(*CommonCrawlSource); ok {
+			cc.collections = h.opts.CCCollections
+		}
 	}
 	return h
 }
@@ -124,6 +146,7 @@ func (h *Harvester) Stats() Stats {
 	defer h.mu.Unlock()
 	s := h.stats
 	s.Limits = slices.Clone(s.Limits)
+	s.SourceErrors = slices.Clone(s.SourceErrors)
 	return s
 }
 
@@ -200,7 +223,7 @@ func (h *Harvester) Harvest(ctx context.Context, domains []string) <-chan string
 
 		for r := range merged {
 			if r.Error != nil {
-				sh.stats.Errors++
+				sh.noteError(r)
 				zap.L().Debug("Harvester source error",
 					zap.String("source", r.Source),
 					zap.Error(r.Error))
@@ -287,6 +310,14 @@ func (s *shaper) admit(domain, raw string) (string, bool) {
 	s.perDomain[domain]++
 	s.stats.Kept++
 	return normalized, true
+}
+
+func (s *shaper) noteError(r domainResult) {
+	s.stats.Errors++
+	e := SourceError{Source: r.Source, Domain: r.domain, Error: r.Error.Error()}
+	if len(s.stats.SourceErrors) < maxSourceErrors && !slices.Contains(s.stats.SourceErrors, e) {
+		s.stats.SourceErrors = append(s.stats.SourceErrors, e)
+	}
 }
 
 func (s *shaper) noteLimit(code string) {

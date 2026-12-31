@@ -1,0 +1,74 @@
+# Recon: look a target up without touching it
+
+`vigolium recon` asks third parties what they already know about a target. It
+sends nothing to the target and stores nothing: no database, no project.
+
+| Command | Answers | Sources |
+|---|---|---|
+| `recon subs <domain>` | subdomains | subfinder's sources, crt.sh, Cert Spotter |
+| `recon search <query>` | exposed hosts | uncover's engines: Shodan, Censys, FOFA and others |
+| `recon urls <domain>` | known URLs | Wayback, Common Crawl, OTX, Arquivo, GhostArchive, urlscan, VirusTotal, IntelX |
+| `recon ports <ip\|cidr>` | open ports, software, CVE ids | Shodan InternetDB |
+| `recon asn <asn\|ip\|org>` | address ranges | RIPEstat, bgp.he.net, asnlookup.com, ipinfo.io |
+| `recon related <domain\|org>` | domains with a possible common owner | Cert Spotter, crt.sh, BuiltWith, ViewDNS |
+| `recon code <text>` | public code containing the text | grep.app, GitHub |
+| `recon keys` | which API keys were found | local config files |
+
+Input is arguments, `-T` files, or one per line on stdin. Output is one value per
+line, so commands chain:
+
+```bash
+vigolium recon subs example.com | vigolium recon urls -
+vigolium recon asn AS64500 | vigolium recon ports -
+```
+
+`--format tsv` prints columns, and `-j` every field.
+
+## When a source fails
+
+Free sources fail often. Each failure is printed on stderr and listed in
+`source_errors` under `-j`. The exit status is:
+
+| Exit | Meaning |
+|---|---|
+| 0 | there are results, or every source answered and had none |
+| 5 | no results, and some sources failed |
+| 1 | no source answered |
+
+## API keys
+
+`recon` reads the config files subfinder and uncover already use, so there is
+nothing to set up. For each tool it looks in:
+
+1. the tool's default directory: `~/Library/Application Support/<tool>` on macOS,
+   `$XDG_CONFIG_HOME/<tool>` or `~/.config/<tool>` on Linux
+2. `~/.config/<tool>`, on every platform
+
+Both `provider-config.yaml` (keys) and `config.yaml` (defaults) are read. When
+several files have a key for the same provider, the most recently changed file
+wins; an empty entry never hides a filled one. `--provider-config <file>` reads
+that file only, and so does `SUBFINDER_PROVIDER_CONFIG`. Key environment variables
+such as `SHODAN_API_KEY` work as they do in the two tools.
+
+`recon keys` lists the files and providers found, never the keys.
+
+`recon urls` takes keys from `external_harvester.api_keys` in Vigolium's config
+first, then from subfinder's files. `recon code` uses `GITHUB_TOKEN`, then
+subfinder's `github` entry. `recon related` uses `VIEWDNS_API_KEY` when it is set.
+
+## Sites with bot checks
+
+grep.app, asnlookup.com, ViewDNS and the bgp.he.net search have no free API. They
+are asked with a plain request first, then opened in the installed Chrome, headless.
+Vigolium does not solve challenges: a page that stays blocked is reported as a
+failed source. `--no-browser` skips the Chrome step.
+
+## Limits to know about
+
+- **InternetDB is free for non-commercial use only.** Commercial use needs a
+  Shodan licence. It runs only when you call `recon ports` or
+  `recon search -e shodan-idb`. Its CVE ids are inferred from versions.
+- **`recon related` gives leads, not scope.** Customers of one agency also share
+  tags and certificates. Check the evidence before testing a domain.
+- **`recon urls` thins its output** as a scan does. `--full` lifts the caps and
+  reads every Common Crawl index.

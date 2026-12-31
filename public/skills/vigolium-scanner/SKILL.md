@@ -254,6 +254,7 @@ keeps it out of context. Shaping flags and traps: **`references/agent-loop.md`**
 | Scanning | `references/scanning.md` | scan / scan-url / scan-request / run flags, strategies, formats, tool shims |
 | Fuzzing | `references/fuzzing.md` | `vigolium fuzz` positions, attack modes, payloads, anomaly scoring |
 | Utility toolbox | `references/kit.md` | `vigolium kit`: secret-scan, js-beautify, oast, harvest, param-mine, jwt-crack, wordlist, payload, tmp-clean |
+| Passive recon | `references/recon.md` | `vigolium recon`: subs, search, urls, ports, asn, related, code, keys; nothing touches the target |
 | Burp Suite / Caido | `references/burp.md` | bridge setup, live history, Repeater/Organizer handoff, `--send-via-burp` |
 | AI agent modes | `references/agent-modes.md` | query / autopilot / swarm / audit / olium / triage, providers, budgets |
 | Auth and sessions | `references/auth.md` | `--auth-file`, session YAML, login flows, `auth check` |
@@ -286,8 +287,7 @@ vigolium import --db combined.sqlite --glob-db 'run-*.sqlite'
 vigolium finding --db combined.sqlite -j --min-severity high
 ```
 
-More (plan → wait → `--new-since`, spec scan, whitebox, proxy capture, JS
-extension): **`references/recipes.md`**.
+More (plan → wait → `--new-since`, spec scan, whitebox, proxy capture, JS extension): **`references/recipes.md`**.
 
 ## Escape hatches
 

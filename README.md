@@ -350,6 +350,7 @@ Scanning:
   vigolium dns                 Resolve names and store the answers
   vigolium oast                Attribute callbacks logged by your own OAST endpoint
   vigolium match-not-found     Classify responses against an origin's stored not-found baseline
+  vigolium recon               Look a target up in public sources, without touching it
   vigolium kit                 Standalone security utilities (cookies, jwt-crack, param-mine, secret-scan, ...)
 
 Agentic scan (in-process olium engine):

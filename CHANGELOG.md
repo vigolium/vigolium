@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `related`, `code` and `keys`. It reads the API keys subfinder and uncover already have.
+- Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key.
+- `kit harvest -j` lists which sources failed and why (`source_errors`).
+
+### Fixed
+
+- AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result.
+
 ## [v0.6.2] - 2026-12-31
 
 ### Changed

@@ -198,6 +198,14 @@ var machineContractRows = map[string]contractRow{
 
 	// Kit.
 	"kit harvest":     {skip: "needs the network: queries public URL archives (wayback, commoncrawl, …)"},
+	"recon asn":       {skip: "needs the network: queries routing registries"},
+	"recon code":      {skip: "needs the network: queries code search"},
+	"recon keys":      {},
+	"recon ports":     {skip: "needs the network: queries InternetDB"},
+	"recon related":   {skip: "needs the network: queries certificate logs, WHOIS and BuiltWith"},
+	"recon search":    {skip: "needs the network and a search engine key"},
+	"recon subs":      {skip: "needs the network: queries passive DNS sources and certificate logs"},
+	"recon urls":      {skip: "needs the network: queries public URL archives"},
 	"kit js-beautify": {args: []string{"{F}/app.js"}},
 	"kit jwt-crack":   {args: []string{sampleJWT}},
 	"kit oast new":    {skip: "needs an interactsh server"},

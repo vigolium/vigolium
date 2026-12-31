@@ -832,7 +832,8 @@ $ vigolium ffuf -u https://target.example/FUZZ -w words.txt -recursion
 | `gau` / `waybackurls` | `vigolium gau <domain>` | `run external-harvest -t <url>` (into the DB), or `kit harvest <domain>` (stdout, no DB) |
 | `arjun` | `vigolium arjun -u <url>` | `fuzz --fuzz new-param -w params --anomaly <url>`, or `kit param-mine -t <url>` (batched) |
 | `httpx` | none | `run probe -T hosts.txt --format jsonl` (aliases: `run httpx`/`alive`/`sweep`) |
-| `subfinder` / `amass` | none | **not covered**: pass a host list with `-T` |
+| `subfinder` / `amass` | none | `recon subs <domain>` (stdout, no DB); feed the list back with `-T` |
+| `uncover` | none | `recon search <query>` (stdout, no DB) |
 
 How each shim routes its argv:
 
@@ -957,7 +958,8 @@ vigolium run external-harvest -t https://target.example   # into the scan DB
 ```
 
 Sources: Wayback, Common Crawl, AlienVault OTX, Arquivo by default; urlscan and
-VirusTotal join when their keys are set under `external_harvester`.
+VirusTotal join when their keys are set under `external_harvester`. `recon urls`
+adds GhostArchive, keyless urlscan and subfinder's keys, and `--full` lifts the caps.
 
 ### httpx -> `run probe`
 
