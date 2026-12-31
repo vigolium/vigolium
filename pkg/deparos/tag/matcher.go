@@ -4,6 +4,7 @@ import "github.com/vigolium/vigolium/pkg/deparos/storage"
 
 // MatchInput provides data from DiscoveredNode for tag matching.
 // Decouples matchers from direct DiscoveredNode dependency.
+// An input belongs to one goroutine: matchers cache derived data on it.
 type MatchInput struct {
 	RequestHeaders  map[string]string
 	RequestBody     []byte
@@ -12,6 +13,18 @@ type MatchInput struct {
 	StatusCode      int
 	MIMEType        string
 	RequestPath     string // URL path for path-based filtering
+
+	lower *lowerBody // set by lowerResponseBody
+}
+
+// lowerResponseBody returns the lowercased ResponseBody, computed on first use
+// and shared by all matchers that run on this input.
+func (in *MatchInput) lowerResponseBody() lowerBody {
+	if in.lower == nil {
+		lower := newLowerBody(in.ResponseBody)
+		in.lower = &lower
+	}
+	return *in.lower
 }
 
 // NewMatchInput creates MatchInput from a DiscoveredNode.

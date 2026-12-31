@@ -79,6 +79,70 @@ func buildKnownIssueScanTargetSets(paths []database.PathTarget, maxPerHost int) 
 	return origins, prefixes
 }
 
+// knownIssueScanPaths returns the stored paths the known-issue scan builds its
+// targets from. With enrich on, a directory known only from the fingerprint
+// phase's guesses, all answered 404, contributes its origin only: every prefix
+// repeats the path-dependent templates, and nothing but the guess suggests that
+// directory exists.
+func (r *Runner) knownIssueScanPaths(ctx context.Context, hosts []database.HostTarget, enrich bool) ([]database.PathTarget, error) {
+	if !enrich {
+		return r.repository.GetDistinctPaths(ctx, r.options.ProjectUUID, hosts...)
+	}
+	answers, err := r.repository.GetDistinctPathAnswers(ctx, r.options.ProjectUUID, hosts...)
+	if err != nil {
+		return nil, err
+	}
+	return collapseGuessedDirectories(answers, r.options.Targets), nil
+}
+
+// collapseGuessedDirectories maps each path of a guessed directory to "/",
+// which keeps the origin and drops the prefix. A directory is guessed when
+// every path stored in or below it is a MissedGuess. Any path another source
+// stored keeps it, 404 included: a crawled link or a captured request is
+// evidence, and an API base often answers 404 itself. So does a directory named
+// by one of targets, on every origin. The other paths are returned untouched,
+// so the surviving prefixes keep their relative rank.
+func collapseGuessedDirectories(answers []database.PathAnswer, targets []string) []database.PathTarget {
+	type directory struct{ origin, dir string }
+	known := make(map[directory]struct{})
+	// markKnown marks dir and its ancestors.
+	markKnown := func(origin, dir string) {
+		for dir != "" {
+			key := directory{origin, dir}
+			if _, done := known[key]; done {
+				return
+			}
+			known[key] = struct{}{}
+			dir = dir[:strings.LastIndex(strings.TrimSuffix(dir, "/"), "/")+1]
+		}
+	}
+	const anyOrigin = ""
+	for _, t := range targets {
+		if u, err := url.Parse(t); err == nil {
+			markKnown(anyOrigin, directoryOf(u.EscapedPath()))
+		}
+	}
+	for _, a := range answers {
+		if !a.MissedGuess {
+			markKnown(buildOriginURL(a.Scheme, a.Hostname, a.Port), directoryOf(a.Path))
+		}
+	}
+	paths := make([]database.PathTarget, len(answers))
+	for i, a := range answers {
+		paths[i] = a.PathTarget
+		if !a.MissedGuess {
+			continue
+		}
+		dir := directoryOf(a.Path)
+		_, seen := known[directory{buildOriginURL(a.Scheme, a.Hostname, a.Port), dir}]
+		_, named := known[directory{anyOrigin, dir}]
+		if !seen && !named {
+			paths[i].Path = "/"
+		}
+	}
+	return paths
+}
+
 // directoryOf strips query/fragment and the last segment of a path:
 // /api/users/1 -> /api/users/, /api/ -> /api/, "" -> /.
 func directoryOf(path string) string {
@@ -198,6 +262,54 @@ func (r *Runner) knownIssueScanTechExcludes(ctx context.Context, scanUUID string
 		stacks[o] = names
 	}
 	return techExcludeTags(stacks)
+}
+
+// storedWordPress returns the targets that hold, at or below their own path,
+// something this project already stored that points at WordPress. A fingerprint
+// counts for the whole origin.
+func (r *Runner) storedWordPress(ctx context.Context, targets []string) (map[string]bool, error) {
+	type target struct{ raw, scheme, dir string }
+	byEndpoint := make(map[string][]target)
+	hosts := make([]database.HostTarget, 0, len(targets))
+	for _, t := range targets {
+		u, err := url.Parse(t)
+		if err != nil {
+			return nil, err
+		}
+		ep := httpmsg.URLHostPort(u)
+		byEndpoint[ep] = append(byEndpoint[ep], target{t, u.Scheme, strings.TrimRight(u.Path, "/") + "/"})
+		hosts = append(hosts, database.HostTarget{Hostname: u.Hostname()})
+	}
+	out := make(map[string]bool)
+	seen, err := r.repository.WordPressURLs(ctx, r.options.ProjectUUID, hosts)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range seen {
+		u, err := url.Parse(s)
+		if err != nil {
+			continue
+		}
+		for _, t := range byEndpoint[httpmsg.URLHostPort(u)] {
+			if u.Scheme == t.scheme && strings.HasPrefix(u.Path+"/", t.dir) {
+				out[t.raw] = true
+			}
+		}
+	}
+	reports, err := r.storedFingerprints(ctx, r.options.ProjectUUID, "")
+	if err != nil {
+		return nil, err
+	}
+	for ep, rep := range reports {
+		for _, st := range rep.Stacks {
+			if strings.Contains(strings.ToLower(st.Name+" "+st.Tag), "wordpress") {
+				for _, t := range byEndpoint[httpmsg.HostPort(ep.host, ep.port)] {
+					out[t.raw] = true
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 var cveIDPattern = regexp.MustCompile(`(?i)\bCVE-\d{4}-\d{4,}\b`)

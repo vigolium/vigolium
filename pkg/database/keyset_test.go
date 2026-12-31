@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 )
 
 func insertKeysetFinding(t *testing.T, db *DB, module, severity string, at time.Time) int64 {
@@ -148,6 +150,110 @@ func TestFindingExecutePageMoreAndTotal(t *testing.T) {
 	rows, _, more, err = NewFindingsQueryBuilder(db, QueryFilters{}).ExecutePage(ctx, nil)
 	if err != nil || len(rows) != 4 || more {
 		t.Fatalf("unlimited: rows=%d more=%v err=%v", len(rows), more, err)
+	}
+}
+
+// countCounter counts the COUNT queries a listing sends.
+type countCounter struct{ n int }
+
+func (c *countCounter) BeforeQuery(ctx context.Context, _ *bun.QueryEvent) context.Context {
+	return ctx
+}
+
+func (c *countCounter) AfterQuery(_ context.Context, ev *bun.QueryEvent) {
+	if strings.Contains(strings.ToLower(ev.Query), "count(*)") {
+		c.n++
+	}
+}
+
+// The total a page reports is the same whether it is counted or read off the
+// page, and it is only counted when the page does not show it: the count of a
+// filter no index serves scans the whole store a second time.
+func TestPageTotalCountsOnlyWhenUnknown(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	for i := range 7 {
+		if i < 5 {
+			insertKeysetFinding(t, db, "m", "low", time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC))
+		}
+		insertRecordCorpus(t, NewRepository(db), fmt.Sprintf("/%d", i), "plain", []string{"needle", "other"}[i/5])
+	}
+	counter := &countCounter{}
+	hooked := &DB{DB: db.WithQueryHook(counter), driver: db.driver}
+
+	const matches = 5
+	for _, tc := range []struct {
+		limit, offset int
+		pageCounts    bool // ExecutePage reads one row past the page
+		listCounts    bool // CountForPage is told the page's length alone
+	}{
+		{limit: 0},
+		{limit: 10},
+		{limit: 6},
+		{limit: matches, listCounts: true},
+		{limit: 4, pageCounts: true, listCounts: true},
+		{limit: 3, offset: 3},
+		{limit: 2, offset: 3, listCounts: true},
+		{limit: 1, offset: 3, pageCounts: true, listCounts: true},
+		{limit: 3, offset: matches, pageCounts: true, listCounts: true},
+		{limit: 3, offset: 50, pageCounts: true, listCounts: true},
+		{limit: 10, offset: -1},
+	} {
+		filters := QueryFilters{ProjectUUID: DefaultProjectUUID, Limit: tc.limit, Offset: tc.offset}
+		recordFilters := filters
+		recordFilters.BodySearch = "needle"
+		qb, fqb := NewQueryBuilder(hooked, recordFilters), NewFindingsQueryBuilder(hooked, filters)
+		name := fmt.Sprintf("limit %d offset %d", tc.limit, tc.offset)
+
+		check := func(kind string, counts bool, total func() (int64, error)) {
+			t.Helper()
+			counter.n = 0
+			got, err := total()
+			if err != nil || got != matches {
+				t.Errorf("%s, %s: total %d err %v, want %d", name, kind, got, err, matches)
+			}
+			if (counter.n > 0) != counts {
+				t.Errorf("%s, %s: %d count queries, want counted = %v", name, kind, counter.n, counts)
+			}
+		}
+		check("record page", tc.pageCounts, func() (int64, error) {
+			_, total, _, err := qb.ExecutePage(ctx, nil)
+			return total, err
+		})
+		check("finding page", tc.pageCounts, func() (int64, error) {
+			_, total, _, err := fqb.ExecutePage(ctx, nil)
+			return total, err
+		})
+		check("record list", tc.listCounts, func() (int64, error) {
+			rows, err := qb.Execute(ctx)
+			if err != nil {
+				return 0, err
+			}
+			return qb.CountForPage(ctx, len(rows))
+		})
+		if tc.limit > 0 { // the finding list takes an offset only beside a limit
+			check("finding list", tc.listCounts, func() (int64, error) {
+				rows, err := fqb.Execute(ctx)
+				if err != nil {
+					return 0, err
+				}
+				return fqb.CountForPage(ctx, len(rows))
+			})
+		}
+	}
+
+	// A page resumed from a cursor does not say how many rows precede it.
+	qb := NewQueryBuilder(hooked, QueryFilters{ProjectUUID: DefaultProjectUUID, BodySearch: "needle", Limit: 3})
+	rows, _, _, err := qb.ExecutePage(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, ok, err := qb.KeysetAt(ctx, rows[len(rows)-1])
+	if err != nil || !ok {
+		t.Fatalf("KeysetAt: ok=%v err=%v", ok, err)
+	}
+	if rows, total, more, err := qb.ExecutePage(ctx, after); err != nil || len(rows) != 2 || total != matches || more {
+		t.Errorf("cursor page: rows=%d total=%d more=%v err=%v", len(rows), total, more, err)
 	}
 }
 

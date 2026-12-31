@@ -2,7 +2,6 @@ package javascript_uri_sink
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -10,6 +9,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -17,7 +17,7 @@ import (
 var (
 	// Matches javascript: URIs in href, src, action, formaction attributes.
 	// Covers plain, mixed-case, URL-encoded, and HTML-entity-encoded variants.
-	jsURIInAttrRe = regexp.MustCompile(
+	jsURIInAttrRe = regexgate.MustCompile(
 		`(?i)(?:href|src|action|formaction)\s*=\s*` +
 			`(?:"(?:javascript|&#0*106;?|&#x0*6a;?)[^"]*"|` +
 			`'(?:javascript|&#0*106;?|&#x0*6a;?)[^']*'|` +
@@ -25,7 +25,7 @@ var (
 	)
 
 	// Matches URL-encoded javascript: prefix variants.
-	jsURIEncodedRe = regexp.MustCompile(
+	jsURIEncodedRe = regexgate.MustCompile(
 		`(?i)(?:href|src|action|formaction)\s*=\s*["']?\s*` +
 			`(?:%6a%61%76%61%73%63%72%69%70%74|` +
 			`j%61v%61script|` +
@@ -98,13 +98,13 @@ func (m *Module) ScanPerRequest(
 		return nil, nil
 	}
 
-	body := ctx.Response().BodyToString()
+	text := ctx.Response().BodyText()
 	var results []*output.ResultEvent
 
 	// Collect all matches from both patterns
 	seen := make(map[string]bool)
-	allMatches := jsURIInAttrRe.FindAllString(body, 20)
-	allMatches = append(allMatches, jsURIEncodedRe.FindAllString(body, 20)...)
+	allMatches := jsURIInAttrRe.FindAllText(text, 20)
+	allMatches = append(allMatches, jsURIEncodedRe.FindAllText(text, 20)...)
 
 	// Extract request parameter values for reflection correlation
 	paramValues := extractParamValues(ctx)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -15,6 +14,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
@@ -31,7 +31,7 @@ import (
 // The trailing class accepts the URL-safe alphabet (- and _) in addition to the
 // standard one (+ /) and percent-encoding (%), so URL-safe blobs such as JWTs
 // and OIDC state parameters are captured whole rather than cut at the first - or _.
-var base64Re = regexp.MustCompile(`([^A-Za-z0-9+/]|^)(eyJ|YTo|Tzo|PD[89]|aHR0cHM6L|aHR0cDo|rO0)[%a-zA-Z0-9+/_-]+={0,2}`)
+var base64Re = regexgate.MustCompile(`([^A-Za-z0-9+/]|^)(eyJ|YTo|Tzo|PD[89]|aHR0cHM6L|aHR0cDo|rO0)[%a-zA-Z0-9+/_-]+={0,2}`)
 
 var references = []string{
 	"https://portswigger.net/kb/issues/00700200_base64-encoded-data-in-parameter",
@@ -86,7 +86,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		if body != "" {
 			ct := strings.ToLower(ctx.Response().Header("Content-Type"))
 			if !isMediaContentType(ct) {
-				if matches := findBase64Matches(body); len(matches) > 0 {
+				if matches := findBase64Matches(ctx.Response().BodyText()); len(matches) > 0 {
 					if rhm == nil || rhm.ShouldCheck3(urlx, ctx.Request().Method(), ctx.Request().BodyToString(), "", "", "b64-resp") {
 						decoded := decodeMatches(matches)
 						extracted, preview := buildExtracted("response", decoded)
@@ -114,7 +114,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	// Check request (raw bytes include URL, headers, and body)
 	if ctx.Request() != nil {
 		raw := string(ctx.Request().Raw())
-		if matches := findBase64Matches(raw); len(matches) > 0 {
+		if matches := findBase64Matches(regexgate.NewText(raw)); len(matches) > 0 {
 			if rhm == nil || rhm.ShouldCheck3(urlx, ctx.Request().Method(), ctx.Request().BodyToString(), "", "", "b64-req") {
 				decoded := decodeMatches(matches)
 				extracted, preview := buildExtracted("request", decoded)
@@ -141,8 +141,8 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 }
 
 // findBase64Matches returns unique base64 matches from the input.
-func findBase64Matches(s string) []string {
-	allMatches := base64Re.FindAllString(s, 20)
+func findBase64Matches(s regexgate.Text) []string {
+	allMatches := base64Re.FindAllText(s, 20)
 	if len(allMatches) == 0 {
 		return nil
 	}

@@ -53,6 +53,19 @@ func ingestFetches() bool {
 	return ingestFetchResponses && !globalDisableFetchResponse
 }
 
+// remoteIngestRateLimits returns the submissions/second and the failed
+// submissions/second caps of a remote (-s) ingest, 0 for none. The default
+// --rate-limit protects targets, and without --fetch-responses a submission
+// only stores a record on the vigolium server, so there it caps failures only.
+// A typed --rate-limit and VIGOLIUM_RATE_CEILING (already applied to
+// globalRateLimit) always cap every submission.
+func remoteIngestRateLimits() (submissions, failures int) {
+	if ingestFetches() || rateLimitKnob.globalChanged() || config.ActiveRateCeiling().Set() {
+		return globalRateLimit, unlimitedRate
+	}
+	return unlimitedRate, globalRateLimit
+}
+
 var ingestCmd = &cobra.Command{
 	Use:   "ingest",
 	Short: "Ingest HTTP requests into database (locally or via server)",
@@ -60,7 +73,8 @@ var ingestCmd = &cobra.Command{
 
 Two modes:
   • Local — writes directly to the configured SQLite/Postgres database (default)
-  • Remote — POSTs to a running 'vigolium server' via -s/--server (requires VIGOLIUM_API_KEY)
+  • Remote — POSTs to a running 'vigolium server' via -s/--server (requires VIGOLIUM_API_KEY);
+    without --fetch-responses, submissions are capped only when -r is given
 
 Stdin and -i auto-detect the content shape: a URL list, a raw HTTP request,
 a Burp request/response pair (split by '***'), a curl command, or any of the
@@ -120,7 +134,7 @@ func runIngestCmd(cmd *cobra.Command, args []string) error {
 	ingestOpts.Input = globalInput
 	ingestOpts.InputFormat = globalInputMode
 	ingestOpts.TargetFiles = globalTargetFiles
-	ingestOpts.RateLimit = globalRateLimit
+	ingestOpts.RateLimit, ingestOpts.FailureRateLimit = remoteIngestRateLimits()
 	ingestOpts.Concurrency = globalConcurrency
 	ingestOpts.EnableModules = resolveModules()
 	ingestOpts.UseSpecServers = globalSpecURL

@@ -11,6 +11,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -30,11 +31,11 @@ var headerChecks = []disclosureCheck{
 }
 
 var (
-	privateIPv4Candidate = regexp.MustCompile(`\b(?:10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
-	debugPrimary         = regexp.MustCompile(`(?i)(?:DJANGO_SETTINGS_MODULE|settings\.DEBUG|Werkzeug Debugger|Laravel[^\r\n]{0,80}debug[^\r\n]{0,20}true)`)
-	debugCorroboration   = regexp.MustCompile(`(?i)(?:Traceback \(most recent call last\)|interactive debugger|console locked|stack trace|File ["'][^"']+["'], line \d+|Exception\b)`)
-	directoryTitle       = regexp.MustCompile(`(?i)<title>\s*(?:Index of /|Directory listing for|listing directory)`)
-	directoryNavigation  = regexp.MustCompile(`(?i)(?:Parent Directory</a>|href=["']\.\.?/["']|(?:Last modified|Name)\s*</th>)`)
+	privateIPv4Candidate = regexgate.MustCompile(`\b(?:10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
+	debugPrimary         = regexgate.MustCompile(`(?i)(?:DJANGO_SETTINGS_MODULE|settings\.DEBUG|Werkzeug Debugger|Laravel[^\r\n]{0,80}debug[^\r\n]{0,20}true)`)
+	debugCorroboration   = regexgate.MustCompile(`(?i)(?:Traceback \(most recent call last\)|interactive debugger|console locked|stack trace|File ["'][^"']+["'], line \d+|Exception\b)`)
+	directoryTitle       = regexgate.MustCompile(`(?i)<title>\s*(?:Index of /|Directory listing for|listing directory)`)
+	directoryNavigation  = regexgate.MustCompile(`(?i)(?:Parent Directory</a>|href=["']\.\.?/["']|(?:Last modified|Name)\s*</th>)`)
 )
 
 type disclosureMatch struct {
@@ -121,7 +122,8 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		// a real disclosure. URL-extension gating misses extensionless JS, so
 		// gate on the actual Content-Type. Header checks above still run.
 		if !modkit.IsStaticAssetContentType(ctx.Response().Header("Content-Type")) {
-			if privateIP := firstPrivateIPv4(body); privateIP != "" {
+			text := ctx.Response().BodyText()
+			if privateIP := firstPrivateIPv4(text); privateIP != "" {
 				matches = append(matches, disclosureMatch{
 					name:        "Internal Network Address Disclosed",
 					evidence:    "Private address: " + privateIP,
@@ -132,7 +134,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 				})
 			}
 
-			if primary := debugPrimary.FindString(body); primary != "" {
+			if primary := debugPrimary.FindText(text); primary != "" {
 				match := disclosureMatch{
 					name:        "Debug Artifact in Response",
 					evidence:    "Debug marker: " + modkit.Truncate(primary, 100),
@@ -141,7 +143,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 					grade:       output.EvidenceGradeObservation,
 					severity:    severity.Info,
 				}
-				if corroborating := debugCorroboration.FindString(body); corroborating != "" && !strings.EqualFold(primary, corroborating) {
+				if corroborating := debugCorroboration.FindText(text); corroborating != "" && !strings.EqualFold(primary, corroborating) {
 					match.kind = output.RecordKindCandidate
 					match.grade = output.EvidenceGradeCandidate
 					match.severity = severity.Low
@@ -151,7 +153,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 				matches = append(matches, match)
 			}
 
-			if title := directoryTitle.FindString(body); title != "" {
+			if title := directoryTitle.FindText(text); title != "" {
 				match := disclosureMatch{
 					name:        "Directory Listing Marker",
 					evidence:    "Listing title: " + modkit.Truncate(title, 100),
@@ -160,7 +162,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 					grade:       output.EvidenceGradeObservation,
 					severity:    severity.Info,
 				}
-				if navigation := directoryNavigation.FindString(body); navigation != "" {
+				if navigation := directoryNavigation.FindText(text); navigation != "" {
 					match.name = "Directory Listing Exposed"
 					match.kind = output.RecordKindCandidate
 					match.grade = output.EvidenceGradeCandidate
@@ -203,8 +205,8 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	return results, nil
 }
 
-func firstPrivateIPv4(body string) string {
-	for _, candidate := range privateIPv4Candidate.FindAllString(body, -1) {
+func firstPrivateIPv4(text regexgate.Text) string {
+	for _, candidate := range privateIPv4Candidate.FindAllText(text, -1) {
 		ip := net.ParseIP(candidate)
 		if ip != nil && ip.To4() != nil && ip.IsPrivate() {
 			return candidate

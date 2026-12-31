@@ -9,6 +9,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -34,7 +35,7 @@ var (
 	// Worker, EventSource and BroadcastChannel message listeners do not match.
 	// Group 1 captures the start of the handler argument for inline-vs-named
 	// classification.
-	addEventListenerRe = regexp.MustCompile(
+	addEventListenerRe = regexgate.MustCompile(
 		`(?:(?:window|self|globalThis)\.|[^.\w$]|^)addEventListener\s*\(\s*['"]message['"]\s*,\s*(.{0,80})`,
 	)
 
@@ -42,7 +43,7 @@ var (
 	// Bare `.onmessage =` is intentionally excluded — it is dominated by
 	// WebSocket / EventSource / Worker handlers, not postMessage. Group 1
 	// captures the start of the handler for classification.
-	onMessageRe = regexp.MustCompile(
+	onMessageRe = regexgate.MustCompile(
 		`(?:window|self|globalThis)\.onmessage\s*=\s*(.{0,80})`,
 	)
 
@@ -59,7 +60,7 @@ var (
 	// Both drive false-positive suppression: a same-window/self receiver posting a
 	// trivial scheduler token is the setImmediate/setTimeout(0) polyfill emitted by
 	// bundlers, not a cross-document data leak.
-	wildcardSendRe = regexp.MustCompile(
+	wildcardSendRe = regexgate.MustCompile(
 		`(?:([\w$][\w$.\[\]]*)\s*\.\s*)?postMessage\s*\(\s*([^;]{0,500}?)\s*,\s*['"]\*['"]\s*[,)]`,
 	)
 
@@ -160,6 +161,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	body := ctx.Response().BodyToString()
+	text := ctx.Response().BodyText()
 
 	var (
 		crossDocSends     []string // Medium — cross-document postMessage(data, "*")
@@ -180,8 +182,8 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	// Both forms classify identically: an inline handler whose body lacks an
 	// origin/source check is Medium; anything else (validates origin, or a named
 	// reference we can't inspect) is Info.
-	classifyReceivers := func(re *regexp.Regexp) {
-		for _, loc := range re.FindAllStringSubmatchIndex(body, -1) {
+	classifyReceivers := func(re *regexgate.Regexp) {
+		for _, loc := range re.FindAllTextSubmatchIndex(text, -1) {
 			snippet := snippetAt(body, loc[0], loc[1])
 			if !swScript && isVulnerableHandler(body, loc[0], captureGroup(body, loc, 1)) {
 				uncheckedHandlers = appendCapped(uncheckedHandlers, snippet)
@@ -194,7 +196,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	classifyReceivers(onMessageRe)
 
 	// Sender: postMessage(..., "*"). Split by cross-document vs same-window/self.
-	for _, loc := range wildcardSendRe.FindAllStringSubmatchIndex(body, -1) {
+	for _, loc := range wildcardSendRe.FindAllTextSubmatchIndex(text, -1) {
 		receiver := submatch(body, loc, 1)
 		payload := strings.TrimSpace(submatch(body, loc, 2))
 		// Drop scheduler self-pings: a wildcard send whose payload is empty or a

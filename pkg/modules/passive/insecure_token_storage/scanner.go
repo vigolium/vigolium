@@ -2,13 +2,13 @@ package insecure_token_storage
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/vigolium/vigolium/pkg/dedup"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -16,7 +16,7 @@ import (
 // tokenPattern defines a single insecure token storage pattern.
 type tokenPattern struct {
 	name     string
-	pattern  *regexp.Regexp
+	pattern  *regexgate.Regexp
 	severity severity.Severity
 	kind     output.RecordKind
 	grade    output.EvidenceGrade
@@ -33,7 +33,7 @@ const (
 var tokenPatterns = []tokenPattern{
 	{
 		name:     "localStorage.setItem with strong auth-token key",
-		pattern:  regexp.MustCompile(`localStorage\.setItem\s*\(\s*['"]` + strongTokenKeyNames + `['"]\s*,`),
+		pattern:  regexgate.MustCompile(`localStorage\.setItem\s*\(\s*['"]` + strongTokenKeyNames + `['"]\s*,`),
 		severity: severity.Medium,
 		kind:     output.RecordKindCandidate,
 		grade:    output.EvidenceGradeCandidate,
@@ -41,7 +41,7 @@ var tokenPatterns = []tokenPattern{
 	},
 	{
 		name:     "localStorage.setItem with ambiguous security key",
-		pattern:  regexp.MustCompile(`localStorage\.setItem\s*\(\s*['"]` + ambiguousTokenKeyNames + `['"]\s*,`),
+		pattern:  regexgate.MustCompile(`localStorage\.setItem\s*\(\s*['"]` + ambiguousTokenKeyNames + `['"]\s*,`),
 		severity: severity.Info,
 		kind:     output.RecordKindObservation,
 		grade:    output.EvidenceGradeObservation,
@@ -49,7 +49,7 @@ var tokenPatterns = []tokenPattern{
 	},
 	{
 		name:     "sessionStorage.setItem with strong auth-token key",
-		pattern:  regexp.MustCompile(`sessionStorage\.setItem\s*\(\s*['"]` + strongTokenKeyNames + `['"]\s*,`),
+		pattern:  regexgate.MustCompile(`sessionStorage\.setItem\s*\(\s*['"]` + strongTokenKeyNames + `['"]\s*,`),
 		severity: severity.Low,
 		kind:     output.RecordKindCandidate,
 		grade:    output.EvidenceGradeCandidate,
@@ -57,7 +57,7 @@ var tokenPatterns = []tokenPattern{
 	},
 	{
 		name:     "sessionStorage.setItem with ambiguous security key",
-		pattern:  regexp.MustCompile(`sessionStorage\.setItem\s*\(\s*['"]` + ambiguousTokenKeyNames + `['"]\s*,`),
+		pattern:  regexgate.MustCompile(`sessionStorage\.setItem\s*\(\s*['"]` + ambiguousTokenKeyNames + `['"]\s*,`),
 		severity: severity.Info,
 		kind:     output.RecordKindObservation,
 		grade:    output.EvidenceGradeObservation,
@@ -65,7 +65,7 @@ var tokenPatterns = []tokenPattern{
 	},
 	{
 		name:     "localStorage bracket assignment with strong auth-token key",
-		pattern:  regexp.MustCompile(`localStorage\[['"]` + strongTokenKeyNames + `['"]\]\s*=`),
+		pattern:  regexgate.MustCompile(`localStorage\[['"]` + strongTokenKeyNames + `['"]\]\s*=`),
 		severity: severity.Medium,
 		kind:     output.RecordKindCandidate,
 		grade:    output.EvidenceGradeCandidate,
@@ -73,7 +73,7 @@ var tokenPatterns = []tokenPattern{
 	},
 	{
 		name:     "localStorage bracket assignment with ambiguous security key",
-		pattern:  regexp.MustCompile(`localStorage\[['"]` + ambiguousTokenKeyNames + `['"]\]\s*=`),
+		pattern:  regexgate.MustCompile(`localStorage\[['"]` + ambiguousTokenKeyNames + `['"]\]\s*=`),
 		severity: severity.Info,
 		kind:     output.RecordKindObservation,
 		grade:    output.EvidenceGradeObservation,
@@ -87,7 +87,7 @@ var tokenPatterns = []tokenPattern{
 		// literal hundreds of chars away and emit a false positive; the bound
 		// keeps the two within one expression/statement.
 		name:     "localStorage token used in Authorization header",
-		pattern:  regexp.MustCompile(`(?:Authorization|Bearer)[^;\n]{0,80}localStorage\.getItem\s*\(\s*['"]` + allTokenKeyNames + `['"]|localStorage\.getItem\s*\(\s*['"]` + allTokenKeyNames + `['"][^;\n]{0,80}(?:Authorization|Bearer)`),
+		pattern:  regexgate.MustCompile(`(?:Authorization|Bearer)[^;\n]{0,80}localStorage\.getItem\s*\(\s*['"]` + allTokenKeyNames + `['"]|localStorage\.getItem\s*\(\s*['"]` + allTokenKeyNames + `['"][^;\n]{0,80}(?:Authorization|Bearer)`),
 		severity: severity.Medium,
 		kind:     output.RecordKindCandidate,
 		grade:    output.EvidenceGradeCandidate,
@@ -171,6 +171,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	body := ctx.Response().BodyToString()
+	text := ctx.Response().BodyText()
 	pathLower := strings.ToLower(urlx.Path)
 	if strings.Contains(pathLower, ".test.") || strings.Contains(pathLower, ".spec.") || strings.Contains(pathLower, "/test/") || strings.Contains(pathLower, "/tests/") || strings.Contains(pathLower, "/mocks/") {
 		return nil, nil
@@ -179,7 +180,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	var results []*output.ResultEvent
 
 	for _, tp := range tokenPatterns {
-		matches := tp.pattern.FindAllStringIndex(body, -1)
+		matches := tp.pattern.FindAllTextIndex(text, -1)
 		if len(matches) == 0 {
 			continue
 		}
