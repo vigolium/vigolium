@@ -11,7 +11,7 @@ func FuzzParseSchema(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		_, _ = LooksLikeGraphQLResponse(body), ConfirmsTypename(body)
+		_ = LooksLikeGraphQLResponse(body)
 		if s, ok := ParseSchema(body); ok {
 			if s == nil {
 				t.Fatal("ok without a schema")

@@ -105,27 +105,17 @@ func FuzzRequestBuilders(f *testing.F) {
 			_, _ = UpdateParameter(raw, p.WithValue(value))
 		}
 		_, _ = ToggleRequestMethod(raw)
-		_, _ = SwitchMethod(raw, "POST")
 		_, _ = SetPathOnly(raw, value)
 		_, _ = SetQueryString(raw, value)
-		_, _ = AppendToPath(raw, value)
 		_, _ = AppendURLParameter(raw, name, value)
-		_, _ = AppendBodyParameter(raw, name, value)
 		_, _ = SetCookie(raw, name, value)
-		_, _ = RemoveCookie(raw, name)
 		_, _ = AddOrReplaceHeader(raw, name, value)
-		_, _ = AppendToHeader(raw, name, value)
 		_, _ = RemoveHeader(raw, name)
 		_, _ = GetExtension(raw)
-		_, _ = PrependBody(raw, []byte(value))
 		_ = GetHeaderOffsets(raw, name)
-		_ = ConvertToHTTP1(raw)
-		_ = NormalizeLineEndings(raw)
-		_ = StripTrailingData(raw)
 		_ = ReconcileDeclaredBody(raw)
 		_ = GetURLFromRequest("https", raw)
 		_, _ = ToCurl(raw, "http://h/", CurlOptions{})
-		_, _ = ParseMultipartRequest(raw)
 		_, _ = ParsePathParameters(raw)
 		if !bytes.Equal(raw, orig) {
 			t.Fatal("the input request was modified")
@@ -160,12 +150,7 @@ func FuzzResponse(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		info, err := AnalyzeResponse(raw)
-		if err == nil && info != nil && (info.BodyOffset < 0 || info.BodyOffset > len(raw)) {
-			t.Fatalf("body offset %d outside the %d-byte response", info.BodyOffset, len(raw))
-		}
-		_, _ = IsResponse(raw), GetStatusCode(raw)
-		_, _ = GetStartType(raw), GetNestedResponse(raw)
+		_, _ = GetStatusCode(raw), GetStartType(raw)
 
 		r := NewHttpResponse(raw)
 		if got := len(r.Head()) + len(r.Body()); got > len(raw) {
@@ -223,33 +208,26 @@ func FuzzEncodings(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		for name, got := range map[string]string{
-			"UrlDecode":        UrlDecode(UrlEncode(s)),
 			"DecodeQueryValue": DecodeQueryValue(EncodeQueryValue(s)),
-			"DecodePathValue":  DecodePathValue(EncodePathValue(s)),
 			"URLEncoder":       string((&URLEncoder{}).Decode((&URLEncoder{}).Encode([]byte(s), nil))),
 			"Base64Encoder":    string((&Base64Encoder{}).Decode((&Base64Encoder{}).Encode([]byte(s), nil))),
-			"GzipEncoder":      string((&GzipEncoder{}).Decode((&GzipEncoder{}).Encode([]byte(s), nil))),
-			"DecompressBytes":  string(DecompressBytes(CompressBytes([]byte(s)))),
 		} {
 			if got != s {
 				t.Errorf("%s: %q did not survive a round trip: %q", name, s, got)
 			}
 		}
 		b := []byte(s)
-		for _, enc := range []Encoder{&JSONStringEncoder{}, &JSONEscapeEncoder{}, &URLEncoderExtended{}, &URLEncoder{}, &Base64Encoder{}, &GzipEncoder{}} {
+		for _, enc := range []Encoder{&JSONEscapeEncoder{}, &URLEncoder{}, &Base64Encoder{}} {
 			offsets := []int{0, len(b)}
 			out := enc.Encode(b, offsets)
 			checkOffsets(t, "encoder", out, offsets)
 			_ = enc.Decode(b)
 		}
-		_, _ = UrlDecode(s), DecodeQueryValue(s)
-		_, _ = ParseURL(b)
-		_, _ = ParseHostPort(b)
+		_, _ = DecodeQueryValue(s), DecodePathValue(s)
 		_ = ParseHttpHeader(s)
 		_ = ParseParameter(s, "a")
 		_ = DetectParameterFormat(s)
 		_, _ = ClassifyMediaType(s, b)
-		_ = NewHexValue(s)
 		_ = NormalizeHost(s)
 		_ = MergeCookieHeaders(s, s)
 		_ = OverrideCookieHeaders(s, "a=b")

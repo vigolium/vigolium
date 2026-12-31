@@ -83,7 +83,7 @@ func (row cdxRow) capture() capture {
 // junkExtensions are static assets that add transfer and scan volume without
 // adding attack surface.
 //
-// This is deliberately not `utils.IsMediaURL` or the discovery engine's asset
+// This is deliberately not the discovery engine's asset
 // lists: those exclude `js` and `css`, and a JavaScript bundle (and its source
 // map) is the single highest-yield target there is. The table is applied to
 // mined URLs and, through normalizeURL, to every harvested URL before dedup.

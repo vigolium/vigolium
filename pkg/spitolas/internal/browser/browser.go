@@ -23,8 +23,8 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/launcher/flags"
-	rodutils "github.com/go-rod/rod/lib/utils"
 	"github.com/go-rod/rod/lib/proto"
+	rodutils "github.com/go-rod/rod/lib/utils"
 	"github.com/vigolium/vigolium/internal/scratch"
 	"go.uber.org/zap"
 )

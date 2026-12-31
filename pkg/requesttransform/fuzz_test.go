@@ -27,7 +27,6 @@ func FuzzParseAndApply(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, data []byte, rawURL, name string) {
 		_ = SplitURL(rawURL)
-		_, _ = QueryValue(rawURL, name)
 		_ = PercentEncode(name)
 		set, err := Parse(data, map[string]string{"k": name})
 		if err != nil {

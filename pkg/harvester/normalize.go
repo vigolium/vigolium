@@ -21,25 +21,14 @@ const (
 	dropStatic  dropReason = "static"
 )
 
-// archiveExtensions are download archives. A harvested archive URL is KEPT:
-// a leftover backup.zip or site.tar.gz the archive saw is worth an existence
-// check, and the harvest probe stores whatever still answers. Dynamic
-// assessment skips them (they are media paths to the executor), so they cost
-// one request and carry no payloads.
-var archiveExtensions = map[string]bool{
-	"zip": true, "gz": true, "tgz": true, "tar": true, "rar": true, "7z": true, "bz2": true,
-}
-
 // documentExtensions are the static assets Options.Exhaustive keeps.
 var documentExtensions = map[string]bool{"css": true, "pdf": true}
 
-// IsArchivePath reports whether a URL path names a download archive.
-func IsArchivePath(path string) bool {
-	return archiveExtensions[utils.GetExtensionOfPath(path)]
-}
-
-// isStaticPath reports whether a URL path names a static asset (archives are
-// not static here; see archiveExtensions).
+// isStaticPath reports whether a URL path names a static asset. Download
+// archives are deliberately not in junkExtensions: a leftover backup.zip or
+// site.tar.gz the archive saw is worth an existence check, and the harvest probe
+// stores whatever still answers. Dynamic assessment skips them (they are media
+// paths to the executor), so they cost one request and carry no payloads.
 func isStaticPath(path string) bool {
 	return junkExtensions[utils.GetExtensionOfPath(path)]
 }
