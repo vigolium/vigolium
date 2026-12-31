@@ -210,9 +210,8 @@ func runScanCmd(cmd *cobra.Command, args []string) (err error) {
 	if err := reconcileOutputFormats(scanOpts); err != nil {
 		return err
 	}
-	// After reconcileOutputFormats, which sets CIOutput from the flag: -j's scan
-	// document and --events each own stdout, and any second writer there is a
-	// usage error.
+	// -j's scan document and --events each own stdout, and any second writer
+	// there is a usage error.
 	if err := validateStdoutProtocol(scanOpts); err != nil {
 		return err
 	}

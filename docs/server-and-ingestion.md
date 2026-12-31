@@ -466,7 +466,7 @@ curl -s -X POST http://localhost:9002/api/scans/run \
   -H "Content-Type: application/json" \
   -d '{
     "targets": ["https://example.com"],
-    "modules": ["xss-scanner", "sqli-error-based"]
+    "modules": ["xss-light-url-params", "sqli-error-based"]
   }' | jq .
 ```
 

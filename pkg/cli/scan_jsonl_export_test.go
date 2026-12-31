@@ -75,8 +75,8 @@ func countEnvelopeTypes(t *testing.T, data []byte) map[string]int {
 }
 
 // reconcileOutputFormats decides whether --format jsonl routes through the
-// post-scan unified envelope export (DeferredJSONLExport) or the legacy live
-// nuclei stream (CI output).
+// post-scan unified envelope export (DeferredJSONLExport) or the live
+// stream.
 func TestReconcileOutputFormatsDeferredJSONL(t *testing.T) {
 	origJSON, origCI := globalJSON, globalCIOutput
 	defer func() { globalJSON, globalCIOutput = origJSON, origCI }()

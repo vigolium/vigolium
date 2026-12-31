@@ -228,7 +228,7 @@ same-template calls. Autopilot additionally exposes `--session-dir` and
 
 ## Cross-Cutting Behavior
 
-- `--source` is the source-code flag; legacy `--repo` flags are gone.
+- `--source` is the source-code flag; the legacy `--repo` flags were removed.
 - Provider configuration lives under `agent.olium`.
 - Built-in prompt templates are embedded; custom templates live under
   `~/.vigolium/prompts/`.

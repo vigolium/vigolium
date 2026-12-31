@@ -128,7 +128,7 @@ vigolium scan -t https://example.com
 vigolium scan -t https://example.com --strategy deep
 
 # Scan specific modules only
-vigolium scan -t https://example.com -m xss-reflected,sqli-error
+vigolium scan -t https://example.com -m xss-light,sqli-error
 
 # Scan from an OpenAPI spec
 vigolium scan -i openapi.yaml -I openapi -t https://api.example.com

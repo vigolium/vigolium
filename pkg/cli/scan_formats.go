@@ -148,10 +148,8 @@ func reconcileOutputFormats(opts *types.Options) error {
 		return usageErrorf("--format sqlite requires -S/--stateless (it exports the standalone per-run database; for the persisted DB use `vigolium export`)")
 	}
 	// Route jsonl through the post-scan project-scoped envelope export so the
-	// scan output matches `vigolium export`/stateless. CI output keeps its own
-	// findings-only emitter (see outputScanResult), so leave it on the legacy
-	// live path.
-	opts.DeferredJSONLExport = opts.HasFormat("jsonl") && !opts.CIOutput
+	// scan output matches `vigolium export`/stateless.
+	opts.DeferredJSONLExport = opts.HasFormat("jsonl")
 	return nil
 }
 

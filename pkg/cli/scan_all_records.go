@@ -26,7 +26,7 @@ import (
 // The bare form stays working for one release on an interactive terminal, with
 // a deprecation warning, so a human's muscle memory is not broken without
 // notice. Anywhere a machine is likely on the other end (-j, --events,
-// --ci-output, or stdout/stderr not a terminal) it is a usage error now.
+// or stdout/stderr not a terminal) it is a usage error now.
 
 // globalAllRecords is --all-records on scan and run.
 var globalAllRecords bool

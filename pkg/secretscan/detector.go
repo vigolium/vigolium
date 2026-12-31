@@ -53,17 +53,6 @@ type Options struct {
 	// re-seen across scan passes) are served from cache. Safe: Detect is a pure
 	// function of (rule set, body).
 	BodyCacheSize int
-	// UseRegexSet enables the experimental compiled-regex Set prefilter
-	// (setprefilter.go): the body is scanned once by a sharded go-re2 Set to learn
-	// which rule patterns can match at all, and only those rules' capture regexes
-	// are run. Off by default — it layers on top of the keyword prefilter and its
-	// benefit is workload-dependent, so it ships benchmarked and opt-in. If the
-	// set fails to compile, detection falls back to the keyword prefilter alone.
-	UseRegexSet bool
-	// RegexSetShardSize is the number of patterns per Set shard when UseRegexSet is
-	// on (<=0 → default). A large single set may exceed go-re2's program-size
-	// limit, so patterns are compiled into shards.
-	RegexSetShardSize int
 }
 
 // Match is a single detected secret.
@@ -101,12 +90,6 @@ type Detector struct {
 	// contract. Detect is a pure function of (rule set, body), so a cached result
 	// is always valid for an identical body.
 	cache *lru.Cache[[sha256.Size]byte, []Match]
-
-	// set is the optional compiled-regex Set prefilter (see setprefilter.go). nil
-	// unless Options.UseRegexSet is enabled and the set compiled. When present,
-	// Detect uses it to drop candidate rules whose pattern cannot match the body
-	// before running their capture regex.
-	set *regexSet
 }
 
 // New compiles a Detector from a catalog. Regex compilation happens once here;
@@ -176,12 +159,6 @@ func New(cat *catalog.Catalog, opts Options) (*Detector, error) {
 		for i, kw := range kwOrder {
 			d.kwToRules[i] = kwIndex[kw]
 		}
-	}
-
-	// Optional compiled-regex Set prefilter. Built last so it sees every compiled
-	// rule; a compile failure leaves d.set nil (keyword prefilter only).
-	if opts.UseRegexSet {
-		d.set = buildRegexSet(d.rules, opts.RegexSetShardSize)
 	}
 
 	return d, nil
@@ -300,12 +277,6 @@ func (d *Detector) detect(data []byte) []Match {
 				candidates[idx] = struct{}{}
 			}
 		}
-	}
-
-	// Optional compiled-regex Set prefilter: drop candidate rules whose pattern
-	// cannot match the body at all, sparing their capture regex a full-body scan.
-	if d.set != nil {
-		d.set.retain(data, candidates)
 	}
 
 	var matches []Match

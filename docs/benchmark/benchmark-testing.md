@@ -825,7 +825,7 @@ crAPI (`make crapi-up`) and XBOW (`XBOW_SOURCE_DIR`) need external setup and are
 - `expected_findings` is set on a soft or negative case;
 - the number of soft cases differs from `softCaseBudget`. The budget is a ratchet: converting a soft case to strict or negative must lower the constant in the same change, and adding a soft case needs a reason to raise it.
 
-`TestDefinitionsLint_HasNegativeCases` requires at least one negative case. Those checks need neither Docker nor network, so `make test-unit` runs them too, and `make release` depends on `test-unit`.
+`TestDefinitionsLint_HasNegativeCases` requires at least one negative case. Those checks need neither Docker nor network, so `make test-unit` runs them too, and `make public-release` depends on `test-unit`.
 
 ### What fails a live case
 

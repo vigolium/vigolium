@@ -260,8 +260,13 @@ func settingsFences(body string) map[int]map[string]any {
 }
 
 func TestDocConfigKeysExist(t *testing.T) {
-	docs := driftDocs(t)
-	checked := 0
+	if checked := checkDocConfigKeys(t, driftDocs(t)); checked < 20 {
+		t.Fatalf("only %d config examples found; the extraction is broken", checked)
+	}
+}
+
+func checkDocConfigKeys(t *testing.T, docs map[string]string) (checked int) {
+	t.Helper()
 	for _, name := range sortedMapKeys(docs) {
 		for line, doc := range settingsFences(docs[name]) {
 			checked++
@@ -274,9 +279,7 @@ func TestDocConfigKeysExist(t *testing.T) {
 			}
 		}
 	}
-	if checked < 20 {
-		t.Fatalf("only %d config examples found; the extraction is broken", checked)
-	}
+	return checked
 }
 
 // docConfigIllustrative are keys docs/configuration.md shows with a value other
@@ -358,12 +361,17 @@ var (
 // Every vigolium.* call in the docs and embedded skills exists in the engine,
 // and no example calls console, which the engine does not define.
 func TestDocExtensionAPIExists(t *testing.T) {
+	if checked := checkDocExtensionAPI(t, driftDocs(t)); checked < 100 {
+		t.Fatalf("only %d extension API calls found; the extraction is broken", checked)
+	}
+}
+
+func checkDocExtensionAPI(t *testing.T, docs map[string]string) (checked int) {
+	t.Helper()
 	known := map[string]bool{}
 	for _, f := range jsext.APIRegistry() {
 		known[f.FullName()] = true
 	}
-	docs := driftDocs(t)
-	checked := 0
 	for _, name := range sortedMapKeys(docs) {
 		for i, line := range strings.Split(docs[name], "\n") {
 			for _, m := range jsAPICall.FindAllStringSubmatch(line, -1) {
@@ -389,9 +397,7 @@ func TestDocExtensionAPIExists(t *testing.T) {
 			}
 		}
 	}
-	if checked < 100 {
-		t.Fatalf("only %d extension API calls found; the extraction is broken", checked)
-	}
+	return checked
 }
 
 func TestConfigurationDocListsEveryEnvVar(t *testing.T) {

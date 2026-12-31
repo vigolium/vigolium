@@ -72,42 +72,15 @@ func TestDetect_BodyCacheMatchesUncached(t *testing.T) {
 	assert.Empty(t, cached.Detect([]byte(`nothing here`)))
 }
 
-// TestSetPrefilter_EquivalentToBaseline asserts the experimental regex-Set
-// prefilter changes performance, never results: over every rule's own example
-// corpus, a Set-enabled detector reports exactly what the baseline does. Set
-// pruning only removes rules whose pattern cannot match, so this must hold.
-func TestSetPrefilter_EquivalentToBaseline(t *testing.T) {
-	cat, err := LoadCatalog()
-	require.NoError(t, err)
-	base, err := New(cat, Options{})
-	require.NoError(t, err)
-	withSet, err := New(cat, Options{UseRegexSet: true})
-	require.NoError(t, err)
-	require.NotNil(t, withSet.set, "regex Set must compile for the real catalog (else this test is vacuous)")
-
-	examples := loadExamples(t)
-	checked := 0
-	for id, exs := range examples {
-		for _, ex := range exs {
-			b := []byte(ex)
-			require.Equal(t, base.Detect(b), withSet.Detect(b),
-				"rule %s example %q: Set prefilter changed detection", id, ex)
-			checked++
-		}
-	}
-	require.Greater(t, checked, 100, "expected a substantial example corpus")
-	t.Logf("Set prefilter equivalence verified over %d example bodies", checked)
-}
-
-// TestSetPrefilter_ConcurrentSafe exercises the Set prefilter and body cache from
+// TestDetect_BodyCacheConcurrentSafe exercises the body cache from
 // many goroutines; run with -race it guards the concurrency contract Detect
 // documents.
-func TestSetPrefilter_ConcurrentSafe(t *testing.T) {
+func TestDetect_BodyCacheConcurrentSafe(t *testing.T) {
 	cat, err := LoadCatalog()
 	require.NoError(t, err)
-	det, err := New(cat, Options{UseRegexSet: true, BodyCacheSize: 64})
+	det, err := New(cat, Options{BodyCacheSize: 64})
 	require.NoError(t, err)
-	require.NotNil(t, det.set)
+	require.NotNil(t, det.cache)
 
 	bodies := [][]byte{
 		[]byte(realSecrets["stripe"]),
@@ -143,10 +116,9 @@ func benchBody() []byte {
 	return []byte(sb.String())
 }
 
-// BenchmarkDetectVariants compares the four detector configurations. "cache" and
-// "set+cache" repeatedly scan the SAME body, so they measure the cache-hit path
-// (the repeated-body scenario the cache targets); "baseline" and "set" recompute
-// every iteration.
+// BenchmarkDetectVariants compares the detector with and without the body cache.
+// "cache" repeatedly scans the SAME body, so it measures the cache-hit path (the
+// repeated-body scenario the cache targets); "baseline" recomputes every iteration.
 func BenchmarkDetectVariants(b *testing.B) {
 	cat, err := LoadCatalog()
 	if err != nil {
@@ -160,8 +132,6 @@ func BenchmarkDetectVariants(b *testing.B) {
 	}{
 		{"baseline", Options{}},
 		{"cache", Options{BodyCacheSize: 1024}},
-		{"set", Options{UseRegexSet: true}},
-		{"set+cache", Options{UseRegexSet: true, BodyCacheSize: 1024}},
 	}
 	for _, v := range variants {
 		det, err := New(cat, v.opts)

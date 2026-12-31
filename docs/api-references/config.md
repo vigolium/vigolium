@@ -84,7 +84,7 @@ curl -s -X POST http://localhost:9002/api/config \
 curl -s -X POST http://localhost:9002/api/config \
   -H "Content-Type: application/json" \
   -d '{
-    "dynamic-assessment.enabled_modules.active_modules": "xss-scanner,sqli-error-based,lfi-path-traversal"
+    "dynamic-assessment.enabled_modules.active_modules": "xss-light-url-params,sqli-error-based,lfi-path-traversal"
   }' | jq .
 
 # Update a list value (JSON list inside the string)

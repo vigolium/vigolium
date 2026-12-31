@@ -328,7 +328,6 @@ func New(options *types.Options) (*Runner, error) {
 	// override / Postman {{baseUrl}}.
 	specOpts := source.SpecOptions{
 		BaseURL:              options.OpenAPIBaseURL,
-		UseSpecServers:       options.OpenAPIUseSpecServers,
 		Headers:              parseHeaders(options.SpecHeaders),
 		Variables:            parseVariables(options.OpenAPIVariables),
 		DefaultFallbackValue: options.OpenAPIDefaultParam,

@@ -46,8 +46,7 @@ const defaultBodyCacheSize = 8192
 // Default returns a process-wide Detector built from the embedded catalog with
 // default options (visible rules only). The catalog is parsed and all rule
 // regexes compiled exactly once, then reused across scans. The per-body result
-// cache is enabled (see defaultBodyCacheSize); the experimental Set prefilter is
-// not (opt-in via New with Options.UseRegexSet).
+// cache is enabled (see defaultBodyCacheSize).
 func Default() (*Detector, error) {
 	defaultOnce.Do(func() {
 		cat, err := LoadCatalog()

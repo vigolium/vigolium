@@ -780,7 +780,7 @@ The built-in `authz-compare` module automatically activates when compare session
 
 ### How Detection Works
 
-1. The primary session makes a request and gets a response (e.g., `GET /api/users/42` -> 200 OK with user data).
+1. The primary session makes a request and gets a response (e.g., `GET /users/42` -> 200 OK with user data).
 2. The same request is replayed with each compare session's credentials.
 3. If a compare session also receives a successful response with similar content, the module reports a potential IDOR/BOLA finding with **High** severity.
 

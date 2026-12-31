@@ -230,13 +230,13 @@ func TestLooksLikeHTMLTag(t *testing.T) {
 
 // TestProbeTargetUnfollowedRedirectNotSkipped guards the fix for an off-host
 // root redirect (classic SSO/login) being mistaken for a blank/empty root page.
-// With FollowHostRedirects=true a cross-host 302 is not followed, so the bare
+// With the same-host redirect mode a cross-host 302 is not followed, so the bare
 // 302 — typically an empty body — surfaces to probeTarget. The body-only
 // classification would otherwise call it "[blank]", confirm via robots/index
 // (which also 302 to nowhere), and skip spidering. The 3xx guard must retain it.
 func TestProbeTargetUnfollowedRedirectNotSkipped(t *testing.T) {
 	opts := types.DefaultOptions()
-	opts.FollowHostRedirects = true // same-host-only → cross-host 302 is NOT followed
+	opts.RedirectMode = vighttp.RedirectModeSameHost // same-host-only → cross-host 302 is NOT followed
 	if err := network.Init(opts); err != nil {
 		t.Fatalf("network.Init: %v", err)
 	}

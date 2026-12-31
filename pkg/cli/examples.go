@@ -25,7 +25,7 @@ func fullExampleSections() []fullExampleSection {
 			"vigolium scan -t https://example.com --scanning-profile full",
 			"vigolium scan -t https://example.com --only dynamic-assessment",
 			"vigolium scan -t https://example.com --skip discovery,spidering",
-			"vigolium scan -t https://example.com -m xss-reflected,sqli-error",
+			"vigolium scan -t https://example.com -m xss-light,sqli-error",
 			"vigolium scan -t https://example.com --module-tag spring --module-tag injection",
 			"vigolium scan -t https://example.com --format jsonl -o results.jsonl",
 			"vigolium scan -t https://example.com --format html -o report.html",
