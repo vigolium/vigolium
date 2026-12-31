@@ -100,7 +100,7 @@ func (c *Crawler) primeIframeAssets(ctx context.Context, page *browser.Page) {
 	page.WaitNetworkIdle(c.config.DOMStableTime, c.config.NetworkIdleTimeout)
 
 	// Phase 1: read the frame sources out of the rendered DOM.
-	raw, err := page.Eval(iframeDiscoverScript)
+	raw, err := page.EvalReadOnly(iframeDiscoverScript)
 	if err != nil {
 		zap.L().Debug("Iframe discovery failed", zap.Error(err))
 		return
