@@ -208,10 +208,6 @@ func OuterHTML(node *html.Node) string {
 	return buffer.String()
 }
 
-// func GetNodeTagName(node *html.Node) string {
-//
-// }
-
 // DocumentElement returns the Element that is the root element
 // of the document. Since we are working with HTML document,
 // the root will be <html> element for HTML documents).
