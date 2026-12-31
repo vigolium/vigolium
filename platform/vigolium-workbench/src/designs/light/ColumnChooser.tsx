@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { Columns } from 'lucide-react';
+import { Pop } from '@/components/motion';
 
 interface ColumnOption {
   field: string;
@@ -25,8 +26,17 @@ export default function ColumnChooser({ columns, hiddenColumns, onChange }: Colu
         setOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+    };
     document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      document.removeEventListener('keydown', onKey, true);
+    };
   }, [open]);
 
   const hasHidden = hiddenColumns.size > 0;
@@ -45,6 +55,7 @@ export default function ColumnChooser({ columns, hiddenColumns, onChange }: Colu
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((p) => !p)}
+        aria-expanded={open}
         className={`border text-xs px-2 py-0.5 transition-colors flex items-center gap-1 ${
           hasHidden
             ? 'border-[#0078c8]/50 text-[#0078c8] hover:text-[#005661] bg-[#f6edda]'
@@ -53,10 +64,9 @@ export default function ColumnChooser({ columns, hiddenColumns, onChange }: Colu
       >
         <Columns className="w-3 h-3" />
         columns
-        <span className="text-[8px]">{'\u25be'}</span>
+        <span className="v-caret text-[8px]">{'\u25be'}</span>
       </button>
-      {open && (
-        <div className="absolute top-full right-0 mt-0.5 bg-[#f6edda] border border-[#bbc3c4] z-50 min-w-[160px]">
+      <Pop open={open} origin="top right" className="absolute top-full right-0 mt-0.5 bg-[#f6edda] border border-[#bbc3c4] z-50 min-w-[160px]">
           {columns.map((col) => (
             <label
               key={col.field}
@@ -71,8 +81,7 @@ export default function ColumnChooser({ columns, hiddenColumns, onChange }: Colu
               {col.label}
             </label>
           ))}
-        </div>
-      )}
+      </Pop>
     </div>
   );
 }

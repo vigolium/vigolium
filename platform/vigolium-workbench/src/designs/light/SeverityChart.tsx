@@ -1,6 +1,7 @@
 import type { StatsResponse } from '@/api/types';
 import { SEVERITY_ORDER } from '@/lib/constants';
 import { SEVERITY_COLORS } from './theme';
+import { RollingNumber } from '@/components/motion';
 
 interface Props {
   stats?: StatsResponse;
@@ -46,7 +47,7 @@ export default function SeverityChart({ stats }: Props) {
                 <span style={{ color }} className="whitespace-pre">
                   {bar || '\u2591'}
                 </span>
-                <span className="text-[#004d57] tabular-nums">{d.count}</span>
+                <span className="text-[#004d57] tabular-nums"><RollingNumber value={d.count} /></span>
               </div>
             );
           })}

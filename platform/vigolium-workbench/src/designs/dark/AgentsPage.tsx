@@ -2,13 +2,14 @@
 
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Square, Send, Bot, Terminal, Clock, CheckCircle, XCircle, Loader2, Zap, Layers, Bug, ScrollText, Copy, Check, Upload, ChevronDown, Play, Settings2, Crosshair, Scale, ShieldCheck } from 'lucide-react';
+import { Square, Send, Bot, Terminal, Clock, CheckCircle, XCircle, Loader2, Zap, Layers, Bug, ScrollText, Upload, ChevronDown, Play, Settings2, Crosshair, Scale, ShieldCheck } from 'lucide-react';
 import type { AgentSession, AgentSessionDetail } from '@/api/types';
 import { agentStatusTone, type AgentStatusTone } from '@/api/types';
 import { formatDate, formatDuration, truncate } from '@/lib/formatters';
 import PageShell from './PageShell';
 import Dropdown from './Dropdown';
 import { useAgentsLogic, AGENT_OPTIONS, AUDIT_PREP_MODE_OPTIONS, INTENSITY_OPTIONS, AUDIT_MODE_OPTIONS, type DetectedInputType } from '@/hooks/useAgentsLogic';
+import { Collapse, CopyIcon, DecodeText, TabGroup } from '@/components/motion';
 
 const INPUT_TYPE_LABELS: Record<DetectedInputType, { label: string; color: string }> = {
   url: { label: 'URL', color: '#7fd962' },
@@ -33,7 +34,7 @@ function StatusBadge({ status }: { status: string }) {
   return (
     <span className="flex items-center gap-1 text-xs font-bold" style={{ color }}>
       <Icon className={`w-3 h-3 ${status === 'running' ? 'animate-spin' : ''}`} />
-      {status}
+      <DecodeText text={status} />
     </span>
   );
 }
@@ -93,26 +94,26 @@ function SessionDetailPanel({ session, onClose }: { session: AgentSessionDetail;
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto text-xs">
         {session.prompt_sent && (
-          <details className="border-b border-[#2e2b26]">
+          <details className="v-details border-b border-[#2e2b26]">
             <summary className="px-3 py-1.5 cursor-pointer text-[#7fd962] font-bold hover:bg-[#2e2b26] flex items-center gap-1.5">
               <Terminal className="w-3 h-3" />PROMPT
             </summary>
             <div className="relative">
               <button onClick={() => copyToClipboard(session.prompt_sent!, 'prompt')} className="absolute top-1.5 right-2 text-[#918175] hover:text-[#fce8c3] p-0.5" title="Copy to clipboard">
-                {copied === 'prompt' ? <Check className="w-3.5 h-3.5 text-[#98bc37]" /> : <Copy className="w-3.5 h-3.5" />}
+                <CopyIcon copied={copied === 'prompt'} className="w-3.5 h-3.5" />
               </button>
               <pre className="px-3 py-2 bg-[#141310] text-[#fce8c3] whitespace-pre-wrap break-all font-mono overflow-x-auto">{session.prompt_sent}</pre>
             </div>
           </details>
         )}
         {session.agent_raw_output && (
-          <details open className="border-b border-[#2e2b26]">
+          <details open className="v-details border-b border-[#2e2b26]">
             <summary className="px-3 py-1.5 cursor-pointer text-[#7fd962] font-bold hover:bg-[#2e2b26] flex items-center gap-1.5">
               <ScrollText className="w-3 h-3" />RAW OUTPUT
             </summary>
             <div className="relative">
               <button onClick={() => copyToClipboard(session.agent_raw_output!, 'output')} className="absolute top-1.5 right-2 z-10 text-[#918175] hover:text-[#fce8c3] p-0.5" title="Copy to clipboard">
-                {copied === 'output' ? <Check className="w-3.5 h-3.5 text-[#98bc37]" /> : <Copy className="w-3.5 h-3.5" />}
+                <CopyIcon copied={copied === 'output'} className="w-3.5 h-3.5" />
               </button>
               {/* ANSI-stripped terminal output, not Markdown: parsing up to 200 KB
                   of it on every re-render stalled the page. */}
@@ -121,13 +122,13 @@ function SessionDetailPanel({ session, onClose }: { session: AgentSessionDetail;
           </details>
         )}
         {session.attack_plan && (
-          <details open className="border-b border-[#2e2b26]">
+          <details open className="v-details border-b border-[#2e2b26]">
             <summary className="px-3 py-1.5 cursor-pointer text-[#7fd962] font-bold hover:bg-[#2e2b26] flex items-center gap-1.5">
               <Zap className="w-3 h-3" />ATTACK PLAN
             </summary>
             <div className="relative">
               <button onClick={() => copyToClipboard(tryPrettyJson(session.attack_plan), 'plan')} className="absolute top-1.5 right-2 z-10 text-[#918175] hover:text-[#fce8c3] p-0.5" title="Copy to clipboard">
-                {copied === 'plan' ? <Check className="w-3.5 h-3.5 text-[#98bc37]" /> : <Copy className="w-3.5 h-3.5" />}
+                <CopyIcon copied={copied === 'plan'} className="w-3.5 h-3.5" />
               </button>
               <div className="px-3 py-2 bg-[#141310] text-[#fce8c3] overflow-x-auto prose prose-xs prose-invert max-w-none [&_pre]:bg-[#0c0b09] [&_pre]:p-2 [&_pre]:text-xs [&_pre]:rounded [&_code]:text-[#98bc37] [&_p]:m-0 [&_p]:mb-1.5 [&_h1]:text-sm [&_h2]:text-sm [&_h3]:text-xs [&_h1]:mt-2 [&_h2]:mt-2 [&_h3]:mt-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0">
                 <ReactMarkdown>{tryPrettyJson(session.attack_plan)}</ReactMarkdown>
@@ -136,13 +137,13 @@ function SessionDetailPanel({ session, onClose }: { session: AgentSessionDetail;
           </details>
         )}
         {session.triage_result && (
-          <details className="border-b border-[#2e2b26]">
+          <details className="v-details border-b border-[#2e2b26]">
             <summary className="px-3 py-1.5 cursor-pointer text-[#7fd962] font-bold hover:bg-[#2e2b26] flex items-center gap-1.5">
               <Bug className="w-3 h-3" />TRIAGE RESULT
             </summary>
             <div className="relative">
               <button onClick={() => copyToClipboard(tryPrettyJson(session.triage_result), 'triage')} className="absolute top-1.5 right-2 text-[#918175] hover:text-[#fce8c3] p-0.5" title="Copy to clipboard">
-                {copied === 'triage' ? <Check className="w-3.5 h-3.5 text-[#98bc37]" /> : <Copy className="w-3.5 h-3.5" />}
+                <CopyIcon copied={copied === 'triage'} className="w-3.5 h-3.5" />
               </button>
               <pre className="px-3 py-2 bg-[#141310] text-[#fce8c3] whitespace-pre-wrap break-all font-mono overflow-x-auto">{tryPrettyJson(session.triage_result)}</pre>
             </div>
@@ -212,7 +213,7 @@ export default function AgentsPage() {
                       rows={Math.max(4, Math.min(20, h.targetUrl.split('\n').length + 1))}
                       className={`${inputClass} !text-xs !py-1.5 font-mono resize-y whitespace-pre-wrap break-all flex-1`}
                     />
-                    {h.scanError && <p className="text-xs text-[#ef2f27] mt-1">{h.scanError}</p>}
+                    {h.scanError && <p className="v-shake text-xs text-[#ef2f27] mt-1">{h.scanError}</p>}
                   </>
                 ) : (
                   <>
@@ -229,7 +230,7 @@ export default function AgentsPage() {
                       rows={Math.max(4, Math.min(20, h.targetPrompt.split('\n').length + 1))}
                       className={`${inputClass} !text-xs !py-1.5 font-mono resize-y whitespace-pre-wrap break-all flex-1`}
                     />
-                    {h.targetError && <p className="text-xs text-[#ef2f27] mt-1">{h.targetError}</p>}
+                    {h.targetError && <p className="v-shake text-xs text-[#ef2f27] mt-1">{h.targetError}</p>}
                     {h.targetRunStatus?.error && <p className="text-xs text-[#ef2f27] mt-1">{h.targetRunStatus.error}</p>}
                   </>
                 )}
@@ -264,9 +265,10 @@ export default function AgentsPage() {
             <div>
               <label className="text-[#918175] text-xs block mb-1">Scanning Mode</label>
               {/* Top-level mode selector */}
-              <div className="grid grid-cols-3 gap-0">
+              <TabGroup className="grid grid-cols-3 gap-0">
                 <button
                   onClick={() => h.setScanProfile('autopilot')}
+                  data-active={h.scanProfile === 'autopilot'}
                   className={`px-3 py-2 text-center border transition-colors ${
                     h.scanProfile === 'autopilot'
                       ? 'border-[#6bb856] bg-[#6bb856]/8'
@@ -281,6 +283,7 @@ export default function AgentsPage() {
                 </button>
                 <button
                   onClick={() => { if (h.scanProfile !== 'quick') h.setScanProfile('quick'); }}
+                  data-active={h.scanProfile === 'quick'}
                   className={`px-3 py-2 text-center border transition-colors ${
                     h.scanProfile === 'quick'
                       ? 'border-[#6bb856] bg-[#6bb856]/8'
@@ -295,6 +298,7 @@ export default function AgentsPage() {
                 </button>
                 <button
                   onClick={() => h.setScanProfile('audit')}
+                  data-active={h.scanProfile === 'audit'}
                   className={`px-3 py-2 text-center border transition-colors ${
                     h.scanProfile === 'audit'
                       ? 'border-[#6bb856] bg-[#6bb856]/8'
@@ -307,13 +311,13 @@ export default function AgentsPage() {
                   </div>
                   <p className="text-[10px] text-[#706560] leading-tight">Thorough source-code security audit driven by the piolium harness.</p>
                 </button>
-              </div>
+              </TabGroup>
             </div>
 
             {/* Intensity */}
             <div>
               <label className="text-[#918175] text-xs block mb-1">Scan Intensity Level</label>
-              <div className="grid grid-cols-3 gap-0">
+              <TabGroup className="grid grid-cols-3 gap-0">
                 {INTENSITY_OPTIONS.filter((o) => o.value !== '').map((o) => {
                   const currentIntensity = h.scanProfile === 'autopilot' ? h.autopilotIntensity : h.scanProfile === 'audit' ? h.auditIntensity : h.swarmIntensity;
                   const active = currentIntensity === o.value || (!currentIntensity && o.value === 'balanced');
@@ -322,6 +326,7 @@ export default function AgentsPage() {
                     <button
                       key={o.value}
                       onClick={() => { h.setSwarmIntensity(o.value); h.setAutopilotIntensity(o.value); h.setAuditIntensity(o.value); }}
+                      data-active={active}
                       className={`px-3 py-2 text-center border transition-colors ${
                         active
                           ? 'border-[#68a8e4] bg-[#68a8e4]/10'
@@ -336,7 +341,7 @@ export default function AgentsPage() {
                     </button>
                   );
                 })}
-              </div>
+              </TabGroup>
             </div>
 
             {/* Start Scan / Stop + Advanced toggle */}
@@ -388,8 +393,7 @@ export default function AgentsPage() {
             </div>
 
             {/* Advanced Options */}
-            {h.showAdvanced && (
-              <div className="mt-2 space-y-2">
+            <Collapse open={h.showAdvanced} className="mt-2 space-y-2">
                 {/* Swarm options (default mode) */}
                 {h.advancedMode === 'swarm' && (
                   <div className="space-y-1.5">
@@ -600,10 +604,10 @@ export default function AgentsPage() {
                 {/* Query options */}
                 {h.advancedMode === 'query' && (
                   <div className="space-y-2">
-                    <div className="flex border border-[#2e2b26]">
-                      <button onClick={() => h.setScanMode('template')} className={modeBtnClass(h.scanMode === 'template')}>TEMPLATE</button>
-                      <button onClick={() => h.setScanMode('custom')} className={modeBtnClass(h.scanMode === 'custom')}>CUSTOM</button>
-                    </div>
+                    <TabGroup className="flex border border-[#2e2b26]">
+                      <button onClick={() => h.setScanMode('template')} className={modeBtnClass(h.scanMode === 'template')} data-active={h.scanMode === 'template'}>TEMPLATE</button>
+                      <button onClick={() => h.setScanMode('custom')} className={modeBtnClass(h.scanMode === 'custom')} data-active={h.scanMode === 'custom'}>CUSTOM</button>
+                    </TabGroup>
                     {h.scanMode === 'template' ? (
                       <>
                         <div>
@@ -637,8 +641,7 @@ export default function AgentsPage() {
                     </div>
                   </div>
                 )}
-              </div>
-            )}
+            </Collapse>
           </div>
 
         </div>
@@ -692,7 +695,7 @@ export default function AgentsPage() {
                 </table>
               </div>
               {h.expandedSessionUuid && h.sessionDetail && (
-                <div className="w-1/2">
+                <div className="w-1/2 v-panel-enter">
                   <SessionDetailPanel session={h.sessionDetail} onClose={() => h.setExpandedSessionUuid(null)} />
                 </div>
               )}

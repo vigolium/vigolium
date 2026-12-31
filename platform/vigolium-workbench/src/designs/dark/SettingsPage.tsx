@@ -20,6 +20,7 @@ import type { ConfigEntry, Project } from '@/api/types';
 import { useToast } from '@/contexts/ToastContext';
 import { useProjectContext } from '@/contexts/ProjectContext';
 import PageShell from './PageShell';
+import { Collapse, CopyIcon, HoldButton, RowList, TabGroup } from '@/components/motion';
 
 const ABOUT_CONTENT = `Vigolium - High-fidelity vulnerability scanner with native scan precision and agentic scan intelligence.
 
@@ -217,7 +218,6 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectDesc, setNewProjectDesc] = useState('');
-  const [confirmDeleteUUID, setConfirmDeleteUUID] = useState<string | null>(null);
   const [projectSearch, setProjectSearch] = useState('');
 
   const filteredProjects = useMemo(() => {
@@ -246,7 +246,6 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
     deleteProjectMutation.mutate(uuid, {
       onSuccess: () => {
         toast('project deleted', 'success');
-        setConfirmDeleteUUID(null);
         if (projectUUID === uuid) setProject(null);
       },
       onError: () => toast('error deleting project', 'error'),
@@ -298,13 +297,14 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
   return (
     <PageShell>
       <div className="px-4 py-4">
-        <div className="flex items-center gap-4 pb-2 mb-4 border-b" style={{ borderColor: 'var(--v-border)' }}>
+        <TabGroup memoryKey="settings" className="flex items-center gap-4 pb-2 mb-4 border-b" style={{ borderColor: 'var(--v-border)' }}>
           {tabs.map((tab) => {
             const Icon = TAB_ICONS[tab];
             return (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
+                data-active={activeTab === tab}
                 className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide pb-1 border-b-2 transition-colors"
                 style={{
                   color: activeTab === tab ? 'var(--v-accent)' : 'var(--v-text-muted)',
@@ -316,7 +316,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
               </button>
             );
           })}
-        </div>
+        </TabGroup>
 
         {/* ── Config tab (static mode) ────────────────────────────────── */}
         {activeTab === 'config' && (
@@ -335,9 +335,10 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
             </div>
 
             {Object.keys(grouped).length > 0 && (
-              <div className="px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto" style={{ borderColor: 'var(--v-border)' }}>
+              <TabGroup className="px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto overscroll-x-contain" style={{ borderColor: 'var(--v-border)' }}>
                 <button
                   onClick={() => setActiveTag(null)}
+                  data-active={activeTag === null}
                   className="shrink-0 px-1.5 py-0.5 text-[10px] font-bold uppercase border transition-colors"
                   style={activeTag === null
                     ? { borderColor: 'color-mix(in srgb, var(--v-accent) 50%, transparent)', color: 'var(--v-accent)', backgroundColor: 'color-mix(in srgb, var(--v-accent) 10%, transparent)' }
@@ -350,6 +351,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                   <button
                     key={tag}
                     onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                    data-active={activeTag === tag}
                     className="shrink-0 px-1.5 py-0.5 text-[10px] font-bold uppercase border transition-colors"
                     style={activeTag === tag
                       ? { borderColor: 'color-mix(in srgb, var(--v-accent) 50%, transparent)', color: 'var(--v-accent)', backgroundColor: 'color-mix(in srgb, var(--v-accent) 10%, transparent)' }
@@ -359,7 +361,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                     {tag}
                   </button>
                 ))}
-              </div>
+              </TabGroup>
             )}
 
             <div className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 280px)' }}>
@@ -372,10 +374,10 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                       className="w-full px-3 py-1 text-[10px] font-bold uppercase border-b flex items-center gap-1 transition-colors"
                       style={{ backgroundColor: 'var(--v-surface)', color: 'var(--v-accent)', borderColor: 'var(--v-border)' }}
                     >
-                      <span>{collapsed ? '\u25b8' : '\u25be'}</span> [{prefix}]
+                      <span className={`inline-block transition-transform ${collapsed ? '-rotate-90' : ''}`}>{'\u25be'}</span> [{prefix}]
                       <span className="ml-auto font-normal" style={{ color: 'var(--v-text-muted)' }}>{items.length}</span>
                     </button>
-                    {!collapsed && <div className="divide-y" style={{ borderColor: 'var(--v-surface)' }}>
+                    <Collapse open={!collapsed} className="divide-y">
                       {items.map((entry) => (
                         <div key={entry.key} className="px-3 py-1 transition-colors text-xs flex items-center justify-between gap-2" style={{ borderColor: 'var(--v-surface)' }}>
                           <span className="shrink-0 w-[280px] truncate" style={{ color: 'var(--v-text-muted)' }}>{entry.key}</span>
@@ -420,7 +422,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                           )}
                         </div>
                       ))}
-                    </div>}
+                    </Collapse>
                   </div>
                 );
               })}
@@ -505,7 +507,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
               </div>
             </div>
 
-            {showCreateForm && (
+            <Collapse open={showCreateForm}>
               <div className="border p-3 space-y-2" style={{ borderColor: 'var(--v-accent)', backgroundColor: 'var(--v-surface)' }}>
                 <input
                   type="text"
@@ -544,7 +546,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                   </button>
                 </div>
               </div>
-            )}
+            </Collapse>
 
             <div className="border overflow-hidden" style={{ borderColor: 'var(--v-border)', backgroundColor: 'var(--v-bg)' }}>
               <div className="grid grid-cols-[1fr_1.2fr_60px_200px_50px_50px_80px_100px] px-3 py-1.5 border-b text-[10px] font-bold uppercase"
@@ -559,18 +561,16 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                 <span className="text-right">Actions</span>
               </div>
 
-              <div className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 320px)' }}>
+              <RowList className="overflow-y-auto" style={{ maxHeight: 'calc(100vh - 320px)' }}>
                 {filteredProjects.map((project: Project) => (
                   <ProjectRow
                     key={project.uuid}
                     project={project}
                     isCurrent={projectUUID === project.uuid}
                     isDefault={DEFAULT_PROJECT_UUIDS.has(project.uuid)}
-                    isConfirmingDelete={confirmDeleteUUID === project.uuid}
+                    isDeleting={deleteProjectMutation.isPending}
                     onSelect={() => setProject(project.uuid)}
-                    onAskDelete={() => setConfirmDeleteUUID(project.uuid)}
-                    onCancelDelete={() => setConfirmDeleteUUID(null)}
-                    onConfirmDelete={() => handleDeleteProject(project.uuid)}
+                    onDelete={() => handleDeleteProject(project.uuid)}
                   />
                 ))}
                 {filteredProjects.length === 0 && (
@@ -578,7 +578,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                     {projectSearch ? `no projects match "${projectSearch}"` : 'no projects found'}
                   </div>
                 )}
-              </div>
+              </RowList>
             </div>
 
           </div>
@@ -748,7 +748,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                 <h3 className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: 'var(--v-text-muted)' }}>
                   Dark ({filteredDark.length})
                 </h3>
-                <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11 gap-2 mb-5">
+                <div className="v-stagger grid grid-cols-4 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11 gap-2 mb-5">
                   {filteredDark.map(s => (
                     <SchemeCard key={s.id} scheme={s} isSelected={schemeId === s.id} onSelect={() => setScheme(s.id)} />
                   ))}
@@ -761,7 +761,7 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                 <h3 className="text-xs font-bold uppercase tracking-wide mb-2" style={{ color: 'var(--v-text-muted)' }}>
                   Light ({filteredLight.length})
                 </h3>
-                <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11 gap-2 mb-5">
+                <div className="v-stagger grid grid-cols-4 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11 gap-2 mb-5">
                   {filteredLight.map(s => (
                     <SchemeCard key={s.id} scheme={s} isSelected={schemeId === s.id} onSelect={() => setScheme(s.id)} />
                   ))}
@@ -833,19 +833,20 @@ interface ProjectRowProps {
   project: Project;
   isCurrent: boolean;
   isDefault: boolean;
-  isConfirmingDelete: boolean;
+  isDeleting: boolean;
   onSelect: () => void;
-  onAskDelete: () => void;
-  onCancelDelete: () => void;
-  onConfirmDelete: () => void;
+  onDelete: () => void;
 }
 
-function ProjectRow({ project, isCurrent, isDefault, isConfirmingDelete, onSelect, onAskDelete, onCancelDelete, onConfirmDelete }: ProjectRowProps) {
+function ProjectRow({ project, isCurrent, isDefault, isDeleting, onSelect, onDelete }: ProjectRowProps) {
   const { data: s } = useProjectStats(project.uuid);
   const { toast } = useToast();
+  const [copied, setCopied] = useState(false);
   const handleCopyUUID = async () => {
     try {
       await navigator.clipboard.writeText(project.uuid);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
       toast('project uuid copied', 'success');
     } catch {
       toast('failed to copy uuid', 'error');
@@ -872,7 +873,7 @@ function ProjectRow({ project, isCurrent, isDefault, isConfirmingDelete, onSelec
             className="flex items-center gap-1 mt-0.5 font-mono text-[10px] truncate hover:underline"
             style={{ color: 'var(--v-text-muted)' }}
           >
-            <Copy className="w-2.5 h-2.5 shrink-0" />
+            <CopyIcon copied={copied} className="w-2.5 h-2.5" />
             <span className="truncate">{project.uuid}</span>
           </button>
         </div>
@@ -899,14 +900,9 @@ function ProjectRow({ project, isCurrent, isDefault, isConfirmingDelete, onSelec
           </button>
         )}
         {!isDefault && (
-          isConfirmingDelete ? (
-            <div className="flex items-center gap-0.5">
-              <button onClick={onConfirmDelete} className="text-[10px] font-bold px-1" style={{ color: 'var(--v-error)' }}>[yes]</button>
-              <button onClick={onCancelDelete} className="text-[10px] font-bold px-1" style={{ color: 'var(--v-text-muted)' }}>[no]</button>
-            </div>
-          ) : (
-            <button onClick={onAskDelete} className="text-[10px] font-bold px-1" style={{ color: 'var(--v-text-muted)' }}>[del]</button>
-          )
+          <HoldButton onHold={onDelete} disabled={isDeleting} title="Hold for 2 seconds to delete this project" className="text-[10px] font-bold px-1 text-[var(--v-text-muted)] hover:text-[var(--v-error)] disabled:opacity-40">
+            [del]
+          </HoldButton>
         )}
       </div>
     </div>

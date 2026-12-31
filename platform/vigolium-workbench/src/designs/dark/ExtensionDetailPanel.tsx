@@ -109,7 +109,7 @@ export default function ExtensionDetailPanel({ fileName, onClose }: Props) {
             <button
               onClick={handleSave}
               disabled={updateExtension.isPending}
-              className="text-[#7fd962] hover:underline text-xs px-1 disabled:opacity-50"
+              className="text-[#7fd962] v-swap-in hover:underline text-xs px-1 disabled:opacity-50"
             >
               {updateExtension.isPending ? '[saving...]' : '[save]'}
             </button>

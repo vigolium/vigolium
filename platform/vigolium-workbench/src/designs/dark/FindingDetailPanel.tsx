@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-markdown';
-import { Eye, Code, Copy, Check, Link, Terminal } from 'lucide-react';
+import { Eye, Code, Link, Terminal } from 'lucide-react';
 import { useFinding, useUpdateFindingStatus } from '@/api/hooks';
 import { formatDate } from '@/lib/formatters';
 import { rawRequestToCurl } from '@/lib/curl';
@@ -13,6 +13,7 @@ import Dropdown from './Dropdown';
 import { SEVERITY_COLORS, CONFIDENCE_COLORS } from './theme';
 import { FINDING_STATUSES } from '@/api/types';
 import { useToast } from '@/contexts/ToastContext';
+import { CopyIcon, TabGroup } from '@/components/motion';
 
 const mdTokenStyles: Record<string, React.CSSProperties> = {
   title: { color: '#ff9e64', fontWeight: 'bold' },
@@ -91,7 +92,7 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
             className="text-[#918175] hover:text-[#68a8e4] text-xs px-1"
             title="Copy link"
           >
-            {linkCopied ? <Check className="w-3 h-3" /> : <Link className="w-3 h-3" />}
+            <CopyIcon copied={linkCopied} icon={Link} />
           </button>
           <button onClick={onClose} className="text-[#918175] hover:text-[#ef2f27] text-xs px-1">[x]</button>
         </div>
@@ -219,15 +220,17 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
             <div>
               <div className="flex items-center gap-2 mb-0.5">
                 <span className="text-[#918175]">description:</span>
-                <div className="flex gap-0.5">
+                <TabGroup className="flex gap-0.5">
                   <button
                     onClick={() => setDescTab('rendered')}
+                    data-active={descTab === 'rendered'}
                     className={`px-1.5 py-0.5 text-[10px] border ${descTab === 'rendered' ? 'border-[#7fd962] text-[#7fd962] bg-[#141310]' : 'border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]'}`}
                   >
                     <Eye size={10} className="inline-block mr-0.5 -mt-px" />rendered
                   </button>
                   <button
                     onClick={() => setDescTab('raw')}
+                    data-active={descTab === 'raw'}
                     className={`px-1.5 py-0.5 text-[10px] border ${descTab === 'raw' ? 'border-[#7fd962] text-[#7fd962] bg-[#141310]' : 'border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]'}`}
                   >
                     <Code size={10} className="inline-block mr-0.5 -mt-px" />raw
@@ -236,9 +239,9 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
                     onClick={() => { navigator.clipboard.writeText(finding.description!); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
                     className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
                   >
-                    {copied ? <><Check size={10} className="inline-block mr-0.5 -mt-px" />copied!</> : <><Copy size={10} className="inline-block mr-0.5 -mt-px" />copy</>}
+                    <CopyIcon copied={copied} className="w-2.5 h-2.5 mr-0.5" />{copied ? 'copied!' : 'copy'}
                   </button>
-                </div>
+                </TabGroup>
               </div>
               {descTab === 'rendered' ? (
                 <div className={`bg-[#141310] border border-[#2e2b26] p-2 overflow-x-auto overflow-y-auto text-[#fce8c3] ${finding.module_type === 'whitebox' ? 'max-h-[600px]' : 'max-h-64'} [&_p]:mb-1.5 [&_p]:leading-relaxed [&_h1]:text-sm [&_h1]:font-bold [&_h1]:text-[#fce8c3] [&_h1]:mb-1.5 [&_h1]:mt-2 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:text-[#fce8c3] [&_h2]:mb-1 [&_h2]:mt-2 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:text-[#fce8c3] [&_h3]:mb-1 [&_h3]:mt-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_li]:mb-0.5 [&_li]:leading-relaxed [&_a]:text-[#68a8e4] [&_a]:underline [&_strong]:font-bold [&_strong]:text-[#fce8c3] [&_em]:italic [&_code]:text-[#98bc37] [&_code]:bg-[#0e0d0b] [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded-sm [&_pre]:bg-[#0e0d0b] [&_pre]:p-2 [&_pre]:rounded [&_pre]:overflow-x-auto [&_pre]:mb-1.5 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_blockquote]:border-l-2 [&_blockquote]:border-[#918175] [&_blockquote]:pl-2 [&_blockquote]:text-[#918175] [&_blockquote]:mb-1.5 [&_hr]:border-[#2e2b26] [&_hr]:my-2 [&_table]:w-full [&_table]:mb-1.5 [&_th]:border [&_th]:border-[#2e2b26] [&_th]:px-1.5 [&_th]:py-0.5 [&_th]:text-left [&_td]:border [&_td]:border-[#2e2b26] [&_td]:px-1.5 [&_td]:py-0.5`}>
@@ -262,7 +265,7 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
                   onClick={() => { navigator.clipboard.writeText(finding.extracted_results!.join('\n')); setCopiedExtracted(true); setTimeout(() => setCopiedExtracted(false), 1500); }}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
                 >
-                  {copiedExtracted ? <><Check size={10} className="inline-block mr-0.5 -mt-px" />copied!</> : <><Copy size={10} className="inline-block mr-0.5 -mt-px" />copy</>}
+                  <CopyIcon copied={copiedExtracted} className="w-2.5 h-2.5 mr-0.5" />{copiedExtracted ? 'copied!' : 'copy'}
                 </button>
               </div>
               <pre className="bg-[#141310] border border-[#2e2b26] p-2 overflow-x-auto text-[#fce8c3] whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
@@ -292,13 +295,13 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
                   onClick={() => { navigator.clipboard.writeText(finding.request!); setCopiedRequest(true); setTimeout(() => setCopiedRequest(false), 1500); }}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
                 >
-                  {copiedRequest ? <><Check size={10} className="inline-block mr-0.5 -mt-px" />copied!</> : <><Copy size={10} className="inline-block mr-0.5 -mt-px" />copy</>}
+                  <CopyIcon copied={copiedRequest} className="w-2.5 h-2.5 mr-0.5" />{copiedRequest ? 'copied!' : 'copy'}
                 </button>
                 <button
                   onClick={() => { navigator.clipboard.writeText(rawRequestToCurl(finding.request!, finding.matched_at)); setCopiedCurl(true); setTimeout(() => setCopiedCurl(false), 1500); }}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
                 >
-                  {copiedCurl ? <><Check size={10} className="inline-block mr-0.5 -mt-px" />copied!</> : <><Terminal size={10} className="inline-block mr-0.5 -mt-px" />curl</>}
+                  <CopyIcon copied={copiedCurl} icon={Terminal} className="w-2.5 h-2.5 mr-0.5" />{copiedCurl ? 'copied!' : 'curl'}
                 </button>
               </div>
               <pre className="bg-[#141310] border border-[#2e2b26] p-2 overflow-x-auto text-[#fce8c3] whitespace-pre-wrap break-all max-h-64 overflow-y-auto">
@@ -316,7 +319,7 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
                   onClick={() => { navigator.clipboard.writeText(finding.response!); setCopiedResponse(true); setTimeout(() => setCopiedResponse(false), 1500); }}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
                 >
-                  {copiedResponse ? <><Check size={10} className="inline-block mr-0.5 -mt-px" />copied!</> : <><Copy size={10} className="inline-block mr-0.5 -mt-px" />copy</>}
+                  <CopyIcon copied={copiedResponse} className="w-2.5 h-2.5 mr-0.5" />{copiedResponse ? 'copied!' : 'copy'}
                 </button>
               </div>
               <pre className="bg-[#141310] border border-[#2e2b26] p-2 overflow-x-auto text-[#fce8c3] whitespace-pre-wrap break-all max-h-64 overflow-y-auto">
@@ -347,11 +350,12 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
               <div>
                 <div className="flex items-start gap-2 mb-0.5">
                   <span className="text-[#918175] shrink-0 pt-0.5">additional_evidence: <span className="text-[#403d38]">({allItems.length})</span></span>
-                  <div className="flex flex-wrap gap-0.5">
+                  <TabGroup className="flex flex-wrap gap-0.5">
                     {visibleItems.map((item, i) => (
                       <button
                         key={i}
                         onClick={() => setEvidenceTab(i)}
+                        data-active={evidenceTab === i}
                         className={`px-1.5 py-0.5 text-[10px] border ${evidenceTab === i ? 'border-[#7fd962] text-[#7fd962] bg-[#141310]' : 'border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]'}`}
                       >
                         {evidenceLabel(item, i)}
@@ -369,9 +373,9 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
                       onClick={() => { navigator.clipboard.writeText(evidence); setCopiedEvidence(true); setTimeout(() => setCopiedEvidence(false), 1500); }}
                       className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
                     >
-                      {copiedEvidence ? <><Check size={10} className="inline-block mr-0.5 -mt-px" />copied!</> : <><Copy size={10} className="inline-block mr-0.5 -mt-px" />copy</>}
+                      <CopyIcon copied={copiedEvidence} className="w-2.5 h-2.5 mr-0.5" />{copiedEvidence ? 'copied!' : 'copy'}
                     </button>
-                  </div>
+                  </TabGroup>
                 </div>
                 <div className="border border-[#2e2b26] bg-[#141310] overflow-hidden min-h-80">
                   {reqPart && (

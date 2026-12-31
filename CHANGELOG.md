@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Workbench: deleting selected findings, HTTP records or OAST rows, or a project, takes a two second hold instead of a click. Edits and single deletes show at once and roll back if the server refuses.
+- Workbench and HTML reports: tabs, menus, panels, tooltips, copy buttons and the theme switch animate, and follow `prefers-reduced-motion`.
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
 - `-h` prints at most 10 examples and points to `vigolium man` for the rest.
 - `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.

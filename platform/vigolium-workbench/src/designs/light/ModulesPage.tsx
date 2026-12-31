@@ -7,6 +7,7 @@ import { useModules } from '@/api/hooks';
 import { SEVERITY_COLORS, CONFIDENCE_COLORS } from './theme';
 import PageShell from './PageShell';
 import { TableSkeleton } from '@/components/shared/Skeletons';
+import { Collapse, TabGroup } from '@/components/motion';
 
 type SortField = 'id' | 'name' | 'type' | 'scope' | 'confidence' | 'severity';
 type SortDir = 'asc' | 'desc';
@@ -81,9 +82,10 @@ export default function ModulesPage() {
             </button>
           </div>
           <div className="flex items-center gap-2 text-xs">
-            <div className="flex border border-[#bbc3c4]">
+            <TabGroup className="flex border border-[#bbc3c4]">
               <button
                 onClick={() => setTypeFilter('all')}
+                data-active={typeFilter === 'all'}
                 className={`px-2 py-0.5 text-xs transition-colors ${
                   typeFilter === 'all'
                     ? 'text-[#0078c8] bg-[#0078c8]/10'
@@ -94,6 +96,7 @@ export default function ModulesPage() {
               </button>
               <button
                 onClick={() => setTypeFilter('active')}
+                data-active={typeFilter === 'active'}
                 className={`px-2 py-0.5 text-xs transition-colors flex items-center gap-1 ${
                   typeFilter === 'active'
                     ? 'text-[#0078c8] bg-[#0078c8]/10'
@@ -105,6 +108,7 @@ export default function ModulesPage() {
               </button>
               <button
                 onClick={() => setTypeFilter('passive')}
+                data-active={typeFilter === 'passive'}
                 className={`px-2 py-0.5 text-xs transition-colors flex items-center gap-1 ${
                   typeFilter === 'passive'
                     ? 'text-[#0078c8] bg-[#0078c8]/10'
@@ -114,7 +118,7 @@ export default function ModulesPage() {
                 <Eye className="w-3 h-3" />
                 passive
               </button>
-            </div>
+            </TabGroup>
             <span className="text-[#bbc3c4]">|</span>
             <span className="text-[#708e8e]">{sorted.length} modules</span>
             <div className="flex items-center border border-[#bbc3c4] bg-[#f6edda] focus-within:border-[#0078c8]/50">
@@ -167,7 +171,7 @@ export default function ModulesPage() {
           ) : sorted.length === 0 ? (
             <div className="px-3 py-4 text-[#8a9e9e] text-xs">no modules found</div>
           ) : (
-            <div className="divide-y divide-[#d4e8e2]">
+            <div className="v-stagger divide-y divide-[#d4e8e2]">
               {sorted.map((mod) => (
                 <div key={mod.id}>
                   <div
@@ -200,8 +204,7 @@ export default function ModulesPage() {
                       </span>
                     </div>
                   </div>
-                  {expanded === mod.id && (
-                    <div className="px-3 pb-3 pl-12 text-xs space-y-2 bg-[#ede4d1]/50">
+                  <Collapse open={expanded === mod.id} className="px-3 pb-3 pl-12 text-xs space-y-2 bg-[#ede4d1]/50">
                       {/* Metadata row */}
                       <div className="flex items-center gap-4 text-[#708e8e]">
                         <span>type: <span className="text-[#004d57]">{mod.type}</span></span>
@@ -235,8 +238,7 @@ export default function ModulesPage() {
                           <ReactMarkdown>{mod.description}</ReactMarkdown>
                         </div>
                       )}
-                    </div>
-                  )}
+                  </Collapse>
                 </div>
               ))}
             </div>

@@ -10,6 +10,8 @@ interface Props {
 export default function FileDropZone({ onDataLoad }: Props) {
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Re-keys the drop zone so a second bad file shakes it again.
+  const [misses, setMisses] = useState(0);
 
   const parseFile = useCallback(
     (file: File) => {
@@ -24,7 +26,9 @@ export default function FileDropZone({ onDataLoad }: Props) {
           if (total === 0) throw new Error("No valid records found in file");
           onDataLoad(data);
         } catch (err) {
-          setError(`Failed to parse: ${err instanceof Error ? err.message : "Unknown error"}`);
+          const message = `Failed to parse: ${err instanceof Error ? err.message : "Unknown error"}`;
+          setError(message);
+          setMisses((n) => n + 1);
         }
       };
       reader.readAsText(file);
@@ -53,20 +57,20 @@ export default function FileDropZone({ onDataLoad }: Props) {
   return (
     <div className="max-w-lg mx-auto py-24 px-6">
       <div
+        key={misses}
         onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={onDrop}
         className={`border-2 border-dashed rounded-lg p-14 text-center transition-all cursor-pointer ${
-          isDragging ? "border-terracotta bg-terracotta/5" : "border-warm-border"
+          isDragging ? "border-terracotta bg-terracotta/5" : error ? "v-field-error v-shake" : "border-warm-border"
         }`}
         onClick={() => document.getElementById("file-input")?.click()}
       >
         <div className="flex justify-center mb-4">
-          {isDragging ? (
-            <FileText size={36} className="text-terracotta" />
-          ) : (
-            <Upload size={36} className="text-text-muted" />
-          )}
+          <span className="v-icon-swap w-9 h-9 text-text-muted" data-swapped={isDragging || undefined}>
+            <Upload />
+            <span className="v-icon-swap-next"><FileText className="w-full h-full text-terracotta" /></span>
+          </span>
         </div>
         <p className="font-serif text-xl font-bold text-charcoal mb-2">
           {isDragging ? "Drop your file" : "No Data Available"}
@@ -78,7 +82,7 @@ export default function FileDropZone({ onDataLoad }: Props) {
           Use <code className="bg-cream-dark px-1.5 py-0.5 rounded text-charcoal-light">vigolium export -o report.jsonl</code> to generate
         </p>
         {error && (
-          <p className="mt-3 text-sm text-rose font-sans">{error}</p>
+          <p role="alert" className="v-swap-in mt-3 text-sm text-rose font-sans">{error}</p>
         )}
         <input
           id="file-input"

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { HTTPRecord } from '@/api/types';
 import { STATUS_COLORS, CHART_COLORS } from './theme';
+import { barWidth } from '@/lib/chartBar';
 
 interface Props {
   records?: HTTPRecord[];
@@ -148,12 +149,12 @@ export default function HttpRecordsChart({ records }: Props) {
                   const total = statusData.reduce((s, d) => s + d[1], 0);
                   const pct = total > 0 ? Math.round((count / total) * 100) : 0;
                   const barLen = Math.round((count / max) * maxBarWidth);
-                  const bar = '\u2588'.repeat(barLen);
+                  const bar = '\u2588'.repeat(barLen && maxBarWidth);
                   const color = STATUS_COLORS[label] || '#918175';
                   return (
                     <div key={label} className="flex items-center gap-2 overflow-hidden">
                       <span className="text-[#918175] w-[72px] shrink-0 text-right truncate">{label}</span>
-                      <span style={{ color }} className="whitespace-pre">{bar || '\u2591'}</span>
+                      <span style={{ color, width: bar ? barWidth(count / max, 72) : undefined }} className="whitespace-pre overflow-hidden shrink-0">{bar || '\u2591'}</span>
                       <span className="text-[#baa67f] shrink-0">{count}</span>
                       <span className="text-[#918175] shrink-0">({pct}%)</span>
                     </div>
@@ -174,12 +175,12 @@ export default function HttpRecordsChart({ records }: Props) {
                   const total = contentTypeData.reduce((s, d) => s + d[1], 0);
                   const pct = total > 0 ? Math.round((count / total) * 100) : 0;
                   const barLen = Math.round((count / max) * maxBarWidth);
-                  const bar = '\u2588'.repeat(barLen);
+                  const bar = '\u2588'.repeat(barLen && maxBarWidth);
                   const color = CHART_COLORS[i % CHART_COLORS.length];
                   return (
                     <div key={label} className="flex items-center gap-2 overflow-hidden">
                       <span className="text-[#918175] w-[90px] shrink-0 text-right truncate" title={label}>{label}</span>
-                      <span style={{ color }} className="whitespace-pre">{bar || '\u2591'}</span>
+                      <span style={{ color, width: bar ? barWidth(count / max, 90) : undefined }} className="whitespace-pre overflow-hidden shrink-0">{bar || '\u2591'}</span>
                       <span className="text-[#baa67f] shrink-0">{count}</span>
                       <span className="text-[#918175] shrink-0">({pct}%)</span>
                     </div>

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./motion.css";
 
 html {
   font-size: 18px;

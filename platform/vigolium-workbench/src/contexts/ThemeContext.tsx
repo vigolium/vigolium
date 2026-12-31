@@ -9,6 +9,7 @@ import {
   getScheme,
   applySchemeVars,
 } from '@/lib/colorSchemes';
+import { themeWipe } from '@/lib/themeWipe';
 
 export type ThemeId = 'dark' | 'light';
 
@@ -57,10 +58,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setScheme = useCallback((id: string) => {
     const s = getScheme(id);
-    setSchemeId(s.id);
     localStorage.setItem(SCHEME_KEY, s.id);
     localStorage.setItem(s.base === 'dark' ? LAST_DARK_KEY : LAST_LIGHT_KEY, s.id);
-    applySchemeVars(s.colors);
+    themeWipe(() => {
+      setSchemeId(s.id);
+      applySchemeVars(s.colors);
+    });
   }, []);
 
   const toggleTheme = useCallback(() => {

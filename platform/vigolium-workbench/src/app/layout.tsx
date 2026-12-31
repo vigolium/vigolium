@@ -6,6 +6,7 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ToastProvider } from '@/contexts/ToastContext';
 import { ProjectProvider } from '@/contexts/ProjectContext';
 import AuthGate from '@/components/shared/AuthGate';
+import { TooltipLayer } from '@/components/motion';
 import './globals.css';
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AuthGate>
             <ProjectProvider><ThemeProvider><ToastProvider>{children}</ToastProvider></ThemeProvider></ProjectProvider>
           </AuthGate>
+          <TooltipLayer />
         </QueryClientProvider>
       </body>
     </html>

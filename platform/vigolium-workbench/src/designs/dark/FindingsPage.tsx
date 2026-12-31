@@ -3,7 +3,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { AgGridReact } from 'ag-grid-react';
 import type { ColDef, RowClickedEvent, SelectionChangedEvent } from 'ag-grid-community';
-import { Shield, Globe, Box, Search, RefreshCw, List, Layers, ChevronRight, ChevronDown, X } from 'lucide-react';
+import { Shield, Globe, Box, Search, RefreshCw, List, Layers, ChevronDown, X } from 'lucide-react';
 import { useFindings, useDeleteFinding } from '@/api/hooks';
 import { withDemoKey } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
@@ -18,6 +18,7 @@ import PageShell from './PageShell';
 import FindingDetailPanel from './FindingDetailPanel';
 import Dropdown from './Dropdown';
 import ColumnChooser from './ColumnChooser';
+import { Collapse, HoldButton, TabGroup } from '@/components/motion';
 
 registerAgGrid();
 
@@ -81,16 +82,11 @@ function GroupedByHostView({
             onClick={() => toggle(host)}
             className="w-full flex items-center gap-1.5 px-3 py-1.5 border-b border-[#2e2b26] hover:bg-[#272520] text-left"
           >
-            {collapsed.has(host) ? (
-              <ChevronRight className="w-3 h-3 text-[#918175] shrink-0" />
-            ) : (
-              <ChevronDown className="w-3 h-3 text-[#918175] shrink-0" />
-            )}
+            <ChevronDown className={`w-3 h-3 text-[#918175] shrink-0 transition-transform ${collapsed.has(host) ? '-rotate-90' : ''}`} />
             <span className="text-[#68a8e4] text-xs font-bold truncate">{host}</span>
             <span className="text-[#918175] text-xs ml-auto shrink-0">{items.length}</span>
           </button>
-          {!collapsed.has(host) && (
-            <div>
+          <Collapse open={!collapsed.has(host)}>
               {items.map((f) => (
                 <button
                   key={f.id}
@@ -111,8 +107,7 @@ function GroupedByHostView({
                   <span className="text-[#918175] w-28 shrink-0 text-right">{f.found_at ? formatDate(f.found_at) : '—'}</span>
                 </button>
               ))}
-            </div>
-          )}
+          </Collapse>
         </div>
       ))}
       {grouped.length === 0 && (
@@ -188,6 +183,8 @@ function TagsRenderer({ value }: { value: string[] }) {
     </span>
   );
 }
+
+const rowId = ({ data }: { data: { id: number } }) => String(data.id);
 
 export default function FindingsPage({ initialId }: { initialId?: number | null }) {
   const [params, setParams] = useState<FindingsQueryParams>({
@@ -352,9 +349,10 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
                 <RefreshCw className={`w-3 h-3 ${isFetching ? 'animate-spin' : ''}`} />
               </button>
               {/* View tabs */}
-              <div className="flex items-center gap-0.5 ml-2 border border-[#2e2b26] rounded-sm">
+              <TabGroup className="flex items-center gap-0.5 ml-2 border border-[#2e2b26] v-seg">
                 <button
                   onClick={() => setViewTab('table')}
+                  data-active={viewTab === 'table'}
                   className={`flex items-center gap-1 px-1.5 py-0.5 text-xs transition-colors ${
                     viewTab === 'table'
                       ? 'text-[#7fd962] bg-[#7fd962]/10'
@@ -367,6 +365,7 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
                 </button>
                 <button
                   onClick={() => setViewTab('by-host')}
+                  data-active={viewTab === 'by-host'}
                   className={`flex items-center gap-1 px-1.5 py-0.5 text-xs transition-colors ${
                     viewTab === 'by-host'
                       ? 'text-[#7fd962] bg-[#7fd962]/10'
@@ -377,7 +376,7 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
                   <Layers className="w-3 h-3" />
                   By Host
                 </button>
-              </div>
+              </TabGroup>
             </div>
             <div className="flex items-center gap-2 text-xs flex-wrap">
               <button
@@ -456,15 +455,16 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
 
           {/* Action toolbar */}
           {viewTab === 'table' && selectedRows.length > 0 && (
-            <div className="px-3 py-1.5 border-b border-[#2e2b26] bg-[#272520] flex items-center gap-3 text-xs">
+            <div className="v-fade-in px-3 py-1.5 border-b border-[#2e2b26] bg-[#272520] flex items-center gap-3 text-xs">
               <span className="text-[#fce8c3]">{selectedRows.length} selected</span>
-              <button
-                onClick={handleDeleteSelected}
+              <HoldButton
+                onHold={handleDeleteSelected}
+                title={`Hold for 2 seconds to delete ${selectedRows.length} selected`}
                 disabled={deleteFinding.isPending}
                 className="px-2 py-0.5 border border-[#ef2f27]/50 text-[#ef2f27] hover:bg-[#ef2f27]/10 disabled:opacity-50 transition-colors"
               >
-                {deleteFinding.isPending ? 'deleting...' : '[DELETE SELECTED]'}
-              </button>
+                [DELETE SELECTED]
+              </HoldButton>
             </div>
           )}
 
@@ -479,6 +479,7 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
                   loading={isLoading}
                   suppressCellFocus
                   animateRows
+                  getRowId={rowId}
                   domLayout="normal"
                   onRowClicked={onRowClicked}
                   rowSelection={{ mode: 'multiRow', headerCheckbox: true, checkboxes: true, enableClickSelection: false }}
@@ -532,7 +533,7 @@ export default function FindingsPage({ initialId }: { initialId?: number | null 
 
         {/* Detail panel */}
         {selectedFindingId !== null && (
-          <div className="w-1/2">
+          <div className="w-1/2 v-panel-enter">
             <FindingDetailPanel
               findingId={selectedFindingId}
               onClose={() => navigateToFinding(null)}

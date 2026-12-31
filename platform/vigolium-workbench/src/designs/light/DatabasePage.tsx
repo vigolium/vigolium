@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { Database, Search, RefreshCw, Trash2, Pencil, ChevronLeft, ChevronRight, X, Plus, PanelLeftClose, PanelLeftOpen, Copy, Check } from 'lucide-react';
+import { Database, Search, RefreshCw, Trash2, Pencil, ChevronLeft, ChevronRight, X, Plus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useDbTables, useDbColumns, useDbRecords, useDbRecord, useDbUpdateRecord, useDbDeleteRecord, useDbCreateRecord } from '@/api/hooks';
 import type { DbRecordsQueryParams } from '@/api/types';
 import { useToast } from '@/contexts/ToastContext';
 import PageShell from './PageShell';
+import { CopyIcon, Pop, RowList, StagedModal, TabGroup } from '@/components/motion';
 
 const PAGE_SIZES = [25, 50, 100, 250, 500];
 
@@ -63,22 +64,31 @@ function PageSizeDropdown({ value, onChange }: { value: number; onChange: (v: nu
     const handler = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+    };
     document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      document.removeEventListener('keydown', onKey, true);
+    };
   }, [open]);
 
   return (
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
         className="border text-xs px-2 py-0.5 flex items-center gap-1 transition-colors"
         style={{ borderColor: 'var(--v-border)', color: 'var(--v-text-muted)', backgroundColor: 'var(--v-bg)' }}
       >
         {value}
-        <span className="text-[8px]">{'\u25be'}</span>
+        <span className="v-caret text-[8px]">{'\u25be'}</span>
       </button>
-      {open && (
-        <div className="absolute top-full right-0 mt-0.5 border z-50 min-w-full" style={{ backgroundColor: 'var(--v-bg)', borderColor: 'var(--v-border)' }}>
+      <Pop open={open} origin="top right" className="absolute top-full right-0 mt-0.5 border z-50 min-w-full" style={{ backgroundColor: 'var(--v-bg)', borderColor: 'var(--v-border)' }}>
           {PAGE_SIZES.map(s => (
             <button
               key={s}
@@ -89,8 +99,7 @@ function PageSizeDropdown({ value, onChange }: { value: number; onChange: (v: nu
               {s}
             </button>
           ))}
-        </div>
-      )}
+      </Pop>
     </div>
   );
 }
@@ -127,7 +136,7 @@ function RecordDetailPanel({
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-bold truncate" style={{ color: 'var(--v-accent)' }}>RECORD {recordId}</span>
           <button onClick={copyJson} title="Copy JSON" style={{ color: 'var(--v-text-muted)' }}>
-            {copied ? <Check className="w-3 h-3" style={{ color: 'var(--v-success)' }} /> : <Copy className="w-3 h-3" />}
+            <CopyIcon copied={copied} />
           </button>
         </div>
         <button onClick={onClose} style={{ color: 'var(--v-text-muted)' }} title="Close">
@@ -136,11 +145,12 @@ function RecordDetailPanel({
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center border-b shrink-0" style={{ borderColor: 'var(--v-border)' }}>
+      <TabGroup className="flex items-center border-b shrink-0" style={{ borderColor: 'var(--v-border)' }}>
         {(['fields', 'json'] as const).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
+            data-active={tab === t}
             className="px-3 py-1 text-xs font-bold uppercase tracking-wide border-b-2 transition-colors"
             style={{
               color: tab === t ? 'var(--v-accent)' : 'var(--v-text-muted)',
@@ -150,7 +160,7 @@ function RecordDetailPanel({
             {t}
           </button>
         ))}
-      </div>
+      </TabGroup>
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto">
@@ -213,6 +223,15 @@ export default function DatabasePage() {
   // Column visibility
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(new Set());
   const [showColumnChooser, setShowColumnChooser] = useState(false);
+  const columnsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!showColumnChooser) return;
+    const handler = (e: MouseEvent) => {
+      if (!columnsRef.current?.contains(e.target as Node)) setShowColumnChooser(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showColumnChooser]);
 
   // Query params
   const [limit, setLimit] = useState(100);
@@ -323,13 +342,10 @@ export default function DatabasePage() {
 
   const handleDelete = (id: string) => {
     if (!selectedTable) return;
-    deleteRecord.mutate({ table: selectedTable, id }, {
-      onSuccess: () => {
-        toast('record deleted', 'success');
-        setDeleteConfirm(null);
-        if (selectedRecordId === id) setSelectedRecordId(null);
-        refetchRecords();
-      },
+    setDeleteConfirm(null);
+    if (selectedRecordId === id) setSelectedRecordId(null);
+    deleteRecord.mutate({ table: selectedTable, id, matches: (row) => getPrimaryKeyValue(row) === id }, {
+      onSuccess: () => toast('record deleted', 'success'),
       onError: (e) => toast(`error: ${e.message}`, 'error'),
     });
   };
@@ -408,7 +424,7 @@ export default function DatabasePage() {
               <span className="text-[9px]" style={{ color: 'var(--v-text-muted)' }}>{tablesData?.total ?? 0}</span>
             </div>
           ) : (
-            <div className="divide-y" style={{ borderColor: 'var(--v-border)' }}>
+            <TabGroup className="divide-y" style={{ borderColor: 'var(--v-border)' }}>
               {!tablesData ? (
                 Array.from({ length: 12 }).map((_, i) => (
                   <div
@@ -426,6 +442,7 @@ export default function DatabasePage() {
                     <button
                       key={t.name}
                       onClick={() => selectTable(t.name)}
+                      data-active={selectedTable === t.name}
                       className="w-full px-3 py-1.5 text-left text-xs flex items-center justify-between transition-colors"
                       style={{
                         backgroundColor: selectedTable === t.name ? 'color-mix(in srgb, var(--v-accent) 10%, transparent)' : undefined,
@@ -442,7 +459,7 @@ export default function DatabasePage() {
                   )}
                 </>
               )}
-            </div>
+            </TabGroup>
           )}
         </div>
 
@@ -488,9 +505,10 @@ export default function DatabasePage() {
                       )}
                     </div>
                     {/* Column chooser */}
-                    <div className="relative">
+                    <div className="relative" ref={columnsRef}>
                       <button
                         onClick={() => setShowColumnChooser(!showColumnChooser)}
+                        aria-expanded={showColumnChooser}
                         className="px-1.5 py-0.5 text-[10px] font-bold uppercase border transition-colors"
                         style={{
                           borderColor: hiddenColumns.size > 0 ? 'color-mix(in srgb, var(--v-accent) 50%, transparent)' : 'var(--v-border)',
@@ -499,8 +517,7 @@ export default function DatabasePage() {
                       >
                         COLUMNS {hiddenColumns.size > 0 && `(${allColumns.length - hiddenColumns.size}/${allColumns.length})`}
                       </button>
-                      {showColumnChooser && (
-                        <div className="absolute right-0 top-full mt-1 z-50 border p-2 w-56 max-h-80 overflow-y-auto" style={{ backgroundColor: 'var(--v-surface)', borderColor: 'var(--v-border)' }}>
+                      <Pop open={showColumnChooser} origin="top right" className="absolute right-0 top-full mt-1 z-50 border p-2 w-56 max-h-80 overflow-y-auto" style={{ backgroundColor: 'var(--v-surface)', borderColor: 'var(--v-border)' }}>
                           <div className="flex items-center justify-between mb-1">
                             <span className="text-[10px] font-bold" style={{ color: 'var(--v-accent)' }}>Visible Columns</span>
                             <button onClick={() => setHiddenColumns(new Set())} className="text-[10px]" style={{ color: 'var(--v-text-muted)' }}>[all]</button>
@@ -523,8 +540,7 @@ export default function DatabasePage() {
                               <span className="ml-auto text-[9px]" style={{ color: 'var(--v-text-muted)' }}>{col.type}</span>
                             </label>
                           ))}
-                        </div>
-                      )}
+                      </Pop>
                     </div>
                     {/* Page size */}
                     <PageSizeDropdown value={limit} onChange={(v) => { setLimit(v); setOffset(0); }} />
@@ -560,7 +576,7 @@ export default function DatabasePage() {
                         ))}
                       </tr>
                     </thead>
-                    <tbody>
+                    <RowList as="tbody">
                       {!recordsData && Array.from({ length: Math.min(limit, 12) }).map((_, i) => (
                         <tr key={`rec-sk-${i}`} style={{ borderBottom: '1px solid var(--v-border)' }}>
                           <td className="px-2 py-1"><span className="v-skeleton inline-block h-3 w-10" /></td>
@@ -640,7 +656,7 @@ export default function DatabasePage() {
                           </td>
                         </tr>
                       )}
-                    </tbody>
+                    </RowList>
                   </table>
                 </div>
 
@@ -675,7 +691,7 @@ export default function DatabasePage() {
 
           {/* Detail panel */}
           {selectedRecordId !== null && selectedTable && (
-            <div className="w-2/5 shrink-0">
+            <div className="w-2/5 shrink-0 v-panel-enter">
               <RecordDetailPanel
                 table={selectedTable}
                 recordId={selectedRecordId}
@@ -688,9 +704,7 @@ export default function DatabasePage() {
       </div>
 
       {/* Create record modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.6)' }}>
-          <div className="border w-[500px] max-h-[80vh] flex flex-col" style={{ backgroundColor: 'var(--v-surface)', borderColor: 'var(--v-border)' }}>
+      <StagedModal open={showCreateModal} onClose={() => setShowCreateModal(false)} label="Create record" className="border w-[500px] max-h-[80vh] flex flex-col" style={{ backgroundColor: 'var(--v-surface)', borderColor: 'var(--v-border)' }}>
             <div className="px-3 py-2 border-b flex items-center justify-between" style={{ borderColor: 'var(--v-border)' }}>
               <span className="text-xs font-bold" style={{ color: 'var(--v-accent)' }}>Create Record — {selectedTable}</span>
               <button onClick={() => setShowCreateModal(false)} style={{ color: 'var(--v-text-muted)' }}>
@@ -722,9 +736,7 @@ export default function DatabasePage() {
                 Create
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </StagedModal>
     </PageShell>
   );
 }

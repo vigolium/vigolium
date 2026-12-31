@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowUp } from "lucide-react";
+import { prefersReducedMotion, usePresence } from "../motion";
 
 export default function BackToTop() {
   const [visible, setVisible] = useState(false);
@@ -10,12 +11,15 @@ export default function BackToTop() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  if (!visible) return null;
+  const { mounted, closing } = usePresence(visible, 160);
+  if (!mounted) return null;
 
   return (
     <button
       className="backtop"
-      onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+      data-closing={closing || undefined}
+      inert={closing}
+      onClick={() => window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" })}
       aria-label="Back to top"
     >
       <ArrowUp size={14} />
