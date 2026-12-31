@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -346,9 +345,8 @@ func TestLive_JuiceShop_NativeScan(t *testing.T) {
 	keys := liveKeys(atLeastLow(fs))
 	t.Logf("%d records, %d findings; Low+: %v", len(recs), len(fs), keys)
 	if findBrowser() != "" {
-		missed := !slices.Contains(keys, "class:sqli@/rest/products/search")
-		expectKnown(t, "live/native-scan-misses-search-sqli", missed,
-			"the native scan did not find the search SQLi via spidering → dynamic assessment (budget: %v)", reasons[database.ReasonScanBudget])
+		assert.Contains(t, keys, "class:sqli@/rest/products/search",
+			"spidering → dynamic assessment must find the search SQLi")
 	}
 	checkLiveExpectation(t, "live/juice-shop/native-scan", expectation{
 		Found: keys, Paths: answeredPaths(recs), Records: len(recs),

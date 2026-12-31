@@ -62,9 +62,6 @@ var knownDefects = map[string]knownDefect{
 	"discovery/ignores-default-rate-limit": {intermittent: true, why: "discovery is paced only when --rate-limit " +
 		"(or scanning_pace.discovery.rate_limit) is set: a `run discovery` under the default 100/s sent 8,259 " +
 		"requests in one second to Juice Shop"},
-	"live/native-scan-misses-search-sqli": {why: "the default native scan (rate 80/s, discovery and spidering capped at 3m, " +
-		"--max-time 20m) spends ~14 min in dynamic assessment over ~140 records and hits scan_budget without " +
-		"reporting /rest/products/search's SQLi, which a module-scoped scan of that URL finds in seconds"},
 	"contract/fingerprint-stack-confidence": {why: "`run fingerprint -j` prints fingerprint.stacks[].confidence " +
 		"as a string (\"high\"); the published schema says integer, so the document fails `vigolium schema` validation"},
 	"probe/all-dead-is-ok": {why: "a probe-only run skips preflight, so a sweep where no target answered exits 0 " +
