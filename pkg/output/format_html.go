@@ -2,10 +2,8 @@ package output
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"html/template"
 	"io"
 	"maps"
 	"os"
@@ -97,18 +95,6 @@ func (t ReportTrimInfo) Summary() string {
 	return s
 }
 
-// HTMLReportData is the template data passed to template.html.
-type HTMLReportData struct {
-	Title           string
-	GeneratedAt     string
-	ScanDuration    string
-	ScanTarget      string
-	VigoliumVersion string
-	ReportSharedURL string
-	DataExpected    string
-	ResultsJSON     template.JS
-}
-
 // resolveReportSharedURL returns meta.ReportSharedURL when set, falling back to
 // the VIGOLIUM_REPORT_SHARED_URL environment variable. The React template
 // substitutes its own default when the value is empty.
@@ -195,75 +181,17 @@ func patchReportTail(tail string) string {
 // to "Vigolium Scan Report".
 //
 // Each item should be a ready-to-marshal envelope (e.g. struct with
-// Type and Data fields). Items are streamed one at a time to keep
-// memory usage constant regardless of result set size.
+// Type and Data fields). It is GenerateHTMLReportStreaming over a
+// slice the caller already holds.
 func GenerateHTMLReport(items []any, outputPath string, meta HTMLReportMeta) error {
-	title := meta.Title
-	if title == "" {
-		title = "Vigolium Scan Report"
-	}
-
-	// Read embedded template
-	tmplBytes, err := public.StaticFS.ReadFile("static-reports/template.html")
-	if err != nil {
-		return err
-	}
-
-	// Split template at the {{.ResultsJSON}} marker so we can stream
-	// JSON rows directly instead of holding the entire array in memory.
-	const marker = "{{.ResultsJSON}}"
-	tmplStr := string(tmplBytes)
-	parts := strings.SplitN(tmplStr, marker, 2)
-
-	if len(parts) != 2 {
-		// Marker not found — fall back to monolithic marshal
-		return generateHTMLReportLegacy(items, outputPath, meta, tmplStr)
-	}
-
-	// Create output file with buffered writer
-	f, err := os.Create(outputPath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	w := bufio.NewWriter(f)
-
-	// Replace placeholders in the "before" portion with simple string
-	// substitution. We avoid template.Parse because the bundled JS in the
-	// template contains sequences (e.g. "{{") that break both html/template
-	// and text/template parsers.
-	generatedAt := meta.GeneratedAt
-	if generatedAt == "" {
-		generatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	}
-	// fillReportHead also sets the data-expected sentinel, signalling to the
-	// viewer that real data WAS generated. If the data array below is too large
-	// for the browser to parse, that <script> throws and leaves
-	// window.__VIGOLIUM_REPORT__ undefined — the sentinel lets the viewer show a
-	// "failed to load" error instead of silently rendering its demo data.
-	before := fillReportHead(parts[0], title, generatedAt, meta)
-	if _, err := w.WriteString(before); err != nil {
-		return err
-	}
-
-	// Stream the JSON array, trimming bulky/binary HTTP bodies out of
-	// http_record items so the embedded payload stays small enough for a browser
-	// to parse. The JSONL export path does NOT trim — it keeps full fidelity.
-	var stats reportTrimStats
-	if err := writeReportItems(w, items, &stats, meta); err != nil {
-		return err
-	}
-
-	// Write the "after" portion (no placeholders to substitute)
-	if _, err := w.WriteString(patchReportTail(parts[1])); err != nil {
-		return err
-	}
-
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	emitReportTrim(stats, meta.OnTrim)
-	return nil
+	return GenerateHTMLReportStreaming(func(emit func(any) error) error {
+		for _, item := range items {
+			if err := emit(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, outputPath, meta)
 }
 
 // ReportItemProducer streams export envelopes to emit, one at a time, in the
@@ -275,8 +203,7 @@ type ReportItemProducer func(emit func(any) error) error
 
 // GenerateHTMLReportStreaming renders the embedded template.html to outputPath
 // by pulling items from produce one at a time, so the full result set never
-// lives in memory. The output is byte-identical to a GenerateHTMLReport call
-// over the same items. The report is written to a temp sibling and atomically
+// lives in memory. The report is written to a temp sibling and atomically
 // renamed into place on success, so a mid-stream error never leaves a
 // half-written report behind.
 func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, meta HTMLReportMeta) error {
@@ -290,24 +217,25 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 		return err
 	}
 
+	// Split at the marker so rows stream straight into the page. Placeholders
+	// are substituted as strings: the template's bundled JS contains "{{", which
+	// neither html/template nor text/template parses.
 	const marker = "{{.ResultsJSON}}"
-	tmplStr := string(tmplBytes)
-	parts := strings.SplitN(tmplStr, marker, 2)
-	if len(parts) != 2 {
-		// Marker missing — fall back to the monolithic path, buffering the
-		// streamed items (rare: only if the bundled template is malformed).
-		var items []any
-		if err := produce(func(item any) error { items = append(items, item); return nil }); err != nil {
-			return err
-		}
-		return generateHTMLReportLegacy(items, outputPath, meta, tmplStr)
+	head, tail, ok := strings.Cut(string(tmplBytes), marker)
+	if !ok {
+		return fmt.Errorf("static-reports/template.html has no %s marker", marker)
 	}
 
 	generatedAt := meta.GeneratedAt
 	if generatedAt == "" {
 		generatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	}
-	before := fillReportHead(parts[0], title, generatedAt, meta)
+	// fillReportHead also sets the data-expected sentinel, signalling to the
+	// viewer that real data WAS generated. If the data array is too large for the
+	// browser to parse, that <script> throws and leaves window.__VIGOLIUM_REPORT__
+	// undefined — the sentinel lets the viewer show a "failed to load" error
+	// instead of silently rendering its demo data.
+	before := fillReportHead(head, title, generatedAt, meta)
 
 	// The writer is bound to the file's buffer once atomicfile opens it.
 	aw := newReportArrayWriter(nil, meta)
@@ -322,7 +250,7 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 		if err := aw.close(); err != nil {
 			return err
 		}
-		_, err := w.WriteString(patchReportTail(parts[1]))
+		_, err := w.WriteString(patchReportTail(tail))
 		return err
 	}
 	if meta.FileMode != 0 {
@@ -334,57 +262,6 @@ func GenerateHTMLReportStreaming(produce ReportItemProducer, outputPath string, 
 		return err
 	}
 	emitReportTrim(aw.stats, meta.OnTrim)
-	return nil
-}
-
-// generateHTMLReportLegacy is the original monolithic approach, used as a
-// fallback when the template doesn't contain the expected marker.
-func generateHTMLReportLegacy(items []any, outputPath string, meta HTMLReportMeta, tmplStr string) error {
-	// Build the array from per-item trimmed JSON (same body capping as the
-	// streaming path) rather than a monolithic json.Marshal(items).
-	var (
-		rowsBuf bytes.Buffer
-		stats   reportTrimStats
-	)
-	if err := writeReportItems(&rowsBuf, items, &stats, meta); err != nil {
-		return err
-	}
-	rowsJSON := rowsBuf.Bytes()
-
-	tmpl, err := template.New("report").Parse(tmplStr)
-	if err != nil {
-		return err
-	}
-
-	f, err := os.Create(outputPath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-
-	title := meta.Title
-	if title == "" {
-		title = "Vigolium Scan Report"
-	}
-
-	generatedAt := meta.GeneratedAt
-	if generatedAt == "" {
-		generatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	}
-
-	if err := tmpl.Execute(f, HTMLReportData{
-		Title:           title,
-		GeneratedAt:     generatedAt,
-		ScanDuration:    meta.ScanDuration,
-		ScanTarget:      meta.ScanTarget,
-		VigoliumVersion: meta.Version,
-		ReportSharedURL: resolveReportSharedURL(meta),
-		DataExpected:    "true",
-		ResultsJSON:     template.JS(rowsJSON),
-	}); err != nil {
-		return err
-	}
-	emitReportTrim(stats, meta.OnTrim)
 	return nil
 }
 
@@ -411,8 +288,7 @@ type reportTrimStats struct {
 	bytesOmitted    int64 // raw body bytes not included in the report
 }
 
-// byteWriter is the common surface of *bufio.Writer (streaming) and
-// *bytes.Buffer (legacy) used by writeReportItems.
+// byteWriter is what reportArrayWriter needs from a *bufio.Writer.
 type byteWriter interface {
 	io.Writer
 	WriteByte(byte) error
@@ -420,9 +296,7 @@ type byteWriter interface {
 
 // reportArrayWriter incrementally writes a JSON array (`[item,item,...]`) of
 // trimmed export items to w, one item at a time, so neither the source items
-// nor the rendered array ever need to be held whole in memory. Both the
-// slice-based writeReportItems and the streaming GenerateHTMLReportStreaming
-// drive it, so the body-trimming and array framing live in one place.
+// nor the rendered array ever need to be held whole in memory.
 type reportArrayWriter struct {
 	w       byteWriter
 	started bool
@@ -546,28 +420,8 @@ func (a *reportArrayWriter) close() error {
 	return a.w.WriteByte(']')
 }
 
-// writeReportItems marshals each item, redacts and trims it, and writes the
-// resulting JSON array (`[item,item,...]`) to w. Shared by the streaming and
-// legacy generators so the redaction and trimming live in one place. The
-// per-report body budget is owned by the array writer; meta carries the
-// redaction settings.
-func writeReportItems(w byteWriter, items []any, stats *reportTrimStats, meta HTMLReportMeta) error {
-	aw := newReportArrayWriter(w, meta)
-	for _, item := range items {
-		if err := aw.add(item); err != nil {
-			return err
-		}
-	}
-	if err := aw.close(); err != nil {
-		return err
-	}
-	*stats = aw.stats
-	return nil
-}
-
 // emitReportTrim routes the body-capping summary to the caller's OnTrim callback
-// when one is set, otherwise falls back to the default inline note. Called at the
-// end of each HTML generator so both delivery paths live in one place.
+// when one is set, otherwise falls back to the default inline note.
 func emitReportTrim(stats reportTrimStats, onTrim func(ReportTrimInfo)) {
 	if onTrim != nil {
 		onTrim(ReportTrimInfo{
