@@ -34,7 +34,7 @@ All notable changes to this project will be documented in this file.
 - Hosts that time out behind a proxy are now quarantined like any other unresponsive host.
 - Discovery of single-page apps no longer runs out of its script limit on guessed names that return the index page, so it finds more real chunks.
 - A `/metrics` page is reported even when one of its numbers contains `404`.
-- `db import` accepts archives made with `tar czf x.tgz .`.
+- `vigolium import` accepts archives made with `tar czf x.tgz .`.
 - `server` shuts down cleanly when it gets SIGTERM right after it reports ready.
 - The fallback browser download no longer prints progress into `-j` output.
 - `POST /api/db/tables/:table/records` with a `null` body answers 400 instead of 500.
