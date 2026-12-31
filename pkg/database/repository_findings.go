@@ -47,7 +47,7 @@ func (r *Repository) SaveFindingInserted(ctx context.Context, event *output.Resu
 		return false, fmt.Errorf("failed to convert finding: %w", err)
 	}
 
-	inserted, err := r.saveFindingTx(ctx, finding, httpRecordUUIDs)
+	inserted, err := r.saveFindingTx(ctx, finding)
 	if err != nil {
 		return false, err
 	}
@@ -123,7 +123,18 @@ func (r *Repository) SaveFindingsBatchResults(ctx context.Context, writes []Find
 // and junction logic is identical in both cases. Returns inserted=true only when
 // a new finding row was written (false on a dedup-append to an existing finding),
 // so callers fire the OnFindingSaved hook exactly once per genuinely new finding.
-func (r *Repository) saveFindingIDB(ctx context.Context, idb bun.IDB, finding *Finding, httpRecordUUIDs []string) (bool, error) {
+func (r *Repository) saveFindingIDB(ctx context.Context, idb bun.IDB, finding *Finding) (bool, error) {
+	inserted, err := r.insertFindingIDB(ctx, idb, finding)
+	if err != nil || inserted {
+		return inserted, err
+	}
+	return false, r.appendRecordsToFinding(ctx, idb, []*Finding{finding})
+}
+
+// insertFindingIDB is the insert half of saveFindingIDB. It returns
+// inserted=false when the finding's (project, hash) already has a row; the
+// caller then owes that row an appendRecordsToFinding.
+func (r *Repository) insertFindingIDB(ctx context.Context, idb bun.IDB, finding *Finding) (bool, error) {
 	// Atomic dedup: INSERT with conflict resolution on finding_hash.
 	// If a duplicate hash exists, the row is silently skipped.
 	if finding.LastSeenAt == nil {
@@ -146,17 +157,17 @@ func (r *Repository) saveFindingIDB(ctx context.Context, idb bun.IDB, finding *F
 		return false, fmt.Errorf("failed to insert finding: %w", err)
 	}
 
-	// If ON CONFLICT fired, no row was inserted — append records and evidence to existing finding
+	// If ON CONFLICT fired, no row was inserted.
 	if finding.FindingHash != "" {
 		if n, _ := res.RowsAffected(); n == 0 {
-			return false, r.appendRecordsToFinding(ctx, idb, finding, httpRecordUUIDs, buildEvidence(finding.Request, finding.Response))
+			return false, nil
 		}
 	}
 
 	// A finding row without its evidence links is a finding whose proof cannot be
 	// resolved, so surface the failure rather than committing a half-written one.
 	// Inside a transaction this rolls the row back with it.
-	if err := r.insertFindingRecords(ctx, idb, finding.ID, httpRecordUUIDs); err != nil {
+	if err := r.insertFindingRecords(ctx, idb, finding.ID, finding.HTTPRecordUUIDs); err != nil {
 		return false, err
 	}
 	if err := recordFindingObservation(ctx, idb, finding.ProjectUUID, finding.ID, finding.FindingHash, finding.ScanUUID); err != nil {
@@ -169,11 +180,11 @@ func (r *Repository) saveFindingIDB(ctx context.Context, idb bun.IDB, finding *F
 // saveFindingTx is saveFindingIDB in its own transaction, for the single-finding
 // paths: the finding row, its evidence links and its observation commit
 // together or not at all.
-func (r *Repository) saveFindingTx(ctx context.Context, finding *Finding, httpRecordUUIDs []string) (bool, error) {
+func (r *Repository) saveFindingTx(ctx context.Context, finding *Finding) (bool, error) {
 	var inserted bool
 	err := r.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		var err error
-		inserted, err = r.saveFindingIDB(ctx, tx, finding, httpRecordUUIDs)
+		inserted, err = r.saveFindingIDB(ctx, tx, finding)
 		return err
 	})
 	if err != nil {
@@ -200,7 +211,7 @@ func (r *Repository) SaveFindingReported(ctx context.Context, finding *Finding) 
 
 	finding.ProjectUUID = defaultProjectUUID(finding.ProjectUUID)
 
-	inserted, err := r.saveFindingTx(ctx, finding, finding.HTTPRecordUUIDs)
+	inserted, err := r.saveFindingTx(ctx, finding)
 	if err != nil {
 		return false, err
 	}
@@ -248,15 +259,33 @@ func (r *Repository) saveFindingsBatchCore(ctx context.Context, findings []*Find
 	}
 
 	err := r.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		// A finding seen on every page of a site repeats throughout the batch.
+		// Each append rewrites the row's whole record list, so repeats are
+		// collected per identity and appended once.
+		type identity struct{ projectUUID, hash string }
+		repeats := make(map[identity][]*Finding)
+		var order []identity
 		for i, f := range findings {
 			if f == nil {
 				continue
 			}
-			inserted, err := r.saveFindingIDB(ctx, tx, f, f.HTTPRecordUUIDs)
+			inserted, err := r.insertFindingIDB(ctx, tx, f)
 			if err != nil {
 				return err
 			}
 			results[i].Inserted = inserted
+			if !inserted {
+				id := identity{f.ProjectUUID, f.FindingHash}
+				if repeats[id] == nil {
+					order = append(order, id)
+				}
+				repeats[id] = append(repeats[id], f)
+			}
+		}
+		for _, id := range order {
+			if err := r.appendRecordsToFinding(ctx, tx, repeats[id]); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -275,7 +304,10 @@ func (r *Repository) saveFindingsBatchCore(ctx context.Context, findings []*Find
 		if f == nil {
 			continue
 		}
-		inserted, e := r.saveFindingTx(ctx, f, f.HTTPRecordUUIDs)
+		// The rolled-back insert left its row id on f. Another writer may own
+		// that id by now, so let the database assign a fresh one.
+		f.ID = 0
+		inserted, e := r.saveFindingTx(ctx, f)
 		results[i].Inserted = inserted
 		results[i].Err = e
 		if inserted {
@@ -336,41 +368,56 @@ func (r *Repository) insertFindingRecords(ctx context.Context, idb bun.IDB, find
 	return nil
 }
 
-// appendRecordsToFinding looks up an existing finding by (project, hash) and appends new
-// record UUIDs and additional evidence (request/response pair) to it. The lookup is
+// appendRecordsToFinding looks up an existing finding by (project, hash) and appends
+// the record UUIDs and evidence (request/response pair) of its re-detections to it.
+// repeats is non-empty, in detection order, and shares one (project, hash); the
+// stored result is the same as appending them one at a time. The lookup is
 // project-scoped so evidence from one project is never merged into another project's
 // finding, even when both share a finding_hash.
 //
 // A re-detection also updates what the later scan says about the issue (see
 // recordRedetectionTx): last_seen_at, the latest severity/confidence/description,
 // and a `fixed` finding reopens.
-func (r *Repository) appendRecordsToFinding(ctx context.Context, idb bun.IDB, latest *Finding, newUUIDs []string, evidence string) error {
-	projectUUID, findingHash, scanUUID := latest.ProjectUUID, latest.FindingHash, latest.ScanUUID
+func (r *Repository) appendRecordsToFinding(ctx context.Context, idb bun.IDB, repeats []*Finding) error {
+	latest := foldRedetections(repeats)
+	projectUUID, findingHash := latest.ProjectUUID, latest.FindingHash
 	// Only fetch the (potentially large) request/response bodies when there's
 	// evidence to append — they're needed solely to dedup against the survivor's
 	// own primary pair below.
+	hasEvidence := slices.ContainsFunc(repeats, func(f *Finding) bool {
+		return f.Request != "" || f.Response != ""
+	})
 	existing := &Finding{}
 	sel := idb.NewSelect().Model(existing).
 		Column("id", "http_record_uuids", "additional_evidence", "status").
 		Where("project_uuid = ?", defaultProjectUUID(projectUUID)).
 		Where("finding_hash = ?", findingHash)
-	if evidence != "" {
+	if hasEvidence {
 		sel = sel.Column("request", "response")
 	}
 	if err := sel.Scan(ctx); err != nil {
 		return fmt.Errorf("failed to look up existing finding: %w", err)
 	}
 
-	if err := r.insertFindingRecords(ctx, idb, existing.ID, newUUIDs); err != nil {
-		return err
+	// An import can carry every repeat of a finding in one batch, so bound the
+	// size of each junction insert.
+	for uuids := range slices.Chunk(latest.HTTPRecordUUIDs, 500) {
+		if err := r.insertFindingRecords(ctx, idb, existing.ID, uuids); err != nil {
+			return err
+		}
 	}
 	// A re-detection is an observation too: without it a finding first seen by
 	// an earlier scan would look absent from every later scan that found it again.
-	if err := recordFindingObservation(ctx, idb, projectUUID, existing.ID, findingHash, scanUUID); err != nil {
-		return err
+	for i, f := range repeats {
+		if i > 0 && f.ScanUUID == repeats[i-1].ScanUUID {
+			continue
+		}
+		if err := recordFindingObservation(ctx, idb, projectUUID, existing.ID, findingHash, f.ScanUUID); err != nil {
+			return err
+		}
 	}
 
-	merged := mergeUniqueStrings(existing.HTTPRecordUUIDs, newUUIDs)
+	merged := mergeUniqueStrings(existing.HTTPRecordUUIDs, latest.HTTPRecordUUIDs)
 	q, reopened := recordRedetectionTx(idb, existing.ID, existing.Status, latest)
 	q = q.Set("http_record_uuids = ?", merged)
 	if reopened != nil {
@@ -386,8 +433,8 @@ func (r *Repository) appendRecordsToFinding(ctx context.Context, idb bun.IDB, la
 	// report. Bumping scan_uuid to the re-detecting scan keeps the finding
 	// attributed to the run that actually saw it. Skipped when the re-detection
 	// carries no scan id (e.g. an out-of-band import).
-	if scanUUID != "" {
-		q = q.Set("scan_uuid = ?", scanUUID)
+	if latest.ScanUUID != "" {
+		q = q.Set("scan_uuid = ?", latest.ScanUUID)
 	}
 
 	// Skip evidence that just duplicates the survivor's own primary
@@ -398,9 +445,16 @@ func (r *Repository) appendRecordsToFinding(ctx context.Context, idb bun.IDB, la
 	// still costs a concat of the survivor's whole primary pair plus a hash of
 	// every retained pair — on a finding re-detected thousands of times across a
 	// large host, all to produce a list that cannot change.
-	if evidence != "" && len(existing.AdditionalEvidence) < maxAdditionalEvidence {
+	if hasEvidence && len(existing.AdditionalEvidence) < maxAdditionalEvidence {
 		primary := buildEvidence(existing.Request, existing.Response)
-		if updated := appendUniqueEvidence(existing.AdditionalEvidence, primary, evidence); len(updated) > len(existing.AdditionalEvidence) {
+		updated := existing.AdditionalEvidence
+		for _, f := range repeats {
+			if len(updated) >= maxAdditionalEvidence {
+				break
+			}
+			updated = appendUniqueEvidence(updated, primary, buildEvidence(f.Request, f.Response))
+		}
+		if len(updated) > len(existing.AdditionalEvidence) {
 			q = q.Set("additional_evidence = ?", updated)
 		}
 	}
@@ -409,6 +463,40 @@ func (r *Repository) appendRecordsToFinding(ctx context.Context, idb bun.IDB, la
 		return fmt.Errorf("failed to update finding record UUIDs: %w", err)
 	}
 	return nil
+}
+
+// foldRedetections reduces repeats of one finding to the single re-detection
+// that leaves the row as applying them in order would: the union of their
+// records, and for each field recordRedetectionTx writes the last repeat that
+// states it. Keep the two in step.
+func foldRedetections(repeats []*Finding) *Finding {
+	if len(repeats) == 1 {
+		return repeats[0]
+	}
+	out := &Finding{ProjectUUID: repeats[0].ProjectUUID, FindingHash: repeats[0].FindingHash}
+	for _, f := range repeats {
+		out.HTTPRecordUUIDs = append(out.HTTPRecordUUIDs, f.HTTPRecordUUIDs...)
+		if f.ScanUUID != "" {
+			out.ScanUUID = f.ScanUUID
+		}
+		if f.Severity != "" {
+			// The claim travels with the severity it qualifies.
+			out.Severity, out.ClaimedSeverity = f.Severity, f.ClaimedSeverity
+		}
+		if f.Confidence != "" {
+			out.Confidence = f.Confidence
+		}
+		if f.Description != "" {
+			out.Description = f.Description
+		}
+		if f.VulnClass != "" {
+			out.VulnClass = f.VulnClass
+		}
+		if f.Proof != nil {
+			out.Proof = f.Proof
+		}
+	}
+	return out
 }
 
 // GetFindingByID retrieves a single finding by numeric ID.

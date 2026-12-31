@@ -3,9 +3,11 @@ package atomicfile
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -213,5 +215,182 @@ func TestSweepStaleToleratesAMissingDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the sweep must not create the directory (err=%v)", err)
+	}
+}
+
+// countListings counts directory listings made by writes for the rest of the test.
+func countListings(t *testing.T) *int {
+	t.Helper()
+	n := 0
+	prev := listNames
+	listNames = func(dir string) ([]string, error) {
+		n++
+		return prev(dir)
+	}
+	t.Cleanup(func() { listNames = prev })
+	return &n
+}
+
+// seedStaging creates a staging-shaped file aged by age.
+func seedStaging(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ageFile(t, path, age)
+}
+
+func ageFile(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	at := time.Now().Add(-age)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// Listing the directory once per new file made filling one directory quadratic.
+func TestWritesListADirectoryOnce(t *testing.T) {
+	listings := countListings(t)
+	dir := t.TempDir()
+	for i := range 200 {
+		if err := WriteBytes(filepath.Join(dir, fmt.Sprintf("%04d.req", i)), []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *listings != 1 {
+		t.Errorf("200 new files in one directory took %d listings, want 1", *listings)
+	}
+}
+
+// One listing has to serve every destination: litter is still collected when
+// its own name comes up, not only for the file that triggered the listing.
+func TestSweepCoversEveryDestinationFromOneListing(t *testing.T) {
+	listings := countListings(t)
+	dir := t.TempDir()
+	stale := StaleAge + time.Hour
+	first := filepath.Join(dir, ".0001.req.deadbeef.tmp")
+	second := filepath.Join(dir, ".0002.req.deadbeef.tmp")
+	unwritten := filepath.Join(dir, ".0003.req.deadbeef.tmp")
+	young := filepath.Join(dir, ".0002.req.cafebabe.tmp")
+	for _, p := range []string{first, second, unwritten} {
+		seedStaging(t, p, stale)
+	}
+	seedStaging(t, young, time.Minute)
+
+	write := func(name string) {
+		t.Helper()
+		if err := WriteBytes(filepath.Join(dir, name), []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("0001.req")
+	if exists(first) || !exists(second) {
+		t.Errorf("after 0001.req: first exists=%v (want false), second exists=%v (want true)", exists(first), exists(second))
+	}
+	write("0002.req")
+	if exists(second) || !exists(young) || !exists(unwritten) {
+		t.Errorf("after 0002.req: second=%v (want false), young=%v, unwritten=%v (want true)",
+			exists(second), exists(young), exists(unwritten))
+	}
+
+	// Listed while it might have been live, abandoned since: age is judged at
+	// sweep time.
+	ageFile(t, young, stale)
+	write("0002.req")
+	if exists(young) {
+		t.Error("an entry that turned stale after the listing must be collected")
+	}
+	if *listings != 1 {
+		t.Errorf("listings = %d, want 1", *listings)
+	}
+}
+
+// Another process can die after our listing. Its litter turns stale no sooner
+// than the listing does, so the redone listing finds it.
+func TestSweepListsAgainAfterStaleAge(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteBytes(filepath.Join(dir, "a"), []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	late := filepath.Join(dir, ".b.deadbeef.tmp")
+	seedStaging(t, late, StaleAge+time.Minute)
+	d := litterFor(dir)
+	d.mu.Lock()
+	d.listedAt = d.listedAt.Add(-StaleAge - time.Hour)
+	d.mu.Unlock()
+
+	if err := WriteBytes(filepath.Join(dir, "b"), []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if exists(late) {
+		t.Error("litter from a process that died after the first listing was never collected")
+	}
+}
+
+// A destination name is matched literally: as a glob, "*" swept every
+// destination's litter and "[x]" missed its own.
+func TestSweepMatchesDestinationLiterally(t *testing.T) {
+	dir := t.TempDir()
+	own := filepath.Join(dir, ".[id].js.deadbeef.tmp")
+	other := filepath.Join(dir, ".i.js.deadbeef.tmp")
+	seedStaging(t, own, StaleAge+time.Hour)
+	seedStaging(t, other, StaleAge+time.Hour)
+	if err := WriteBytes(filepath.Join(dir, "[id].js"), []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if exists(own) || !exists(other) {
+		t.Errorf("own exists=%v (want false), other exists=%v (want true)", exists(own), exists(other))
+	}
+}
+
+func TestTrackedDirectoriesStayBounded(t *testing.T) {
+	for i := range maxTrackedDirs + 100 {
+		litterFor(fmt.Sprintf("/bounded/%d", i))
+	}
+	stagedLitterMu.Lock()
+	defer stagedLitterMu.Unlock()
+	if n := len(stagedLitter); n > maxTrackedDirs {
+		t.Errorf("tracking %d directories, cap is %d", n, maxTrackedDirs)
+	}
+}
+
+// Concurrent writers share one directory's listing; none may lose its own
+// staging file to another's sweep.
+func TestConcurrentWritesShareASweep(t *testing.T) {
+	dir := t.TempDir()
+	corpse := filepath.Join(dir, ".07-007.deadbeef.tmp")
+	seedStaging(t, corpse, StaleAge+time.Hour)
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 25 {
+				if err := WriteBytes(filepath.Join(dir, fmt.Sprintf("%02d-%03d", g, i)), []byte("x")); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 200 || exists(corpse) {
+		t.Errorf("entries = %d (want 200), corpse exists=%v (want false)", len(entries), exists(corpse))
+	}
+}
+
+// BenchmarkWriteNewFiles fills one directory; ns/op should not grow with b.N.
+func BenchmarkWriteNewFiles(b *testing.B) {
+	dir := b.TempDir()
+	for i := 0; b.Loop(); i++ {
+		if err := WriteBytes(filepath.Join(dir, fmt.Sprintf("%07d", i)), []byte("x")); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

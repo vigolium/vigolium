@@ -48,6 +48,13 @@ const bodyCompactionVersion = 1
 // small columns are read at this stage; the blobs are loaded one row at a time.
 const compactMetaPage = 256
 
+// compactCountPage is the page size when nothing is written: a dry run, or
+// counting what a budget left behind. No index serves the metadata read, so
+// every page visits the whole table and sorts every candidate, and small pages
+// make a count quadratic. A pass that writes keeps the small page, so that a
+// record is rewritten soon after its metadata was read.
+const compactCountPage = 64 << 10
+
 // compactCommitEvery is how many compacted rows share one transaction.
 const compactCommitEvery = 32
 
@@ -307,7 +314,7 @@ func (c *compactor) compactUntilBudget(ctx context.Context) error {
 	}()
 
 	for !c.exhausted {
-		page, err := c.nextPage(ctx, c.on(tx))
+		page, err := c.nextPage(ctx, c.on(tx), c.pageSize())
 		if err != nil {
 			return err
 		}
@@ -349,6 +356,14 @@ func (c *compactor) compactUntilBudget(ctx context.Context) error {
 	return commit()
 }
 
+// pageSize is how many candidates compactUntilBudget reads at a time.
+func (c *compactor) pageSize() int {
+	if c.opts.DryRun {
+		return compactCountPage
+	}
+	return compactMetaPage
+}
+
 // rewind moves the cursor back to cand, the last row this pass handled, when
 // it stops part way through a page: the rest of that page is still ahead of the
 // cursor, for a resumed round or for countRemaining.
@@ -384,8 +399,8 @@ func (c *compactor) on(tx *sql.Tx) queryer {
 	return c.db.SQLDB()
 }
 
-// nextPage reads the next page of candidate metadata after the cursor.
-func (c *compactor) nextPage(ctx context.Context, q queryer) ([]compactCandidate, error) {
+// nextPage reads the next pageSize rows of candidate metadata after the cursor.
+func (c *compactor) nextPage(ctx context.Context, q queryer, pageSize int) ([]compactCandidate, error) {
 	where := []string{"(length(raw_response) > ? OR length(raw_request) > ?)"}
 	args := []any{c.opts.BodyOver, c.opts.BodyOver}
 	if c.opts.ProjectUUID != "" {
@@ -408,7 +423,7 @@ func (c *compactor) nextPage(ctx context.Context, q queryer) ([]compactCandidate
 	  WHERE ` + strings.Join(where, " AND ") + `
 	  ORDER BY CAST(sent_at AS TEXT) ASC, uuid ASC
 	  LIMIT ?`
-	args = append(args, compactMetaPage)
+	args = append(args, pageSize)
 
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -441,7 +456,7 @@ func (c *compactor) nextPage(ctx context.Context, q queryer) ([]compactCandidate
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(page) < compactMetaPage {
+	if len(page) < pageSize {
 		c.exhausted = true
 	}
 	if n := len(page); n > 0 {
@@ -531,7 +546,7 @@ func (c *compactor) account(part *CompactedBody) {
 // uncompacted part over the threshold — what a budget left behind.
 func (c *compactor) countRemaining(ctx context.Context) error {
 	for !c.exhausted {
-		page, err := c.nextPage(ctx, c.db.SQLDB())
+		page, err := c.nextPage(ctx, c.db.SQLDB(), compactCountPage)
 		if err != nil {
 			return err
 		}

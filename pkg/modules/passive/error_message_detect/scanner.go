@@ -2,7 +2,6 @@ package error_message_detect
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -10,6 +9,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -19,8 +19,8 @@ type errorSignature struct {
 	severity      severity.Severity
 	confidence    severity.Confidence
 	priority      int
-	primary       []*regexp.Regexp
-	corroborating []*regexp.Regexp
+	primary       []*regexgate.Regexp
+	corroborating []*regexgate.Regexp
 }
 
 var errorSignatures = []errorSignature{
@@ -29,25 +29,25 @@ var errorSignatures = []errorSignature{
 		severity:   severity.Low,
 		confidence: severity.Firm,
 		priority:   5,
-		primary: []*regexp.Regexp{
-			regexp.MustCompile(`(?i)You have an error in your SQL syntax`),
-			regexp.MustCompile(`(?i)\bSQLSTATE(?:\[[0-9A-Z]+\])?`),
-			regexp.MustCompile(`(?i)\bORA-[0-9]{5}\b`),
-			regexp.MustCompile(`(?i)(?:PSQLException|MySqlClient\.|Npgsql\.|SQLiteException|DB2 SQL error|Dynamic SQL Error)`),
-			regexp.MustCompile(`(?i)(?:Unclosed quotation mark|Unknown column|relation ["'][^"']+["'] does not exist)`),
+		primary: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?i)You have an error in your SQL syntax`),
+			regexgate.MustCompile(`(?i)\bSQLSTATE(?:\[[0-9A-Z]+\])?`),
+			regexgate.MustCompile(`(?i)\bORA-[0-9]{5}\b`),
+			regexgate.MustCompile(`(?i)(?:PSQLException|MySqlClient\.|Npgsql\.|SQLiteException|DB2 SQL error|Dynamic SQL Error)`),
+			regexgate.MustCompile(`(?i)(?:Unclosed quotation mark|Unknown column|relation ["'][^"']+["'] does not exist)`),
 			// Node.js / ORM error leaks (Express+Sequelize, NestJS, Strapi, Ghost).
 			// These emit the driver error code and the Sequelize exception class
 			// verbatim rather than the classic MySQL/Oracle phrasings above.
-			regexp.MustCompile(`\bSQLITE_ERROR\b`),
-			regexp.MustCompile(`\bSequelize[A-Za-z]*Error\b`),
-			regexp.MustCompile(`\bsqlite3\.[A-Za-z]*Error\b`),
-			regexp.MustCompile(`(?i)\bunrecognized token:`),
-			regexp.MustCompile(`\bPG::[A-Za-z]+Error\b`),
+			regexgate.MustCompile(`\bSQLITE_ERROR\b`),
+			regexgate.MustCompile(`\bSequelize[A-Za-z]*Error\b`),
+			regexgate.MustCompile(`\bsqlite3\.[A-Za-z]*Error\b`),
+			regexgate.MustCompile(`(?i)\bunrecognized token:`),
+			regexgate.MustCompile(`\bPG::[A-Za-z]+Error\b`),
 		},
-		corroborating: []*regexp.Regexp{
-			regexp.MustCompile(`(?i)\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|query|column|table|relation)\b`),
-			regexp.MustCompile(`(?i)\b(?:syntax|database|driver|statement|constraint)\b`),
-			regexp.MustCompile(`(?i)(?:\.php on line [0-9]+|\.(?:java|cs|rb|py):?[0-9]+)`),
+		corroborating: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?i)\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|query|column|table|relation)\b`),
+			regexgate.MustCompile(`(?i)\b(?:syntax|database|driver|statement|constraint)\b`),
+			regexgate.MustCompile(`(?i)(?:\.php on line [0-9]+|\.(?:java|cs|rb|py):?[0-9]+)`),
 		},
 	},
 	{
@@ -55,14 +55,14 @@ var errorSignatures = []errorSignature{
 		severity:   severity.Info,
 		confidence: severity.Firm,
 		priority:   4,
-		primary: []*regexp.Regexp{
-			regexp.MustCompile(`\bjava\.(?:lang|io|util)\.[A-Za-z0-9_$]*(?:Exception|Error)\b`),
-			regexp.MustCompile(`\borg\.[A-Za-z0-9_.$]+\.(?:Exception|Error)\b`),
+		primary: []*regexgate.Regexp{
+			regexgate.MustCompile(`\bjava\.(?:lang|io|util)\.[A-Za-z0-9_$]*(?:Exception|Error)\b`),
+			regexgate.MustCompile(`\borg\.[A-Za-z0-9_.$]+\.(?:Exception|Error)\b`),
 		},
-		corroborating: []*regexp.Regexp{
-			regexp.MustCompile(`\bat\s+[A-Za-z0-9_.$]+\([^\n)]*\.java:[0-9]+\)`),
-			regexp.MustCompile(`\.java:[0-9]+`),
-			regexp.MustCompile(`(?i)(?:Caused by:|nested exception|Unknown Source)`),
+		corroborating: []*regexgate.Regexp{
+			regexgate.MustCompile(`\bat\s+[A-Za-z0-9_.$]+\([^\n)]*\.java:[0-9]+\)`),
+			regexgate.MustCompile(`\.java:[0-9]+`),
+			regexgate.MustCompile(`(?i)(?:Caused by:|nested exception|Unknown Source)`),
 		},
 	},
 	{
@@ -70,14 +70,14 @@ var errorSignatures = []errorSignature{
 		severity:   severity.Info,
 		confidence: severity.Firm,
 		priority:   4,
-		primary: []*regexp.Regexp{
-			regexp.MustCompile(`(?i)Server Error in (?:'[^']*'|Application)`),
-			regexp.MustCompile(`(?i)(?:System\.[A-Za-z0-9_.]+Exception|Microsoft OLE DB Provider)`),
+		primary: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?i)Server Error in (?:'[^']*'|Application)`),
+			regexgate.MustCompile(`(?i)(?:System\.[A-Za-z0-9_.]+Exception|Microsoft OLE DB Provider)`),
 		},
-		corroborating: []*regexp.Regexp{
-			regexp.MustCompile(`(?i)End of inner exception stack trace`),
-			regexp.MustCompile(`(?i)in [A-Za-z]:\\[^\r\n]+\.cs:line [0-9]+`),
-			regexp.MustCompile(`(?i)at [A-Za-z0-9_.]+\([^\r\n]*\)`),
+		corroborating: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?i)End of inner exception stack trace`),
+			regexgate.MustCompile(`(?i)in [A-Za-z]:\\[^\r\n]+\.cs:line [0-9]+`),
+			regexgate.MustCompile(`(?i)at [A-Za-z0-9_.]+\([^\r\n]*\)`),
 		},
 	},
 	{
@@ -85,15 +85,15 @@ var errorSignatures = []errorSignature{
 		severity:   severity.Low,
 		confidence: severity.Firm,
 		priority:   3,
-		primary: []*regexp.Regexp{
-			regexp.MustCompile(`(?i)\bDEBUG\s*[=:]\s*True\b`),
-			regexp.MustCompile(`(?i)(?:Application-Trace|Routing Error|phpinfo\s*\(|Microsoft \.NET Framework)`),
-			regexp.MustCompile(`(?i)Traceback \(most recent call last\):`),
+		primary: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?i)\bDEBUG\s*[=:]\s*True\b`),
+			regexgate.MustCompile(`(?i)(?:Application-Trace|Routing Error|phpinfo\s*\(|Microsoft \.NET Framework)`),
+			regexgate.MustCompile(`(?i)Traceback \(most recent call last\):`),
 		},
-		corroborating: []*regexp.Regexp{
-			regexp.MustCompile(`(?i)(?:stack trace:|Caused by:|Exception of type|Fatal error:)`),
-			regexp.MustCompile(`(?i)File ["'][^"']+["'], line [0-9]+`),
-			regexp.MustCompile(`(?i)(?:\.php on line [0-9]+|/[A-Za-z0-9_./-]+\.(?:py|rb|go|js|ts):[0-9]+)`),
+		corroborating: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?i)(?:stack trace:|Caused by:|Exception of type|Fatal error:)`),
+			regexgate.MustCompile(`(?i)File ["'][^"']+["'], line [0-9]+`),
+			regexgate.MustCompile(`(?i)(?:\.php on line [0-9]+|/[A-Za-z0-9_./-]+\.(?:py|rb|go|js|ts):[0-9]+)`),
 		},
 	},
 	{
@@ -101,12 +101,12 @@ var errorSignatures = []errorSignature{
 		severity:   severity.Info,
 		confidence: severity.Firm,
 		priority:   2,
-		primary: []*regexp.Regexp{
-			regexp.MustCompile(`\bAH[0-9]{5}:?\b`),
+		primary: []*regexgate.Regexp{
+			regexgate.MustCompile(`\bAH[0-9]{5}:?\b`),
 		},
-		corroborating: []*regexp.Regexp{
-			regexp.MustCompile(`(?i)\b(?:Apache|request|server|configuration|module|limit|proxy)\b`),
-			regexp.MustCompile(`\bmod_[A-Za-z0-9_]+:`),
+		corroborating: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?i)\b(?:Apache|request|server|configuration|module|limit|proxy)\b`),
+			regexgate.MustCompile(`\bmod_[A-Za-z0-9_]+:`),
 		},
 	},
 	{
@@ -114,23 +114,23 @@ var errorSignatures = []errorSignature{
 		severity:   severity.Info,
 		confidence: severity.Firm,
 		priority:   1,
-		primary: []*regexp.Regexp{
-			regexp.MustCompile(`\b(?:TypeError|ReferenceError|NameError|ImportError|IndentationError|UnhandledPromiseRejectionWarning):`),
-			regexp.MustCompile(`(?i)\bFatal error:`),
+		primary: []*regexgate.Regexp{
+			regexgate.MustCompile(`\b(?:TypeError|ReferenceError|NameError|ImportError|IndentationError|UnhandledPromiseRejectionWarning):`),
+			regexgate.MustCompile(`(?i)\bFatal error:`),
 		},
-		corroborating: []*regexp.Regexp{
-			regexp.MustCompile(`(?m)\bat\s+[^\r\n]+\.(?:js|ts|mjs|cjs):[0-9]+(?::[0-9]+)?`),
-			regexp.MustCompile(`(?i)File ["'][^"']+["'], line [0-9]+`),
-			regexp.MustCompile(`(?i)\.(?:php|rb|groovy|scala)\b[^\r\n]*\bline?\s*[0-9]+`),
+		corroborating: []*regexgate.Regexp{
+			regexgate.MustCompile(`(?m)\bat\s+[^\r\n]+\.(?:js|ts|mjs|cjs):[0-9]+(?::[0-9]+)?`),
+			regexgate.MustCompile(`(?i)File ["'][^"']+["'], line [0-9]+`),
+			regexgate.MustCompile(`(?i)\.(?:php|rb|groovy|scala)\b[^\r\n]*\bline?\s*[0-9]+`),
 		},
 	},
 }
 
-var structuredStackTracePatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?s)Traceback \(most recent call last\):.*File "[^"]+", line [0-9]+`),
-	regexp.MustCompile(`(?m)(?:^\s*at\s+[A-Za-z0-9_.$<>]+\([^\n)]*\.(?:java|js|ts|cs):[0-9]+[^\n]*\)\s*$\n?){2,}`),
-	regexp.MustCompile(`(?m)(?:^\s*#\d+\s+/[^\n]+\.php\([0-9]+\):[^\n]+$\n?){2,}`),
-	regexp.MustCompile("(?m)(?:^/[^\\n]+\\.rb:[0-9]+:in `[^']+'$\\n?){2,}"),
+var structuredStackTracePatterns = []*regexgate.Regexp{
+	regexgate.MustCompile(`(?s)Traceback \(most recent call last\):.*File "[^"]+", line [0-9]+`),
+	regexgate.MustCompile(`(?m)(?:^\s*at\s+[A-Za-z0-9_.$<>]+\([^\n)]*\.(?:java|js|ts|cs):[0-9]+[^\n]*\)\s*$\n?){2,}`),
+	regexgate.MustCompile(`(?m)(?:^\s*#\d+\s+/[^\n]+\.php\([0-9]+\):[^\n]+$\n?){2,}`),
+	regexgate.MustCompile("(?m)(?:^/[^\\n]+\\.rb:[0-9]+:in `[^']+'$\\n?){2,}"),
 }
 
 type signatureMatch struct {
@@ -169,8 +169,8 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	if utils.IsMediaAndJSURL(urlx.Path) || ctx.Response() == nil || modkit.IsStaticAssetContentType(ctx.Response().Header("Content-Type")) || modkit.IsEdgeBlockedResponse(ctx.Response()) {
 		return nil, nil
 	}
-	body := ctx.Response().BodyToString()
-	if body == "" || looksLikeStructuredStackTrace(body) {
+	body := ctx.Response().BodyText()
+	if body.String() == "" || looksLikeStructuredStackTrace(body) {
 		// The verbose_error_stacktrace module owns structured multi-frame traces,
 		// preventing duplicate results from the two module families.
 		return nil, nil
@@ -214,12 +214,15 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}}, nil
 }
 
-func bestSignatureMatch(body string, isErrorStatus bool) *signatureMatch {
+func bestSignatureMatch(body regexgate.Text, isErrorStatus bool) *signatureMatch {
 	var best *signatureMatch
 	for _, signature := range errorSignatures {
 		primary := uniquePatternMatches(signature.primary, body)
+		if len(primary) == 0 {
+			continue
+		}
 		corroborating := uniquePatternMatches(signature.corroborating, body)
-		if len(primary) == 0 || len(corroborating) == 0 {
+		if len(corroborating) == 0 {
 			continue
 		}
 		evidence := append(primary, corroborating...)
@@ -236,11 +239,11 @@ func bestSignatureMatch(body string, isErrorStatus bool) *signatureMatch {
 	return best
 }
 
-func uniquePatternMatches(patterns []*regexp.Regexp, body string) []string {
+func uniquePatternMatches(patterns []*regexgate.Regexp, body regexgate.Text) []string {
 	seen := make(map[string]bool)
 	var matches []string
 	for _, pattern := range patterns {
-		match := strings.TrimSpace(pattern.FindString(body))
+		match := strings.TrimSpace(pattern.FindText(body))
 		if match == "" {
 			continue
 		}
@@ -255,9 +258,9 @@ func uniquePatternMatches(patterns []*regexp.Regexp, body string) []string {
 	return matches
 }
 
-func looksLikeStructuredStackTrace(body string) bool {
+func looksLikeStructuredStackTrace(body regexgate.Text) bool {
 	for _, pattern := range structuredStackTracePatterns {
-		if pattern.MatchString(body) {
+		if pattern.MatchText(body) {
 			return true
 		}
 	}

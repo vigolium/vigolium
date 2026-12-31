@@ -418,3 +418,83 @@ func TestCompactBodies_RejectsPostgres(t *testing.T) {
 		t.Fatalf("postgres: %v", err)
 	}
 }
+
+// compactFixture seeds n records with a body over 1 KiB. Insertion order runs
+// against sent_at, and every four records share one sent_at so the uuid
+// tie-break is exercised too.
+func compactFixture(t *testing.T, db *DB, n int) {
+	t.Helper()
+	tx, err := db.SQLDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	raw := append([]byte("HTTP/1.1 200 OK\r\n\r\n"), body(2<<10, 1)...)
+	for i := n - 1; i >= 0; i-- {
+		id := fmt.Sprintf("rec-%06d", i)
+		if _, err := tx.Exec(`INSERT INTO http_records
+			(uuid, project_uuid, scheme, hostname, port, method, path, url, http_version, request_hash, response_content_type, raw_response, sent_at)
+			VALUES (?, ?, 'https', 'h', 443, 'GET', '/a', 'https://h/a', 'HTTP/1.1', ?, 'text/html', ?, ?)`,
+			id, DefaultProjectUUID, id, raw, sentAtText(day0.Add(time.Duration(i/4)*time.Second))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each candidate read visits and sorts the whole table, so a dry run must not
+// need more of them as candidates grow. A pass that writes stays on the small
+// page: it acts on the metadata it read, which must not be old.
+func TestCompactBodies_DryRunReadsCandidatesOnce(t *testing.T) {
+	db, _ := newFileDB(t, "once.sqlite")
+	const n = 4*compactMetaPage + 1
+	compactFixture(t, db, n)
+	opts := CompactOptions{BodyOver: 1 << 10, KeepHead: 16, DryRun: true}
+	c := &compactor{db: db, opts: opts, filter: newCompactFilter(opts), sum: &CompactSummary{}}
+	page, err := c.nextPage(context.Background(), db.SQLDB(), c.pageSize())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != n || !c.exhausted {
+		t.Fatalf("one dry-run read returned %d of %d candidates (exhausted=%v)", len(page), n, c.exhausted)
+	}
+	c.opts.DryRun = false
+	if got := c.pageSize(); got != compactMetaPage {
+		t.Fatalf("a pass that writes reads %d candidates at a time, want %d", got, compactMetaPage)
+	}
+}
+
+// A dry run reads its candidates in one page and a real pass in many; both must
+// select the same records, with and without a budget that stops part way.
+func TestCompactBodies_DryRunMatchesTheRealPassAcrossPages(t *testing.T) {
+	ctx := context.Background()
+	const n = 2*compactMetaPage + 50
+	for _, budgeted := range []bool{false, true} {
+		db, _ := newFileDB(t, "match.sqlite")
+		compactFixture(t, db, n)
+		opts := CompactOptions{BodyOver: 1 << 10, KeepHead: 16, DryRun: true}
+		if budgeted {
+			opts.MaxDBSize = db.liveBytes(ctx) - 300*(2<<10)
+		}
+		dry, err := db.CompactBodies(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dry.RecordsCompacted+dry.Remaining != n || (dry.Remaining > 0) != budgeted {
+			t.Fatalf("budgeted=%v: dry run %+v, want %d records in all", budgeted, dry, n)
+		}
+		opts.DryRun = false
+		wet, err := db.CompactBodies(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wet.RecordsCompacted+wet.Remaining != n {
+			t.Fatalf("budgeted=%v: real pass %+v, want %d records in all", budgeted, wet, n)
+		}
+		if !budgeted && wet.RecordsCompacted != dry.RecordsCompacted {
+			t.Fatalf("real pass compacted %d, dry run said %d", wet.RecordsCompacted, dry.RecordsCompacted)
+		}
+	}
+}

@@ -106,26 +106,39 @@ func RequestBytes(rec *database.HTTPRecord) []byte {
 // parsed once. It returns the status code and the number of body bytes written,
 // for the index entry. A write error is returned alongside the status already
 // determined, so the caller can decide to abort (the one-shot export) or log and
-// continue (the live mirror). Shared by both writers so their on-disk shape and
-// status/body logic can't drift.
+// continue (the live mirror).
+//
+// The files are written plainly, at 0644: dir must belong to a staged tree that
+// is published by one rename of the whole and discarded on error, as the
+// one-shot export's is. Writing into a tree readers can already see is
+// WriteResponseFilesMode's job.
 func WriteResponseFiles(dir, id string, rec *database.HTTPRecord, omitResponse bool) (status int, bodyLen int64, err error) {
-	return WriteResponseFilesMode(dir, id, rec, omitResponse, 0o644)
+	return writeResponseFiles(dir, id, rec, omitResponse, 0o644, os.WriteFile)
 }
 
-// WriteResponseFilesMode is WriteResponseFiles with the file mode named: the
-// one-shot export keeps 0644, the live mirror writes owner-only. Each file is
-// written atomically (temp + rename), so a crash never leaves a truncated one.
+// WriteResponseFilesMode is WriteResponseFiles for a live tree, with the file
+// mode named (the mirror writes owner-only). Each file is written atomically and
+// durably (temp + fsync + rename), so a crash never leaves a truncated one.
 func WriteResponseFilesMode(dir, id string, rec *database.HTTPRecord, omitResponse bool, perm os.FileMode) (status int, bodyLen int64, err error) {
+	return writeResponseFiles(dir, id, rec, omitResponse, perm, writeFileAtomic)
+}
+
+// writeResponseFiles is the body both writers share, so their on-disk shape and
+// status/body logic can't drift; only how a file reaches disk differs.
+func writeResponseFiles(
+	dir, id string, rec *database.HTTPRecord, omitResponse bool, perm os.FileMode,
+	write func(path string, data []byte, perm os.FileMode) error,
+) (status int, bodyLen int64, err error) {
 	if !omitResponse {
 		if resp := rec.ParsedResponse(); resp != nil {
 			status = resp.StatusCode()
 			if head := resp.Head(); len(head) > 0 {
-				if err = writeFileAtomic(filepath.Join(dir, id+".resp.headers"), head, perm); err != nil {
+				if err = write(filepath.Join(dir, id+".resp.headers"), head, perm); err != nil {
 					return status, 0, err
 				}
 			}
 			if body := DecodeBody(resp.Body()); len(body) > 0 {
-				if err = writeFileAtomic(filepath.Join(dir, id+".resp.body"), body, perm); err != nil {
+				if err = write(filepath.Join(dir, id+".resp.body"), body, perm); err != nil {
 					return status, 0, err
 				}
 				bodyLen = int64(len(body))

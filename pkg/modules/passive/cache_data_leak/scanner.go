@@ -11,6 +11,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -29,20 +30,20 @@ var (
 	// loose tokens session/cookies/Authorization — those match sessionStorage,
 	// document.cookie and any fetch that sets an Authorization header, so pairing
 	// them with a framework "getStaticProps" string fired on every bundled site.
-	getStaticPropsDefRe = regexp.MustCompile(`(?:async\s+function|function|export|const|let|var)\s+getStaticProps\b|getStaticProps\s*[:=]`)
-	staticAuthRe        = regexp.MustCompile(`getServerSession\s*\(|getSession\s*\(|\bcookies\s*\(\s*\)|\bheaders\s*\(\s*\)|getToken\s*\(|req\.session`)
+	getStaticPropsDefRe = regexgate.MustCompile(`(?:async\s+function|function|export|const|let|var)\s+getStaticProps\b|getStaticProps\s*[:=]`)
+	staticAuthRe        = regexgate.MustCompile(`getServerSession\s*\(|getSession\s*\(|\bcookies\s*\(\s*\)|\bheaders\s*\(\s*\)|getToken\s*\(|req\.session`)
 
 	// Pattern 2: force-static with auth imports
-	forceStaticRe     = regexp.MustCompile(`dynamic\s*=\s*['"]force-static['"]`)
-	forceStaticAuthRe = regexp.MustCompile(`getSession|auth|currentUser`)
+	forceStaticRe     = regexgate.MustCompile(`dynamic\s*=\s*['"]force-static['"]`)
+	forceStaticAuthRe = regexgate.MustCompile(`getSession|auth|currentUser`)
 
 	// Pattern 3: unstable_cache without user key
-	unstableCacheRe = regexp.MustCompile(`unstable_cache\s*\(`)
+	unstableCacheRe = regexgate.MustCompile(`unstable_cache\s*\(`)
 	cacheUserKeyRe  = regexp.MustCompile(`userId|sessionId|user`)
-	cacheAuthBodyRe = regexp.MustCompile(`session|cookies|auth`)
+	cacheAuthBodyRe = regexgate.MustCompile(`session|cookies|auth`)
 
 	// Pattern 4: Server fetch without no-store
-	fetchWithAuthRe  = regexp.MustCompile(`fetch\s*\([\s\S]{0,200}?(?:Authorization|cookies\(\)|headers\(\))`)
+	fetchWithAuthRe  = regexgate.MustCompile(`fetch\s*\([\s\S]{0,200}?(?:Authorization|cookies\(\)|headers\(\))`)
 	noStoreRe        = regexp.MustCompile(`cache\s*:\s*['"]no-store['"]`)
 	revalidateZeroRe = regexp.MustCompile(`revalidate\s*:\s*0`)
 )
@@ -137,11 +138,12 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	body := ctx.Response().BodyToString()
+	text := ctx.Response().BodyText()
 
 	var issues []cacheIssue
 
 	// Pattern 1: getStaticProps combined with auth patterns
-	if getStaticPropsDefRe.MatchString(body) && staticAuthRe.MatchString(body) {
+	if getStaticPropsDefRe.MatchText(text) && staticAuthRe.MatchText(text) {
 		issues = append(issues, cacheIssue{
 			name:     "Static Generation with Auth Data",
 			desc:     "getStaticProps fetches authentication-scoped data; static pages are shared across all users",
@@ -150,7 +152,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	// Pattern 2: force-static page with auth imports
-	if forceStaticRe.MatchString(body) && forceStaticAuthRe.MatchString(body) {
+	if forceStaticRe.MatchText(text) && forceStaticAuthRe.MatchText(text) {
 		issues = append(issues, cacheIssue{
 			name:     "Force-Static Page with Auth",
 			desc:     "Page is forced to static rendering (dynamic = 'force-static') but imports authentication utilities",
@@ -159,7 +161,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	// Pattern 3: unstable_cache without user-scoped key
-	if loc := unstableCacheRe.FindStringIndex(body); loc != nil {
+	if loc := unstableCacheRe.FindTextIndex(text); loc != nil {
 		// Check a window after the unstable_cache call for key patterns
 		end := loc[1] + 200
 		if end > len(body) {
@@ -168,7 +170,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		cacheContext := body[loc[0]:end]
 
 		hasUserKey := cacheUserKeyRe.MatchString(cacheContext)
-		hasAuthBody := cacheAuthBodyRe.MatchString(body)
+		hasAuthBody := cacheAuthBodyRe.MatchText(text)
 
 		if !hasUserKey && hasAuthBody {
 			issues = append(issues, cacheIssue{
@@ -181,7 +183,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 
 	// Pattern 4: Server fetch with auth but without no-store
 	// Only applies to server components (no "use client" directive)
-	if !jsframework.UseClientDirectiveRe.MatchString(body) && fetchWithAuthRe.MatchString(body) {
+	if fetchWithAuthRe.MatchText(text) && !jsframework.UseClientDirectiveRe.MatchString(body) {
 		if !noStoreRe.MatchString(body) && !revalidateZeroRe.MatchString(body) {
 			issues = append(issues, cacheIssue{
 				name:     "Server Fetch Without no-store",

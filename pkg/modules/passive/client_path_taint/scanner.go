@@ -16,7 +16,6 @@ package client_path_taint
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -26,6 +25,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/infra/csptflow"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
@@ -40,8 +40,8 @@ const TechTagCSPTCandidate = csptflow.TechTagCSPTCandidate
 // analyzer then decides whether they are actually connected. (Passive-only — the
 // active confirmer works from the tech tag, not a raw-JS gate.)
 var (
-	gateSourceRe = regexp.MustCompile(`(?i)(location\.(search|hash|pathname|href)|URLSearchParams|document\.(URL|documentURI))`)
-	gateSinkRe   = regexp.MustCompile(`(?i)(fetch\s*\(|XMLHttpRequest|\.open\s*\(|axios|\$\.ajax|\.ajax\s*\()`)
+	gateSourceRe = regexgate.MustCompile(`(?i)(location\.(search|hash|pathname|href)|URLSearchParams|document\.(URL|documentURI))`)
+	gateSinkRe   = regexgate.MustCompile(`(?i)(fetch\s*\(|XMLHttpRequest|\.open\s*\(|axios|\$\.ajax|\.ajax\s*\()`)
 )
 
 // Candidate is a selected CSPT request-path taint flow.
@@ -109,7 +109,11 @@ func (m *Module) ScanPerRequestContext(runCtx context.Context, ctx *httpmsg.Http
 	}
 
 	js := csptflow.ExtractJS(ctx, urlx)
-	if js == "" || !gateSourceRe.MatchString(js) || !gateSinkRe.MatchString(js) {
+	if js == "" {
+		return nil, nil
+	}
+	gateText := regexgate.NewText(js)
+	if !gateSourceRe.MatchText(gateText) || !gateSinkRe.MatchText(gateText) {
 		return nil, nil
 	}
 

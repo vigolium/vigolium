@@ -710,6 +710,10 @@ type CallStats struct {
 	// sending. Kept apart from Refused: a budget refusal must not release
 	// run-once host claims, it only makes the call's negative inconclusive.
 	BudgetRefused atomic.Int64
+	// Distress counts attempts of this call the host answered with a 429, a 503
+	// or a WAF block, or not at all, including those a retry then recovered. A
+	// module that runs its own probes side by side stops doing so on the first.
+	Distress atomic.Int64
 }
 
 // noteCallError counts a transient send failure on this requester's stats.
@@ -1653,6 +1657,20 @@ func (r *Requester) sendBaselineProbe(ctx context.Context, host string, opts Opt
 	return nil
 }
 
+// HostConcurrency is how many requests the host limiter currently lets run
+// against host at once: its live verdict where hosts are paced individually,
+// else the configured per-host cap. 0 without a limiter. A module that fans its
+// own probes out sizes itself with it instead of queueing on the limiter.
+func (r *Requester) HostConcurrency(host string) int {
+	if r == nil || r.services == nil || r.services.HostLimiter == nil {
+		return 0
+	}
+	if limit, _ := r.services.HostLimiter.CurrentLimit(host); limit > 0 {
+		return limit
+	}
+	return r.services.HostLimiter.CeilingPerHost()
+}
+
 // persistentlyThrottled reports a host that has answered several throttles
 // in a row: retrying transparently would only multiply its 429s.
 func (r *Requester) persistentlyThrottled(host string) bool {
@@ -1897,6 +1915,9 @@ func classifyWAFBlock(resp *httpUtils.ResponseChain) *waf.BlockResult {
 // on a throttle. It runs only on the executeDirectly path, so a clusterer cache
 // hit (no network request) correctly produces no feedback.
 func (r *Requester) reportHostFeedback(host string, o ratelimit.FeedbackOutcome) {
+	if o.Err != nil || o.WAFBlocked || o.Status == 429 || o.Status == 503 {
+		r.noteStat(func(c *CallStats) { c.Distress.Add(1) })
+	}
 	if host == "" || r.services.HostLimiter == nil {
 		return
 	}
