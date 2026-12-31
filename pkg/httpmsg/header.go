@@ -10,11 +10,6 @@ type HttpHeader struct {
 	Value string
 }
 
-// NewHttpHeader creates a new HttpHeader with the given name and value.
-func NewHttpHeader(name, value string) HttpHeader {
-	return HttpHeader{Name: name, Value: value}
-}
-
 // ParseHttpHeader parses a header line in "Name: Value" format.
 // Returns empty HttpHeader if the line is invalid.
 func ParseHttpHeader(line string) HttpHeader {
@@ -50,60 +45,6 @@ func FindHttpHeader(headers []HttpHeader, name string) (string, bool) {
 func HttpHeadersContain(headers []HttpHeader, name string) bool {
 	_, found := FindHttpHeader(headers, name)
 	return found
-}
-
-// SetHttpHeader returns a new headers slice with the header added or updated.
-// If a header with the same name exists, it will be replaced.
-func SetHttpHeader(headers []HttpHeader, name, value string) []HttpHeader {
-	result := make([]HttpHeader, 0, len(headers)+1)
-	found := false
-
-	for _, h := range headers {
-		if strings.EqualFold(h.Name, name) {
-			result = append(result, HttpHeader{Name: name, Value: value})
-			found = true
-		} else {
-			result = append(result, h)
-		}
-	}
-
-	if !found {
-		result = append(result, HttpHeader{Name: name, Value: value})
-	}
-
-	return result
-}
-
-// AppendHttpHeader returns a new headers slice with the header appended.
-// Does not check for duplicates - adds unconditionally.
-func AppendHttpHeader(headers []HttpHeader, name, value string) []HttpHeader {
-	result := make([]HttpHeader, len(headers)+1)
-	copy(result, headers)
-	result[len(headers)] = HttpHeader{Name: name, Value: value}
-	return result
-}
-
-// RemoveHttpHeader returns a new headers slice with all headers of the given name removed.
-func RemoveHttpHeader(headers []HttpHeader, name string) []HttpHeader {
-	result := make([]HttpHeader, 0, len(headers))
-
-	for _, h := range headers {
-		if !strings.EqualFold(h.Name, name) {
-			result = append(result, h)
-		}
-	}
-
-	return result
-}
-
-// CloneHttpHeaders creates a deep copy of the headers slice.
-func CloneHttpHeaders(headers []HttpHeader) []HttpHeader {
-	if headers == nil {
-		return nil
-	}
-	result := make([]HttpHeader, len(headers))
-	copy(result, headers)
-	return result
 }
 
 // ParseHeadersFromStrings converts a slice of header strings to HttpHeader slice.

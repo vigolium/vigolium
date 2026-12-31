@@ -6,7 +6,7 @@ package httpmsg
 // - ParameterInsertionPoint: Parameter-aware insertion point with encoding
 // - EncodedInsertionPoint: Insertion point with custom encoder support
 // - NestedInsertionPoint: Multi-layer encoding for nested parameters
-// - Batch operations: BuildRequestWithPayloads, BuildRequestWithSamePayload
+// - Batch operations: BuildRequestWithPayloads
 
 import (
 	"bytes"
@@ -714,20 +714,6 @@ func NewNestedInsertionPoint(request []byte, parentParam, childParam InsertionPo
 	}
 }
 
-// NewNestedInsertionPointFromIP creates a nested insertion point where the parent is another nested IP.
-func NewNestedInsertionPointFromIP(request []byte, parentNested *NestedInsertionPoint, childParam InsertionPoint) *NestedInsertionPoint {
-	requestCopy := make([]byte, len(request))
-	copy(requestCopy, request)
-
-	return &NestedInsertionPoint{
-		parentParam:  parentNested.childParam,
-		parentNested: parentNested,
-		childParam:   childParam,
-		buildState:   0,
-		baseRequest:  requestCopy,
-	}
-}
-
 // newNestedInsertionPointShared creates a NestedInsertionPoint using a shared
 // base request reference instead of cloning.
 func newNestedInsertionPointShared(shared *sharedBaseRequest, parentParam, childParam InsertionPoint) *NestedInsertionPoint {
@@ -814,25 +800,6 @@ func (n *NestedInsertionPoint) SetBuildState(state int) {
 // BuildState returns the current build state.
 func (n *NestedInsertionPoint) BuildState() int {
 	return n.buildState
-}
-
-// UnwrapChain unwraps a nested insertion point chain to find the root parent.
-func UnwrapChain(ip InsertionPoint) InsertionPoint {
-	current := ip
-
-	for {
-		if nested, ok := current.(*NestedInsertionPoint); ok {
-			if nested.parentNested != nil {
-				current = UnwrapChain(nested.parentNested)
-			} else {
-				current = nested.parentParam
-			}
-		} else {
-			break
-		}
-	}
-
-	return current
 }
 
 // ==================== BATCH OPERATIONS ====================
@@ -1236,13 +1203,4 @@ func rebuildNestedRequest(currentRequest []byte, nestedIP *NestedInsertionPoint,
 	})
 
 	return result, mergedDeltas
-}
-
-// BuildRequestWithSamePayload injects the same payload into all insertion points.
-func BuildRequestWithSamePayload(request []byte, insertionPoints []InsertionPoint, payload []byte) ([][]byte, error) {
-	payloads := make(PayloadMap, len(insertionPoints))
-	for _, ip := range insertionPoints {
-		payloads[ip] = payload
-	}
-	return BuildRequestWithPayloads(request, payloads)
 }

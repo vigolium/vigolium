@@ -6,20 +6,9 @@ package httpmsg
 // parameter values (e.g., JSON embedded in URL params, Base64-encoded data).
 
 import (
-	"bytes"
 	"net/url"
 	"strings"
 )
-
-// DiscoverNestedInsertionPoints analyzes parameters for nested structures and creates
-// nested insertion points by reusing existing parsers.
-//
-// Prefer discoverNestedInsertionPointsShared when a *sharedBaseRequest is already
-// in hand; this entry point exists for callers holding only raw bytes and simply
-// wraps them.
-func DiscoverNestedInsertionPoints(request []byte, params []*Param) []*NestedInsertionPoint {
-	return discoverNestedInsertionPointsShared(newSharedBaseRequest(bytes.Clone(request)), params)
-}
 
 // discoverNestedInsertionPointsShared creates nested insertion points for every
 // parameter whose value is itself a structured document, reusing one shared base

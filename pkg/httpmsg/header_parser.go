@@ -111,42 +111,6 @@ func FindLineEnd(data []byte, start, end int) int {
 	return end
 }
 
-// SkipLineTerminator advances position past line ending.
-// Helper function for header parsing.
-//
-// Parameters:
-//   - data: Byte slice
-//   - pos: Current position (at CR or LF)
-//   - end: End boundary
-//
-// Returns:
-//   - New position after line terminator
-//
-// Logic:
-//   - If at CRLF (\r\n), skip 2 bytes
-//   - If at LF (\n) alone, skip 1 byte
-//   - If at CR (\r) alone, skip 1 byte
-func SkipLineTerminator(data []byte, pos, end int) int {
-	if pos >= end {
-		return pos
-	}
-
-	// Check for CRLF (2 bytes)
-	if data[pos] == CR {
-		if pos+1 < end && data[pos+1] == LF {
-			return pos + 2 // Skip CRLF
-		}
-		return pos + 1 // Skip CR alone
-	}
-
-	// Check for LF (1 byte)
-	if data[pos] == LF {
-		return pos + 1
-	}
-
-	return pos
-}
-
 // GetHeader retrieves header value by name (case-insensitive).
 //
 // Parameters:

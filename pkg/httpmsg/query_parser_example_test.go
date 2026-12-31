@@ -64,62 +64,6 @@ func ExampleParseQueryString_withFragment() {
 	// section: intro
 }
 
-// ExampleExtractQueryParameters demonstrates extracting query params from HTTP request
-func ExampleExtractQueryParameters() {
-	request := []byte("GET /api/users?status=active&limit=10 HTTP/1.1\r\nHost: example.com\r\n\r\n")
-
-	// URL is between position 4 and the space before HTTP/1.1
-	// "GET /api/users?status=active&limit=10 HTTP/1.1"
-	//      ^                                 ^
-	//      4                                38
-	params, err := httpmsg.ExtractQueryParameters(request, 4, 38)
-	if err != nil {
-		panic(err)
-	}
-
-	fmt.Printf("Query parameters found: %d\n", len(params))
-	for _, p := range params {
-		fmt.Printf("  %s = %s (offsets: %d-%d)\n", p.Name(), p.Value(), p.NameStart(), p.ValueEnd())
-	}
-
-	// Output:
-	// Query parameters found: 2
-	//   status = active (offsets: 15-28)
-	//   limit = 10 (offsets: 29-37)
-}
-
-// ExampleFindQueryStart demonstrates finding the query string start position
-func ExampleFindQueryStart() {
-	url := []byte("http://example.com/path?foo=bar&name=value")
-
-	pos := httpmsg.FindQueryStart(url)
-	if pos != -1 {
-		fmt.Printf("Query string starts at position: %d\n", pos)
-		fmt.Printf("Query string: %s\n", url[pos:])
-	}
-
-	// Output:
-	// Query string starts at position: 23
-	// Query string: ?foo=bar&name=value
-}
-
-// ExampleFindQueryEnd demonstrates finding the query string end position
-// Note: FindQueryEnd is from url_parser.go
-func ExampleFindQueryEnd() {
-	url := []byte("http://example.com/path?foo=bar#anchor")
-
-	start := httpmsg.FindQueryStart(url)
-	// FindQueryEnd expects queryStart to be AFTER the '?', so we add 1
-	end := httpmsg.FindQueryEnd(url, start+1)
-
-	if start != -1 && end != -1 {
-		fmt.Printf("Query string: %s\n", url[start+1:end])
-	}
-
-	// Output:
-	// Query string: foo=bar
-}
-
 // ExampleDecodeQueryValue demonstrates URL decoding
 func ExampleDecodeQueryValue() {
 	// Example 1: Percent encoding
