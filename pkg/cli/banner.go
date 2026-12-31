@@ -99,6 +99,7 @@ func printRootBanner(cmd *cobra.Command) {
 // decide something that cannot corrupt anything.
 var bannerFreeCommands = map[string]bool{
 	"help":       true,
+	"man":        true,
 	"completion": true,
 	"bash":       true,
 	"zsh":        true,

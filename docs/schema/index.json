@@ -270,6 +270,12 @@
     "description": "Native and agentic scan sessions with liveness (effective_status, stale, last_write_at); --reap adds reaped and status_files_removed."
   },
   {
+    "name": "man",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One command's page: its description, flags, examples, and every subcommand below it with its examples."
+  },
+  {
     "name": "match-not-found",
     "kind": "command",
     "envelope_kind": "read",
@@ -474,6 +480,12 @@
     "description": "The server stopped (SIGTERM, sent only when /health answered with the recorded pid), and whether it exited in time."
   },
   {
+    "name": "skills context",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "The text the session-start hook adds to an agent's context."
+  },
+  {
     "name": "skills get",
     "kind": "command",
     "envelope_kind": "read",
@@ -484,6 +496,30 @@
     "kind": "command",
     "envelope_kind": "mutation",
     "description": "One item per skill bundle: where it went, the state found (status) and the state left (status_after)."
+  },
+  {
+    "name": "skills remove",
+    "kind": "command",
+    "envelope_kind": "mutation",
+    "description": "One item per agent: the skill and hook states found (status) and left (status_after)."
+  },
+  {
+    "name": "skills setup",
+    "kind": "command",
+    "envelope_kind": "mutation",
+    "description": "One item per agent: the skill and hook states found (status) and left (status_after)."
+  },
+  {
+    "name": "skills show",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "The guide in content, references under --full; one item per reference with --ref, or per file with --list-refs."
+  },
+  {
+    "name": "skills status",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One item per agent and scope: whether the skill and the session-start hook are installed and current."
   },
   {
     "name": "skills uninstall",

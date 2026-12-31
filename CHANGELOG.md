@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `vigolium skills setup`, `status`, `remove` and `show` set up Claude Code and Codex with a skill that reads its guide from the CLI and a session-start hook that gives the agent the current database, project, scope and running scans. `skills install`, `uninstall`, `get` and `list` still work.
+- `vigolium man [command]` prints a command's full page: every example, and each subcommand with its examples. `-j` prints it as data.
+
+### Changed
+
+- `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
+- `-h` prints at most 10 examples and points to `vigolium man` for the rest.
+- `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.
+
 ## [v0.6.2] - 2026-12-31
 
 ### Changed

@@ -41,7 +41,7 @@ vigolium traffic -j --host target.example --compact      # browse stored request
 
 `vigolium <command> -h` is authoritative for the installed version. If
 `vigolium doctor -j` reports this skill as `stale`, the binary is newer than
-these notes: trust `-h` and run `vigolium skills install --force`.
+these notes: trust `-h` and run `vigolium skills setup`.
 
 ## Contract
 
@@ -296,5 +296,5 @@ vigolium <command> -h                       # authoritative flags for this versi
 vigolium schema command finding             # JSON Schema of a -j document (also: event, error)
 vigolium --full-example                     # worked examples by section
 vigolium doctor -j                          # readiness: binaries, provider, templates, skill
-vigolium skills get vigolium-scanner --ref recipes  # one reference (--list-refs: sizes)
+vigolium skills show --ref recipes  # one reference (--list-refs: sizes)
 ```

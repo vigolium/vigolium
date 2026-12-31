@@ -765,14 +765,16 @@ var doctorExamples = FormatExamples(
 )
 
 var skillsExamples = FormatExamples(
-	"# List the skill bundles shipped with this binary",
-	"vigolium skills",
-	"# Read a skill's full content, references included",
-	"vigolium skills get vigolium-scanner --full",
-	"# Install the default skill into ./.claude/skills/",
-	"vigolium skills install",
-	"# Install every skill globally for Codex",
-	"vigolium skills install --all --agent codex --scope global",
+	"# Set up every agent found on this machine",
+	"vigolium skills setup",
+	"# Only Claude Code, for the current project",
+	"vigolium skills setup claude --scope project",
+	"# What is installed, and whether it is current",
+	"vigolium skills status",
+	"# Read the guide the skill gives agents",
+	"vigolium skills show",
+	"# Undo it",
+	"vigolium skills remove",
 )
 
 var skillsListExamples = FormatExamples(
