@@ -212,6 +212,8 @@ func TestDocExamplesRun(t *testing.T) {
 	require.NoError(t, copyTree(filepath.Join(fx.tmpl, "db.sqlite"), db))
 	work := filepath.Join(dir, "cwd") // where an example's -o lands
 	require.NoError(t, os.MkdirAll(work, 0o755))
+	// The target list the recon guide builds before it scans.
+	require.NoError(t, os.WriteFile(filepath.Join(work, "hosts.txt"), []byte("https://example.com\n"), 0o600))
 
 	// A second finished scan of https://example.com, so the documented
 	// `scan diff --target … --last 2` has two scans to compare.

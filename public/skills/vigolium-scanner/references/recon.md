@@ -91,7 +91,8 @@ vigolium recon asn AS64500 --sources ripestat | vigolium recon ptr - --max 20000
   uncover's config, else shodan; `-e all` asks every engine with a key.
 - **apps**: Google reads one file from the target to answer.
 - **code**: grep.app and Sourcegraph need no key; GitHub needs `GITHUB_TOKEN`.
-- grep.app, ViewDNS, asnlookup.com and the bgp.he.net search have bot checks.
+  grep.app returns its best 10 files only.
+- BuiltWith, ViewDNS, asnlookup.com and the bgp.he.net search have bot checks.
   Vigolium retries them in headless Chrome and does not solve challenges.
   `--no-browser` skips that step.
 
