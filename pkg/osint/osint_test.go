@@ -571,7 +571,7 @@ func TestCodeSearch(t *testing.T) {
 	defer srv.Close()
 	c := NewCodeClient(srv.Client(), []string{"tok-0123456789"})
 	c.grepappURL, c.githubURL, c.sourcegraphURL, c.pageWait = srv.URL+"/mcp", srv.URL, srv.URL, time.Millisecond
-	res, err := c.CodeSearch(context.Background(), []string{"example.com"}, nil, 3)
+	res, err := c.CodeSearch(context.Background(), []string{"example.com"}, []string{"grepapp", "sourcegraph", "github"}, 3, nil)
 	require.NoError(t, err)
 	require.Len(t, res.Errors, 1)
 	assert.Equal(t, "partial results: 1 backend unavailable", res.Errors[0].Error)
@@ -581,7 +581,7 @@ func TestCodeSearch(t *testing.T) {
 	assert.Equal(t, "host = example.com", res.Items[0].Snippet)
 
 	c.tokens = nil
-	res, err = c.CodeSearch(context.Background(), []string{"example.com"}, []string{"github"}, 1)
+	res, err = c.CodeSearch(context.Background(), []string{"example.com"}, []string{"github"}, 1, nil)
 	require.NoError(t, err)
 	require.Len(t, res.Errors, 1)
 	assert.Contains(t, res.Errors[0].Error, "GITHUB_TOKEN")

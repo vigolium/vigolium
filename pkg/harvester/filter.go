@@ -17,6 +17,9 @@ type CaptureFilter struct {
 	// media types, where a trailing "*" matches any ending ("image/*").
 	MatchStatus, DropStatus []string
 	MatchMIME, DropMIME     []string
+	// MatchURL keeps URLs that contain any of these texts, in upper or lower case.
+	// Every source can apply it: the harvester checks the ones that cannot.
+	MatchURL []string
 }
 
 // filterableSource is implemented by the sources whose records carry what a
@@ -38,7 +41,8 @@ var (
 	captureMIME   = regexp.MustCompile(`^[a-z0-9.+-]+/([a-z0-9.+-]*\*|[a-z0-9.+-]+)$`)
 )
 
-// Active reports whether f leaves anything out.
+// Active reports whether f looks at the capture, which some sources know nothing
+// about. MatchURL looks at the URL only.
 func (f CaptureFilter) Active() bool {
 	return f.From != "" || f.To != "" || len(f.MatchStatus)+len(f.DropStatus)+len(f.MatchMIME)+len(f.DropMIME) > 0
 }
@@ -58,6 +62,9 @@ func (f CaptureFilter) Validate() error {
 			return fmt.Errorf("bad status code %q", s)
 		}
 	}
+	if slices.Contains(f.MatchURL, "") {
+		return fmt.Errorf("the text to match in URLs is empty")
+	}
 	for _, m := range slices.Concat(f.MatchMIME, f.DropMIME) {
 		if !captureMIME.MatchString(m) {
 			return fmt.Errorf("bad media type %q (want type/subtype or type/*)", m)
@@ -68,15 +75,15 @@ func (f CaptureFilter) Validate() error {
 
 // cdxDialect is how one archive's index spells a filter.
 type cdxDialect struct {
-	status, mime string
+	status, mime, url string
 	// regex goes before the field name to ask for a regular expression.
 	regex string
 }
 
 var (
-	waybackCDX = cdxDialect{status: "statuscode", mime: "mimetype"}
+	waybackCDX = cdxDialect{status: "statuscode", mime: "mimetype", url: "original"}
 	// pywbCDX is the server behind Common Crawl and Arquivo.pt.
-	pywbCDX = cdxDialect{status: "status", mime: "mime", regex: "~"}
+	pywbCDX = cdxDialect{status: "status", mime: "mime", url: "url", regex: "~"}
 )
 
 // query renders f as index query parameters, each with its leading "&". Values
@@ -99,7 +106,23 @@ func (f CaptureFilter) query(d cdxDialect) string {
 			add("filter", x.not+d.regex+x.field+":"+alternatives(x.values))
 		}
 	}
+	if len(f.MatchURL) > 0 {
+		quoted := make([]string, len(f.MatchURL))
+		for i, v := range f.MatchURL {
+			quoted[i] = regexp.QuoteMeta(v)
+		}
+		add("filter", d.regex+d.url+":(?i).*("+strings.Join(quoted, "|")+").*")
+	}
 	return b.String()
+}
+
+// keepsURL applies MatchURL.
+func (f CaptureFilter) keepsURL(u string) bool {
+	if len(f.MatchURL) == 0 {
+		return true
+	}
+	u = strings.ToLower(u)
+	return slices.ContainsFunc(f.MatchURL, func(want string) bool { return strings.Contains(u, strings.ToLower(want)) })
 }
 
 // alternatives is a regular expression for any one of values and nothing more.

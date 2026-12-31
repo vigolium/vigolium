@@ -381,7 +381,7 @@
     "name": "recon code",
     "kind": "command",
     "envelope_kind": "read",
-    "description": "One row per public file that contains the text."
+    "description": "One row per public file, page or package that contains the text; a row without a path is a repository, image or package whose name or description mentions it."
   },
   {
     "name": "recon dns",
@@ -436,6 +436,12 @@
     "kind": "command",
     "envelope_kind": "read",
     "description": "One row per URL known to archives and indexes; stats says why URLs were dropped and limits which caps were hit."
+  },
+  {
+    "name": "recon web",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per page a web search engine found, per engine and query."
   },
   {
     "name": "replay",

@@ -9,6 +9,9 @@ All notable changes to this project will be documented in this file.
 - `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `ptr`, `cdn`, `cluster`, `related`, `tenant`, `dns`, `apps`, `code` and `keys`. It reads the API keys subfinder and uncover already have. On its own, and in `vigolium man recon`, it lists every source and whether it can run.
 - `recon subs` asks 27 more sources and gets fuller answers from 19 others.
 - `recon urls` filters archived captures with `--from`, `--to`, `--match-status`, `--filter-status`, `--match-type` and `--filter-type`.
+- `recon code` asks 13 more sources that need no key: gists, GitHub, GitLab, Bitbucket, Codeberg and Gitee repositories, the files inside npm and PyPI packages and Chrome extensions, Docker Hub, Hugging Face, Postman and Stack Overflow. Results print as they arrive.
+- `recon web` runs a query on ten web search engines at once, in the installed Chrome where a plain request is refused.
+- `recon urls --match-url` keeps URLs that contain a text, for sites too large to list such as notion.so.
 - Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key.
 - `kit harvest -j` lists which sources failed and why (`source_errors`).
 - `vigolium skills setup`, `status`, `remove` and `show` set up Claude Code and Codex with a skill that reads its guide from the CLI and a session-start hook that gives the agent the current database, project, scope and running scans. `skills install`, `uninstall`, `get` and `list` still work.

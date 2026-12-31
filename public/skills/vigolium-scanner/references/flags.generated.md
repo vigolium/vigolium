@@ -140,6 +140,7 @@ run `vigolium <command> -h`.
 - [vigolium recon subs](#vigolium-recon-subs)
 - [vigolium recon tenant](#vigolium-recon-tenant)
 - [vigolium recon urls](#vigolium-recon-urls)
+- [vigolium recon web](#vigolium-recon-web)
 - [vigolium replay](#vigolium-replay)
 - [vigolium run](#vigolium-run)
 - [vigolium scan](#vigolium-scan)
@@ -2404,7 +2405,7 @@ Group addresses by the network that announces them
 
 Usage: `vigolium recon code [text...|-]`
 
-Search public code for a domain, key prefix or other text
+Search public code, gists and packages for a domain, key prefix or other text
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
@@ -2414,7 +2415,7 @@ Search public code for a domain, key prefix or other text
 | `--max-pages` | - | int | `3` | Result pages to read per source and text |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--provider-config` | - | string | - | subfinder provider-config.yaml to read keys from, instead of the ones found by default (see 'recon keys') |
-| `--sources` | - | stringSlice | - | Only these sources (comma-separated): grepapp, sourcegraph, github |
+| `--sources` | - | stringSlice | - | Only these sources (comma-separated): grepapp, sourcegraph, github, gists, githubrepos, gitlab, bitbucket, codeberg, gitee, npm, pypi, dockerhub, huggingface, postman, stackoverflow, chromewebstore |
 | `--target-file` | `-T` | stringArray | - | File of texts, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to wait for one request (default 30s) |
 
@@ -2569,12 +2570,32 @@ Collect known URLs from archives and indexes
 | `--full` | - | bool | `false` | Return everything: no shape thinning, no per-domain cap, all Common Crawl indexes |
 | `--match-status` | - | stringSlice | - | Only captures with these HTTP status codes (comma-separated) |
 | `--match-type` | - | stringSlice | - | Only captures of these media types, such as text/html or application/* (comma-separated) |
+| `--match-url` | - | stringSlice | - | Only URLs that contain one of these texts, in any case (comma-separated) |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated): wayback, commoncrawl, alienvault, arquivo, urlscan, virustotal, ghostarchive, intelx |
 | `--target-file` | `-T` | stringArray | - | File of domains, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to spend on the whole harvest (default 5m) |
 | `--to` | - | string | - | Only captures up to this date (YYYY, YYYYMM or YYYYMMDD) |
+
+## vigolium recon web
+
+Usage: `vigolium recon web [query...|-]`
+
+Search the web on ten engines at once, without a key
+
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
+| `--engine` | `-e` | stringSlice | - | Only these engines (comma-separated): google, bing, duckduckgo, brave, startpage, mojeek, ecosia, yahoo, qwant, yandex |
+| `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
+| `--max-pages` | - | int | `1` | Result pages to read per engine and query |
+| `--no-browser` | - | bool | `false` | Use plain requests only; most engines then refuse |
+| `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
+| `--site` | - | stringSlice | - | Run every query once for each of these sites (comma-separated) |
+| `--target-file` | `-T` | stringArray | - | File of queries, one per line (repeatable) |
+| `--timeout` | - | duration | `0s` | Time to wait for one result page (default 20s) |
 
 ## vigolium replay
 

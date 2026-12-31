@@ -19,10 +19,14 @@ import (
 )
 
 // CodeSources are the sources CodeSearch asks by default.
-var CodeSources = []string{"grepapp", "sourcegraph", "github"}
+var CodeSources = codeSourceNames()
 
-// CodeMatch is one file in a public repository that contains the query.
+// CodeMatch is one public file, page or package that contains the query. A row
+// without a path is a repository, package or image whose name or description
+// mentions it.
 type CodeMatch struct {
+	// Repo is the repository, or what the source has instead: a gist, a package
+	// with its version, an image, an extension.
 	Repo    string `json:"repo"`
 	Path    string `json:"path"`
 	URL     string `json:"url"`
@@ -60,9 +64,10 @@ func NewCodeClient(client *http.Client, githubTokens []string) *CodeClient {
 
 var errNoGitHubToken = errors.New("needs a token: set GITHUB_TOKEN, or `github` in subfinder's provider-config.yaml")
 
-// CodeSearch looks for each query in public repositories, reading up to maxPages
-// result pages per source. Without a token, GitHub is asked only when named.
-func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, maxPages int) (*Result[CodeMatch], error) {
+// CodeSearch looks for each query in public code, packages and pages, reading up
+// to maxPages result pages per source. Without a token, GitHub's code search is
+// asked only when named. onMatch, when set, gets each match as it arrives.
+func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, maxPages int, onMatch func(CodeMatch)) (*Result[CodeMatch], error) {
 	selected, err := pick(CodeSources, sources)
 	if err != nil {
 		return nil, err
@@ -77,9 +82,32 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 		seen = map[string]bool{}
 		out  = []CodeMatch{}
 	)
+	add := func(s, q string, m CodeMatch) {
+		m.Source, m.Query = s, q
+		mu.Lock()
+		defer mu.Unlock()
+		if key := s + "\x00" + q + "\x00" + m.URL; !seen[key] {
+			seen[key] = true
+			out = append(out, m)
+			if onMatch != nil {
+				onMatch(m)
+			}
+		}
+	}
 	keys := &sourceQuery{keys: c.tokens, http: c.http, pace: &pacer{every: c.pageWait}}
 	var tasks []task
 	for _, s := range selected {
+		if i := slices.IndexFunc(openCodeSources, func(o codeSource) bool { return o.name == s }); i >= 0 {
+			own := openCodeSources[i]
+			tasks = append(tasks, task{source: s, run: func(ctx context.Context) error {
+				all := &sourceQuery{http: c.http, pace: &pacer{every: own.every}, emit: func(string) {}}
+				return eachOf(all, textsAtOnce, queries, rateLimited, func(q *sourceQuery, text string) error {
+					q.domain = text
+					return own.fetch(ctx, q, maxPages, func(m CodeMatch) { add(s, text, m) })
+				})
+			}})
+			continue
+		}
 		fetch, pace := c.grepapp, &pacer{every: c.pageWait}
 		switch s {
 		case "github":
@@ -96,22 +124,14 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 				if err := pace.wait(ctx); err != nil {
 					return err
 				}
-				if err := fetch(ctx, q, maxPages, func(m CodeMatch) {
-					m.Source, m.Query = s, q
-					mu.Lock()
-					defer mu.Unlock()
-					if key := s + "\x00" + q + "\x00" + m.URL; !seen[key] {
-						seen[key] = true
-						out = append(out, m)
-					}
-				}); err != nil {
+				if err := fetch(ctx, q, maxPages, func(m CodeMatch) { add(s, q, m) }); err != nil {
 					return err
 				}
 			}
 			return nil
 		}})
 	}
-	errs := runTasks(ctx, taskLimit, tasks, newRedactor(map[string][]string{"github": c.tokens}))
+	errs := runTasks(ctx, max(1, len(tasks)), tasks, newRedactor(map[string][]string{"github": c.tokens}))
 	slices.SortStableFunc(out, func(a, b CodeMatch) int {
 		return strings.Compare(a.Query+"\x00"+a.Repo+"\x00"+a.Path+a.Source, b.Query+"\x00"+b.Repo+"\x00"+b.Path+b.Source)
 	})

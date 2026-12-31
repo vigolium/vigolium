@@ -377,6 +377,9 @@ func (s *shaper) admitLink(domain string, l link) (string, bool) {
 		return "", false
 	}
 
+	if !s.opts.Filter.keepsURL(l.text) {
+		return "", false
+	}
 	if s.opts.OnlyDomain && !underDomain(l.u.Hostname(), domain) {
 		s.stats.Invalid++
 		return "", false

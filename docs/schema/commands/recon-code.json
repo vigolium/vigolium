@@ -440,5 +440,5 @@
     "kind"
   ],
   "title": "vigolium recon code -j",
-  "description": "One row per public file that contains the text."
+  "description": "One row per public file, page or package that contains the text; a row without a path is a repository, image or package whose name or description mentions it."
 }

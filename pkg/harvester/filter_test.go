@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -75,4 +76,15 @@ func TestCommonCrawlSource_StopsAtRefusal(t *testing.T) {
 	_, errs = drain(s.Run(context.Background(), "example.org"))
 	assert.Len(t, errs, 1, "a later domain says it was not asked")
 	assert.Equal(t, 1, calls)
+}
+
+func TestMatchURL(t *testing.T) {
+	f := CaptureFilter{MatchURL: []string{"Example", "a.b"}}
+	assert.False(t, f.Active(), "every source can apply it")
+	assert.True(t, f.keepsURL("https://notion.so/EXAMPLE-1"))
+	assert.True(t, f.keepsURL("https://notion.so/a.b"))
+	assert.False(t, f.keepsURL("https://notion.so/axb"))
+	assert.Equal(t, "&filter="+url.QueryEscape(`original:(?i).*(Example|a\.b).*`), f.query(waybackCDX))
+	assert.Equal(t, "&filter="+url.QueryEscape(`~url:(?i).*(Example|a\.b).*`), f.query(pywbCDX))
+	assert.Error(t, CaptureFilter{MatchURL: []string{""}}.Validate())
 }

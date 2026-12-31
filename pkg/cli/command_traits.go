@@ -146,6 +146,7 @@ var commandTraits = map[string]commandTrait{
 	"recon cdn":            reconTrait(osint.EdgeAddr{}),
 	"recon cluster":        reconTrait(osint.AddressCluster{}, "ips", "hosts"),
 	"recon code":           reconTrait(osint.CodeMatch{}, "snippet"),
+	"recon web":            reconTrait(osint.WebHit{}, "snippet"),
 	"recon keys":           {Kind: kindRead, DB: dbNone, Shape: rowsShape().owned().unpaged("one short listing").vocabFrom(reconKey{})},
 	"recon ports":          reconTrait(osint.HostPorts{}, "cpes", "vulns"),
 	"recon apps":           reconTrait(osint.LinkedApp{}, "fingerprints"),
