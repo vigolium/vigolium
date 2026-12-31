@@ -48,11 +48,10 @@ type Options struct {
 	FormatUseRequiredOnly bool
 
 	// OpenAPI/Swagger options
-	OpenAPIBaseURL        string
-	OpenAPIUseSpecServers bool
-	SpecHeaders           []string
-	OpenAPIVariables      []string
-	OpenAPIDefaultParam   string
+	OpenAPIBaseURL      string
+	SpecHeaders         []string
+	OpenAPIVariables    []string
+	OpenAPIDefaultParam string
 
 	Targets        []string
 	ExcludeTargets []string
@@ -116,12 +115,10 @@ type Options struct {
 	JSONOutput bool
 	// OutputFormats selects the output formats: console, jsonl, html (comma-separated for multiple)
 	OutputFormats []string
-	// CIOutput enables CI-friendly output: JSONL findings only, no color, no banners
-	CIOutput bool
 	// DeferredJSONLExport routes jsonl output through the post-scan, project-scoped
 	// envelope export ({"type":...,"data":...}) instead of the live, nuclei-style
-	// ResultEvent stream. Set for `--format jsonl` outside CI mode so the scan,
-	// stateless, and `export` paths all emit the same unified schema. When true,
+	// ResultEvent stream. Set for `--format jsonl` so the scan, stateless,
+	// and `export` paths all emit the same unified schema. When true,
 	// StandardWriter suppresses its live jsonl file/stdout output (unless console
 	// is also requested, which keeps its own live output).
 	DeferredJSONLExport bool
@@ -189,12 +186,6 @@ type Options struct {
 	// at both normalization seams (the CLI merge and normalizeTargetSchemes),
 	// since the information is destroyed by normalization itself.
 	TargetsSchemeAssumed map[string]struct{}
-	// FollowRedirects enables following redirects for http request module
-	FollowRedirects bool
-	// FollowRedirects enables following redirects for http request module only on the same host
-	FollowHostRedirects bool
-	// DisableRedirects disables following redirects for http request module
-	DisableRedirects bool
 	// TransportProfile selects the connection-pool shape. HTTP client tuning is
 	// bimodal and the two modes want opposite settings, so one profile cannot
 	// serve both:
@@ -212,12 +203,8 @@ type Options struct {
 	// See http.TransportProfile*.
 	TransportProfile string
 
-	// RedirectMode selects which redirects the requester follows. It is the
-	// successor to the FollowRedirects/FollowHostRedirects pair, which could not
-	// express "follow within the registrable domain" — the mode a host sweep
-	// wants, where www.example.com -> example.com is the same application but
-	// example.com -> tracker.example.net is not. Empty means "leave the legacy
-	// pair in charge"; see http.ResolveRedirectMode.
+	// RedirectMode selects which redirects the requester follows. Empty
+	// means in-scope; see http.ResolveRedirectMode.
 	RedirectMode string
 	// RecordRedirectChain persists every followed redirect hop as its own
 	// http_records row (chained by parent_uuid), instead of keeping only the
@@ -610,11 +597,6 @@ func DefaultOptions() *Options {
 }
 func (options *Options) ShouldUseHostError() bool {
 	return options.MaxHostError > 0
-}
-
-// ShouldFollowHTTPRedirects determines if http redirects should be followed
-func (options *Options) ShouldFollowHTTPRedirects() bool {
-	return options.FollowRedirects || options.FollowHostRedirects
 }
 
 // HasFormat returns true if the given format is in the OutputFormats list.

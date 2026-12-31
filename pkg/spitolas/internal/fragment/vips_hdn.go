@@ -2,13 +2,12 @@ package fragment
 
 // CandidateElement represents a clickable element.
 type CandidateElement struct {
-	XPath       string
-	Selector    string
-	TagName     string
-	Text        string
-	Rect        Rect
-	FragmentID  int  // ID of containing fragment
-	IsProcessed bool // Whether this element has been clicked
+	XPath      string
+	Selector   string
+	TagName    string
+	Text       string
+	Rect       Rect
+	FragmentID int // ID of containing fragment
 
 	DuplicateAccess  int  // Number of duplicate access events
 	EquivalentAccess int  // Number of equivalent access events

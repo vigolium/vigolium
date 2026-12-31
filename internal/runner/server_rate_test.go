@@ -118,7 +118,6 @@ func TestRequesterPacedPerServer(t *testing.T) {
 
 	opts := types.DefaultOptions()
 	opts.Silent = true
-	opts.FollowRedirects = true
 	opts.Targets = []string{from.URL, to.URL}
 	settings := paceSettings(func(*config.ScanningPaceConfig) {})
 	if err := ApplyScanPace(settings, opts, ExplicitPace{}); err != nil {

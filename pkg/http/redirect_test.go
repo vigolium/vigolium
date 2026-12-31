@@ -20,9 +20,6 @@ func TestResolveRedirectMode(t *testing.T) {
 		{"nothing set defaults to in-scope", &types.Options{}, RedirectModeInScope},
 		{"explicit mode wins", &types.Options{RedirectMode: "same-apex"}, RedirectModeSameApex},
 		{"explicit mode is case-insensitive", &types.Options{RedirectMode: "Same-Host"}, RedirectModeSameHost},
-		{"legacy DisableRedirects maps to off", &types.Options{DisableRedirects: true}, RedirectModeOff},
-		{"legacy FollowHostRedirects maps to same-host", &types.Options{FollowHostRedirects: true}, RedirectModeSameHost},
-		{"explicit mode overrides the legacy bools", &types.Options{DisableRedirects: true, RedirectMode: "any"}, RedirectModeAny},
 		// A library caller that hand-set a bad value must not silently get
 		// "follow nothing"; the CLI rejects it up front instead.
 		{"unknown value falls back to in-scope", &types.Options{RedirectMode: "sometimes"}, RedirectModeInScope},

@@ -65,10 +65,8 @@ func ParseHTTPMode(value string) (HTTPMode, error) {
 
 // SendOptions configures a single Burp-engine send.
 type SendOptions struct {
-	Mode         HTTPMode
-	Timeout      time.Duration
-	AddToSiteMap bool
-	Source       string // sitemap label when AddToSiteMap is set; default "vigolium-send"
+	Mode    HTTPMode
+	Timeout time.Duration
 }
 
 // SendResult is the decoded /send reply. A target-side failure (connection
@@ -82,7 +80,6 @@ type SendResult struct {
 	ResponseTruncated bool
 	ElapsedMs         int64
 	HTTPMode          string
-	AddedToSiteMap    bool
 	Error             string
 }
 
@@ -94,7 +91,6 @@ type sendResponse struct {
 	ResponseTruncated bool   `json:"response_truncated"`
 	ElapsedMs         int64  `json:"elapsed_ms"`
 	HTTPMode          string `json:"http_mode"`
-	AddedToSiteMap    bool   `json:"added_to_sitemap"`
 	Error             string `json:"error"`
 }
 
@@ -107,14 +103,6 @@ func (c *Client) Send(ctx context.Context, rawURL, ref string, rawRequest []byte
 	args, err := buildSendArgs(rawURL, ref, rawRequest, opts.Mode, opts.Timeout)
 	if err != nil {
 		return SendResult{}, err
-	}
-	if opts.AddToSiteMap {
-		args["add_to_sitemap"] = true
-		source := opts.Source
-		if source == "" {
-			source = "vigolium-send"
-		}
-		args["source"] = source
 	}
 
 	status, body, err := c.postStatus(ctx, "/api/burp-bridge/send", args)
@@ -141,7 +129,6 @@ func (c *Client) Send(ctx context.Context, rawURL, ref string, rawRequest []byte
 		ResponseTruncated: raw.ResponseTruncated,
 		ElapsedMs:         raw.ElapsedMs,
 		HTTPMode:          raw.HTTPMode,
-		AddedToSiteMap:    raw.AddedToSiteMap,
 		Error:             raw.Error,
 	}, nil
 }

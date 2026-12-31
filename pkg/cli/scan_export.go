@@ -399,7 +399,7 @@ func exportStatelessSQLite(ctx context.Context, db *database.DB, outputPath stri
 // no -o was given, to stdout. Stateless runs WITH -o are materialized by
 // finishStatelessExport (all formats), so only the stateless no-output case is
 // handled here (otherwise jsonl results would be silently discarded with the
-// temp DB). CI output keeps its own emitter and never sets DeferredJSONLExport.
+// temp DB).
 func finishScanJSONLExport(db *database.DB, opts *types.Options) error {
 	if !opts.DeferredJSONLExport {
 		return nil
