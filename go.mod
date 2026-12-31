@@ -50,6 +50,8 @@ require (
 	github.com/projectdiscovery/ratelimit v0.1.2
 	github.com/projectdiscovery/rawhttp v0.3.5
 	github.com/projectdiscovery/retryablehttp-go v1.3.39
+	github.com/projectdiscovery/subfinder/v2 v2.17.0
+	github.com/projectdiscovery/uncover v1.2.1
 	github.com/projectdiscovery/useragent v0.0.110
 	github.com/projectdiscovery/utils v0.11.17
 	github.com/prometheus/client_golang v1.25.0
@@ -199,6 +201,7 @@ require (
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/containerd/log v0.2.0 // indirect
 	github.com/containerd/platforms v0.2.1 // indirect
+	github.com/corpix/uarand v0.2.0 // indirect
 	github.com/cpuguy83/dockercfg v0.3.2 // indirect
 	github.com/cyphar/filepath-securejoin v0.7.0 // indirect
 	github.com/davidmz/go-pageant v1.1.0 // indirect
@@ -374,6 +377,7 @@ require (
 	github.com/praetorian-inc/fingerprintx v1.1.19 // indirect
 	github.com/projectdiscovery/asnmap v1.2.0 // indirect
 	github.com/projectdiscovery/blackrock v0.0.4 // indirect
+	github.com/projectdiscovery/chaos-client v0.5.2 // indirect
 	github.com/projectdiscovery/clistats v0.1.11 // indirect
 	github.com/projectdiscovery/dsl v0.9.4 // indirect
 	github.com/projectdiscovery/fasttemplate v0.0.2 // indirect
@@ -396,7 +400,6 @@ require (
 	github.com/projectdiscovery/retryabledns v1.1.0 // indirect
 	github.com/projectdiscovery/sarif v0.1.0 // indirect
 	github.com/projectdiscovery/tlsx v1.5.0 // indirect
-	github.com/projectdiscovery/uncover v1.2.1 // indirect
 	github.com/projectdiscovery/wappalyzergo v0.3.11 // indirect
 	github.com/projectdiscovery/yamldoc-go v1.0.9 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
@@ -435,6 +438,7 @@ require (
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/tmthrgd/go-hex v0.0.0-20190904060850-447a3041c3bc // indirect
+	github.com/tomnomnom/linkheader v0.0.0-20180905144013-02ca5825eb80 // indirect
 	github.com/trivago/tgo v1.0.7 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.2 // indirect

@@ -1482,7 +1482,8 @@ known_issue_scan:
 external_harvester:
   # External sources to query for URLs.
   # Free sources (no API key): wayback, commoncrawl, alienvault, arquivo
-  # Keyed sources (require api_keys): urlscan, virustotal
+  # Slow free source, off by default: ghostarchive
+  # Keyed sources (require api_keys): urlscan, virustotal, intelx
   # Default: [wayback, commoncrawl, alienvault, arquivo]
   #
   # wayback and commoncrawl also *mine* archived response bodies — robots.txt
@@ -1500,6 +1501,9 @@ external_harvester:
   api_keys:
     urlscan: ${URLSCAN_API_KEY}
     virustotal: ${VIRUSTOTAL_API_KEY}
+    # Optional: OTX answers 403 to many callers without a key.
+    alienvault: ${ALIENVAULT_API_KEY}
+    intelx: ${INTELX_API_KEY}
 
   # Shaping, applied before dedup. Every harvested URL is normalized (lowercase
   # host, default port and fragment dropped, query keys sorted, utm_*/fbclid/

@@ -15,6 +15,9 @@ import (
 // over-large size is rejected outright rather than clamped.
 const urlscanPageSize = 1000
 
+// urlscanAnonymousPageSize is the most an unauthenticated search may ask for.
+const urlscanAnonymousPageSize = 100
+
 type urlscanResponse struct {
 	Results []urlscanResult `json:"results"`
 	HasMore bool            `json:"has_more"`
@@ -83,7 +86,11 @@ func (s *URLScanSource) Run(ctx context.Context, domain string) <-chan Result {
 		// downstream for being out of scope, after their pagination has already
 		// been paid for — and against a busy domain that is enough to hit the
 		// 10000-result ceiling before the in-scope results are exhausted.
-		baseURL := fmt.Sprintf("%s?q=page.domain:%s&size=%d", s.baseURL, domain, urlscanPageSize)
+		size := urlscanPageSize
+		if s.apiKey == "" {
+			size = urlscanAnonymousPageSize
+		}
+		baseURL := fmt.Sprintf("%s?q=page.domain:%s&size=%d", s.baseURL, domain, size)
 
 		for {
 			select {
@@ -102,7 +109,9 @@ func (s *URLScanSource) Run(ctx context.Context, domain string) <-chan Result {
 				results <- Result{Source: s.Name(), Error: err}
 				return
 			}
-			req.Header.Set("API-Key", s.apiKey)
+			if s.apiKey != "" {
+				req.Header.Set("API-Key", s.apiKey)
+			}
 
 			resp, err := s.client.Do(req)
 			if err != nil {
@@ -113,6 +122,12 @@ func (s *URLScanSource) Run(ctx context.Context, domain string) <-chan Result {
 			if resp.StatusCode == http.StatusTooManyRequests {
 				_ = resp.Body.Close()
 				results <- Result{Source: s.Name(), Error: fmt.Errorf("urlscan rate limited")}
+				return
+			}
+			// A refusal is JSON too, and would decode to "no results".
+			if resp.StatusCode != http.StatusOK {
+				_ = resp.Body.Close()
+				results <- Result{Source: s.Name(), Error: fmt.Errorf("urlscan: unexpected status %d", resp.StatusCode)}
 				return
 			}
 

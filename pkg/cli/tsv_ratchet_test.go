@@ -14,7 +14,10 @@ import (
 // render instead of printing its table.
 var tsvReadCommands = []string{
 	"db list", "db stats", "dns", "endpoints", "finding", "hosts", "log ls",
-	"match-not-found", "params", "scan diff", "scan ls", "traffic",
+	"match-not-found", "params",
+	"recon apps", "recon asn", "recon cdn", "recon cluster", "recon code", "recon dns", "recon keys", "recon ports",
+	"recon ptr", "recon related", "recon search", "recon subs", "recon tenant", "recon urls",
+	"scan diff", "scan ls", "traffic",
 }
 
 func TestTSVReadCommandsRatchet(t *testing.T) {

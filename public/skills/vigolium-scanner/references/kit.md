@@ -230,11 +230,11 @@ vigolium kit harvest --source wayback,commoncrawl target.example
 Plain mode streams deduped URLs one per line; `-j` yields the envelope with
 `items` = the URLs (sorted) and top-level `domains`, `sources`, `count`,
 `stats` (`raw`, `kept`, and why the rest were dropped: `invalid`, `static`,
-`duplicate`, `over_shape`, `over_domain_cap`; `source_errors`) and `limits`
+`duplicate`, `over_shape`, `over_domain_cap`), `source_errors` and `limits`
 (limit codes the run hit, such as `cdx_max_rows`; non-empty means the archive
 held more than was read). stdin is read with the shared bounded reader, so a
 producer that never closes it fails at `--input-read-timeout` instead of
-hanging. Same source set and shaping as the scan's
+hanging. More sources: [recon.md](recon.md). Source set and shaping of the scan's
 `external-harvest` phase: URLs come back normalized (tracking params, fragments
 and static assets dropped; `.js`/`.map` kept) and sampled to
 `external_harvester.per_shape` URLs per path shape and `max_urls` per domain.

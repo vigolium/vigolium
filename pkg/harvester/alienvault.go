@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const alienvaultBaseURL = "https://otx.alienvault.com/api/v1/indicators/domain"
+
 type alienvaultResponse struct {
 	URLList []alienvaultURL `json:"url_list"`
 	HasNext bool            `json:"has_next"`
@@ -19,18 +21,23 @@ type alienvaultURL struct {
 
 // AlienVaultSource collects URLs from the AlienVault OTX API.
 type AlienVaultSource struct {
+	apiKey string
 	client *http.Client
+	// baseURL is overridable so tests can stand in for the live service.
+	baseURL string
 }
 
 // NewAlienVaultSource creates a new AlienVault OTX harvester source.
-// proxyURL is optional; pass "" for no proxy.
-func NewAlienVaultSource(proxyURL ...string) *AlienVaultSource {
+// apiKey and proxyURL are optional; pass "" for none.
+func NewAlienVaultSource(apiKey string, proxyURL ...string) *AlienVaultSource {
 	var proxy string
 	if len(proxyURL) > 0 {
 		proxy = proxyURL[0]
 	}
 	return &AlienVaultSource{
-		client: NewHTTPClient(60*time.Second, proxy),
+		apiKey:  apiKey,
+		client:  NewHTTPClient(60*time.Second, proxy),
+		baseURL: alienvaultBaseURL,
 	}
 }
 
@@ -52,7 +59,7 @@ func (s *AlienVaultSource) Run(ctx context.Context, domain string) <-chan Result
 			default:
 			}
 
-			apiURL := fmt.Sprintf("https://otx.alienvault.com/api/v1/indicators/domain/%s/url_list?page=%d", domain, page)
+			apiURL := fmt.Sprintf("%s/%s/url_list?page=%d", s.baseURL, domain, page)
 
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 			if err != nil {
@@ -60,8 +67,27 @@ func (s *AlienVaultSource) Run(ctx context.Context, domain string) <-chan Result
 				return
 			}
 
+			if s.apiKey != "" {
+				req.Header.Set("X-OTX-API-KEY", s.apiKey)
+			}
+
 			resp, err := s.client.Do(req)
 			if err != nil {
+				results <- Result{Source: s.Name(), Error: err}
+				return
+			}
+			// OTX answers 404 for a domain it has never seen. Any other status
+			// has to be an error here: its JSON body decodes to an empty page.
+			if resp.StatusCode == http.StatusNotFound {
+				_ = resp.Body.Close()
+				return
+			}
+			if resp.StatusCode != http.StatusOK {
+				_ = resp.Body.Close()
+				err := fmt.Errorf("alienvault: unexpected status %d", resp.StatusCode)
+				if s.apiKey == "" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+					err = fmt.Errorf("alienvault: status %d without an API key (set external_harvester.api_keys.alienvault)", resp.StatusCode)
+				}
 				results <- Result{Source: s.Name(), Error: err}
 				return
 			}
