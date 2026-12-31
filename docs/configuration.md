@@ -1172,11 +1172,13 @@ Pre-scan intelligence gathering from public data sources.
 ```yaml
 external_harvester:
   sources: [wayback, commoncrawl, alienvault, arquivo]
-  # Additional sources: urlscan, virustotal (require API keys)
+  # Additional sources: urlscan, virustotal, intelx (require API keys), ghostarchive
 
   api_keys:
     urlscan: ""
     virustotal: ""
+    alienvault: ""      # optional; OTX now answers 403 to many anonymous callers
+    intelx: ""
 
   per_shape: 3          # URLs kept per shape (host + path template + query names); -1 = no cap
   max_urls: 5000        # URLs kept per harvested domain after shaping; -1 = no cap

@@ -13,9 +13,8 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
-	"github.com/vigolium/vigolium/internal/config"
-	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/harvester"
+	"github.com/vigolium/vigolium/pkg/osint"
 	"github.com/vigolium/vigolium/pkg/terminal"
 )
 
@@ -29,7 +28,7 @@ var kitHarvestCmd = &cobra.Command{
 	Short: "Collect known URLs for a domain from public archives and indexes",
 	Long: `Collect historically-known URLs for one or more domains from public web archives
 and URL indexes (Wayback, Common Crawl, AlienVault OTX, Arquivo by default;
-urlscan and VirusTotal join when their API key is configured). Domains are given
+urlscan, VirusTotal and IntelX join when their API key is configured). Domains are given
 positionally or one per line on stdin; a URL argument is reduced to its host.
 
   vigolium kit harvest acme.test                          # one domain
@@ -45,7 +44,7 @@ JSON object under -j).`,
 
 func init() {
 	f := kitHarvestCmd.Flags()
-	f.StringSliceVar(&kitHarvestSources, "source", nil, "Override sources (comma-separated): wayback, commoncrawl, alienvault, arquivo, urlscan, virustotal")
+	f.StringSliceVar(&kitHarvestSources, "source", nil, "Override sources (comma-separated): "+strings.Join(harvester.SourceNames(), ", "))
 	f.DurationVar(&kitHarvestTimeout, "timeout", 5*time.Minute, "Overall harvest timeout")
 	kitCmd.AddCommand(kitHarvestCmd)
 }
@@ -61,6 +60,8 @@ type kitHarvestResult struct {
 	// Limits are the limit codes the run hit (cdx_max_rows, …); [] when none.
 	// Non-empty means the archive held more than was read.
 	Limits []string `json:"limits"`
+	// SourceErrors says which source failed and why; stats counts them.
+	SourceErrors []osint.SourceError `json:"source_errors"`
 }
 
 // kitHarvestStats is harvester.Stats on the wire. Raw = invalid + static +
@@ -98,41 +99,22 @@ func runKitHarvest(cmd *cobra.Command, args []string) error {
 		return usageErrorf("no domains given (pass domains as arguments or on stdin)")
 	}
 
-	// Source list + API keys come from the user's config so the utility offers
-	// exactly what the scan phase would; --source narrows it for this run.
-	settings, err := clicommon.LoadSettings(globalConfig)
+	run, err := newHarvestRun(kitHarvestSources, false)
 	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
+		return err
 	}
-	names := kitHarvestSources
-	if len(names) == 0 {
-		names = settings.ExternalHarvester.Sources
-		if len(names) == 0 {
-			names = config.DefaultExternalHarvesterConfig().Sources
-		}
-	}
-	sources := harvester.BuildSources(names, harvester.SourceKeys{
-		URLScan:    settings.ExternalHarvester.APIKeys.URLScan,
-		VirusTotal: settings.ExternalHarvester.APIKeys.VirusTotal,
-	}, globalProxy)
-	if len(sources) == 0 {
-		return fmt.Errorf("no usable sources from %v (keyed sources need an API key in config)", names)
-	}
+	sourceNames := run.names
 
 	// Ctrl-C cancels a long harvest cleanly; the harvester also enforces --timeout.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	sourceNames := make([]string, len(sources))
-	for i, s := range sources {
-		sourceNames[i] = s.Name()
-	}
 	if !globalJSON {
 		fmt.Fprintf(os.Stderr, "%s harvesting %d domain(s) from %s...\n",
 			terminal.InfoSymbol(), len(domains), strings.Join(sourceNames, ", "))
 	}
 
-	h := harvester.New(sources, kitHarvestTimeout).WithOptions(settings.ExternalHarvester.HarvesterOptions())
+	h := harvester.New(run.sources, kitHarvestTimeout).WithOptions(run.options)
 	urls := []string{}
 	for u := range h.Harvest(ctx, domains) {
 		urls = append(urls, u)
@@ -155,6 +137,8 @@ func runKitHarvest(cmd *cobra.Command, args []string) error {
 			URLs:    urls,
 			Stats:   newKitHarvestStats(st),
 			Limits:  limits,
+
+			SourceErrors: harvestErrors(st.SourceErrors),
 		}, "urls")
 		if err != nil {
 			return err
@@ -169,6 +153,9 @@ func runKitHarvest(cmd *cobra.Command, args []string) error {
 	if len(limits) > 0 {
 		fmt.Fprintf(os.Stderr, "%s limit reached: %s — the archive holds more than was read\n",
 			terminal.WarningSymbol(), strings.Join(limits, ", "))
+	}
+	for _, e := range st.SourceErrors {
+		fmt.Fprintf(os.Stderr, "%s %s (%s): %s\n", terminal.WarningSymbol(), e.Source, e.Domain, e.Error)
 	}
 	return nil
 }

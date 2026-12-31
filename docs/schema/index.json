@@ -354,6 +354,90 @@
     "description": "The project activated (or created with --create)."
   },
   {
+    "name": "recon apps",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per Android app or site a host declares in its Digital Asset Links."
+  },
+  {
+    "name": "recon asn",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per address range, or per AS number (no cidr) from an organization search or an address lookup."
+  },
+  {
+    "name": "recon cdn",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per address and what it was given as; kind is cdn, waf, cloud or none."
+  },
+  {
+    "name": "recon cluster",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per AS announcing some of the addresses, the largest first; no asn when nobody announces them."
+  },
+  {
+    "name": "recon code",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per public file that contains the text."
+  },
+  {
+    "name": "recon dns",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per fact (type email, spf, spf-dead-include, mail, dkim, caa, saas) with the DNS record it was read from."
+  },
+  {
+    "name": "recon keys",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per provider with a key in subfinder's or uncover's config or environment; never the key itself. files lists the config files read."
+  },
+  {
+    "name": "recon ports",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per address InternetDB has data for. The CVEs are inferred from versions, not verified."
+  },
+  {
+    "name": "recon ptr",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per hostname an address points back to; addresses without one have no row."
+  },
+  {
+    "name": "recon related",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per registrable domain that may share an owner with the query, graded confirmed, likely, possible or lapsed on its evidence. Leads, not scope."
+  },
+  {
+    "name": "recon search",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per host or service an engine returned for a query."
+  },
+  {
+    "name": "recon subs",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per subdomain with the sources that reported it. source_errors lists the sources that failed; the items cover the others."
+  },
+  {
+    "name": "recon tenant",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per identity-provider tenant. confidence is confirmed, or name-match for a tenant that only carries the domain's name."
+  },
+  {
+    "name": "recon urls",
+    "kind": "command",
+    "envelope_kind": "read",
+    "description": "One row per URL known to archives and indexes; stats says why URLs were dropped and limits which caps were hit."
+  },
+  {
     "name": "replay",
     "kind": "command",
     "envelope_kind": "read",

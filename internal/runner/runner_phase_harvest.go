@@ -152,6 +152,9 @@ func (r *Runner) reportHarvestShaping(st harvester.Stats) {
 			terminal.Orange(fmt.Sprintf("%d", st.Kept)), terminal.Orange(fmt.Sprintf("%d", st.Raw)),
 			st.Duplicate, st.Static, st.Invalid, st.OverShape, st.OverDomainCap))
 	}
+	for _, e := range st.SourceErrors {
+		r.printPhaseFeedback("ExternalHarvest", fmt.Sprintf("%s failed for %s: %s", terminal.Orange(e.Source), e.Domain, e.Error))
+	}
 	tracker := r.currentPhase.Load()
 	for _, code := range st.Limits {
 		r.printPhaseFeedback("ExternalHarvest", "stopped at limit "+terminal.Orange(code)+" — the archive index was not read to the end")

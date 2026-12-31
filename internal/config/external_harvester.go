@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -55,13 +54,17 @@ type ExternalHarvesterCDXConfig struct {
 type ExternalHarvesterAPIKeys struct {
 	URLScan    string `yaml:"urlscan"`
 	VirusTotal string `yaml:"virustotal"`
+	// AlienVault is optional: the source also runs without it, though OTX may
+	// refuse anonymous callers.
+	AlienVault string `yaml:"alienvault"`
+	IntelX     string `yaml:"intelx"`
 }
 
 // DefaultExternalHarvesterConfig returns default external harvester configuration.
 //
 // Only keyless sources are enabled by default, so the phase runs the same way
 // whether or not any credential is configured. urlscan and virustotal join in
-// only when their key is set.
+// only when their key is set; ghostarchive and intelx only when listed.
 func DefaultExternalHarvesterConfig() *ExternalHarvesterConfig {
 	return &ExternalHarvesterConfig{
 		Sources:  []string{"wayback", "commoncrawl", "alienvault", "arquivo"},
@@ -75,40 +78,16 @@ func DefaultExternalHarvesterConfig() *ExternalHarvesterConfig {
 	}
 }
 
-var validExternalHarvesterSources = map[string]bool{
-	"wayback":     true,
-	"commoncrawl": true,
-	"arquivo":     true,
-	"urlscan":     true,
-	"alienvault":  true,
-	"virustotal":  true,
-}
-
-// keyedSources maps each source that cannot run without a credential to the
-// config field supplying it. One table drives both the "is a key required" test
-// and the "which key is missing" message, so a source cannot end up in one and
-// not the other.
-var keyedSources = map[string]struct {
-	field string
-	value func(ExternalHarvesterAPIKeys) string
-}{
-	"urlscan":    {"api_keys.urlscan", func(k ExternalHarvesterAPIKeys) string { return k.URLScan }},
-	"virustotal": {"api_keys.virustotal", func(k ExternalHarvesterAPIKeys) string { return k.VirusTotal }},
-}
-
 // Validate checks external harvester configuration for errors.
 func (c *ExternalHarvesterConfig) Validate() error {
 	for _, s := range c.Sources {
-		if !validExternalHarvesterSources[s] {
-			// The list is derived rather than written out, so it cannot drift
-			// from the map that actually decides.
-			valid := slices.Sorted(maps.Keys(validExternalHarvesterSources))
+		if !slices.Contains(harvester.SourceNames(), s) {
 			return fmt.Errorf("external_harvester.sources: unknown source %q (valid: %s)",
-				s, strings.Join(valid, ", "))
+				s, strings.Join(slices.Sorted(slices.Values(harvester.SourceNames())), ", "))
 		}
-
-		if keyed, ok := keyedSources[s]; ok && keyed.value(c.APIKeys) == "" {
-			return fmt.Errorf("external_harvester: source %q requires %s to be set", s, keyed.field)
+		// Each key's config field carries its source's name.
+		if c.SourceKeys().MissingKey(s) {
+			return fmt.Errorf("external_harvester: source %q requires api_keys.%s to be set", s, s)
 		}
 	}
 
@@ -117,6 +96,16 @@ func (c *ExternalHarvesterConfig) Validate() error {
 	}
 
 	return nil
+}
+
+// SourceKeys converts the configured credentials into the harvester's form.
+func (c *ExternalHarvesterConfig) SourceKeys() harvester.SourceKeys {
+	return harvester.SourceKeys{
+		URLScan:    c.APIKeys.URLScan,
+		VirusTotal: c.APIKeys.VirusTotal,
+		AlienVault: c.APIKeys.AlienVault,
+		IntelX:     c.APIKeys.IntelX,
+	}
 }
 
 // HarvesterOptions converts the shaping and CDX bounds into the harvester's

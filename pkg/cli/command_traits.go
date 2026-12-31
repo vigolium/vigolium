@@ -13,6 +13,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/deparos/waf"
 	"github.com/vigolium/vigolium/pkg/dnsresolve"
 	"github.com/vigolium/vigolium/pkg/fuzz"
+	"github.com/vigolium/vigolium/pkg/osint"
 )
 
 // commandTraits declares, for every runnable command, everything the machine
@@ -140,6 +141,21 @@ var commandTraits = map[string]commandTrait{
 	"js":                   {Kind: kindRead, DB: dbWrite, Shape: noShape("one script result")},
 	"katana":               {Kind: kindInteractive, DB: dbNone, SendsTraffic: true},
 	"kit":                  {Kind: kindInteractive, DB: dbNone},
+	"recon":                {Kind: kindInteractive, DB: dbNone},
+	"recon asn":            reconTrait(osint.Network{}),
+	"recon cdn":            reconTrait(osint.EdgeAddr{}),
+	"recon cluster":        reconTrait(osint.AddressCluster{}, "ips", "hosts"),
+	"recon code":           reconTrait(osint.CodeMatch{}, "snippet"),
+	"recon keys":           {Kind: kindRead, DB: dbNone, Shape: rowsShape().owned().unpaged("one short listing").vocabFrom(reconKey{})},
+	"recon ports":          reconTrait(osint.HostPorts{}, "cpes", "vulns"),
+	"recon apps":           reconTrait(osint.LinkedApp{}, "fingerprints"),
+	"recon dns":            reconTrait(osint.DNSFact{}, "record"),
+	"recon ptr":            reconTrait(osint.PTRRecord{}),
+	"recon related":        reconTrait(osint.RelatedDomain{}, "hosts"),
+	"recon tenant":         reconTrait(osint.Tenant{}),
+	"recon search":         reconTrait(osint.Exposure{}),
+	"recon subs":           reconTrait(osint.Host{}, "sources"),
+	"recon urls":           reconTrait(reconURL{}),
 	"kit cookies":          {Kind: kindRead, DB: dbNone, WritesGlobal: true, Shape: rowsShape().vocabFrom(browsercookie.Cookie{})},
 	"kit cookies doctor":   {Kind: kindRead, DB: dbNone, WritesGlobal: true, Shape: rowsShape().vocabFrom(browsercookie.Check{})},
 	"kit cookies profiles": {Kind: kindRead, DB: dbNone, Shape: rowsShape().vocabFrom(browsercookie.StoreInfo{})},

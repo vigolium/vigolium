@@ -364,15 +364,16 @@ func minedURLInScope(rawURL, domain string) bool {
 // hostInScope compares on a label boundary, so notexample.com is not accepted
 // as a subdomain of example.com.
 func hostInScope(host, domain string) bool {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
-	if host == "" || domain == "" {
-		return false
-	}
-	if archiveHosts[host] {
-		return false
-	}
-	return host == domain || strings.HasSuffix(host, "."+domain)
+	return !archiveHosts[cleanHost(host)] && underDomain(host, domain)
+}
+
+func underDomain(host, domain string) bool {
+	host, domain = cleanHost(host), cleanHost(domain)
+	return host != "" && domain != "" && (host == domain || strings.HasSuffix(host, "."+domain))
+}
+
+func cleanHost(h string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
 }
 
 // parseRobots turns an archived robots.txt into fetchable URLs.

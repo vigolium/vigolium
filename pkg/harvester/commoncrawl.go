@@ -49,6 +49,34 @@ type CommonCrawlSource struct {
 	// service; production callers take the defaults.
 	indexURL string
 	dataURL  string
+	// collections is Options.CCCollections.
+	collections int
+}
+
+// selectCollections picks the index APIs to query from indexes, which Common
+// Crawl lists newest first: every one for a negative n, the n newest, or for
+// zero the newest of each of the last ccMaxYearsBack years.
+func selectCollections(indexes []ccIndexEntry, n, currentYear int) []string {
+	if n < 0 || n > len(indexes) {
+		n = len(indexes)
+	}
+	var apis []string
+	if n > 0 {
+		for _, idx := range indexes[:n] {
+			apis = append(apis, idx.APIURL)
+		}
+		return apis
+	}
+	for i := range ccMaxYearsBack {
+		year := strconv.Itoa(currentYear - i)
+		for _, idx := range indexes {
+			if strings.Contains(idx.ID, year) {
+				apis = append(apis, idx.APIURL)
+				break
+			}
+		}
+	}
+	return apis
 }
 
 // NewCommonCrawlSource creates a new Common Crawl harvester source.
@@ -82,28 +110,9 @@ func (s *CommonCrawlSource) Run(ctx context.Context, domain string) <-chan Resul
 			return
 		}
 
-		// Select indices from last N years
-		currentYear := time.Now().Year()
-		years := make([]string, 0, ccMaxYearsBack)
-		for i := range ccMaxYearsBack {
-			years = append(years, strconv.Itoa(currentYear-i))
-		}
-
-		selectedAPIs := make(map[string]string)
-		for _, year := range years {
-			for _, idx := range indexes {
-				if strings.Contains(idx.ID, year) {
-					if _, exists := selectedAPIs[year]; !exists {
-						selectedAPIs[year] = idx.APIURL
-						break
-					}
-				}
-			}
-		}
-
 		// Query each selected index
 		var rows []cdxRow
-		for _, apiURL := range selectedAPIs {
+		for _, apiURL := range selectCollections(indexes, s.collections, time.Now().Year()) {
 			select {
 			case <-ctx.Done():
 				return

@@ -857,10 +857,7 @@ func (r *Runner) buildExternalHarvesterSource() *source.ExternalHarvesterInputSo
 
 	proxyURL := r.options.ProxyURL
 
-	sources := harvester.BuildSources(cfg.Sources, harvester.SourceKeys{
-		URLScan:    cfg.APIKeys.URLScan,
-		VirusTotal: cfg.APIKeys.VirusTotal,
-	}, proxyURL)
+	sources := harvester.BuildSources(cfg.Sources, cfg.SourceKeys(), proxyURL)
 
 	if len(sources) == 0 {
 		zap.L().Warn("ExternalHarvester enabled but no sources configured")

@@ -100,7 +100,7 @@ vigolium scan -t https://example.com --external-harvest
 vigolium scan -t https://example.com --strategy deep
 ```
 
-Sources: Wayback Machine, CommonCrawl, AlienVault OTX, URLScan, VirusTotal. API keys for URLScan and VirusTotal can be configured in `vigolium-configs.yaml` under `external_harvester.sources`.
+Sources: Wayback Machine, CommonCrawl, AlienVault OTX, Arquivo, GhostArchive, URLScan, VirusTotal, IntelX. API keys for URLScan, VirusTotal, IntelX and AlienVault OTX can be configured in `vigolium-configs.yaml` under `external_harvester.sources`.
 
 The harvest itself never contacts the target. When a later phase does, the
 `harvest-probe` step checks the harvested URLs first (one liveness request per
