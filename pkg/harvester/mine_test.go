@@ -376,3 +376,19 @@ func TestIsRobotsAndSitemapURL(t *testing.T) {
 		t.Error("non-sitemap wrongly recognised")
 	}
 }
+
+func selectMineTargets(rows []cdxRow, limit int) []cdxRow {
+	s := newSelection("example.com", limit)
+	for _, row := range rows {
+		s.add(row)
+	}
+	return s.targets()
+}
+
+func selectRobotsHosts(rows []cdxRow, domain string) []string {
+	s := newSelection(domain, 1)
+	for _, row := range rows {
+		s.add(row)
+	}
+	return s.hosts
+}

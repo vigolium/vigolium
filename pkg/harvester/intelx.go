@@ -10,7 +10,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/sourcegraph/conc"
 )
 
 const (
@@ -41,6 +44,9 @@ type IntelXSource struct {
 	// first host, free ones on the second.
 	bases    []string
 	pollWait time.Duration
+
+	mu   sync.Mutex
+	base string // the one of bases in use, once known
 }
 
 // NewIntelXSource creates an Intelligence X harvester source. key is a bare API
@@ -62,22 +68,23 @@ func (s *IntelXSource) NeedsKey() bool { return true }
 
 // Run searches the phonebook for the domain.
 func (s *IntelXSource) Run(ctx context.Context, domain string) <-chan Result {
-	results := make(chan Result)
-	go func() {
-		defer close(results)
+	return stream(func(results chan<- Result) {
 		base, err := s.pickBase(ctx)
 		if err != nil {
 			emit(ctx, results, Result{Source: s.Name(), Error: err})
 			return
 		}
 		// URLs and hostnames are indexed separately and overlap only in part.
+		var wg conc.WaitGroup
 		for _, target := range []int{intelxTargetURLs, intelxTargetDomains} {
-			if err := s.search(ctx, base, domain, target, results); err != nil {
-				emit(ctx, results, Result{Source: s.Name(), Error: err})
-			}
+			wg.Go(func() {
+				if err := s.search(ctx, base, domain, target, results); err != nil {
+					emit(ctx, results, Result{Source: s.Name(), Error: err})
+				}
+			})
 		}
-	}()
-	return results
+		wg.Wait()
+	})
 }
 
 func (s *IntelXSource) call(ctx context.Context, method, rawURL string, body, out any) error {
@@ -117,10 +124,17 @@ func (s *IntelXSource) call(ctx context.Context, method, rawURL string, body, ou
 	return json.NewDecoder(io.LimitReader(resp.Body, intelxMaxResponseBytes)).Decode(out)
 }
 
+// pickBase returns the host that accepts the key, asking once for all domains.
 func (s *IntelXSource) pickBase(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.base != "" {
+		return s.base, nil
+	}
 	var lastErr error
 	for _, base := range s.bases {
 		if lastErr = s.call(ctx, http.MethodGet, base+"/authenticate/info", nil, nil); lastErr == nil {
+			s.base = base
 			return base, nil
 		}
 	}

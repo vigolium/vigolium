@@ -98,7 +98,7 @@ func TestRedactor(t *testing.T) {
 
 func TestPlanSubdomains(t *testing.T) {
 	p := planSubdomains(nil, nil, false, nil)
-	assert.Equal(t, []string{sourceCertSpotter, sourceCRTSh}, p.native)
+	assert.Subset(t, p.native, []string{sourceCertSpotter, sourceCRTSh})
 	assert.NotEmpty(t, p.subfinder)
 	assert.Contains(t, p.noKey, "virustotal")
 

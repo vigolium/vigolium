@@ -2,11 +2,14 @@ package harvester
 
 import (
 	"context"
+	"hash/maphash"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/sourcegraph/conc"
+	"github.com/vigolium/vigolium/pkg/utils"
 	"go.uber.org/zap"
 )
 
@@ -24,6 +27,10 @@ const (
 // database.LimitCDXMaxRows (drift-tested); it is restated here so this package
 // does not import the database layer.
 const LimitCDXMaxRows = "cdx_max_rows"
+
+// LimitMaxURLs is the limit code of an OnlyDomain harvest that stopped asking
+// about a domain because Options.MaxURLs of its URLs were kept.
+const LimitMaxURLs = "max_urls"
 
 // Options bounds what a harvest keeps. Zero means the built-in default; a
 // negative value disables that bound.
@@ -45,6 +52,13 @@ type Options struct {
 	// before any cap: archived redirects and urlscan also name the page that led
 	// to the domain, or that it led to. A scan leaves this to its own scope.
 	OnlyDomain bool
+	// Exhaustive trades time for coverage. Sources read past the bounds that keep
+	// a scan's harvest phase short, and stylesheets and PDFs are kept: not worth a
+	// scan's request, but part of what is known about the domain.
+	Exhaustive bool
+	// Filter limits the sources that can apply it (CanFilter); leave the others
+	// out of a filtered harvest.
+	Filter CaptureFilter
 }
 
 // resolve turns the zero/negative convention into concrete bounds, where 0
@@ -67,6 +81,8 @@ func (o Options) resolve() Options {
 		// Passed through: its zero is a selection rule, not a bound.
 		CCCollections: o.CCCollections,
 		OnlyDomain:    o.OnlyDomain,
+		Exhaustive:    o.Exhaustive,
+		Filter:        o.Filter,
 	}
 }
 
@@ -74,6 +90,12 @@ func (o Options) resolve() Options {
 // the harvest's page size and row cap.
 type cdxTunable interface {
 	setCDXBounds(pageSize, maxRows int)
+}
+
+// exhaustiveSource is implemented by sources that read more under
+// Options.Exhaustive.
+type exhaustiveSource interface {
+	setExhaustive(bool)
 }
 
 // SourceError is one source's failure for one domain.
@@ -137,6 +159,12 @@ func (h *Harvester) WithOptions(o Options) *Harvester {
 		if t, ok := s.(cdxTunable); ok {
 			t.setCDXBounds(h.opts.CDXPageSize, h.opts.CDXMaxRows)
 		}
+		if f, ok := s.(filterableSource); ok {
+			f.setFilter(h.opts.Filter)
+		}
+		if e, ok := s.(exhaustiveSource); ok {
+			e.setExhaustive(h.opts.Exhaustive)
+		}
 		if cc, ok := s.(*CommonCrawlSource); ok {
 			cc.collections = h.opts.CCCollections
 		}
@@ -161,6 +189,25 @@ func (h *Harvester) Stats() Stats {
 type domainResult struct {
 	Result
 	domain string
+	link   link
+}
+
+// link is a harvested URL after normalizeURL.
+type link struct {
+	u      *url.URL
+	text   string // the normalized form; empty when dropped
+	reason dropReason
+}
+
+func (o Options) normalize(raw string) link {
+	u, reason := normalizeURL(raw)
+	if reason == dropStatic && o.Exhaustive && documentExtensions[utils.GetExtensionOfPath(u.Path)] {
+		reason = dropNone
+	}
+	if reason != dropNone {
+		return link{reason: reason}
+	}
+	return link{u: u, text: u.String()}
 }
 
 // Harvest collects URLs from all sources for the given domains.
@@ -170,33 +217,42 @@ type domainResult struct {
 // streamed, in normalized form, to the returned channel, which is closed when
 // all sources have finished or the timeout expires; Stats then reports raw vs
 // kept counts and any limit a source hit.
-func (h *Harvester) Harvest(ctx context.Context, domains []string) <-chan string {
-	out := make(chan string, 100)
+//
+// The channel must be read to its end unless ctx is cancelled.
+func (h *Harvester) Harvest(parent context.Context, domains []string) <-chan string {
+	out := make(chan string, 1024)
 
 	go func() {
 		defer close(out)
 
-		ctx, cancel := context.WithTimeout(ctx, h.timeout)
+		ctx, cancel := context.WithTimeout(parent, h.timeout)
 		defer cancel()
 
-		// Merge results from all sources across all domains
-		merged := make(chan domainResult, 100)
-		var wg conc.WaitGroup
-
-		for _, src := range h.sources {
-			for _, domain := range domains {
-				s, d := src, domain
-				wg.Go(func() {
-					ch := s.Run(ctx, d)
-					for r := range ch {
-						select {
-						case <-ctx.Done():
-							return
-						case merged <- domainResult{Result: r, domain: d}:
-						}
-					}
-				})
+		// With OnlyDomain, a URL can only count against a domain of the group its
+		// host is in, so a group whose domains are all full needs no more answers.
+		scopes := map[string]*scope{}
+		if h.opts.OnlyDomain {
+			for _, g := range groupDomains(domains) {
+				sc := &scope{open: 1 + len(g.below)}
+				sc.ctx, sc.cancel = context.WithCancel(ctx)
+				defer sc.cancel()
+				for _, d := range g.names() {
+					scopes[d] = sc
+				}
 			}
+		}
+
+		// Merge results from all sources across all domains
+		merged := make(chan []domainResult, 64)
+		var wg conc.WaitGroup
+		for _, src := range h.sources {
+			a := &asker{h: h, src: src, parent: parent, ctx: ctx, merged: merged, scope: func(d string) context.Context {
+				if sc := scopes[d]; sc != nil {
+					return sc.ctx
+				}
+				return ctx
+			}}
+			wg.Go(func() { a.run(domains) })
 		}
 
 		// Close merged channel when all sources are done
@@ -206,6 +262,7 @@ func (h *Harvester) Harvest(ctx context.Context, domains []string) <-chan string
 		}()
 
 		sh := newShaper(h.opts)
+		sh.scopes = scopes
 		defer func() {
 			h.mu.Lock()
 			h.stats = sh.stats
@@ -226,32 +283,34 @@ func (h *Harvester) Harvest(ctx context.Context, domains []string) <-chan string
 				zap.Int("domains", len(domains)))
 		}()
 
-		for r := range merged {
-			if r.Error != nil {
-				sh.noteError(r)
-				zap.L().Debug("Harvester source error",
-					zap.String("source", r.Source),
-					zap.Error(r.Error))
-				continue
-			}
-			if r.Limit != "" {
-				sh.noteLimit(r.Limit)
-				zap.L().Warn("Harvester source stopped at a limit",
-					zap.String("source", r.Source),
-					zap.String("domain", r.domain),
-					zap.String("limit", r.Limit))
-				continue
-			}
+		for batch := range merged {
+			for _, r := range batch {
+				if r.Error != nil {
+					sh.noteError(r)
+					zap.L().Debug("Harvester source error",
+						zap.String("source", r.Source),
+						zap.Error(r.Error))
+					continue
+				}
+				if r.Limit != "" {
+					sh.noteLimit(r.Limit)
+					zap.L().Warn("Harvester source stopped at a limit",
+						zap.String("source", r.Source),
+						zap.String("domain", r.domain),
+						zap.String("limit", r.Limit))
+					continue
+				}
 
-			kept, ok := sh.admit(r.domain, r.URL)
-			if !ok {
-				continue
-			}
+				kept, ok := sh.admitLink(r.domain, r.link)
+				if !ok {
+					continue
+				}
 
-			select {
-			case <-ctx.Done():
-				return
-			case out <- kept:
+				select {
+				case <-parent.Done():
+					return
+				case out <- kept:
+				}
 			}
 		}
 	}()
@@ -259,21 +318,41 @@ func (h *Harvester) Harvest(ctx context.Context, domains []string) <-chan string
 	return out
 }
 
+// scope is what the domains of one group share: open counts those that can still
+// take URLs.
+type scope struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	open   int
+}
+
+// key is a 128-bit hash. Millions of URLs are remembered; their text is not
+// needed again.
+type key [2]uint64
+
+var keySeeds = [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}
+
+func keyOf(s string) key {
+	return key{maphash.String(keySeeds[0], s), maphash.String(keySeeds[1], s)}
+}
+
 // shaper applies normalization, dedup and sampling to a stream of harvested
 // URLs. It is single-goroutine state owned by one Harvest run.
 type shaper struct {
 	opts      Options // resolved: 0 = unbounded
-	seen      map[string]struct{}
-	perShape  map[string]int
+	seen      map[key]struct{}
+	perShape  map[key]int32
 	perDomain map[string]int
-	stats     Stats
+	// scopes has every asked domain of an OnlyDomain harvest.
+	scopes map[string]*scope
+	stats  Stats
 }
 
 func newShaper(opts Options) *shaper {
 	return &shaper{
 		opts:      opts,
-		seen:      make(map[string]struct{}),
-		perShape:  make(map[string]int),
+		seen:      make(map[key]struct{}),
+		perShape:  make(map[key]int32),
 		perDomain: make(map[string]int),
 	}
 }
@@ -283,10 +362,13 @@ func newShaper(opts Options) *shaper {
 // the domain cap counts shaped survivors only, and a URL refused by the domain
 // cap does not use up one of its shape's samples.
 func (s *shaper) admit(domain, raw string) (string, bool) {
+	return s.admitLink(domain, s.opts.normalize(raw))
+}
+
+func (s *shaper) admitLink(domain string, l link) (string, bool) {
 	s.stats.Raw++
 
-	u, reason := normalizeURL(raw)
-	switch reason {
+	switch l.reason {
 	case dropInvalid:
 		s.stats.Invalid++
 		return "", false
@@ -295,31 +377,62 @@ func (s *shaper) admit(domain, raw string) (string, bool) {
 		return "", false
 	}
 
-	if s.opts.OnlyDomain && !underDomain(u.Hostname(), domain) {
+	if s.opts.OnlyDomain && !underDomain(l.u.Hostname(), domain) {
 		s.stats.Invalid++
 		return "", false
 	}
 
-	normalized := u.String()
-	if _, dup := s.seen[normalized]; dup {
+	id := keyOf(l.text)
+	if _, dup := s.seen[id]; dup {
 		s.stats.Duplicate++
 		return "", false
 	}
-	s.seen[normalized] = struct{}{}
+	s.seen[id] = struct{}{}
 
-	key := shapeKey(u)
-	if s.opts.PerShape > 0 && s.perShape[key] >= s.opts.PerShape {
-		s.stats.OverShape++
-		return "", false
+	var shape key
+	if s.opts.PerShape > 0 {
+		shape = keyOf(shapeKey(l.u))
+		if int(s.perShape[shape]) >= s.opts.PerShape {
+			s.stats.OverShape++
+			return "", false
+		}
 	}
-	if s.opts.MaxURLs > 0 && s.perDomain[domain] >= s.opts.MaxURLs {
+	if s.opts.MaxURLs > 0 && !s.charge(domain, l.u.Hostname()) {
 		s.stats.OverDomainCap++
 		return "", false
 	}
-	s.perShape[key]++
-	s.perDomain[domain]++
+	if s.opts.PerShape > 0 {
+		s.perShape[shape]++
+	}
 	s.stats.Kept++
-	return normalized, true
+	return l.text, true
+}
+
+// charge counts a URL against the domain asked about, or with OnlyDomain against
+// the asked domain closest to its host that has room, whichever query brought it.
+func (s *shaper) charge(domain, host string) bool {
+	if len(s.scopes) == 0 {
+		if s.perDomain[domain] >= s.opts.MaxURLs {
+			return false
+		}
+		s.perDomain[domain]++
+		return true
+	}
+	for d := cleanHost(host); d != ""; d = parentName(d) {
+		sc := s.scopes[d]
+		if sc == nil || s.perDomain[d] >= s.opts.MaxURLs {
+			continue
+		}
+		if s.perDomain[d]++; s.perDomain[d] == s.opts.MaxURLs {
+			sc.open--
+		}
+		return true
+	}
+	if sc := s.scopes[domain]; sc != nil && sc.open == 0 {
+		sc.cancel()
+		s.noteLimit(LimitMaxURLs)
+	}
+	return false
 }
 
 func (s *shaper) noteError(r domainResult) {

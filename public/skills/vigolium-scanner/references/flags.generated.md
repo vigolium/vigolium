@@ -2529,7 +2529,7 @@ Find subdomains in passive sources and certificate logs
 | `--exclude-sources` | - | stringSlice | - | Leave these sources out (comma-separated) |
 | `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
-| `--max-time` | - | duration | `0s` | Time to spend on one domain (default subfinder's config, else 3m) |
+| `--max-time` | - | duration | `0s` | Time one source may spend on one domain (default subfinder's config, else 3m) |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--provider-config` | - | string | - | subfinder provider-config.yaml to read keys from, instead of the ones found by default (see 'recon keys') |
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated) |
@@ -2563,12 +2563,18 @@ Collect known URLs from archives and indexes
 |------|-------|------|---------|-------------|
 | `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
 | `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
+| `--filter-status` | - | stringSlice | - | Leave out captures with these HTTP status codes (comma-separated) |
+| `--filter-type` | - | stringSlice | - | Leave out captures of these media types (comma-separated) |
+| `--from` | - | string | - | Only captures from this date on (YYYY, YYYYMM or YYYYMMDD) |
 | `--full` | - | bool | `false` | Return everything: no shape thinning, no per-domain cap, all Common Crawl indexes |
+| `--match-status` | - | stringSlice | - | Only captures with these HTTP status codes (comma-separated) |
+| `--match-type` | - | stringSlice | - | Only captures of these media types, such as text/html or application/* (comma-separated) |
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--sources` | - | stringSlice | - | Only these sources (comma-separated): wayback, commoncrawl, alienvault, arquivo, urlscan, virustotal, ghostarchive, intelx |
 | `--target-file` | `-T` | stringArray | - | File of domains, one per line (repeatable) |
 | `--timeout` | - | duration | `0s` | Time to spend on the whole harvest (default 5m) |
+| `--to` | - | string | - | Only captures up to this date (YYYY, YYYYMM or YYYYMMDD) |
 
 ## vigolium replay
 
