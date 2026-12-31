@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `surface_reasons` on every record says why it got its `surface_score`: in `traffic -j`, the JSONL and CSV exports, the tree, and a `WHY` column when sorting by `surface_score`.
+- `traffic --unique` lists one row per page, with `similar_count`, so 500 hosts serving one login page take one row of a ranked sweep.
 - `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `ptr`, `cdn`, `cluster`, `related`, `tenant`, `dns`, `apps`, `code` and `keys`. It reads the API keys subfinder and uncover already have. On its own, and in `vigolium man recon`, it lists every source and whether it can run.
 - `recon subs` asks 27 more sources and gets fuller answers from 19 others.
 - `recon urls` filters archived captures with `--from`, `--to`, `--match-status`, `--filter-status`, `--match-type` and `--filter-type`.
@@ -18,6 +20,7 @@ All notable changes to this project will be documented in this file.
 
 - `recon subs` asks every source about a list of domains independently, so a slow source no longer holds up the others. `--max-time` now bounds one source on one domain.
 - `recon urls` covers the listed names below another listed domain with that domain's archive query, starts reading archived files while the index is still arriving, and stops once `max_urls` are kept (reported in `limits`).
+- `surface_score` is weighted instead of a count of signals: exposed admin tools, debug pages, leaked files, API docs, VPN gateways and logins rank first; WAF blocks, parked domains, default pages, maintenance and empty pages rank last. Thresholds such as `--min-surface 50` need another look.
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
 - `-h` prints at most 10 examples and points to `vigolium man` for the rest.
 - `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.
@@ -27,6 +30,10 @@ All notable changes to this project will be documented in this file.
 - URL harvesting reads every page of a urlscan search instead of the first, asks AlienVault OTX for subdomains under the right type, retries server errors, and stops asking Common Crawl after a refusal. `recon urls` also reads every page of a Common Crawl index and all of Arquivo's captures.
 - The Wayback Machine is no longer asked again after it refuses a domain with a 403.
 - AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result.
+
+### Performance
+
+- Scoring a page reads it once, and only the head and tail of a large one; the score update at the end of a scan rewrites only the records whose score changed.
 
 ## [v0.6.2] - 2026-12-31
 

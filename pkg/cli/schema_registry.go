@@ -98,7 +98,11 @@ type recordViewSchema struct {
 	IP                    string `json:"ip,omitempty"`
 	RiskScore             int    `json:"risk_score,omitempty"`
 	SurfaceScore          int    `json:"surface_score,omitempty"`
-	IsAuthenticated       bool   `json:"is_authenticated,omitempty"`
+	// SurfaceReasons names the signals behind SurfaceScore, strongest first.
+	SurfaceReasons []string `json:"surface_reasons,omitempty"`
+	// SimilarCount is how many records a --unique row stands for.
+	SimilarCount    int  `json:"similar_count,omitempty"`
+	IsAuthenticated bool `json:"is_authenticated,omitempty"`
 	database.HostFacts
 	Technology     []string                 `json:"technology,omitempty"`
 	Remarks        []string                 `json:"remarks,omitempty"`

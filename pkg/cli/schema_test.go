@@ -294,7 +294,7 @@ func fullRecord() *database.HTTPRecord {
 		UUID: "r1", Method: "GET", URL: "https://shop.test/?q=1", Scheme: "https", Hostname: "shop.test", Port: 443,
 		StatusCode: 200, ResponseContentType: "text/html", ResponseContentLength: 10, ResponseTimeMs: 5,
 		ResponseWords: 2, Source: "scanner", ScanUUID: "s1", ResponseTitle: "t", IP: "127.0.0.1",
-		RiskScore: 3, SurfaceScore: 4, IsAuthenticated: true, Technology: []string{"nginx"}, Remarks: []string{"x"},
+		RiskScore: 3, SurfaceScore: 4, SurfaceReasons: []string{"json"}, SimilarCount: 2, IsAuthenticated: true, Technology: []string{"nginx"}, Remarks: []string{"x"},
 		BodyCompaction: &database.BodyCompaction{Version: 1},
 		RawRequest:     []byte("GET /?q=1 HTTP/1.1\r\nHost: shop.test\r\n\r\n"),
 		RawResponse:    []byte("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html></html>"),

@@ -283,7 +283,9 @@ var schemaTables = []string{
 		remarks {{JSON}},
 		risk_score INTEGER DEFAULT 0,
 		surface_score INTEGER DEFAULT 0,
-		body_compaction {{JSON}}
+		body_compaction {{JSON}},
+		surface_reasons {{JSON}},
+		response_shape TEXT
 	)`,
 	`CREATE TABLE IF NOT EXISTS analysis_artifacts (
 		id {{AUTOINC_PK}},
@@ -885,6 +887,8 @@ var columnMigrations = []columnMigration{
 	{"http_records", "remarks", "{{JSON}}"},
 	{"http_records", "risk_score", "INTEGER DEFAULT 0"},
 	{"http_records", "surface_score", "INTEGER DEFAULT 0"},
+	{"http_records", "surface_reasons", "{{JSON}}"},
+	{"http_records", "response_shape", "TEXT"},
 	{"findings", "confidence", "TEXT NOT NULL DEFAULT 'firm'"},
 	{"findings", "scan_uuid", "TEXT"},
 	{"findings", "module_type", "TEXT DEFAULT ''"},

@@ -124,7 +124,7 @@ func registerListFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&listScanUUID, "scan-uuid", "", "Filter records by scan UUID")
 	cmd.Flags().StringVar(&listSeverity, "severity", "", "Filter findings by severity: critical,high,medium,low,suspect,info (comma-separated; single-letter shorthands ok, e.g. 'h,c')")
 	cmd.Flags().IntVar(&listMinRisk, "min-risk", 0, "Show only records with risk score at or above this value")
-	cmd.Flags().IntVar(&listMinSurface, "min-surface", 0, "Show only records with attack-surface score at or above this value (0-100, percent of the attack-surface signals present)")
+	cmd.Flags().IntVar(&listMinSurface, "min-surface", 0, "Show only records with attack-surface score at or above this value (0-100, weighted: about 25 and up is a page worth opening)")
 	cmd.Flags().StringVar(&listRemark, "remark", "", "Filter records containing this text in remarks")
 	cmd.Flags().StringVar(&listModuleType, "module-type", "", "Filter findings by module type (active, passive, nuclei, agent, source-tools, oast, extension)")
 	cmd.Flags().StringVar(&listFindingSource, "finding-source", "", "Filter findings by source (dynamic-assessment, spa, agent, oast, source-tools, extension)")
@@ -956,6 +956,13 @@ func treeRecordSuffix(rec *database.HTTPRecord) string {
 
 	if rec.SurfaceScore > 0 {
 		suffix += " " + terminal.BoldCyan(fmt.Sprintf("[surface:%d]", rec.SurfaceScore))
+		if why := surfaceWhy(rec); why != "" {
+			suffix += " " + terminal.Gray(why)
+		}
+	}
+
+	if rec.SimilarCount > 1 {
+		suffix += " " + terminal.Gray(fmt.Sprintf("(x%d similar)", rec.SimilarCount))
 	}
 
 	return suffix
@@ -967,7 +974,7 @@ func displayTable(records []*database.HTTPRecord, total int64, offset, _ int) er
 		min(offset+len(records), int(total)),
 		total)
 
-	tbl := terminal.NewTableWithMaxWidth(globalWidth, "HOST", "METHOD", "PATH", "STATUS", "TIME", "SIZE", "WORDS", "CONTENT_TYPE", "TITLE", "RISK", "SURFACE")
+	tbl := terminal.NewTableWithMaxWidth(globalWidth, "HOST", "METHOD", "PATH", "STATUS", "TIME", "SIZE", "WORDS", "CONTENT_TYPE", "TITLE", "RISK", "SURFACE", "WHY")
 
 	for _, rec := range records {
 		host := fmt.Sprintf("%s://%s:%d", rec.Scheme, rec.Hostname, rec.Port)
@@ -1006,6 +1013,7 @@ func displayTable(records []*database.HTTPRecord, total int64, offset, _ int) er
 			clicommon.Truncate(rec.ResponseTitle, 30),
 			risk,
 			surface,
+			surfaceWhy(rec),
 		)
 	}
 

@@ -3,6 +3,7 @@ package surface_scoring
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -12,22 +13,30 @@ import (
 
 // fakeUpdater captures what the module would have written to the database.
 type fakeUpdater struct {
-	mu     sync.Mutex
-	scores map[string]int
-	calls  int
-	err    error
+	mu      sync.Mutex
+	scores  map[string]int
+	reasons map[string][]string
+	repeats int // records written more than once
+	calls   int
+	err     error
 }
 
 func newFakeUpdater() *fakeUpdater {
-	return &fakeUpdater{scores: make(map[string]int)}
+	return &fakeUpdater{scores: make(map[string]int), reasons: make(map[string][]string)}
 }
 
-func (f *fakeUpdater) UpdateSurfaceScores(_ context.Context, scores map[string]int) error {
+func (f *fakeUpdater) UpdateSurface(_ context.Context, groups []modkit.SurfaceGroup) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	for k, v := range scores {
-		f.scores[k] = v
+	for _, g := range groups {
+		for _, uuid := range g.UUIDs {
+			if _, dup := f.scores[uuid]; dup {
+				f.repeats++
+			}
+			f.scores[uuid] = g.Score
+			f.reasons[uuid] = g.Reasons
+		}
 	}
 	return f.err
 }
@@ -145,9 +154,11 @@ func TestFlushResolvesTechStackSignal(t *testing.T) {
 
 	m.Flush(scanCtx)
 
-	// json + responsive + api-surface (the /api/ path) + techstack = 4 of 16.
-	if got := updater.scores["uuid-1"]; got != 23 {
-		t.Errorf("surface score = %d, want 23 (json + responsive + api + techstack)", got)
+	if got := updater.scores["uuid-1"]; got != 31 {
+		t.Errorf("surface score = %d, want 31 (json + answers + api + known stack)", got)
+	}
+	if got, want := updater.reasons["uuid-1"], []string{"api", "json", "answers", "known-stack"}; !slices.Equal(got, want) {
+		t.Errorf("reasons = %v, want %v", got, want)
 	}
 }
 
@@ -189,10 +200,8 @@ func TestFlushWritesTechnology(t *testing.T) {
 // host it was marked on, and that the key includes the port - a stack on :443
 // must not credit records served from :8443.
 //
-// Asserted on the technology column rather than the score, because the score is
-// a popcount: :8443 earns SignalNonStandardPort in place of SignalTechStack and
-// lands on the same number by a different route, which would let the regression
-// this test exists for pass unnoticed.
+// Asserted on the technology column rather than the score, because :8443 earns
+// SignalNonStandardPort in place of SignalTechStack.
 func TestFlushTechStackIsPerHost(t *testing.T) {
 	updater, resolver := newFakeUpdater(), &fakeResolver{byHash: map[string]string{}}
 	scanCtx := scanContextWith(updater, resolver)
@@ -220,11 +229,11 @@ func TestFlushTechStackIsPerHost(t *testing.T) {
 	}
 
 	// json + responsive + api-surface, plus techstack only on the marked host.
-	if got := updater.scores["on-443"]; got != 23 {
-		t.Errorf("example.com record = %d, want 23", got)
+	if got := updater.scores["on-443"]; got != 31 {
+		t.Errorf("example.com record = %d, want 31", got)
 	}
-	if got := updater.scores["other-host"]; got != 17 {
-		t.Errorf("other.example record = %d, want 17", got)
+	if got := updater.scores["other-host"]; got != 28 {
+		t.Errorf("other.example record = %d, want 28", got)
 	}
 }
 
@@ -312,8 +321,8 @@ func TestUUIDIsResolvedAtFlush(t *testing.T) {
 
 	m.Flush(scanCtx)
 
-	if got := updater.scores["uuid-late"]; got != 17 {
-		t.Errorf("surface score = %d, want 17 - the hash must be resolved at flush, not at scan time", got)
+	if got := updater.scores["uuid-late"]; got != 28 {
+		t.Errorf("surface score = %d, want 28 - the hash must be resolved at flush, not at scan time", got)
 	}
 }
 
@@ -344,6 +353,27 @@ func TestFlushIsIdempotent(t *testing.T) {
 
 	if updater.calls != 1 {
 		t.Errorf("updater called %d times across two flushes, want 1", updater.calls)
+	}
+}
+
+// TestFlushWritesARepeatedRequestOnce: the same request scanned twice is one row,
+// scored on its last response.
+func TestFlushWritesARepeatedRequestOnce(t *testing.T) {
+	updater, resolver := newFakeUpdater(), &fakeResolver{byHash: map[string]string{}}
+	scanCtx := scanContextWith(updater, resolver)
+	m := New()
+
+	feed(t, m, scanCtx, resolver, "uuid-1", "https://example.com/x", 200,
+		map[string]string{"Content-Type": "application/json"}, `{"a":1}`)
+	feed(t, m, scanCtx, resolver, "uuid-1", "https://example.com/x", 404,
+		map[string]string{"Content-Type": "text/html"}, "<html><body>gone</body></html>")
+	m.Flush(scanCtx)
+
+	if updater.repeats != 0 {
+		t.Errorf("one record was written %d extra times", updater.repeats)
+	}
+	if got := updater.reasons["uuid-1"]; !slices.Contains(got, "not-found") {
+		t.Errorf("reasons = %v, want those of the last response (not-found)", got)
 	}
 }
 

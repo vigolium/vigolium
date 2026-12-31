@@ -8,6 +8,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/infra"
+	"github.com/vigolium/vigolium/pkg/modules/infra/apidocsig"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/modkit/specutil"
 	"github.com/vigolium/vigolium/pkg/output"
@@ -44,30 +45,6 @@ var probePaths = []string{
 	"api-docs/swagger.json",
 	"swagger-resources",
 	".well-known/openapi.json",
-}
-
-// uiMarkerGroups identify real documentation loaders. Every group must match:
-// one broad product token is only a mention, bundle, or reflected route slug.
-var uiMarkerGroups = []struct {
-	name   string
-	groups [][]string
-}{
-	{name: "swagger-ui", groups: [][]string{
-		{`id="swagger-ui"`, `id='swagger-ui'`},
-		{"swaggeruibundle", "swagger-ui-bundle.js", "swaggeruistandalonepreset"},
-	}},
-	{name: "redoc", groups: [][]string{
-		{"<redoc", "redoc.init"},
-		{"spec-url", "redoc.standalone.js"},
-	}},
-	{name: "rapidoc", groups: [][]string{
-		{"<rapi-doc", "rapidoc"},
-		{"spec-url", "specurl"},
-	}},
-	{name: "stoplight-elements", groups: [][]string{
-		{"<elements-api", "stoplight-elements"},
-		{"apidescriptionurl", "api-description-url"},
-	}},
 }
 
 // Module is the active Swagger/OpenAPI exposure detection scanner.
@@ -276,9 +253,9 @@ func swaggerUIMarker(body []byte) (string, bool) {
 		n = 32 << 10
 	}
 	s := strings.ToLower(string(body[:n]))
-	for _, product := range uiMarkerGroups {
+	for _, product := range apidocsig.DocUIs {
 		matched := true
-		for _, group := range product.groups {
+		for _, group := range product.Groups {
 			groupMatched := false
 			for _, marker := range group {
 				if strings.Contains(s, marker) {
@@ -292,7 +269,7 @@ func swaggerUIMarker(body []byte) (string, bool) {
 			}
 		}
 		if matched {
-			return product.name, true
+			return product.Name, true
 		}
 	}
 	return "", false

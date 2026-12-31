@@ -984,7 +984,7 @@ scan document instead, without the per-record DNS/TLS fields.) Each line is
  "ip":"104.16.123.96","a":["104.16.123.96","104.16.124.96"],
  "aaaa":["2606:4700::6810:7b60"],"cname":["origin.example.net"],
  "response_title":"Example","response_content_type":"text/html",
- "response_words":118,"surface_score":43,"technology":["cloudflare","nextjs"],
+ "response_words":118,"surface_score":61,"surface_reasons":["admin-console","login","answers"],"technology":["cloudflare","nextjs"],
  "source":"probe",
  "tls":{"tls_version":"tls13","cipher":"TLS_AES_128_GCM_SHA256",
         "subject_cn":"www.example.com","subject_an":["www.example.com"],
@@ -1020,26 +1020,30 @@ http,findings` restores the findings). These defaults do NOT apply when the prob
 rides along inside a wider scan.
 
 **Two columns, no findings.** A sweep's output is record metadata, not findings,
-so a "0 findings" summary is expected. `surface_score` is 0-100: the percentage
-of the attack-surface signals present on that exchange (input surface,
-method, session and login surface, non-standard port, response shape, and origin
-posture — dynamic vs edge-cached, permissive CORS, leaked internals, API
-markers). `technology` carries the host's detected stack, written once every
-fingerprint module has settled.
+so a "0 findings" summary is expected. `surface_score` is 0-100, a weighted sum of what
+the exchange shows; `surface_reasons` names what earned it. 50 and up: an open admin tool,
+debug page, leaked file, diagnostics, API docs, a VPN or admin login. 25-49: a login, upload
+form, 401, device panel. Under 10: a WAF block, parked domain, default page, maintenance, 404.
+Request input adds 30. `technology` carries the host's detected stack.
 
 **Stored per host, not per record.** `a`/`aaaa`/`cname`/`tls` describe the host,
 so they are kept once per host:port and run (`host_observations`), not copied onto
 every record; the record keeps a single `ip` column. `traffic -j` merges them back
 onto each row, and `vigolium hosts -j` reads them without a record (`--sans` prints
-the certificate names, a ready `-T` list). `surface_score`, `technology`,
+the certificate names, a ready `-T` list). `surface_score`, `surface_reasons`, `technology`,
 `response_time_ms` and `parent_uuid` are record columns.
 
 Rank a finished sweep:
 
 ```bash
-vigolium traffic --source probe --sort surface_score -n 50
-vigolium traffic --source probe -j --fields url,status_code,surface_score,ip
+vigolium traffic --source probe --sort surface_score --unique -n 50
+vigolium traffic --source probe --sort surface_score --unique -j \
+  --fields url,status_code,surface_score,surface_reasons,similar_count
 ```
+
+`--unique` lists one row per page: 500 hosts serving one login page are one row with
+`similar_count: 500`. Hostnames, tokens, nonces and dates do not split a group; a
+different status, title or markup does. Records stored by v0.6.2 and older never group.
 
 ### curl -I / favicon hashing / OPTIONS / Host-header curls -> `fingerprint`
 

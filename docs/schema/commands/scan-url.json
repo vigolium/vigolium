@@ -287,6 +287,15 @@
         "surface_score": {
           "type": "integer"
         },
+        "surface_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "similar_count": {
+          "type": "integer"
+        },
         "is_authenticated": {
           "type": "boolean"
         },

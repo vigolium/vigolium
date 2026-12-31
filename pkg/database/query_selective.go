@@ -30,7 +30,7 @@ func (qb *QueryBuilder) fewMatches(ctx context.Context) bool {
 		f.ProjectUUID == "" || f.Limit <= 0 ||
 		(!qb.hasExactHost() && len(f.Methods) == 0) ||
 		qb.keysetOrder().expr != "r.created_at" ||
-		len(f.RecordUUIDs) > 0 || len(f.Severity) > 0 { // an index of their own, or a join
+		f.UniquePages || len(f.RecordUUIDs) > 0 || len(f.Severity) > 0 { // an index of their own, or a join
 		return false
 	}
 	var n int64

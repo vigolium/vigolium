@@ -589,6 +589,7 @@ func (r *HTTPRecord) EnrichFromHttpRequestResponse(ctx *httpmsg.HttpRequestRespo
 		r.ResponseHash = cols.Hash
 		r.ResponseNormHash = cols.NormHash
 		r.ResponseContentLength = cols.ContentLength
+		r.ResponseShape = modkit.PageShape(r.StatusCode, r.ResponseContentType, r.ResponseLocation, r.Hostname, resp.Body())
 
 		// Zero stays zero and means "not measured"; see httpmsg.MeasuredMillis,
 		// which owns that rule for every column that stores it.

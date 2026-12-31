@@ -332,7 +332,7 @@ var agentSessionFlagGroups = []flagGroup{
 var listQueryFlagGroups = []flagGroup{
 	{"Filter", []string{"uuid", "url", "host", "method", "status", "path", "source", "scan-uuid", "tag", "module-type", "finding-source", "record-kind", "severity", "min-severity", "confidence", "agentic-scan", "id", "min-risk", "min-surface", "remark"}},
 	{"Lifecycle", []string{"verdict", "new-since", "include-dismissed"}},
-	{"Search", []string{"search", "header", "body", "exclude-search", "exclude-header", "exclude-body", "exclude-not-found"}},
+	{"Search", []string{"search", "header", "body", "exclude-search", "exclude-header", "exclude-body", "exclude-not-found", "unique"}},
 	{"Date Range", []string{"from", "to"}},
 	{"Display", []string{"tree", "raw", "burp", "markdown", "group-by", "group-limit", "columns", "exclude-columns", "tui", "no-tui"}},
 	{"Output", []string{"fields", "compact", "full-body", "max-output-bytes", "output", "with-records", "record-fields", "record-limit", "no-header", "watch"}},

@@ -40,7 +40,7 @@ const defaultTrafficGroupLimit = 20
 // two different outputs; saying so beats silently honoring whichever branch the
 // control flow reaches first.
 var trafficGroupConflicts = []string{
-	"replay", "raw", "burp", "markdown", "tree", "tui",
+	"replay", "raw", "burp", "markdown", "tree", "tui", "unique",
 	"save-to-burp", "save-to-vigolium-db",
 }
 

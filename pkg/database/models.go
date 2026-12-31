@@ -403,6 +403,19 @@ type HTTPRecord struct {
 	// flushed last silently overwrote the other.
 	SurfaceScore int `bun:"surface_score,default:0" json:"surface_score"`
 
+	// SurfaceReasons names the signals behind SurfaceScore, whatever lowered it
+	// first, then what earned the most points. Empty on a record scored before
+	// the column existed.
+	SurfaceReasons []string `bun:"surface_reasons,type:jsonb,nullzero" json:"surface_reasons,omitempty"`
+
+	// ResponseShape is equal on responses that are the same page, whichever host
+	// or moment served them (modkit.PageShape). `traffic --unique` groups by it.
+	ResponseShape string `bun:"response_shape,nullzero" json:"response_shape,omitempty"`
+
+	// SimilarCount is how many records a QueryFilters.UniquePages row stands
+	// for, itself included. Computed by that query, never stored.
+	SimilarCount int `bun:"similar_count,scanonly" json:"similar_count,omitempty"`
+
 	// BodyCompaction is set when `vigolium db compact` replaced a stored body
 	// with its head, and records what the original was. Nil means RawRequest
 	// and RawResponse hold the bodies exactly as captured. See BodyCompaction.

@@ -36,7 +36,7 @@ jq -r 'select(.type=="http_record") | .data
 ```
 
 Each record carries `status_code`, `response_time_ms`, `response_title`,
-`response_words`, `surface_score` (0-100, percent of the surface signals present), `ip`, and the full DNS
+`response_words`, `surface_score` (0-100, what to open first) with its `surface_reasons`, `ip`, and the full DNS
 answer (`a`/`aaaa`/`cname`). Add `--tls-probe` for the certificate (`tls` object:
 version, cipher, subject/SANs, issuer, validity, fingerprints). Field names match
 httpx's, so an existing consumer reads them unmodified.
@@ -44,7 +44,7 @@ httpx's, so an existing consumer reads them unmodified.
 Then scan only the survivors:
 
 ```bash
-jq -r 'select(.type=="http_record") | .data | select(.surface_score >= 30) | .url' \
+jq -r 'select(.type=="http_record") | .data | select(.surface_score >= 25) | .url' \
   sweep.jsonl > worth-scanning.txt
 vigolium scan -T worth-scanning.txt --fail-on high
 ```

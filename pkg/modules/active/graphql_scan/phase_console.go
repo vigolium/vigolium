@@ -7,36 +7,10 @@ import (
 	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/infra"
+	"github.com/vigolium/vigolium/pkg/modules/infra/apidocsig"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 )
-
-// consoleSig identifies an in-browser GraphQL IDE by strong HTML/asset markers.
-// A single strong marker is enough — these tokens do not appear on ordinary
-// pages, so requiring one keeps false positives near zero.
-type consoleSig struct {
-	name    string
-	markers []string
-}
-
-var consoleSigs = []consoleSig{
-	{"GraphiQL", []string{
-		"<title>GraphiQL", "id=\"graphiql\"", "graphiql.min.js", "graphiql.min.css",
-		">GraphiQL<", "renderGraphiQL", "GraphiQL - ",
-	}},
-	{"GraphQL Playground", []string{
-		"GraphQL Playground", "graphql-playground", "GraphQLPlayground.init", "playground.min.js",
-	}},
-	{"Altair GraphQL", []string{
-		"AltairGraphQL", "altair.js", "<app-altair", "altair_static", "Altair GraphQL Client",
-	}},
-	{"GraphQL Voyager", []string{
-		"GraphQL Voyager", "voyager.worker", "renderVoyager", "graphql-voyager",
-	}},
-	{"Apollo Sandbox", []string{
-		"embeddable-sandbox", "ApolloServerPluginLandingPage", "apollographql.com/embeddable-sandbox",
-	}},
-}
 
 // consolePaths are well-known IDE mount points, probed relative to the web root
 // in addition to the discovered endpoint path itself (GraphiQL is frequently
@@ -66,10 +40,10 @@ func matchConsole(r *gqlResp) string {
 	if !r.isHTML() && !infra.BodyLooksLikeHTMLPage(body) {
 		return ""
 	}
-	for _, sig := range consoleSigs {
-		for _, marker := range sig.markers {
+	for _, sig := range apidocsig.GraphQLIDEs {
+		for _, marker := range sig.Markers {
 			if strings.Contains(body, marker) {
-				return sig.name
+				return sig.Name
 			}
 		}
 	}

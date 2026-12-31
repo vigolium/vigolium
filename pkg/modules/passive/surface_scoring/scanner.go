@@ -67,9 +67,9 @@ func newRecordBuffer() *recordBuffer {
 // would race the fingerprint module that populates it, and the record that first
 // reveals a host's stack would score itself as if the host had none.
 //
-// The consequence is that nothing is written until end-of-scan. A scan that is
-// interrupted before the executor's flush leaves scores at 0, which reads
-// correctly as "not scored" rather than as "no surface".
+// The record writer has stamped the record-scoped part at ingest (IngestScore), so
+// a scan that is interrupted before the executor's flush lacks only the points
+// of SignalTechStack.
 type Module struct {
 	modkit.BasePassiveModule
 
@@ -155,8 +155,8 @@ func (b *recordBuffer) admits(host string) bool {
 // each buffered request hash is resolved to a record UUID - the rows are written
 // asynchronously, so most do not exist yet while ScanPerRequest is running.
 //
-// It writes two columns, both derived from the same host-to-records map:
-// surface_score, and technology.
+// It writes surface_score with its reasons, and technology, all derived from the
+// same host-to-records map.
 //
 // The technology write lives here rather than in the fingerprint modules
 // themselves because the registry is host-scoped while the column is
@@ -181,18 +181,13 @@ func (m *Module) Flush(scanCtx *modkit.ScanContext) {
 		return
 	}
 
-	total := 0
-	for _, entries := range buffers {
-		total += len(entries)
-	}
-	// Sized up front: this map reaches the full buffered count, and growing it
-	// from zero at end of scan means ~19 rehash-and-copy passes on the critical
-	// path between the last worker finishing and the scan reporting done.
-	scores := make(map[string]int, total)
-	// Deliberately NOT pre-sized. Only records on a fingerprinted host land here,
-	// which is a subset and frequently none at all - sizing it to total reserved
-	// ~12 MB at the buffer cap to hold, in the common case, nothing.
+	// Records are grouped by their final signal set, which decides both the score
+	// and its reasons, so the repository writes one statement per outcome.
+	groups := make(map[Signal][]string)
+	// Deliberately NOT pre-sized: only records on a fingerprinted host land here,
+	// which is frequently none at all.
 	technology := make(map[string][]string)
+	seen := make(map[string]struct{}, maxRecordsPerHost)
 
 	for host, entries := range buffers {
 		hostSignals := Signal(0)
@@ -200,13 +195,23 @@ func (m *Module) Flush(scanCtx *modkit.ScanContext) {
 		if len(hostTech) > 0 {
 			hostSignals |= SignalTechStack
 		}
-		for _, entry := range entries {
-			uuid := scanCtx.RequestUUIDResolver.ResolveRequestUUID(entry.requestHash)
+		// Newest first, one group per record: a request sent twice is one row, and
+		// its last response is the one that is stored.
+		clear(seen)
+		for i := len(entries) - 1; i >= 0; i-- {
+			uuid := scanCtx.RequestUUIDResolver.ResolveRequestUUID(entries[i].requestHash)
 			if uuid == "" {
 				// The record was never persisted - there is no row to score.
 				continue
 			}
-			scores[uuid] = (entry.signals | hostSignals).Score()
+			if len(entries) > 1 {
+				if _, dup := seen[uuid]; dup {
+					continue
+				}
+				seen[uuid] = struct{}{}
+			}
+			signals := entries[i].signals | hostSignals
+			groups[signals] = append(groups[signals], uuid)
 			if len(hostTech) > 0 {
 				// Every record on this host shares the one slice; the repository
 				// groups by value before writing, so nothing copies it per record.
@@ -215,11 +220,15 @@ func (m *Module) Flush(scanCtx *modkit.ScanContext) {
 		}
 	}
 
-	if len(scores) == 0 {
+	if len(groups) == 0 {
 		return
 	}
 
-	if err := scanCtx.SurfaceScoreUpdater.UpdateSurfaceScores(context.Background(), scores); err != nil {
+	updates := make([]modkit.SurfaceGroup, 0, len(groups))
+	for signals, uuids := range groups {
+		updates = append(updates, modkit.SurfaceGroup{Score: signals.Score(), Reasons: signals.Reasons(), UUIDs: uuids})
+	}
+	if err := scanCtx.SurfaceScoreUpdater.UpdateSurface(context.Background(), updates); err != nil {
 		zap.L().Debug("surface_scoring: failed to update surface scores", zap.Error(err))
 	}
 
