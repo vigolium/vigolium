@@ -5,10 +5,8 @@ import (
 	neturl "net/url"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/sourcegraph/conc/pool"
-	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/diagnostics"
 	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 )
@@ -18,9 +16,6 @@ const (
 	// check probe at once on one server, by resolved address, so names or URLs
 	// that share a machine never add up to more.
 	maxProbesPerServer = 20
-	// probeLookupWait is how long a name lookup may take before its target is
-	// probed as one without a known address.
-	probeLookupWait = time.Second
 	// maxProbes caps how many targets are probed at once over all servers. A
 	// host that never answers holds its place for the whole timeout, twice with
 	// the retry, so a list with many dead hosts takes (dead hosts / this) x that
@@ -60,32 +55,14 @@ func probeServer(cliProxy string) probeServerFunc {
 	}
 }
 
-// lookupServer resolves host through the scan's dialer, which keeps the answer
-// for the connection that follows. It gives up after probeLookupWait.
+// lookupServer names host's server by its lowest address: servers rotate the
+// order of their answers.
 func lookupServer(ctx context.Context, host string) (string, bool) {
-	dialer := network.CurrentDialer()
-	if dialer == nil {
+	addrs := lookupAddrs(ctx, host)
+	if len(addrs) == 0 {
 		return "", false
 	}
-	ctx, cancel := context.WithTimeout(ctx, probeLookupWait)
-	defer cancel()
-	found := make(chan string, 1)
-	go func() {
-		ip := ""
-		if data, err := dialer.GetDNSData(host); err == nil && data != nil {
-			// Sorted: servers rotate the order of their answers.
-			if ips := append(slices.Clone(data.A), data.AAAA...); len(ips) > 0 {
-				ip = slices.Min(ips)
-			}
-		}
-		found <- ip
-	}()
-	select {
-	case ip := <-found:
-		return ip, ip != ""
-	case <-ctx.Done():
-		return "", false
-	}
+	return slices.Min(addrs), true
 }
 
 // forEachTarget calls fn once for every target and returns when all calls have:

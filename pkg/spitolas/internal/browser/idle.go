@@ -135,7 +135,9 @@ func (p *Page) trackIdle() {
 		},
 		func(e *proto.NetworkLoadingFinished) {
 			on(func() {
-				if r := t.inflight[e.RequestID]; r.source {
+				r := t.inflight[e.RequestID]
+				// One match rules the document out, so the rest go unsearched.
+				if _, unseen := t.unseen[r.loader]; r.source && !unseen {
 					go t.checkSource(e.RequestID, r.loader) // in flight until checked
 				} else {
 					delete(t.inflight, e.RequestID)

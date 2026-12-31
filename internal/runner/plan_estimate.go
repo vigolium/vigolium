@@ -195,10 +195,7 @@ func estimateDuration(p *scanplan.Plan, in planEstimateInput, est scanplan.Estim
 		if !ok || !ph.Enabled {
 			continue
 		}
-		rate := in.rate
-		if ph.Pace != nil && ph.Pace.RateLimit > 0 && ph.Pace.RateLimit != p.Budgets.RateLimit {
-			rate = int64(ph.Pace.RateLimit)
-		}
+		rate := phaseRate(p, ph, in)
 		if rate <= 0 {
 			rate = estUnpacedRPS
 			if pe.High > 0 {
@@ -380,16 +377,22 @@ func estimatePhase(p *scanplan.Plan, ph scanplan.Phase, in planEstimateInput, T 
 	return scanplan.PhaseEstimate{}, false
 }
 
+// phaseRate is ph's requests per second: its own when that differs from the
+// scan's configured rate (an equal one is inherited), else the scan's.
+func phaseRate(p *scanplan.Plan, ph scanplan.Phase, in planEstimateInput) int64 {
+	if ph.Pace != nil && ph.Pace.RateLimit > 0 && ph.Pace.RateLimit != p.Budgets.RateLimit {
+		return int64(ph.Pace.RateLimit)
+	}
+	return in.rate
+}
+
 // phasePaceCeiling is rate × the phase's wall-clock budget, when both are
 // finite: the most requests the phase CAN send, whatever the estimate says.
 func phasePaceCeiling(p *scanplan.Plan, ph scanplan.Phase, in planEstimateInput, T int64) *int64 {
 	if !ph.SendsTarget || ph.Budget == nil {
 		return nil
 	}
-	rate := in.rate
-	if ph.Pace != nil && ph.Pace.RateLimit > 0 && ph.Pace.RateLimit != p.Budgets.RateLimit {
-		rate = int64(ph.Pace.RateLimit)
-	}
+	rate := phaseRate(p, ph, in)
 	switch NativePhase(ph.ID) {
 	case PhaseSpidering:
 		// The browser has no limiter: no pace ceiling.

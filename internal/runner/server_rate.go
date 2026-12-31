@@ -23,8 +23,8 @@ const (
 	// maxScanRate is the requests per second over all servers when the default
 	// rate applies per server.
 	maxScanRate = 500
-	// serverLookupWait is how long an attempt waits for its host's addresses
-	// before it is paced as one whose server is not known.
+	// serverLookupWait is how long an attempt or a probe waits for its host's
+	// addresses before it is paced as one whose server is not known.
 	serverLookupWait = time.Second
 	// maxResolvedHosts is how many host names keep their addresses.
 	maxResolvedHosts = 10000

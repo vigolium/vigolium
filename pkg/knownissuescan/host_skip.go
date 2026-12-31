@@ -2,7 +2,6 @@ package knownissuescan
 
 import (
 	"errors"
-	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/contextargs"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/hosterrorscache"
 	"github.com/projectdiscovery/utils/errkit"
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"go.uber.org/zap"
 )
 
@@ -150,17 +150,10 @@ var hostFailureMessages = []string{
 // its targets by (MetaInput.Address), or "" when there is none.
 func hostPortOf(rawURL string) string {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() == "" {
+	if err != nil {
 		return ""
 	}
-	port := u.Port()
-	if port == "" {
-		port = "80"
-		if strings.EqualFold(u.Scheme, "https") {
-			port = "443"
-		}
-	}
-	return strings.ToLower(net.JoinHostPort(u.Hostname(), port))
+	return httpmsg.URLHostPort(u)
 }
 
 // hostSkipWriter passes everything to nuclei's writer and notes the outcome of

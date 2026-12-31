@@ -109,7 +109,10 @@ func (m *Module) ScanPerRequestContext(runCtx context.Context, ctx *httpmsg.Http
 	if js == "" {
 		return nil, nil
 	}
-	gateText := regexgate.NewText(js)
+	gateText := ctx.Response().BodyText()
+	if gateText.String() != js { // inline scripts, not the whole body
+		gateText = regexgate.NewText(js)
+	}
 	if !gateSourceRe.MatchText(gateText) || !gateSinkRe.MatchText(gateText) {
 		return nil, nil
 	}

@@ -47,10 +47,7 @@ func CompressJSONMiddleware() fiber.Handler {
 			return nil
 		}
 		c.Vary(fiber.HeaderAcceptEncoding)
-		// AcceptsEncodings takes a missing header as "anything goes", but a
-		// client that sends none, such as curl, does not decode gzip.
-		if c.Method() != fiber.MethodGet || c.Get(fiber.HeaderRange) != "" ||
-			c.Get(fiber.HeaderAcceptEncoding) == "" || c.AcceptsEncodings("gzip") == "" {
+		if c.Method() != fiber.MethodGet || c.Get(fiber.HeaderRange) != "" || !acceptsGzip(c) {
 			return nil
 		}
 		if zipped := gzipJSON(resp.Body()); len(zipped) < len(resp.Body()) {
@@ -59,6 +56,13 @@ func CompressJSONMiddleware() fiber.Handler {
 		}
 		return nil
 	}
+}
+
+// acceptsGzip reports whether the client asked for gzip. AcceptsEncodings takes a
+// missing header as "anything goes", but a client that sends none, such as curl,
+// does not decode gzip.
+func acceptsGzip(c fiber.Ctx) bool {
+	return c.Get(fiber.HeaderAcceptEncoding) != "" && c.AcceptsEncodings("gzip") != ""
 }
 
 // gzipJSON returns a compressed copy of body.
