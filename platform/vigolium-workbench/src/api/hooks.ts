@@ -174,8 +174,8 @@ export function useScanStatus() {
 export function useFindings(params: FindingsQueryParams) {
   return useQuery({
     queryKey: projectKey('findings', params),
-    queryFn: () =>
-      apiGet<PaginatedResponse<Finding>>('/api/findings', params as Record<string, string | number | undefined>),
+    queryFn: ({ signal }) =>
+      apiGet<PaginatedResponse<Finding>>('/api/findings', params as Record<string, string | number | undefined>, signal),
     placeholderData: keepPreviousData,
   });
 }
@@ -183,8 +183,8 @@ export function useFindings(params: FindingsQueryParams) {
 export function useHttpRecords(params: HttpRecordsQueryParams) {
   return useQuery({
     queryKey: projectKey('http-records', params),
-    queryFn: () =>
-      apiGet<PaginatedResponse<HTTPRecord>>('/api/http-records', params as Record<string, string | number | undefined>),
+    queryFn: ({ signal }) =>
+      apiGet<PaginatedResponse<HTTPRecord>>('/api/http-records', params as Record<string, string | number | undefined>, signal),
     placeholderData: keepPreviousData,
   });
 }
@@ -246,8 +246,8 @@ export function useFinding(id: number | null) {
 export function useOASTInteractions(params: OASTInteractionsQueryParams) {
   return useQuery({
     queryKey: projectKey('oast-interactions', params),
-    queryFn: () =>
-      apiGet<PaginatedResponse<OASTInteraction>>('/api/oast-interactions', params as Record<string, string | number | undefined>),
+    queryFn: ({ signal }) =>
+      apiGet<PaginatedResponse<OASTInteraction>>('/api/oast-interactions', params as Record<string, string | number | undefined>, signal),
     placeholderData: keepPreviousData,
   });
 }
