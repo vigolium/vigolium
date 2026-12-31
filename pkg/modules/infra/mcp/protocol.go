@@ -422,7 +422,12 @@ type SSEEvent struct {
 func ParseSSE(body string) []SSEEvent {
 	var events []SSEEvent
 	var current SSEEvent
+	// Joined once per event: appending line by line to a string is quadratic,
+	// and the server decides how many data lines an event has.
+	var data []string
 	flush := func() {
+		current.Data = strings.Join(data, "\n")
+		data = data[:0]
 		if current.Event != "" || current.Data != "" || current.ID != "" {
 			events = append(events, current)
 		}
@@ -440,11 +445,8 @@ func ParseSSE(body string) []SSEEvent {
 		case strings.HasPrefix(line, "id:"):
 			current.ID = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
 		case strings.HasPrefix(line, "data:"):
-			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if current.Data == "" {
-				current.Data = data
-			} else {
-				current.Data += "\n" + data
+			if d := strings.TrimSpace(strings.TrimPrefix(line, "data:")); d != "" || len(data) > 0 {
+				data = append(data, d)
 			}
 		}
 	}
