@@ -972,3 +972,12 @@ func TestWaybackClient_IndexURL_ExhaustiveDropsFilters(t *testing.T) {
 		}
 	}
 }
+
+// fetch is fetchGroup for one domain, with the mining.
+func (c *waybackClient) fetch(ctx context.Context, domain string, results chan<- Result, sourceName string) error {
+	_, mine, err := c.fetchGroup(ctx, group{domain: domain}, results, sourceName)
+	if mine != nil {
+		mine()
+	}
+	return err
+}

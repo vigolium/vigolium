@@ -47,8 +47,6 @@ type CodeClient struct {
 	pageWait time.Duration
 
 	grepappURL, githubURL, sourcegraphURL string
-
-	githubKeys *sourceQuery // of one CodeSearch: the tokens and the time of the last request
 }
 
 // NewCodeClient returns a client for the public services. GitHub's code search
@@ -79,13 +77,15 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 		seen = map[string]bool{}
 		out  = []CodeMatch{}
 	)
-	c.githubKeys = &sourceQuery{keys: c.tokens, http: c.http, pace: &pacer{every: c.pageWait}}
+	keys := &sourceQuery{keys: c.tokens, http: c.http, pace: &pacer{every: c.pageWait}}
 	var tasks []task
 	for _, s := range selected {
 		fetch, pace := c.grepapp, &pacer{every: c.pageWait}
 		switch s {
 		case "github":
-			fetch = c.github
+			fetch = func(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
+				return c.github(ctx, keys, query, maxPages, emit)
+			}
 		case "sourcegraph":
 			fetch = c.sourcegraph
 		}
@@ -129,7 +129,7 @@ func (c *CodeClient) grepapp(ctx context.Context, query string, _ int, emit func
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	body, err := do(c.http, req, maxBody)
+	body, _, err := do(c.http, req, maxBody)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,8 @@ func grepappMatch(text string) (CodeMatch, bool) {
 	return m, m.Repo != "" && m.URL != ""
 }
 
-func (c *CodeClient) github(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
+// github shares keys, the tokens and the time of the last request, between queries.
+func (c *CodeClient) github(ctx context.Context, keys *sourceQuery, query string, maxPages int, emit func(CodeMatch)) error {
 	if len(c.tokens) == 0 {
 		return errNoGitHubToken
 	}
@@ -199,8 +200,8 @@ func (c *CodeClient) github(ctx context.Context, query string, maxPages int, emi
 			// Quoted, so a domain or key prefix is matched as one string.
 			"q": {`"` + strings.ReplaceAll(query, `"`, `\"`) + `"`}, "per_page": {fmt.Sprint(perPage)}, "page": {fmt.Sprint(page)},
 		}.Encode()
-		if err := c.githubKeys.withKeys(func(token string) error {
-			return c.githubKeys.getJSON(ctx, u, map[string]string{
+		if err := keys.withKeys(func(token string) error {
+			return keys.getJSON(ctx, u, map[string]string{
 				"Accept": "application/vnd.github.text-match+json", "Authorization": "Bearer " + token,
 			}, &d)
 		}); err != nil {

@@ -74,12 +74,9 @@ func (s *GhostArchiveSource) Run(ctx context.Context, domain string) <-chan Resu
 func (s *GhostArchiveSource) index(ctx context.Context, g group, results chan<- Result) ([]string, func()) {
 	var (
 		wg      conc.WaitGroup
-		workers = s.mining
+		workers = s.mining.or(ghostArchiveWorkers)
 		read    = map[string]int{} // WARCs by domain
 	)
-	if workers == nil {
-		workers = make(slots, ghostArchiveWorkers)
-	}
 	complete, err := s.search(ctx, g.domain, results, func(path, captured string) {
 		wanted := false
 		for _, d := range g.names() {

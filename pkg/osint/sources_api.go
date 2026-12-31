@@ -1,7 +1,6 @@
 package osint
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
@@ -59,39 +58,6 @@ func patient(q *sourceQuery, d time.Duration) *sourceQuery {
 	}
 	p.http = &c
 	return &p
-}
-
-// postTo sends in as JSON and returns the answer.
-func postTo(ctx context.Context, q *sourceQuery, rawURL string, headers map[string]string, in any) ([]byte, error) {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	out, err := q.send(req)
-	if statusCode(err) == http.StatusCreated {
-		err = nil
-	}
-	return out, err
-}
-
-// inParallel runs independent requests of one source side by side and joins
-// their errors in order.
-func inParallel(asks ...func() error) error {
-	errs := make([]error, len(asks))
-	var wg sync.WaitGroup
-	for i, ask := range asks {
-		wg.Go(func() { errs[i] = ask() })
-	}
-	wg.Wait()
-	return errors.Join(errs...)
 }
 
 // errMore is the error of a source that has more than was read.
@@ -171,6 +137,8 @@ func fetchArquivo(ctx context.Context, q *sourceQuery) error {
 		// budget is for all rounds: one can take a minute on a domain whose main
 		// host fills the index, and brings few names.
 		budget = time.Minute
+		// maxSeen is how many hosts can be left out: the list travels in the URL.
+		maxSeen = 150
 	)
 	q = patient(q, budget)
 	all, cancel := context.WithTimeout(ctx, budget)
@@ -213,6 +181,9 @@ func fetchArquivo(ctx context.Context, q *sourceQuery) error {
 			}
 			rows++
 			q.emitHostsIn(row.URL)
+			if len(seen) > maxSeen {
+				continue
+			}
 			if u, err := url.Parse(row.URL); err == nil {
 				if h := strings.ToLower(u.Hostname()); normalizeHost(h) != "" && !slices.Contains(seen, h) {
 					seen = append(seen, h)
@@ -222,8 +193,7 @@ func fetchArquivo(ctx context.Context, q *sourceQuery) error {
 		if rows < limit {
 			return nil
 		}
-		// The host list travels in the URL.
-		if len(seen) == known || len(seen) > 150 {
+		if len(seen) == known || len(seen) > maxSeen {
 			break
 		}
 	}
@@ -378,14 +348,17 @@ func fetchHunterHow(ctx context.Context, q *sourceQuery) error {
 
 func fetchJSMon(ctx context.Context, q *sourceQuery) error {
 	const maxPages = 200
-	read := func(page int) (pages int, err error) {
+	return q.numberedPages(pagesAtOnce, maxPages, errMore("pages", maxPages), func(q *sourceQuery, page int) (int, error) {
 		var out struct {
 			Subdomains []string `json:"subdomains"`
 			TotalPages int      `json:"total_pages"`
 		}
-		err = q.getJSON(ctx, fmt.Sprintf("https://subdomains.jsmon.sh/api/domain/%s?page=%d", q.domain, page),
+		err := q.getJSON(ctx, fmt.Sprintf("https://subdomains.jsmon.sh/api/domain/%s?page=%d", q.domain, page),
 			map[string]string{"Api-Key": q.key()}, &out)
-		if statusCode(err) == http.StatusForbidden {
+		switch code := statusCode(err); {
+		case code == http.StatusNotFound && page == 1:
+			return 0, errDone
+		case code == http.StatusForbidden:
 			return 0, fmt.Errorf("the plan's quota is used up: %w", err)
 		}
 		if err == nil && out.Subdomains == nil {
@@ -395,21 +368,7 @@ func fetchJSMon(ctx context.Context, q *sourceQuery) error {
 			q.emit(h)
 		}
 		return out.TotalPages, err
-	}
-	pages, err := read(1)
-	if statusCode(err) == http.StatusNotFound {
-		return nil
-	}
-	if err == nil {
-		err = eachPage(q, 2, min(pages, maxPages), func(page int) (bool, error) {
-			_, err := read(page)
-			return false, err
-		})
-	}
-	if err == nil && pages > maxPages {
-		err = errMore("pages", maxPages)
-	}
-	return err
+	})
 }
 
 // fetchOTILabs takes a key of OTI Labs itself ("oti_...") or one of RapidAPI.
@@ -457,20 +416,17 @@ func fetchSecurityScorecard(ctx context.Context, q *sourceQuery) error {
 	headers := map[string]string{"Authorization": "Token " + q.key()}
 	first := ""
 	for page := range maxPages {
-		body, err := postTo(ctx, q, "https://api.securityscorecard.io/parent-domains/"+q.domain+"/domains", headers,
-			map[string]int{"page": page, "page_size": size})
-		if page == 0 && statusCode(err) == http.StatusNotFound {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
 		var out struct {
 			Entries []struct {
 				Domain string `json:"domain"`
 			} `json:"entries"`
 		}
-		if err := json.Unmarshal(body, &out); err != nil {
+		err := q.postJSON(ctx, "https://api.securityscorecard.io/parent-domains/"+q.domain+"/domains", headers,
+			map[string]int{"page": page, "page_size": size}, &out)
+		if page == 0 && statusCode(err) == http.StatusNotFound {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		if out.Entries == nil {
@@ -495,12 +451,6 @@ func fetchSecurityScorecard(ctx context.Context, q *sourceQuery) error {
 // fetchSherlockeye runs one paid search across the providers Sherlockeye asks.
 func fetchSherlockeye(ctx context.Context, q *sourceQuery) error {
 	const wait = 60 * time.Second
-	body, err := postTo(ctx, patient(q, wait+30*time.Second), "https://api.sherlockeye.io/v1/searches/sync",
-		map[string]string{"Authorization": "Bearer " + q.key()},
-		map[string]any{"type": "domain", "value": q.domain, "timeoutSeconds": int(wait.Seconds())})
-	if err != nil {
-		return err
-	}
 	var out struct {
 		Success *bool  `json:"success"`
 		Message string `json:"message"`
@@ -510,7 +460,9 @@ func fetchSherlockeye(ctx context.Context, q *sourceQuery) error {
 			} `json:"results"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
+	if err := patient(q, wait+30*time.Second).postJSON(ctx, "https://api.sherlockeye.io/v1/searches/sync",
+		map[string]string{"Authorization": "Bearer " + q.key()},
+		map[string]any{"type": "domain", "value": q.domain, "timeoutSeconds": int(wait.Seconds())}, &out); err != nil {
 		return err
 	}
 	if out.Success != nil && !*out.Success {
@@ -557,10 +509,6 @@ func fetchCensys(ctx context.Context, q *sourceQuery) error {
 	}
 	in := map[string]any{"query": `cert.names: "` + q.domain + `"`, "fields": []string{"cert.names"}, "page_size": 100}
 	for range maxPages {
-		body, err := postTo(ctx, q, "https://api.platform.censys.io/v3/global/search/query", headers, in)
-		if err != nil {
-			return err
-		}
 		var out struct {
 			Result *struct {
 				Hits []struct {
@@ -573,7 +521,7 @@ func fetchCensys(ctx context.Context, q *sourceQuery) error {
 				Next string `json:"next_page_token"`
 			} `json:"result"`
 		}
-		if err := json.Unmarshal(body, &out); err != nil {
+		if err := q.postJSON(ctx, "https://api.platform.censys.io/v3/global/search/query", headers, in, &out); err != nil {
 			return err
 		}
 		if out.Result == nil {
@@ -613,26 +561,23 @@ func fetchNetlas(ctx context.Context, q *sourceQuery) error {
 	if *total.Count == 0 {
 		return nil
 	}
-	download := func(size int) ([]byte, error) {
-		return postTo(ctx, q, "https://app.netlas.io/api/domains/download/", headers,
-			map[string]any{"q": query, "fields": []string{"domain"}, "source_type": "include", "size": size})
-	}
-	size := min(*total.Count, maxSize)
-	body, err := download(size)
-	if code := statusCode(err); size > freeSize && code >= 400 && code < 500 &&
-		code != http.StatusUnauthorized && code != http.StatusTooManyRequests {
-		size = freeSize
-		body, err = download(size)
-	}
-	if err != nil {
-		return err
-	}
 	var rows []struct {
 		Data struct {
 			Domain string `json:"domain"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &rows); err != nil {
+	download := func(size int) error {
+		return q.postJSON(ctx, "https://app.netlas.io/api/domains/download/", headers,
+			map[string]any{"q": query, "fields": []string{"domain"}, "source_type": "include", "size": size}, &rows)
+	}
+	size := min(*total.Count, maxSize)
+	err := download(size)
+	if code := statusCode(err); size > freeSize && code >= 400 && code < 500 &&
+		code != http.StatusUnauthorized && code != http.StatusTooManyRequests {
+		size = freeSize
+		err = download(size)
+	}
+	if err != nil {
 		return err
 	}
 	for _, r := range rows {
@@ -647,7 +592,7 @@ func fetchNetlas(ctx context.Context, q *sourceQuery) error {
 // fetchOnyphe searches passive DNS and the scans with their certificates.
 func fetchOnyphe(ctx context.Context, q *sourceQuery) error {
 	const maxPages = 10 // the API ends at 10,000 results
-	read := func(category string, page int) (last int, err error) {
+	read := func(q *sourceQuery, category string, page int) (last int, err error) {
 		v := url.Values{"q": {"category:" + category + " domain:" + q.domain}, "page": {fmt.Sprint(page)}, "size": {"1000"}}
 		var out struct {
 			Error   int               `json:"error"`
@@ -665,30 +610,23 @@ func fetchOnyphe(ctx context.Context, q *sourceQuery) error {
 		for _, r := range out.Results {
 			q.emitHostsIn(string(r))
 		}
+		if len(out.Results) == 0 {
+			return 0, errDone
+		}
 		last = 1
 		_, _ = fmt.Sscan(strings.Trim(string(out.MaxPage), `"`), &last)
-		if len(out.Results) == 0 {
-			last = 0
-		}
 		return last, nil
 	}
-	search := func(category string) error {
-		last, err := read(category, 1)
-		if err == nil {
-			err = eachPage(q, 2, min(last, maxPages), func(page int) (bool, error) {
-				n, err := read(category, page)
-				return n == 0, err
-			})
-		}
-		if err == nil && last > maxPages {
-			err = errMore("pages", maxPages)
-		}
+	search := func(q *sourceQuery, category string) error {
+		err := q.numberedPages(pagesAtOnce, maxPages, errMore("pages", maxPages), func(q *sourceQuery, page int) (int, error) {
+			return read(q, category, page)
+		})
 		if err != nil {
 			err = fmt.Errorf("%s: %w", category, err)
 		}
 		return err
 	}
-	return inParallel(func() error { return search("resolver") }, func() error { return search("datascan") })
+	return eachOf(q, 2, []string{"resolver", "datascan"}, noError, search)
 }
 
 // fetchScanMalware reads three separate collections: certificate names, hosts
@@ -831,7 +769,7 @@ func fetchShodan(ctx context.Context, q *sourceQuery) error {
 		return fmt.Errorf("%s: %w", query, errMore("results", seen))
 	}
 	searches := func() error {
-		return inParallel(func() error { return search("hostname:" + q.domain) }, func() error { return search("ssl:" + q.domain) })
+		return eachOf(q, 2, []string{"hostname:" + q.domain, "ssl:" + q.domain}, noError, func(_ *sourceQuery, query string) error { return search(query) })
 	}
 	if err := dns(); err != nil {
 		if code := statusCode(err); code == http.StatusUnauthorized || code == http.StatusTooManyRequests {
@@ -884,19 +822,15 @@ func fetchZoomEye(ctx context.Context, q *sourceQuery) error {
 	}
 	query := base64.StdEncoding.EncodeToString([]byte(`domain="` + q.domain + `"`))
 	read := func(page int) (n, total int, err error) {
-		body, err := postTo(ctx, q, "https://api."+host+"/v2/search", map[string]string{"API-KEY": key}, map[string]any{
-			"qbase64": query, "sub_type": "all", "page": page, "pagesize": size, "fields": "domain,hostname,rdns,url,ssl",
-		})
-		if err != nil {
-			return 0, 0, err
-		}
 		var out struct {
 			Code    int               `json:"code"`
 			Message string            `json:"message"`
 			Total   int               `json:"total"`
 			Data    []json.RawMessage `json:"data"`
 		}
-		if err := json.Unmarshal(body, &out); err != nil {
+		if err := q.postJSON(ctx, "https://api."+host+"/v2/search", map[string]string{"API-KEY": key}, map[string]any{
+			"qbase64": query, "sub_type": "all", "page": page, "pagesize": size, "fields": "domain,hostname,rdns,url,ssl",
+		}, &out); err != nil {
 			return 0, 0, err
 		}
 		if out.Code != 60000 {

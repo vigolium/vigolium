@@ -383,7 +383,7 @@ func TestCommonCrawlShared(t *testing.T) {
 func TestNumberedPages(t *testing.T) {
 	read := func(end int) (pages []int, err error) {
 		var mu sync.Mutex
-		err = (&sourceQuery{}).numberedPages(2, 5, func(_ *sourceQuery, page int) (int, error) {
+		err = (&sourceQuery{}).numberedPages(2, 5, errMorePages(5), func(_ *sourceQuery, page int) (int, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			pages = append(pages, page)

@@ -1,7 +1,6 @@
 package osint
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -182,25 +181,12 @@ func specstream(ctx context.Context, q *sourceQuery) error {
 // outcrawl has no pages, so it is asked for 20 results at once.
 func outcrawl(ctx context.Context, q *sourceQuery) error {
 	return searchPages(q, 2, func(query string, _ int) (string, bool, error) {
-		payload, err := json.Marshal(map[string]any{"query": query, "limit": 20})
-		if err != nil {
-			return "", false, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.outcrawl.ai/v1/search", bytes.NewReader(payload))
-		if err != nil {
-			return "", false, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+q.key())
-		body, err := q.send(req)
-		if err != nil {
-			return "", false, err
-		}
 		var d struct {
 			Hits    []searchHit `json:"hits"`
 			Message string      `json:"message"`
 		}
-		if err := json.Unmarshal(body, &d); err != nil {
+		if err := q.postJSON(ctx, "https://api.outcrawl.ai/v1/search", map[string]string{"Authorization": "Bearer " + q.key()},
+			map[string]any{"query": query, "limit": 20}, &d); err != nil {
 			return "", false, err
 		}
 		if d.Hits == nil {

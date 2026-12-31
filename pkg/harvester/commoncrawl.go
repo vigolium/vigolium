@@ -48,13 +48,8 @@ type ccIndexEntry struct {
 
 // ccRecord is one NDJSON row of a Common Crawl CDX response.
 type ccRecord struct {
-	URL      string `json:"url"`
-	MIME     string `json:"mime"`
-	Status   string `json:"status"`
-	Filename string `json:"filename"`
-	Offset   string `json:"offset"`
-	Length   string `json:"length"`
-	Error    string `json:"error"`
+	cdxRow
+	Error string `json:"error"`
 }
 
 // CommonCrawlSource collects URLs from the Common Crawl CDX index.
@@ -163,14 +158,17 @@ func (s *CommonCrawlSource) index(ctx context.Context, g group, results chan<- R
 	var early conc.WaitGroup
 	fetch, e := s.miner(ctx, results)
 	sel := selectFor(g, ccMineMaxRecords)
-	sent := map[capture]bool{}
 	keep := func(row cdxRow) {
 		t := sel.add(row)
 		// A scan waits: its caps keep what comes first, and that is to be the index.
-		if s.exhaustive && !s.filter.Active() && len(t.domains) > 0 && !sent[row.capture()] {
-			sent[row.capture()] = true
+		if s.exhaustive && sel.claim(t) {
 			early.Go(func() { mineExtracted([]mineTarget{t}, fetch, e) })
 		}
+	}
+
+	if s.filter.Active() {
+		// URLs written in a body have no date, status or type to filter by.
+		keep = nil
 	}
 
 	read := map[string]int{}
@@ -185,10 +183,7 @@ func (s *CommonCrawlSource) index(ctx context.Context, g group, results chan<- R
 	}
 
 	return nil, func() {
-		// URLs written in a body have no date, status or type to filter by.
-		if !s.filter.Active() {
-			mineExtracted(sel.targets(sent), fetch, e)
-		}
+		mineExtracted(sel.targets(), fetch, e)
 		early.Wait()
 	}
 }
@@ -263,8 +258,14 @@ func (s *CommonCrawlSource) fetchIndexes(ctx context.Context) ([]ccIndexEntry, e
 // read counts the rows of all collections by domain, for the row cap.
 func (s *CommonCrawlSource) queryIndex(ctx context.Context, apiURL string, g group, read map[string]int, keep func(cdxRow), results chan<- Result) bool {
 	domain := g.domain
-	searchURL := fmt.Sprintf("%s?url=*.%s&output=json&fl=url,mime,status,filename,offset,length", apiURL, domain) + s.filter.query(pywbCDX)
-	n, whole := s.queryPage(ctx, searchURL, keep, results)
+	search := func() string {
+		fields := "url"
+		if keep != nil {
+			fields = "url,mime,status,filename,offset,length"
+		}
+		return fmt.Sprintf("%s?url=*.%s&output=json&fl=%s", apiURL, domain, fields) + s.filter.query(pywbCDX)
+	}
+	n, whole := s.queryPage(ctx, search(), keep, results)
 	read[domain] += n
 	if !whole || n < ccPagedRows {
 		return whole
@@ -272,7 +273,7 @@ func (s *CommonCrawlSource) queryIndex(ctx context.Context, apiURL string, g gro
 	if !s.exhaustive {
 		return false
 	}
-	pages, err := s.numPages(ctx, searchURL)
+	pages, err := s.numPages(ctx, search())
 	if err != nil {
 		emit(ctx, results, Result{Source: s.Name(), Error: fmt.Errorf("page count: %w", err)})
 		return false
@@ -288,7 +289,7 @@ func (s *CommonCrawlSource) queryIndex(ctx context.Context, apiURL string, g gro
 			emit(ctx, results, Result{Source: s.Name(), Limit: LimitCDXMaxRows})
 			return false
 		}
-		n, ok := s.queryPage(ctx, fmt.Sprintf("%s&page=%d", searchURL, page), keep, results)
+		n, ok := s.queryPage(ctx, fmt.Sprintf("%s&page=%d", search(), page), keep, results)
 		read[domain] += n
 		whole = whole && ok
 	}
@@ -372,14 +373,7 @@ func (s *CommonCrawlSource) queryPage(ctx context.Context, searchURL string, kee
 
 		n++
 		if keep != nil {
-			keep(cdxRow{
-				URL:      record.URL,
-				MIME:     record.MIME,
-				Status:   record.Status,
-				Filename: record.Filename,
-				Offset:   record.Offset,
-				Length:   record.Length,
-			})
+			keep(record.cdxRow)
 		}
 
 		emit(ctx, results, Result{Source: s.Name(), URL: record.URL})
@@ -399,10 +393,7 @@ func (s *CommonCrawlSource) queryPage(ctx context.Context, searchURL string, kee
 // never indexed. Retrieving one costs a single ranged request against a public
 // bucket — no key, no crawl of the live site.
 func (s *CommonCrawlSource) miner(ctx context.Context, results chan<- Result) (func(cdxRow) []byte, emitter) {
-	mining := s.mining
-	if mining == nil {
-		mining = make(slots, mineConcurrency)
-	}
+	mining := s.mining.or(mineConcurrency)
 	return func(row cdxRow) []byte {
 		return mining.do(ctx, func() []byte { return s.fetchWARCRecord(ctx, row) })
 	}, emitter{ctx: ctx, ch: results, source: s.Name()}

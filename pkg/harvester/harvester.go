@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sourcegraph/conc"
+	"github.com/vigolium/vigolium/pkg/utils"
 	"go.uber.org/zap"
 )
 
@@ -200,7 +201,7 @@ type link struct {
 
 func (o Options) normalize(raw string) link {
 	u, reason := normalizeURL(raw)
-	if reason == dropStatic && o.Exhaustive && documentExtensions[pathExtension(u.Path)] {
+	if reason == dropStatic && o.Exhaustive && documentExtensions[utils.GetExtensionOfPath(u.Path)] {
 		reason = dropNone
 	}
 	if reason != dropNone {

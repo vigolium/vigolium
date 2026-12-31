@@ -46,9 +46,16 @@ func statusCode(err error) int {
 // get reads at most limit bytes of rawURL. The body of an answer other than 200
 // comes with a statusError.
 func get(ctx context.Context, client *http.Client, rawURL string, headers map[string]string, limit int64) ([]byte, error) {
+	body, _, err := getWithHeader(ctx, client, rawURL, headers, limit)
+	return body, err
+}
+
+// getWithHeader is get for the services that put paging or rate limits in the
+// answer's headers.
+func getWithHeader(ctx context.Context, client *http.Client, rawURL string, headers map[string]string, limit int64) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -57,10 +64,10 @@ func get(ctx context.Context, client *http.Client, rawURL string, headers map[st
 }
 
 // do sends req and reads the answer as get does.
-func do(client *http.Client, req *http.Request, limit int64) ([]byte, error) {
+func do(client *http.Client, req *http.Request, limit int64) ([]byte, http.Header, error) {
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
@@ -71,7 +78,7 @@ func do(client *http.Client, req *http.Request, limit int64) ([]byte, error) {
 		}
 		err = se
 	}
-	return body, err
+	return body, resp.Header, err
 }
 
 // getJSON fetches rawURL and decodes a 200 answer.

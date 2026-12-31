@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/projectdiscovery/subfinder/v2/pkg/subscraping"
+	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 // nativeSource is a subdomain source implemented in this package. Its keys are
@@ -46,24 +47,11 @@ type sourceQuery struct {
 	emit func(string)
 }
 
-// nativeRun is what the native sources share over all domains of one run.
-type nativeRun struct {
-	http   *http.Client
-	keys   map[string][]string
-	pacers map[string]*pacer
-}
-
-func newNativeRun(client *http.Client, keys map[string][]string) nativeRun {
-	r := nativeRun{http: client, keys: keys, pacers: map[string]*pacer{}}
-	for _, s := range nativeSources {
-		r.pacers[s.name] = &pacer{every: s.every}
-	}
-	return r
-}
-
-func (r nativeRun) source(s *nativeSource) sourceLookup {
+// lookup asks s with keys. All domains of a run share its pace.
+func (s *nativeSource) lookup(client *http.Client, keys []string) sourceLookup {
+	pace := &pacer{every: s.every}
 	return func(ctx context.Context, domain string, emit func(string)) error {
-		return s.fetch(ctx, &sourceQuery{domain: domain, keys: r.keys[s.name], http: r.http, pace: r.pacers[s.name], emit: emit})
+		return s.fetch(ctx, &sourceQuery{domain: domain, keys: keys, http: client, pace: pace, emit: emit})
 	}
 }
 
@@ -99,7 +87,8 @@ func (q *sourceQuery) send(req *http.Request) ([]byte, error) {
 	if err := q.pace.wait(req.Context()); err != nil {
 		return nil, err
 	}
-	return do(q.http, req, maxBody)
+	body, _, err := do(q.http, req, maxBody)
+	return body, err
 }
 
 // open is get for an answer that is read as it arrives.
@@ -182,32 +171,13 @@ func (p *pacer) wait(ctx context.Context) error {
 // %2F, %252F, \u002F, \x2F and \n lose their first character to the name.
 var escapeResidue = regexp.MustCompile(`^(?:(?:25)*2f|(?:25)*3[ad]|(?:25)*40|u00[0-9a-f]{2}|x[2-7][0-9a-f])`)
 
-// isAlnum reports a byte that can start or end a name.
-func isAlnum(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z'
-}
-
-func isHostByte(c byte) bool { return isAlnum(c) || c == '.' || c == '-' || c == '_' }
-
-// equalLower reports whether s, its ASCII letters lowercased, is lower.
-func equalLower(s, lower string) bool {
-	for i := range len(s) {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lower[i] {
-			return false
-		}
-	}
-	return true
-}
+func isHostByte(c byte) bool { return utils.IsAlnum(c) || c == '.' || c == '-' || c == '_' }
 
 // hostsIn returns the names under domain that appear in free text such as source
 // code or a result page, lowercase, in order of appearance. It looks for the
 // domain and reads the rest of the name leftwards from there.
 func hostsIn(text, domain string) []string {
-	if domain == "" || !isAlnum(domain[len(domain)-1]) {
+	if domain == "" || !utils.IsAlnum(domain[len(domain)-1]) {
 		return nil
 	}
 	var (
@@ -223,15 +193,15 @@ func hostsIn(text, domain string) []string {
 		}
 		i += dot
 		end := i + len(suffix)
-		if !equalLower(text[i:end], suffix) {
+		if !strings.EqualFold(text[i:end], suffix) {
 			continue
 		}
 		// Trailing dots and dashes are punctuation; anything else is a longer name.
 		next := end
-		for next < len(text) && isHostByte(text[next]) && !isAlnum(text[next]) {
+		for next < len(text) && isHostByte(text[next]) && !utils.IsAlnum(text[next]) {
 			next++
 		}
-		if next < len(text) && isAlnum(text[next]) {
+		if next < len(text) && utils.IsAlnum(text[next]) {
 			continue
 		}
 		start := i

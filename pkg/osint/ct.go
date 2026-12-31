@@ -110,7 +110,7 @@ func (c *ctClient) certSpotter(ctx context.Context, domain string, emit func(str
 			ID       string   `json:"id"`
 			DNSNames []string `json:"dns_names"`
 		}
-		body, h, err := getWithHeader(ctx, c.http, c.certSpotterURL+"?"+q.Encode(), nil)
+		body, h, err := getWithHeader(ctx, c.http, c.certSpotterURL+"?"+q.Encode(), nil, maxBody)
 		if err != nil {
 			return err
 		}

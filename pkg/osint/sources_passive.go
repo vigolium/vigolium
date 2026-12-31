@@ -86,8 +86,19 @@ func (q *sourceQuery) getJSONKeyed(ctx context.Context, rawURL, header, prefix s
 
 // postJSON sends in as JSON and decodes the answer.
 func (q *sourceQuery) postJSON(ctx context.Context, rawURL string, headers map[string]string, in, out any) error {
-	body, err := postTo(ctx, q, rawURL, headers, in)
+	body, err := json.Marshal(in)
 	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if body, err = q.send(req); err != nil && statusCode(err) != http.StatusCreated {
 		return err
 	}
 	return json.Unmarshal(body, out)
@@ -136,31 +147,10 @@ func eachOf[T any](q *sourceQuery, n int, in []T, stop func(error) bool, f func(
 var errDone = errors.New("done")
 
 func anyError(error) bool { return true }
+func noError(error) bool  { return false }
 
 // rateLimited holds for the failure that the next request would meet as well.
 func rateLimited(err error) bool { return statusCode(err) == http.StatusTooManyRequests }
-
-// getWithHeader is get for the services that put paging or rate limits in the
-// answer's headers.
-func getWithHeader(ctx context.Context, client *http.Client, rawURL string, headers map[string]string) ([]byte, http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if err == nil && resp.StatusCode != http.StatusOK {
-		err = statusError{host: req.URL.Host, code: resp.StatusCode}
-	}
-	return body, resp.Header, err
-}
 
 // decodeEscapes undoes up to three layers of URL escapes, leaving malformed
 // ones: url.QueryUnescape gives up on the whole text at the first of those.
@@ -377,7 +367,7 @@ func fetchWhoisFreaks(ctx context.Context, q *sourceQuery) error {
 				return err
 			}
 			v := url.Values{"apiKey": {key}, "domain": {q.domain}, "page": {strconv.Itoa(page)}}
-			body, h, err := getWithHeader(ctx, q.http, "https://api.whoisfreaks.com/v1.0/subdomains?"+v.Encode(), nil)
+			body, h, err := getWithHeader(ctx, q.http, "https://api.whoisfreaks.com/v1.0/subdomains?"+v.Encode(), nil, maxBody)
 			if err != nil {
 				// Nanoseconds until the window resets. A refused request is free.
 				if ns, perr := strconv.ParseInt(h.Get("X-Ratelimit-Remaining-Time"), 10, 64); perr == nil && ns >= 0 {
@@ -417,12 +407,13 @@ func fetchWhoisFreaks(ctx context.Context, q *sourceQuery) error {
 		}
 		return d.TotalPages, nil
 	}
-	return q.numberedPages(parallel, maxPages, read)
+	return q.numberedPages(parallel, maxPages, errMorePages(maxPages), read)
 }
 
 // numberedPages reads the first page, which says how many there are, and then
-// the others, at most n at a time. read returns errDone for one past the end.
-func (q *sourceQuery) numberedPages(n, maxPages int, read func(q *sourceQuery, page int) (total int, err error)) error {
+// the others, at most n at a time. read returns errDone for one past the end. more is
+// the error when there are over maxPages.
+func (q *sourceQuery) numberedPages(n, maxPages int, more error, read func(q *sourceQuery, page int) (total int, err error)) error {
 	total, err := read(q, 1)
 	if errors.Is(err, errDone) {
 		return nil
@@ -439,7 +430,7 @@ func (q *sourceQuery) numberedPages(n, maxPages int, read func(q *sourceQuery, p
 		return err
 	})
 	if err == nil && total > maxPages {
-		err = errMorePages(maxPages)
+		err = more
 	}
 	return err
 }
@@ -547,7 +538,7 @@ func fetchGitLab(ctx context.Context, q *sourceQuery) error {
 	if len(q.keys) > 0 {
 		scopes = append(scopes, scope{"users", "users", ""}, scope{"code search (needs a Premium plan)", "search", "scope=blobs&"})
 	}
-	err := eachOf(q, len(scopes), scopes, func(error) bool { return false }, search)
+	err := eachOf(q, len(scopes), scopes, noError, search)
 	wg.Wait()
 	if fileErr != nil {
 		err = errors.Join(err, fmt.Errorf("files: %w", fileErr))
@@ -1061,7 +1052,7 @@ func fetchWindvane(ctx context.Context, q *sourceQuery) error {
 		maxPages = 100
 		perPage  = 1000
 	)
-	return q.numberedPages(3, maxPages, func(q *sourceQuery, page int) (int, error) {
+	return q.numberedPages(3, maxPages, errMorePages(maxPages), func(q *sourceQuery, page int) (int, error) {
 		var d struct {
 			Code int
 			Msg  string

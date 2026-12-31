@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sourcegraph/conc"
+	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 // Mining budgets.
@@ -54,16 +55,16 @@ const (
 
 // cdxRow is one index row, kept only long enough to choose mining candidates.
 type cdxRow struct {
-	URL       string
-	Timestamp string
-	MIME      string
-	Status    string
+	URL       string `json:"url"`
+	Timestamp string `json:"-"`
+	MIME      string `json:"mime"`
+	Status    string `json:"status"`
 
 	// Filename, Offset and Length locate the record inside a WARC file. Only
 	// Common Crawl reports them; the Wayback CDX replays by timestamp instead.
-	Filename string
-	Offset   string
-	Length   string
+	Filename string `json:"filename"`
+	Offset   string `json:"offset"`
+	Length   string `json:"length"`
 }
 
 // capture identifies one archived snapshot: what was captured, and when. It is
@@ -174,6 +175,14 @@ func mineExtracted(targets []mineTarget, fetch func(cdxRow) []byte, e emitter) {
 
 // slots bounds the mining requests in flight.
 type slots chan struct{}
+
+// or is s, or n slots for one domain when the harvest shares none.
+func (s slots) or(n int) slots {
+	if s == nil {
+		return make(slots, n)
+	}
+	return s
+}
 
 func (s slots) do(ctx context.Context, fetch func() []byte) []byte {
 	select {
@@ -326,14 +335,7 @@ func looksLikeRelativePath(candidate string) bool {
 
 // isPathStartByte reports whether b can begin a URL path segment in practice.
 func isPathStartByte(b byte) bool {
-	switch {
-	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
-		return true
-	case b == '_', b == '-', b == '~':
-		return true
-	default:
-		return false
-	}
+	return utils.IsAlnum(b) || b == '_' || b == '-' || b == '~'
 }
 
 // resolveMinedURL cleans one extracted candidate and resolves it against the
@@ -371,7 +373,7 @@ func resolveMinedURL(raw string, base *url.URL) *url.URL {
 	}
 
 	parsed.Fragment = ""
-	if junkExtensions[pathExtension(parsed.Path)] {
+	if junkExtensions[utils.GetExtensionOfPath(parsed.Path)] {
 		return nil
 	}
 	return parsed
@@ -502,6 +504,10 @@ func isSitemapURL(rawURL string) bool {
 
 // isRobotsURL reports whether a URL is a robots.txt.
 func isRobotsURL(rawURL string) bool {
+	// Parsing every row of an index is slow, and few have it.
+	if !strings.Contains(rawURL, "%") && !strings.Contains(strings.ToLower(rawURL), "/robots.txt") {
+		return false
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return false
@@ -534,7 +540,7 @@ func mineClass(row cdxRow) (minePrio, bool) {
 		return prioOther, false
 	}
 
-	ext := pathExtension(row.URL)
+	ext := utils.GetExtensionOfPath(row.URL)
 	if junkExtensions[ext] {
 		return prioOther, false
 	}
@@ -643,10 +649,12 @@ type selections struct {
 	// an index lists one host after the other.
 	host  string
 	under []*selection
+	// claimed are the captures that are read already.
+	claimed map[capture]bool
 }
 
 func selectFor(g group, limit int) *selections {
-	all := &selections{byDomain: map[string]*selection{}}
+	all := &selections{byDomain: map[string]*selection{}, claimed: map[capture]bool{}}
 	for _, d := range g.names() {
 		s := newSelection(d, limit)
 		all.list, all.byDomain[d] = append(all.list, s), s
@@ -688,14 +696,24 @@ func (all *selections) drop(domains []string) {
 	all.list = slices.DeleteFunc(all.list, func(s *selection) bool { return all.byDomain[s.domain] == nil })
 }
 
-// targets joins the selected rows, each once, leaving out those skip names.
-func (all *selections) targets(skip map[capture]bool) []mineTarget {
+// claim reports whether t is sure to be selected and nobody claimed it before.
+func (all *selections) claim(t mineTarget) bool {
+	c := t.capture()
+	if len(t.domains) == 0 || all.claimed[c] {
+		return false
+	}
+	all.claimed[c] = true
+	return true
+}
+
+// targets joins the selected rows, each once, leaving out the claimed ones.
+func (all *selections) targets() []mineTarget {
 	var out []mineTarget
 	at := map[capture]int{}
 	for _, s := range all.list {
 		for _, row := range s.targets() {
 			c := row.capture()
-			if skip[c] {
+			if all.claimed[c] {
 				continue
 			}
 			i, ok := at[c]

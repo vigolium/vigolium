@@ -86,33 +86,20 @@ func newWaybackClient(proxyURL ...string) *waybackClient {
 	}
 }
 
-// fetch retrieves historical URLs for the given domain from Wayback Machine.
-// It streams results line-by-line and sends each URL string to the results channel.
+// fetchGroup reads the index for g and returns the mining that is left to do;
+// see wildcardSource.
 //
 // The index query is only the first half. What a CDX index holds is the URLs a
 // crawler happened to record; what it cannot hold is an endpoint that was only
 // ever named inside a JavaScript bundle, or a path a site owner listed in
 // robots.txt precisely so no crawler would follow it. Both are recoverable,
 // because the archive also serves the captured bodies — see mine.
-func (c *waybackClient) fetch(ctx context.Context, domain string, results chan<- Result, sourceName string) error {
-	_, mine, err := c.fetchGroup(ctx, group{domain: domain}, results, sourceName)
-	if mine != nil {
-		mine()
-	}
-	return err
-}
-
-// fetchGroup reads the index for g and returns the mining that is left to do;
-// see wildcardSource.
 func (c *waybackClient) fetchGroup(ctx context.Context, g group, results chan<- Result, sourceName string) (uncovered []string, mine func(), err error) {
 	if g.domain == "" {
 		return nil, nil, errors.New("domain cannot be empty")
 	}
 	m := &waybackMiner{c: c, e: emitter{ctx: ctx, ch: results, source: sourceName}, domain: g.domain,
-		sel: selectFor(g, mineMaxBodies), robots: map[string]bool{}, slots: c.mining, sent: map[capture]bool{}}
-	if m.slots == nil {
-		m.slots = make(slots, mineConcurrency)
-	}
+		sel: selectFor(g, mineMaxBodies), robots: map[string]bool{}, slots: c.mining.or(mineConcurrency)}
 	complete, err := c.fetchIndex(ctx, g.domain, results, sourceName, m.add)
 	if ctx.Err() != nil {
 		m.early.Wait()
@@ -439,9 +426,8 @@ type waybackMiner struct {
 	// host is that of the last row, and reached the furthest indexOrder of any.
 	host, reached string
 	// early reads the bodies that are sure to be selected while the index is still
-	// being read; sent are those.
+	// being read.
 	early conc.WaitGroup
-	sent  map[capture]bool
 }
 
 // add takes one index row.
@@ -460,11 +446,9 @@ func (m *waybackMiner) add(row cdxRow) {
 	}
 	t := m.sel.add(row)
 	// A scan waits: its caps keep what comes first, and that is to be the index.
-	if !m.c.exhaustive || len(t.domains) == 0 || row.Timestamp == "" || m.sent[row.capture()] {
-		return
+	if m.c.exhaustive && row.Timestamp != "" && m.sel.claim(t) {
+		m.early.Go(func() { mineExtracted([]mineTarget{t}, m.body, m.e) })
 	}
-	m.sent[row.capture()] = true
-	m.early.Go(func() { mineExtracted([]mineTarget{t}, m.body, m.e) })
 }
 
 func (m *waybackMiner) body(row cdxRow) []byte { return m.read(row.capture()) }
@@ -490,7 +474,7 @@ func (m *waybackMiner) mine() {
 	// Sitemaps are read by their own parser, so what may be one waits until those
 	// robots.txt names are known.
 	var first, later []mineTarget
-	for _, t := range m.sel.targets(m.sent) {
+	for _, t := range m.sel.targets() {
 		switch {
 		case isRobotsURL(t.URL):
 		case strings.Contains(strings.ToLower(t.URL+t.MIME), "xml"), isSitemapURL(t.URL):

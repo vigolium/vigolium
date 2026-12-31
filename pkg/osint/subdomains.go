@@ -192,11 +192,10 @@ func Subdomains(ctx context.Context, cfg *ToolConfig, domains []string, o Subdom
 	}
 	c := &hostCollector{seen: map[string]*Host{}, onHost: onHost, redact: newRedactor(keys)}
 	lookups := map[string]sourceLookup{}
-	native := newNativeRun(client, keys)
 	for _, name := range plan.native {
 		switch own := nativeSourceNamed(name); {
 		case own != nil:
-			lookups[name] = native.source(own)
+			lookups[name] = own.lookup(client, keys[name])
 		case name == sourceCRTSh:
 			lookups[name] = ct.crtSh
 		case name == sourceCertSpotter:
@@ -422,15 +421,12 @@ func (c *hostCollector) add(domain, source, raw string) {
 	}
 }
 
-// fail records a source's first error for a domain; the paging sources repeat
-// the same one per page.
+// fail records why a source did not answer, or not fully, for a domain.
 func (c *hostCollector) fail(domain, source string, err error) {
+	e := SourceError{Source: source, Query: domain, Error: c.redact.text(err.Error())}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if slices.ContainsFunc(c.errs, func(e SourceError) bool { return e.Source == source && e.Query == domain }) {
-		return
-	}
-	c.errs = append(c.errs, SourceError{Source: source, Query: domain, Error: c.redact.text(err.Error())})
+	c.errs = append(c.errs, e)
 }
 
 func (c *hostCollector) result(plan subdomainPlan) *Result[Host] {

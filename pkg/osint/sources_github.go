@@ -166,7 +166,7 @@ func (c *githubClient) search(ctx context.Context, s githubSearch) (githubResult
 		}
 		body, h, err := getWithHeader(ctx, c.q.http, s.url(c.q.domain), map[string]string{
 			"Accept": "application/vnd.github.text-match+json", "Authorization": "Bearer " + t.value,
-		})
+		}, maxBody)
 		var d githubResults
 		jsonErr := json.Unmarshal(body, &d)
 		code := statusCode(err)
@@ -287,10 +287,11 @@ func fetchGitHub(ctx context.Context, q *sourceQuery) error {
 			}
 			seen[it.HTMLURL], seen[it.SHA] = true, true
 			// The next search does not wait for the files of this one.
+			link := it.HTMLURL // not all of it, which may wait long
 			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				readFile(it.HTMLURL)
+				readFile(link)
 			})
 		}
 		// Going round the queue reads the first page of every search before the

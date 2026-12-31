@@ -27,9 +27,7 @@ const (
 
 // arquivoRecord is one NDJSON row of an Arquivo.pt CDX response.
 type arquivoRecord struct {
-	URL    string `json:"url"`
-	MIME   string `json:"mime"`
-	Status string `json:"status"`
+	URL string `json:"url"`
 }
 
 // ArquivoSource collects URLs from the Portuguese Web Archive (arquivo.pt).
@@ -89,7 +87,7 @@ func (s *ArquivoSource) query(ctx context.Context, domain string, results chan<-
 	// its match type from them, so encoding either would turn "this domain and
 	// everything under it" into a literal lookup that matches nothing. A domain
 	// is a hostname, so it has nothing to escape.
-	apiURL := fmt.Sprintf("%s?url=*.%s/*&output=json&fl=url,mime,status", s.baseURL, domain) + s.filter.query(pywbCDX)
+	apiURL := fmt.Sprintf("%s?url=*.%s/*&output=json&fl=url", s.baseURL, domain) + s.filter.query(pywbCDX)
 	if !s.exhaustive {
 		apiURL += fmt.Sprintf("&limit=%d", arquivoMaxRows)
 	}

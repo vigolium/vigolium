@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vigolium/vigolium/pkg/utils"
 )
 
 func harvest(h *Harvester, domains ...string) []string {
@@ -38,22 +37,6 @@ func TestGroupDomains(t *testing.T) {
 		{domain: "w.b.test"},
 		{domain: "nota.test"},
 	}, groupDomains([]string{"x.y.a.test", "w.b.test", "a.test", "nota.test", "y.a.test"}))
-}
-
-func TestPathExtension(t *testing.T) {
-	for _, p := range []string{"", "/", "/a", "/a.js", "/a.b/c", "/a.b/c.PNG", "/a.tar.gz", "/a.", "/a..js", "/a.js/", "/a.js?x=1.css",
-		"/a.js#x", "/a.é", "/.git", "/v1.2/x.min.js", "https://a.test", "https://a.test/x.php?y", "/a.b-c.css", "/a.js;v=1", "/a.\n"} {
-		assert.Equal(t, utils.GetExtensionOfPath(p), pathExtension(p), "%q", p)
-	}
-}
-
-func FuzzPathExtension(f *testing.F) {
-	f.Add("/a.b/c.tar.gz?x.y#z")
-	f.Fuzz(func(t *testing.T, p string) {
-		if want, got := utils.GetExtensionOfPath(p), pathExtension(p); want != got {
-			t.Errorf("%q: %q, want %q", p, got, want)
-		}
-	})
 }
 
 // cdxArchive answers index, robots.txt and replay requests for a few hosts, as
