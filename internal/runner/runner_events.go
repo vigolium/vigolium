@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sort"
@@ -998,6 +999,9 @@ func (r *Runner) knownIssueScanEdge(infra *phaseInfra) knownissuescan.Edge {
 		Probe: func(ctx context.Context, rawURL string) (bool, error) {
 			return probeEdgeThroughRequester(ctx, requester, rawURL)
 		},
+		Fetch: func(ctx context.Context, rawURL string) (knownissuescan.Page, error) {
+			return fetchPageThroughRequester(ctx, requester, rawURL)
+		},
 	}
 	if infra.hostLimiter != nil {
 		limiter := infra.hostLimiter
@@ -1026,6 +1030,30 @@ func probeEdgeThroughRequester(ctx context.Context, requester *http.Requester, r
 		return false, err
 	}
 	return http.IsBlockedResponse(chain), nil
+}
+
+// fetchPageThroughRequester sends one GET to rawURL on the shared requester and
+// returns the answer itself, redirects not followed.
+func fetchPageThroughRequester(ctx context.Context, requester *http.Requester, rawURL string) (knownissuescan.Page, error) {
+	rr, err := httpmsg.GetRawRequestFromURL(rawURL)
+	if err != nil {
+		return knownissuescan.Page{}, err
+	}
+	chain, _, err := requester.ExecuteContext(ctx, rr, http.Options{NoRedirects: true, DisableCompression: true})
+	if err != nil {
+		return knownissuescan.Page{}, err
+	}
+	defer chain.Close()
+	resp := chain.Response()
+	if resp == nil {
+		return knownissuescan.Page{}, errors.New("no response")
+	}
+	return knownissuescan.Page{
+		Status:  resp.StatusCode,
+		Header:  resp.Header.Clone(),
+		Body:    append([]byte(nil), chain.BodyBytes()...),
+		Blocked: http.IsBlockedResponse(chain),
+	}, nil
 }
 
 // LiveProgress reports the running phase, its work-item progress (nil when
