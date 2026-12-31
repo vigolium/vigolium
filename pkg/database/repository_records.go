@@ -1185,22 +1185,14 @@ func (r *Repository) GetRecordsWithResponseBody(ctx context.Context, projectUUID
 // the page size before filtering; a page shorter than limit is the last.
 func (r *Repository) GetRecordsWithResponseBodyPage(ctx context.Context, projectUUID, afterUUID string, limit int, keep func(uuid string) bool, hosts ...HostTarget) (records []*HTTPRecord, last string, pageLen int, err error) {
 	page := func(q *bun.SelectQuery) *bun.SelectQuery {
-		q = q.Where("has_response = ?", true).
-			Where("raw_response IS NOT NULL").
-			Where("length(raw_response) > 0")
-		if projectUUID != "" {
-			q = q.Where("project_uuid = ?", projectUUID)
-		}
-		// Optional in-scope origin filter — empty means all project records.
-		q = applyHostScopeFilter(q, hosts)
+		q = withResponseBody(q, projectUUID, hosts)
 		if afterUUID != "" {
 			q = q.Where("uuid > ?", afterUUID)
 		}
 		return q.OrderExpr("uuid ASC").Limit(int64(limit))
 	}
-	columns := []string{"uuid", "hostname", "url", "has_response", "raw_response", "response_content_type"}
 	if keep == nil {
-		if err := page(r.db.NewSelect().Model(&records).Column(columns...)).Scan(ctx); err != nil {
+		if err := page(r.db.NewSelect().Model(&records).Column(secretScanColumns...)).Scan(ctx); err != nil {
 			return nil, "", 0, fmt.Errorf("failed to query records with response body: %w", err)
 		}
 		if len(records) > 0 {
@@ -1215,22 +1207,50 @@ func (r *Repository) GetRecordsWithResponseBodyPage(ctx context.Context, project
 	if len(uuids) == 0 {
 		return nil, "", 0, nil
 	}
-	kept := uuids[:0:0]
-	for _, id := range uuids {
-		if keep(id) {
-			kept = append(kept, id)
+	records, err = r.secretScanRecords(ctx, uuids, keep)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return records, uuids[len(uuids)-1], len(uuids), nil
+}
+
+// secretScanColumns are the columns batch secret scanning reads.
+var secretScanColumns = []string{"uuid", "hostname", "url", "has_response", "raw_response", "response_content_type"}
+
+// secretScanRecords fetches the secret-scan columns of the uuids keep accepts
+// (all of them when keep is nil), in uuid order.
+func (r *Repository) secretScanRecords(ctx context.Context, uuids []string, keep func(uuid string) bool) ([]*HTTPRecord, error) {
+	kept := uuids
+	if keep != nil {
+		kept = make([]string, 0, len(uuids))
+		for _, id := range uuids {
+			if keep(id) {
+				kept = append(kept, id)
+			}
 		}
 	}
-	last, pageLen = uuids[len(uuids)-1], len(uuids)
 	if len(kept) == 0 {
-		return nil, last, pageLen, nil
+		return nil, nil
 	}
-	if err := r.db.NewSelect().Model(&records).Column(columns...).
+	var records []*HTTPRecord
+	if err := r.db.NewSelect().Model(&records).Column(secretScanColumns...).
 		Where("uuid IN (?)", bun.List(kept)).
 		OrderExpr("uuid ASC").Scan(ctx); err != nil {
-		return nil, "", 0, fmt.Errorf("failed to query records with response body: %w", err)
+		return nil, fmt.Errorf("failed to query records with response body: %w", err)
 	}
-	return records, last, pageLen, nil
+	return records, nil
+}
+
+// withResponseBody narrows q to records with a non-empty response, in
+// projectUUID ("" = every project) and on hosts (none = every host).
+func withResponseBody(q *bun.SelectQuery, projectUUID string, hosts []HostTarget) *bun.SelectQuery {
+	q = q.Where("has_response = ?", true).
+		Where("raw_response IS NOT NULL").
+		Where("length(raw_response) > 0")
+	if projectUUID != "" {
+		q = q.Where("project_uuid = ?", projectUUID)
+	}
+	return applyHostScopeFilter(q, hosts)
 }
 
 // WalkJavaScriptRecords streams JavaScript responses already stored for a host by
@@ -1325,6 +1345,9 @@ type ReSpiderCandidate struct {
 	RawResponse         []byte `bun:"raw_response"`
 }
 
+// reSpiderColumns are the columns ReSpiderCandidate reads.
+const reSpiderColumns = "uuid, url, scheme, hostname, port, source, response_content_type, raw_response"
+
 // GetReSpiderCandidates returns records that carry a response body, for the
 // targeted re-spider phase, using UUID-based cursor pagination (afterUUID="" for
 // the first page). It deliberately includes spidering-sourced records too, so
@@ -1335,16 +1358,7 @@ type ReSpiderCandidate struct {
 // next rather than materializing every body at once.
 func (r *Repository) GetReSpiderCandidates(ctx context.Context, projectUUID, afterUUID string, limit int, hosts ...HostTarget) ([]ReSpiderCandidate, error) {
 	var rows []ReSpiderCandidate
-	q := r.db.NewSelect().
-		TableExpr("http_records").
-		ColumnExpr("uuid, url, scheme, hostname, port, source, response_content_type, raw_response").
-		Where("has_response = ?", true).
-		Where("raw_response IS NOT NULL").
-		Where("length(raw_response) > 0")
-	if projectUUID != "" {
-		q = q.Where("project_uuid = ?", projectUUID)
-	}
-	q = applyHostScopeFilter(q, hosts)
+	q := withResponseBody(r.db.NewSelect().TableExpr("http_records").ColumnExpr(reSpiderColumns), projectUUID, hosts)
 	if afterUUID != "" {
 		q = q.Where("uuid > ?", afterUUID)
 	}

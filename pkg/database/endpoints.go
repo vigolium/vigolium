@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,25 +78,54 @@ var inventoryColumns = []string{
 	"r.source", "r.remarks", "r.created_at",
 }
 
-// inventoryPageQuery is one keyset page of the light-record stream.
-func (qb *QueryBuilder) inventoryPageQuery(afterUUID string, n int) *bun.SelectQuery {
+// inventorySelect selects the light columns, in uuid order.
+func (qb *QueryBuilder) inventorySelect() *bun.SelectQuery {
 	q := qb.db.NewSelect().Model((*HTTPRecord)(nil))
 	for _, c := range inventoryColumns {
 		q = q.ColumnExpr(c)
 	}
-	q = q.ColumnExpr("(r.request_authorization IS NOT NULL AND r.request_authorization <> '') AS has_authorization")
+	return q.ColumnExpr("(r.request_authorization IS NOT NULL AND r.request_authorization <> '') AS has_authorization").
+		OrderExpr("r.uuid ASC")
+}
+
+// inventoryPageQuery is one keyset page of the light-record stream.
+func (qb *QueryBuilder) inventoryPageQuery(afterUUID string, n int) *bun.SelectQuery {
+	q := qb.inventorySelect()
 	qb.applyFilters(q)
 	if afterUUID != "" {
 		q = q.Where("r.uuid > ?", afterUUID)
 	}
-	return q.OrderExpr("r.uuid ASC").Limit(int64(n))
+	return q.Limit(int64(n))
 }
 
 // forEachInventoryRecord streams every record the filters match (Limit,
 // Offset and sort are ignored: an aggregate describes all of them) and returns
 // how many it saw.
+//
+// On SQLite the pages come from one ordered read of the matching uuids, not
+// from inventoryPageQuery, whose every page would filter and sort the whole
+// project again (see ResponseBodyPager). A record stored meanwhile is left out.
 func (qb *QueryBuilder) forEachInventoryRecord(ctx context.Context, fn func(*inventoryRecord)) (int64, error) {
 	var seen int64
+	if qb.db.Driver() != driverPostgres {
+		var uuids []string
+		q := qb.db.NewSelect().Model((*HTTPRecord)(nil)).ColumnExpr("r.uuid")
+		qb.applyFilters(q)
+		if err := q.OrderExpr("r.uuid ASC").Scan(ctx, &uuids); err != nil {
+			return 0, err
+		}
+		for ids := range slices.Chunk(uuids, inventoryPageSize) {
+			var page []inventoryRecord
+			if err := qb.inventorySelect().Where("r.uuid IN (?)", bun.List(ids)).Scan(ctx, &page); err != nil {
+				return seen, err
+			}
+			for i := range page {
+				fn(&page[i])
+			}
+			seen += int64(len(page))
+		}
+		return seen, nil
+	}
 	after := ""
 	for {
 		var page []inventoryRecord

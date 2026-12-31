@@ -35,7 +35,7 @@ func (r *Runner) runSecretScanBatch(ctx context.Context, infra *phaseInfra, onRe
 
 	zap.L().Info("KnownIssueScan: native secret scan — scanning response bodies for secrets")
 
-	var cursor string
+	pages := r.repository.NewResponseBodyPager(r.options.ProjectUUID, inScopeHosts...)
 	var totalFindings, skippedCovered int
 	defer func() {
 		if skippedCovered > 0 {
@@ -74,11 +74,11 @@ func (r *Runner) runSecretScanBatch(ctx context.Context, infra *phaseInfra, onRe
 				return true
 			}
 		}
-		records, last, pageLen, err := r.repository.GetRecordsWithResponseBodyPage(ctx, r.options.ProjectUUID, cursor, secretScanBatchSize, keep, inScopeHosts...)
+		records, more, err := pages.SecretScanPage(ctx, secretScanBatchSize, keep)
 		if err != nil {
 			return fmt.Errorf("secret scan: failed to fetch records: %w", err)
 		}
-		if pageLen == 0 {
+		if !more {
 			break
 		}
 
@@ -87,11 +87,6 @@ func (r *Runner) runSecretScanBatch(ctx context.Context, infra *phaseInfra, onRe
 			return err
 		}
 		totalFindings += found
-		cursor = last
-
-		if pageLen < secretScanBatchSize {
-			break
-		}
 	}
 
 	recovered, err := r.scanRecoveredSourcesForSecrets(ctx, infra, det, seenSecret, onResult, inScopeHosts)
