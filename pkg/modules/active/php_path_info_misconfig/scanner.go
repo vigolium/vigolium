@@ -12,6 +12,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/utils"
+	"github.com/vigolium/vigolium/pkg/utils/textutil"
 )
 
 // pathInfoTest defines a test case for PATH_INFO misconfiguration.
@@ -243,7 +244,7 @@ func (m *Module) fingerprint404(
 // "/index.php/vigolium-pathinfo-test" or "/index.php%2Fvigolium-pathinfo-test".
 // Returns "" when the path carries no ".php".
 func baseScriptPath(p string) string {
-	idx := strings.Index(strings.ToLower(p), ".php")
+	idx := textutil.IndexFoldASCII(p, ".php")
 	if idx < 0 {
 		return ""
 	}

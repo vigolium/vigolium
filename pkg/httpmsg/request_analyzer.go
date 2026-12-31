@@ -383,8 +383,10 @@ func parseCookies(cookieValue string, headerOffset int) []*Param {
 	length := len(cookieValue)
 
 	for pos < length {
-		// Skip leading whitespace and separators
-		for pos < length && (IsWhitespace(cookieValue[pos]) || cookieValue[pos] == SEMI) {
+		// Skip leading whitespace and separators. Control characters end a cookie
+		// like ';' does, so they must be stepped over here: stopping at one
+		// would leave pos unchanged and loop forever.
+		for pos < length && (IsWhitespace(cookieValue[pos]) || cookieValue[pos] == SEMI || cookieValue[pos] < 32) {
 			pos++
 		}
 

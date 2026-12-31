@@ -21,13 +21,21 @@ const (
 // cannot be confidently rendered (e.g. an input object with an unrenderable
 // required field, or excessive recursion) so the caller can skip the field.
 func renderLiteral(s *Schema, ref *TypeRef, depth int) (string, bool) {
-	if ref == nil || depth > maxLiteralDepth {
+	budget := maxLiteralValues
+	return renderLiteralWithin(s, ref, depth, &budget)
+}
+
+// renderLiteralWithin is renderLiteral spending one unit of budget per value,
+// shared by the whole literal: depth alone does not bound its size.
+func renderLiteralWithin(s *Schema, ref *TypeRef, depth int, budget *int) (string, bool) {
+	if ref == nil || depth > maxLiteralDepth || *budget <= 0 {
 		return "", false
 	}
+	*budget--
 
 	// Lists: render a single-element list of the element type.
 	if ref.IsList() {
-		elemLit, ok := renderLiteral(s, ref.elem(), depth+1)
+		elemLit, ok := renderLiteralWithin(s, ref.elem(), depth+1, budget)
 		if !ok {
 			return "", false
 		}
@@ -68,14 +76,14 @@ func renderLiteral(s *Schema, ref *TypeRef, depth int) (string, bool) {
 		}
 		return "", false
 	case KindInputObject:
-		return renderInputObject(s, t, depth)
+		return renderInputObject(s, t, depth, budget)
 	}
 	return "", false
 }
 
 // renderInputObject renders an input object literal, filling only its required
 // fields (recursively). Returns false if any required field is unrenderable.
-func renderInputObject(s *Schema, t *Type, depth int) (string, bool) {
+func renderInputObject(s *Schema, t *Type, depth int, budget *int) (string, bool) {
 	if depth+1 > maxLiteralDepth {
 		return "", false
 	}
@@ -87,7 +95,7 @@ func renderInputObject(s *Schema, t *Type, depth int) (string, bool) {
 		if !in.Type.IsRequired() || in.DefaultValue != "" {
 			continue // optional or defaulted → omit
 		}
-		lit, ok := renderLiteral(s, in.Type, depth+1)
+		lit, ok := renderLiteralWithin(s, in.Type, depth+1, budget)
 		if !ok {
 			return "", false
 		}

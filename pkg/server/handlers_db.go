@@ -184,6 +184,11 @@ func (h *Handlers) HandleCreateDBRecord(c fiber.Ctx) error {
 		return respondError(c, fiber.StatusBadRequest, fmt.Errorf("invalid JSON body: %w", err))
 	}
 
+	// A JSON null binds without error and leaves the map nil.
+	if fields == nil {
+		return respondErrorMsg(c, fiber.StatusBadRequest, "invalid JSON body: want an object")
+	}
+
 	// Auto-inject project_uuid for project-scoped tables
 	if scoped, err := h.tableProjectScoped(c, tableName); err != nil {
 		return respondError(c, fiber.StatusNotFound, err)

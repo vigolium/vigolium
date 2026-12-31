@@ -40,7 +40,7 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						return vm.NewArray()
 					}
 					sessionsArr := sessionsVal.ToObject(vm)
-					numSessions := int(sessionsArr.Get("length").ToInteger())
+					numSessions := jsArrayLen(sessionsArr)
 					if numSessions == 0 {
 						return vm.NewArray()
 					}
@@ -52,7 +52,7 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 					}
 					sessions := make([]sessionEntry, numSessions)
 					for i := range numSessions {
-						sObj := sessionsArr.Get(fmt.Sprintf("%d", i)).ToObject(vm)
+						sObj := jsArrayItem(sessionsArr, i).ToObject(vm)
 
 						label := fmt.Sprintf("session_%d", i)
 						if v := sObj.Get("label"); v != nil && !sobek.IsUndefined(v) {
@@ -67,7 +67,7 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 						return vm.NewArray()
 					}
 					recordsArr := recordsVal.ToObject(vm)
-					numRecords := int(recordsArr.Get("length").ToInteger())
+					numRecords := jsArrayLen(recordsArr)
 					if numRecords == 0 {
 						return vm.NewArray()
 					}
@@ -93,7 +93,7 @@ func httpAuthTestFuncDefs() []JSFuncDef {
 					records := make([]recordInfo, 0, numRecords)
 					unresolved := 0 // records with no request data that could not be loaded by UUID
 					for i := range numRecords {
-						item := recordsArr.Get(fmt.Sprintf("%d", i))
+						item := jsArrayItem(recordsArr, i)
 						if sobek.IsUndefined(item) || sobek.IsNull(item) {
 							continue
 						}
