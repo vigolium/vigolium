@@ -58,23 +58,11 @@ type Crawler struct {
 	crawlConditions []*condition.Condition
 	waitConditions  []*condition.WaitCondition
 
-	// Invariants - conditions that must always hold
-	invariants []*condition.Condition
-
-	// Invariant checker (optional) - structured invariant management
-	invariantChecker *condition.InvariantChecker
-
 	// Form input cache - stores successful form inputs per action
 	// Uses DetectedInput for Go extension metadata (value rotation, etc.)
 	// Guarded by formCacheMu.
 	formCacheMu sync.Mutex
 	formCache   map[string][]*form.DetectedInput
-
-	// Form trainer (optional) - for reproducible form testing
-	formTrainer *form.FormTrainer
-
-	// ND Cluster manager (optional) - for near-duplicate state clustering
-	clusterMgr *state.NDClusterManager
 
 	// Used to generate action combinations with different form input values.
 	eventableConditions *condition.EventableConditionChecker
@@ -373,7 +361,6 @@ func New(cfg *config.Config) (*Crawler, error) {
 		fragManager:         fragment.NewManager(),
 		crawlConditions:     make([]*condition.Condition, 0),
 		waitConditions:      make([]*condition.WaitCondition, 0),
-		invariants:          make([]*condition.Condition, 0),
 		formCache:           make(map[string][]*form.DetectedInput),
 		eventableConditions: condition.NewEventableConditionChecker(),
 		writer:              network.NopWriter{}, // Default no-op; override with SetWriter()
@@ -429,36 +416,6 @@ func (c *Crawler) SetWriter(w network.Writer) {
 // through the capture it is handed, so it ignores these.
 func (c *Crawler) AddRequestCounters(rc network.RequestCounters) {
 	c.requestCounters = append(c.requestCounters, rc)
-}
-
-// AddInvariant adds an invariant condition that must always hold.
-func (c *Crawler) AddInvariant(inv *condition.Condition) {
-	c.invariants = append(c.invariants, inv)
-}
-
-// SetInvariantChecker sets the invariant checker for structured invariant management.
-func (c *Crawler) SetInvariantChecker(checker *condition.InvariantChecker) {
-	c.invariantChecker = checker
-}
-
-// SetFormTrainer sets the form trainer for reproducible form testing.
-func (c *Crawler) SetFormTrainer(trainer *form.FormTrainer) {
-	c.formTrainer = trainer
-}
-
-// GetFormTrainer returns the form trainer.
-func (c *Crawler) GetFormTrainer() *form.FormTrainer {
-	return c.formTrainer
-}
-
-// SetClusterManager sets the ND cluster manager for near-duplicate state clustering.
-func (c *Crawler) SetClusterManager(mgr *state.NDClusterManager) {
-	c.clusterMgr = mgr
-}
-
-// GetClusterManager returns the ND cluster manager.
-func (c *Crawler) GetClusterManager() *state.NDClusterManager {
-	return c.clusterMgr
 }
 
 // AddEventableCondition adds an eventable condition for form-to-element linking.

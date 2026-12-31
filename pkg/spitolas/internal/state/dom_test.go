@@ -193,54 +193,6 @@ func TestStripDOMWithDomtest(t *testing.T) {
 	}
 }
 
-func TestExtractBodyContent(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "basic body",
-			input: `<html><head><title>Test</title></head><body><div>Content</div></body></html>`,
-			want:  "<div>Content</div>",
-		},
-		{
-			name:  "body with attributes",
-			input: `<html><body class="main"><p>Para</p></body></html>`,
-			want:  "<p>Para</p>",
-		},
-		{
-			name:  "multiple elements in body",
-			input: `<html><body><h1>Title</h1><p>Text</p></body></html>`,
-			want:  "Title",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := ExtractBodyContent(tt.input)
-			if !strings.Contains(result, tt.want) {
-				t.Errorf("ExtractBodyContent() = %q, want to contain %q", result, tt.want)
-			}
-		})
-	}
-}
-
-func TestExtractBodyContentNoBody(t *testing.T) {
-	input := `<html><head><title>No Body</title></head></html>`
-	result := ExtractBodyContent(input)
-
-	// When no body is found, the parser may add one implicitly
-	// or return empty - either behavior is acceptable
-	// Just ensure it doesn't panic and returns a string
-	if result == "" {
-		// Empty result is acceptable when no body content exists
-		return
-	}
-	// If not empty, should contain original content or be a parsed result
-	_ = result // Accept any non-panic result
-}
-
 func TestExtractTextContent(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -295,92 +247,6 @@ func TestExtractTextContentStripsScripts(t *testing.T) {
 
 	// Note: ExtractTextContent does extract script content as text
 	// This is expected behavior - it extracts ALL text nodes
-}
-
-func TestCountNodes(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  int
-	}{
-		{
-			name:  "empty html",
-			input: `<html></html>`,
-			want:  3, // html, head, body (browser adds head/body)
-		},
-		{
-			name:  "simple structure",
-			input: `<html><body><div>Text</div></body></html>`,
-			want:  6, // html, head, body, div, text
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := CountNodes(tt.input)
-			// Allow some variance due to parsing differences
-			if result < tt.want-2 || result > tt.want+5 {
-				t.Errorf("CountNodes() = %d, want approximately %d", result, tt.want)
-			}
-		})
-	}
-}
-
-func TestCountNodesEmpty(t *testing.T) {
-	result := CountNodes("")
-	// Empty string still gets parsed into a minimal DOM structure by html.Parse
-	// (html, head, body nodes may be created)
-	// So we just check it returns a reasonable small number, not necessarily 0
-	if result > 10 {
-		t.Errorf("CountNodes('') = %d, expected small number", result)
-	}
-}
-
-func TestGetTitle(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "has title",
-			input: `<html><head><title>My Page Title</title></head><body></body></html>`,
-			want:  "My Page Title",
-		},
-		{
-			name:  "no title",
-			input: `<html><head></head><body></body></html>`,
-			want:  "",
-		},
-		{
-			name:  "empty title",
-			input: `<html><head><title></title></head><body></body></html>`,
-			want:  "",
-		},
-		{
-			name:  "title with whitespace",
-			input: `<html><head><title>  Padded Title  </title></head><body></body></html>`,
-			want:  "Padded Title",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := GetTitle(tt.input)
-			if result != tt.want {
-				t.Errorf("GetTitle() = %q, want %q", result, tt.want)
-			}
-		})
-	}
-}
-
-func TestGetTitleFromDomtest(t *testing.T) {
-	html := testutil.LoadTestHTML(t, "domtest.html")
-	title := GetTitle(html)
-
-	if title != "An Ajax Test Site" {
-		t.Errorf("GetTitle(domtest.html) = %q, want 'An Ajax Test Site'", title)
-	}
 }
 
 func TestNormalizeWhitespace(t *testing.T) {
@@ -640,21 +506,6 @@ func TestCountDifferences(t *testing.T) {
 
 // ============================================================================
 // ============================================================================
-
-func TestGetElementStringDiv(t *testing.T) {
-	html := "<body><div id=\"foo\">test</div></body>"
-
-	// Extract body content
-	body := ExtractBodyContent(html)
-
-	// Should contain the div
-	if !strings.Contains(body, "<div") {
-		t.Error("should contain div element")
-	}
-	if !strings.Contains(body, "test") {
-		t.Error("should contain text content 'test'")
-	}
-}
 
 func TestRemoveNewLines(t *testing.T) {
 	html := "<HTML>\n\r<HEAD><TITLE>Test</TITLE></HEAD>\r\n<BODY>\n</BODY></HTML>"

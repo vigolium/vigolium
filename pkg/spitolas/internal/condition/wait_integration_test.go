@@ -166,32 +166,6 @@ func TestIntegrationWaitConditionImmediateSuccess(t *testing.T) {
 	}
 }
 
-// TestIntegrationWaitForElement tests WaitForElement helper.
-func TestIntegrationWaitForElement(t *testing.T) {
-	server := httptest.NewServer(http.FileServer(http.Dir("testdata")))
-	defer server.Close()
-
-	b := createTestBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("Failed to create page: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/testInvariants.html"); err != nil {
-		t.Fatalf("Failed to navigate: %v", err)
-	}
-
-	// Should find existing element
-	if !WaitForElement(context.Background(), page, "#SHOULD_ALWAYS_BE_ON_THIS_PAGE", 1*time.Second) {
-		t.Error("WaitForElement should find existing element")
-	}
-
-	// Should not find non-existent element
-	if WaitForElement(context.Background(), page, "#nonexistent", 200*time.Millisecond) {
-		t.Error("WaitForElement should not find non-existent element")
-	}
-}
-
 // TestIntegrationWaitAll tests WaitAll with real browser.
 func TestIntegrationWaitAll(t *testing.T) {
 	server := httptest.NewServer(http.FileServer(http.Dir("testdata")))

@@ -253,41 +253,6 @@ func StripDOMDefault(rawHTML string) string {
 	return StripDOM(rawHTML, DefaultStripTags, DefaultStripAttrs)
 }
 
-// ExtractBodyContent extracts the content of the body tag.
-func ExtractBodyContent(rawHTML string) string {
-	doc, err := html.Parse(strings.NewReader(rawHTML))
-	if err != nil {
-		return rawHTML
-	}
-
-	var body *html.Node
-	var findBody func(*html.Node)
-	findBody = func(n *html.Node) {
-		if n.Type == html.ElementNode && n.Data == "body" {
-			body = n
-			return
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			findBody(c)
-			if body != nil {
-				return
-			}
-		}
-	}
-	findBody(doc)
-
-	if body == nil {
-		return rawHTML
-	}
-
-	var buf bytes.Buffer
-	for c := body.FirstChild; c != nil; c = c.NextSibling {
-		_ = html.Render(&buf, c)
-	}
-
-	return buf.String()
-}
-
 // ExtractTextContent extracts text content from HTML.
 func ExtractTextContent(rawHTML string) string {
 	doc, err := html.Parse(strings.NewReader(rawHTML))
@@ -312,52 +277,4 @@ func ExtractTextContent(rawHTML string) string {
 	extractText(doc)
 
 	return strings.TrimSpace(buf.String())
-}
-
-// CountNodes counts the number of nodes in HTML.
-func CountNodes(rawHTML string) int {
-	doc, err := html.Parse(strings.NewReader(rawHTML))
-	if err != nil {
-		return 0
-	}
-
-	count := 0
-	var countNodes func(*html.Node)
-	countNodes = func(n *html.Node) {
-		count++
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			countNodes(c)
-		}
-	}
-	countNodes(doc)
-
-	return count
-}
-
-// GetTitle extracts the title from HTML.
-func GetTitle(rawHTML string) string {
-	doc, err := html.Parse(strings.NewReader(rawHTML))
-	if err != nil {
-		return ""
-	}
-
-	var title string
-	var findTitle func(*html.Node)
-	findTitle = func(n *html.Node) {
-		if n.Type == html.ElementNode && n.Data == "title" {
-			if n.FirstChild != nil && n.FirstChild.Type == html.TextNode {
-				title = strings.TrimSpace(n.FirstChild.Data)
-				return
-			}
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			if title != "" {
-				return
-			}
-			findTitle(c)
-		}
-	}
-	findTitle(doc)
-
-	return title
 }

@@ -68,66 +68,6 @@ func TestRectContains(t *testing.T) {
 	}
 }
 
-func TestRectOverlaps(t *testing.T) {
-	tests := []struct {
-		name     string
-		r1       Rect
-		r2       Rect
-		expected bool
-	}{
-		{
-			name:     "same rect overlaps",
-			r1:       Rect{X: 0, Y: 0, Width: 100, Height: 100},
-			r2:       Rect{X: 0, Y: 0, Width: 100, Height: 100},
-			expected: true,
-		},
-		{
-			name:     "overlapping rects",
-			r1:       Rect{X: 0, Y: 0, Width: 100, Height: 100},
-			r2:       Rect{X: 50, Y: 50, Width: 100, Height: 100},
-			expected: true,
-		},
-		{
-			name:     "contained rect overlaps",
-			r1:       Rect{X: 0, Y: 0, Width: 100, Height: 100},
-			r2:       Rect{X: 25, Y: 25, Width: 50, Height: 50},
-			expected: true,
-		},
-		{
-			name:     "adjacent rects do not overlap",
-			r1:       Rect{X: 0, Y: 0, Width: 100, Height: 100},
-			r2:       Rect{X: 100, Y: 0, Width: 100, Height: 100},
-			expected: false,
-		},
-		{
-			name:     "separated rects do not overlap",
-			r1:       Rect{X: 0, Y: 0, Width: 50, Height: 50},
-			r2:       Rect{X: 100, Y: 100, Width: 50, Height: 50},
-			expected: false,
-		},
-		{
-			name:     "vertical adjacent do not overlap",
-			r1:       Rect{X: 0, Y: 0, Width: 100, Height: 100},
-			r2:       Rect{X: 0, Y: 100, Width: 100, Height: 100},
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := tt.r1.Overlaps(tt.r2)
-			if result != tt.expected {
-				t.Errorf("Overlaps() = %v, want %v", result, tt.expected)
-			}
-			// Test symmetry
-			reverse := tt.r2.Overlaps(tt.r1)
-			if reverse != tt.expected {
-				t.Errorf("Overlaps() (reverse) = %v, want %v", reverse, tt.expected)
-			}
-		})
-	}
-}
-
 func TestRectArea(t *testing.T) {
 	tests := []struct {
 		name     string

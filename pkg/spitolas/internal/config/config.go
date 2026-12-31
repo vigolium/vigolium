@@ -2,14 +2,15 @@ package config
 
 import (
 	"fmt"
-	"github.com/vigolium/vigolium/pkg/deparos/waf"
-	"github.com/vigolium/vigolium/pkg/safety"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/vigolium/vigolium/pkg/deparos/waf"
+	"github.com/vigolium/vigolium/pkg/safety"
 )
 
 // FormFillMode determines how forms are filled during crawling.
@@ -945,13 +946,6 @@ func (c *Config) SetMaxDuration(d time.Duration) *Config {
 	return c
 }
 
-// SetMaxConsecutiveFails sets the maximum consecutive action failures before termination.
-// Use 0 to disable (unlimited failures allowed).
-func (c *Config) SetMaxConsecutiveFails(n int) *Config {
-	c.MaxConsecutiveFails = n
-	return c
-}
-
 // SetHeadless sets whether to run browser in headless mode.
 func (c *Config) SetHeadless(headless bool) *Config {
 	c.Headless = headless
@@ -1018,18 +1012,6 @@ func (c *Config) AddWaitCondition(urlSubstring, selector string, visible bool, t
 	return c
 }
 
-// SetIncludeResponseBody sets whether to include response body in HTTP traffic capture.
-func (c *Config) SetIncludeResponseBody(include bool) *Config {
-	c.IncludeResponseBody = include
-	return c
-}
-
-// SetIncludeResponseHeaders sets whether to include response headers in HTTP traffic capture.
-func (c *Config) SetIncludeResponseHeaders(include bool) *Config {
-	c.IncludeResponseHeaders = include
-	return c
-}
-
 // EnableCDPDetection enables or disables CDP event listener detection.
 func (c *Config) EnableCDPDetection(enabled bool) *Config {
 	c.UseCDPDetection = enabled
@@ -1067,53 +1049,11 @@ func (c *Config) SetAvoidDifferentBacktracking(avoid bool) *Config {
 	return c
 }
 
-// SetFragmentationMode sets the fragmentation mode (landmark or vips).
-// Landmark is faster and uses semantic HTML elements.
-// VIPS provides visual page segmentation.
-func (c *Config) SetFragmentationMode(mode FragmentationMode) *Config {
-	c.FragmentationMode = mode
-	return c
-}
-
-// SetVIPSConfig sets VIPS algorithm parameters.
-// pDoC: Permitted Degree of Coherence (1-11), higher = finer granularity.
-// iterations: Number of segmentation iterations (more = finer detail).
-func (c *Config) SetVIPSConfig(pDoC, iterations int) *Config {
-	c.VIPSPDoC = pDoC
-	c.VIPSIterations = iterations
-	return c
-}
-
 // SetCrawlScope sets a custom URL scope filter.
 // The filter function receives a URL string and returns true if the URL should be crawled.
 // When nil (default), same-domain check is used.
 func (c *Config) SetCrawlScope(scope CrawlScope) *Config {
 	c.CrawlScope = scope
-	return c
-}
-
-// SetCrawlStrategy sets the crawl strategy for both state and action selection.
-func (c *Config) SetCrawlStrategy(strategy CrawlStrategy) *Config {
-	c.CrawlStrategy = strategy
-	return c
-}
-
-// SetSilent sets silent mode (no output at all including banner).
-func (c *Config) SetSilent(silent bool) *Config {
-	c.Silent = silent
-	return c
-}
-
-// SetNoColor sets no-color mode (disable colored output).
-func (c *Config) SetNoColor(noColor bool) *Config {
-	c.NoColor = noColor
-	return c
-}
-
-// SetBrowserEngine sets the browser engine to use.
-// Valid values: "chromium" (default), "ungoogled" (Linux only).
-func (c *Config) SetBrowserEngine(engine string) *Config {
-	c.BrowserEngine = engine
 	return c
 }
 

@@ -6,7 +6,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/action"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/browser"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/condition"
@@ -178,29 +177,6 @@ func (c *Crawler) fillFormsIfPresent(page *browser.Page, actionID string) []*act
 	}
 
 	if len(inputs) > 0 {
-		// The trainer keys values by page origin and owning form, so a value
-		// learned on one origin is never replayed into another's form.
-		origin := ""
-		if c.formTrainer != nil {
-			if u, uerr := page.URL(); uerr == nil {
-				origin = httpmsg.OriginFromURL(u)
-			}
-		}
-
-		// Form trainer replay mode: use trained inputs
-		if c.formTrainer != nil && c.formTrainer.GetMode() == form.FillReplay {
-			for _, input := range inputs {
-				inputType := ""
-				if input.FormInput != nil {
-					inputType = string(input.Type)
-				}
-				trained := c.formTrainer.MatchInput(input.XPath, input.ID, input.Name, inputType, origin, input.FormKey)
-				if trained != nil && trained.Value != "" {
-					input.SetValues([]string{trained.Value})
-				}
-			}
-		}
-
 		zap.L().Debug("Found form inputs, filling...", zap.Int("count", len(inputs)))
 
 		// This returns list with XPath-based identification for backtracking
@@ -219,31 +195,6 @@ func (c *Crawler) fillFormsIfPresent(page *browser.Page, actionID string) []*act
 				handled = form.ToFormInputs(worked)
 			} else {
 				zap.L().Debug("Pairwise form fill also failed")
-			}
-		}
-
-		// Form trainer training mode: record inputs from DetectedInput (has metadata)
-		if c.formTrainer != nil && (c.formTrainer.GetMode() == form.FillTraining || c.formTrainer.GetMode() == form.FillXPathTraining) {
-			for _, input := range inputs {
-				value := ""
-				values := input.GetValues()
-				if len(values) > 0 {
-					value = values[0]
-				}
-				inputType := ""
-				if input.FormInput != nil {
-					inputType = string(input.Type)
-				}
-				c.formTrainer.RecordInput(&form.TrainedInput{
-					XPath:   input.XPath,
-					Type:    inputType,
-					Name:    input.Name,
-					ID:      input.ID,
-					Value:   value,
-					Values:  values,
-					Origin:  origin,
-					FormKey: input.FormKey,
-				})
 			}
 		}
 

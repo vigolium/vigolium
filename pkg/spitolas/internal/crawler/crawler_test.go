@@ -5,8 +5,6 @@ import (
 
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/condition"
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/config"
-	"github.com/vigolium/vigolium/pkg/spitolas/internal/form"
-	"github.com/vigolium/vigolium/pkg/spitolas/internal/state"
 )
 
 // =============================================================================
@@ -62,93 +60,6 @@ func TestCrawlerNewInvalidConfig(t *testing.T) {
 	}
 }
 
-// TestCrawlerAddInvariant tests adding invariants.
-// Expected: invariants are stored and retrievable
-func TestCrawlerAddInvariant(t *testing.T) {
-	cfg, err := config.New("http://example.com")
-	if err != nil {
-		t.Fatalf("config.New failed: %v", err)
-	}
-
-	crawler, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New() returned error: %v", err)
-	}
-
-	initialCount := len(crawler.invariants)
-	if initialCount != 0 {
-		t.Errorf("initial invariant count = %d, want 0", initialCount)
-	}
-
-	// Add an invariant using correct API: condition.New(condType, value)
-	inv := condition.New(config.CondElementExists, "#app")
-	crawler.AddInvariant(inv)
-
-	afterCount := len(crawler.invariants)
-	expectedCount := 1
-	if afterCount != expectedCount {
-		t.Errorf("invariant count after AddInvariant = %d, want %d",
-			afterCount, expectedCount)
-	}
-
-	if crawler.invariants[0] != inv {
-		t.Error("invariants[0] != added invariant, want same object")
-	}
-}
-
-// TestCrawlerSetFormTrainer tests form trainer configuration.
-// Expected: form trainer can be set and retrieved
-func TestCrawlerSetFormTrainer(t *testing.T) {
-	cfg, err := config.New("http://example.com")
-	if err != nil {
-		t.Fatalf("config.New failed: %v", err)
-	}
-
-	crawler, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New() returned error: %v", err)
-	}
-
-	if crawler.GetFormTrainer() != nil {
-		t.Error("initial GetFormTrainer() != nil, want nil")
-	}
-
-	// Create and set form trainer with correct API: NewFormTrainer(mode, outputDir)
-	trainer := form.NewFormTrainer(form.FillRandom, "")
-	crawler.SetFormTrainer(trainer)
-
-	if crawler.GetFormTrainer() != trainer {
-		t.Error("GetFormTrainer() != trainer, want same object")
-	}
-}
-
-// TestCrawlerSetClusterManager tests ND cluster manager configuration.
-func TestCrawlerSetClusterManager(t *testing.T) {
-	cfg, err := config.New("http://example.com")
-	if err != nil {
-		t.Fatalf("config.New failed: %v", err)
-	}
-
-	crawler, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New() returned error: %v", err)
-	}
-
-	// Initial cluster manager is nil
-	if crawler.GetClusterManager() != nil {
-		t.Error("initial GetClusterManager() != nil, want nil")
-	}
-
-	// Create and set cluster manager
-	mgr := state.NewNDClusterManager()
-	crawler.SetClusterManager(mgr)
-
-	// Cluster manager is set correctly
-	if crawler.GetClusterManager() != mgr {
-		t.Error("GetClusterManager() != mgr, want same object")
-	}
-}
-
 // TestCrawlerIsRunning tests running state tracking.
 // Expected: initial state is not running
 func TestCrawlerIsRunning(t *testing.T) {
@@ -201,70 +112,6 @@ func TestCrawlerAddEventableCondition(t *testing.T) {
 	if ec.Count() != expectedCount {
 		t.Errorf("eventable condition count after Add = %d, want %d",
 			ec.Count(), expectedCount)
-	}
-}
-
-// TestCrawlerSetInvariantChecker tests structured invariant checker.
-func TestCrawlerSetInvariantChecker(t *testing.T) {
-	cfg, err := config.New("http://example.com")
-	if err != nil {
-		t.Fatalf("config.New failed: %v", err)
-	}
-
-	crawler, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New() returned error: %v", err)
-	}
-
-	// Initial invariant checker is nil
-	if crawler.invariantChecker != nil {
-		t.Error("initial invariantChecker != nil, want nil")
-	}
-
-	// Create and set invariant checker
-	checker := condition.NewInvariantChecker()
-	crawler.SetInvariantChecker(checker)
-
-	// Invariant checker is set correctly
-	if crawler.invariantChecker != checker {
-		t.Error("invariantChecker != checker, want same object")
-	}
-}
-
-// TestCrawlerMultipleInvariants tests adding multiple invariants.
-func TestCrawlerMultipleInvariants(t *testing.T) {
-	cfg, err := config.New("http://example.com")
-	if err != nil {
-		t.Fatalf("config.New failed: %v", err)
-	}
-
-	crawler, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New() returned error: %v", err)
-	}
-
-	// Add multiple invariants using correct API
-	inv1 := condition.New(config.CondElementExists, "#header")
-	inv2 := condition.New(config.CondElementExists, "#footer")
-	inv3 := condition.New(config.CondElementExists, "#nav")
-
-	crawler.AddInvariant(inv1)
-	crawler.AddInvariant(inv2)
-	crawler.AddInvariant(inv3)
-
-	expectedCount := 3
-	if len(crawler.invariants) != expectedCount {
-		t.Errorf("invariant count = %d, want %d", len(crawler.invariants), expectedCount)
-	}
-
-	if crawler.invariants[0] != inv1 {
-		t.Error("invariants[0] != inv1")
-	}
-	if crawler.invariants[1] != inv2 {
-		t.Error("invariants[1] != inv2")
-	}
-	if crawler.invariants[2] != inv3 {
-		t.Error("invariants[2] != inv3")
 	}
 }
 

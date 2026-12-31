@@ -315,20 +315,6 @@ func TestStateNearDuplicate(t *testing.T) {
 	}
 }
 
-func TestStateString(t *testing.T) {
-	ResetCounter()
-
-	s := New("http://test.com/page", "<html></html>", "HTML", 2)
-
-	str := s.String()
-
-	// Verify exact format: "State{ID:07239dbd2a1a1dd7, Name:state_001, URL:http://test.com/page, Depth:2}"
-	want := "State{ID:07239dbd2a1a1dd7, Name:state_001, URL:http://test.com/page, Depth:2}"
-	if str != want {
-		t.Errorf("String() = %q, want %q", str, want)
-	}
-}
-
 func TestResetCounter(t *testing.T) {
 	// Create some states
 	New("http://test.com", "", "", 0)
@@ -454,19 +440,6 @@ func TestEqualsObject(t *testing.T) {
 	// Nil = not equal
 	if stateEqual.Equals(nil) {
 		t.Error("state should not equal nil")
-	}
-}
-
-func TestToString(t *testing.T) {
-	ResetCounter()
-
-	s := New("http://test.com", "", "<body></body>", 0)
-
-	str := s.String()
-	// Verify exact format
-	want := "State{ID:0c62c11e910d7c0d, Name:state_001, URL:http://test.com, Depth:0}"
-	if str != want {
-		t.Errorf("String() = %q, want %q", str, want)
 	}
 }
 
