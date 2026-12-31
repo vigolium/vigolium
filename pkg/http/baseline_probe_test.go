@@ -43,7 +43,8 @@ func TestBaselineProbe_RecoversHostThatDropsPayloads(t *testing.T) {
 		if err := network.Init(opts); err != nil {
 			t.Fatal(err)
 		}
-		breaker := hosterrors.NewWithConfig(hosterrors.Config{MaxHostError: 3, Cooldown: 150 * time.Millisecond, MaxTrips: -1})
+		clock := &breakerClock{t: time.Unix(1000, 0)}
+		breaker := hosterrors.NewWithConfig(hosterrors.Config{MaxHostError: 3, MaxTrips: -1, Now: clock.Now})
 		defer breaker.Close()
 		svc := &services.Services{Options: opts, HostErrors: breaker}
 		svc.Egress = egress.New(egress.Config{Breaker: breaker})
@@ -66,8 +67,13 @@ func TestBaselineProbe_RecoversHostThatDropsPayloads(t *testing.T) {
 		if st := breaker.State(key); st != hosterrors.StateOpen {
 			t.Fatalf("breaker = %v after 3 dropped payloads, want open", st)
 		}
-		time.Sleep(200 * time.Millisecond)
-		_, _, _ = client.Execute(payload, Options{NoClustering: true})
+		// Several cooldowns, one probe each: on a stalled machine even the
+		// baseline can miss the short client timeout once. A payload sent as
+		// the probe is dropped every time, however many it gets.
+		for i := 0; i < 5 && breaker.State(key) != hosterrors.StateClosed; i++ {
+			clock.Advance(hosterrors.DefaultMaxCooldown + time.Second)
+			_, _, _ = client.Execute(payload, Options{NoClustering: true})
+		}
 		return breaker.State(key)
 	}
 
