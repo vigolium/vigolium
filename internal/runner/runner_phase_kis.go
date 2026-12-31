@@ -351,6 +351,14 @@ func (r *Runner) runKnownIssueScan(ctx context.Context, infra *phaseInfra, onRes
 			cfg.Timeout = knownIssueScanPace.MaxDuration
 		}
 
+		// The WordPress plugin/theme wordlists run only where a target shows a
+		// sign of WordPress, under the same switch.
+		cfg.GateWordlists = knownIssueScanCfg.TechSelectionEnabled()
+		cfg.StoredWordPress = r.storedWordPress
+		cfg.OnWordlistSkip = func(s knownissuescan.WordlistSkip) {
+			r.printPhaseDetail(formatWordlistSkip(s))
+		}
+
 		// Stack-driven narrowing: exclude product-tagged templates for products
 		// no origin runs (only on complete fingerprint knowledge; untagged
 		// templates always run). known_issue_scan.tech_selection: off disables.
@@ -367,6 +375,15 @@ func (r *Runner) runKnownIssueScan(ctx context.Context, infra *phaseInfra, onRes
 			terminal.Orange(strconv.FormatInt(suppressed.Load(), 10))))
 	}
 	return err
+}
+
+// formatWordlistSkip says which wordlist templates a scan left out, where, and
+// how to run them anyway.
+func formatWordlistSkip(s knownissuescan.WordlistSkip) string {
+	return fmt.Sprintf("WordPress wordlists: %s skipped on %s (no sign of WordPress; %s to run them anyway)",
+		strings.Join(s.TemplateIDs, ", "),
+		terminal.Orange(fmt.Sprintf("%d of %d targets", s.Skipped, s.Targets)),
+		terminal.HiCyan("vigolium config set known_issue_scan.tech_selection off"))
 }
 
 // readOnlyExcludedTemplateTags are the nuclei template tags excluded under a

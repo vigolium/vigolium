@@ -90,16 +90,39 @@ func (d messageDialect) blankLineExpr(text string) string {
 	return fmt.Sprintf("%s(%s, %s)", d.minOf, offset(d.crlfLF), offset(d.lfLF))
 }
 
+// blankLineWindow is how many leading bytes of a message are searched for its
+// blank line before all of it is. It covers nearly every header block.
+const blankLineWindow = 4096
+
+// columnBlankLine is blankLineExpr over a raw_* column, for the usual message
+// whose headers are a small part of it. Only one of the two separators normally
+// occurs, so blankLineExpr reads the whole body looking for the other, and that
+// search was most of the cost of a region search. The offset found in the window
+// is the one the whole message gives: the first blank line is the same one, and
+// what precedes it is the same text.
+//
+// The window is cut from the bytes, not from the text, so it does not depend on
+// how substr counts characters in a binary message or on where it stops at a NUL.
+func (d messageDialect) columnBlankLine(driver, col string) string {
+	bytes := col
+	if driver != driverPostgres {
+		bytes = fmt.Sprintf("CAST(%s AS BLOB)", col) // SQLite may hold the value as TEXT
+	}
+	window := rawText(driver, fmt.Sprintf("substr(%s, 1, %d)", bytes, blankLineWindow))
+	return fmt.Sprintf("COALESCE(NULLIF(%s, %s), %s)",
+		d.blankLineExpr(window), d.notFound, d.blankLineExpr(rawText(driver, col)))
+}
+
 // headerRegion renders the header block of a raw message: everything before the
-// first blank line.
+// first blank line, whose offset is blankLine.
 //
 // A message with no blank line at all is treated as headers only. That is the
 // right reading for a truncated capture and for a response recorded with no
 // body, and it keeps a header search from silently skipping those rows — and it
 // falls out of noBlankLine for free, since substr past the end of a string
 // simply returns the rest of it.
-func (d messageDialect) headerRegion(text string) string {
-	return fmt.Sprintf("substr(%s, 1, %s - 1)", text, d.blankLineExpr(text))
+func (d messageDialect) headerRegion(text, blankLine string) string {
+	return fmt.Sprintf("substr(%s, 1, %s - 1)", text, blankLine)
 }
 
 // bodyRegion renders the body of a raw message: everything from the first blank
@@ -110,8 +133,8 @@ func (d messageDialect) headerRegion(text string) string {
 // which doubles every expression here for no gain: a search term would have to
 // contain a CRLF pair to be confused by the two or four leading bytes, and a
 // command-line search term does not.
-func (d messageDialect) bodyRegion(text string) string {
-	return fmt.Sprintf("substr(%s, %s)", text, d.blankLineExpr(text))
+func (d messageDialect) bodyRegion(text, blankLine string) string {
+	return fmt.Sprintf("substr(%s, %s)", text, blankLine)
 }
 
 // rawText renders a raw_* blob column as searchable TEXT. SQLite casts the
@@ -124,21 +147,31 @@ func rawText(driver, col string) string {
 	return fmt.Sprintf("CAST(%s AS TEXT)", col)
 }
 
-// regionPredicate builds a two-placeholder predicate matching a term inside one
+// regionPredicate builds a four-placeholder predicate matching a term inside one
 // region (headers or body) of EITHER the request or the response — the same
 // request-or-response reach the whole-corpus search has, narrowed to one part of
 // each message.
 //
+// Each message is matched whole before its region is cut out. A region is a piece
+// of its message, so a term the message lacks cannot be in it, and that one LIKE
+// costs a fraction of finding the blank line. It decides nothing by itself: a row
+// that passes still has to match in the region. The CAST in it is required, since
+// this SQLite is built with LIKE never matching a BLOB.
+//
 // COALESCE guards the NULL case so the negated form used by --exclude-* stays
 // NULL-safe, for the reason spelled out above recordSearchPredicate.
-func regionPredicate(driver string, region func(string) string) string {
-	return WithLikeEscape(fmt.Sprintf(
-		"(COALESCE(%s, '') LIKE ? OR COALESCE(%s, '') LIKE ?)",
-		region(rawText(driver, "r.raw_request")), region(rawText(driver, "r.raw_response"))))
+func regionPredicate(driver string, region func(text, blankLine string) string) string {
+	d := dialectFor(driver)
+	match := func(col string) string {
+		text := rawText(driver, col)
+		return fmt.Sprintf("(COALESCE(%s, '') LIKE ? AND COALESCE(%s, '') LIKE ?)",
+			text, region(text, d.columnBlankLine(driver, col)))
+	}
+	return WithLikeEscape("(" + match("r.raw_request") + " OR " + match("r.raw_response") + ")")
 }
 
 // headerSearchPredicate and bodySearchPredicate are the two predicates
-// --header/--body use. Two ? placeholders each; prefix "NOT " for the
+// --header/--body use. Four ? placeholders each; prefix "NOT " for the
 // --exclude-* forms.
 func headerSearchPredicate(driver string) string {
 	return regionPredicate(driver, dialectFor(driver).headerRegion)

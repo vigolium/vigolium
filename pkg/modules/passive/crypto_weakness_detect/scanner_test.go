@@ -10,6 +10,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 func TestCheckMagicHash(t *testing.T) {
@@ -47,7 +48,7 @@ func TestCheckMagicHash(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			findings := checkMagicHash(tt.body)
+			findings := checkMagicHash(regexgate.NewText(tt.body))
 			if len(findings) != tt.wantLen {
 				t.Errorf("checkMagicHash() returned %d findings, want %d", len(findings), tt.wantLen)
 			}
@@ -90,7 +91,7 @@ func TestCheckWeakHashes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			findings := checkWeakHashes(tt.body)
+			findings := checkWeakHashes(regexgate.NewText(tt.body))
 			if len(findings) != tt.wantLen {
 				t.Errorf("checkWeakHashes() returned %d findings, want %d", len(findings), tt.wantLen)
 			}
@@ -156,7 +157,7 @@ func TestPublishesCryptoCBCTechTag(t *testing.T) {
 	t.Run("padding error string", func(t *testing.T) {
 		t.Parallel()
 		sc := &modkit.ScanContext{TechStack: modkit.NewTechRegistry()}
-		findings := checkPaddingOracle(`javax.crypto.BadPaddingException: bad`, sc, "shop.example.com")
+		findings := checkPaddingOracle(regexgate.NewText(`javax.crypto.BadPaddingException: bad`), sc, "shop.example.com")
 		require.NotEmpty(t, findings)
 		assert.True(t, sc.TechStack.Has("shop.example.com", "crypto-cbc"),
 			"a disclosed padding error must publish the crypto-cbc tech tag")
@@ -213,7 +214,7 @@ func TestCheckPaddingOracle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			findings := checkPaddingOracle(tt.body, nil, "example.com")
+			findings := checkPaddingOracle(regexgate.NewText(tt.body), nil, "example.com")
 			if len(findings) != tt.wantLen {
 				t.Errorf("checkPaddingOracle() returned %d findings, want %d", len(findings), tt.wantLen)
 			}

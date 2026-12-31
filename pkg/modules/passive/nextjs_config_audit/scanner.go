@@ -11,6 +11,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/modules/shared/jsframework"
 	"github.com/vigolium/vigolium/pkg/output"
+	"github.com/vigolium/vigolium/pkg/regexgate"
 	"github.com/vigolium/vigolium/pkg/types/severity"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
@@ -18,7 +19,7 @@ import (
 // configPattern defines a single insecure configuration pattern to detect.
 type configPattern struct {
 	name       string
-	re         *regexp.Regexp
+	re         *regexgate.Regexp
 	cwe        string
 	severity   severity.Severity
 	confidence severity.Confidence
@@ -28,7 +29,7 @@ type configPattern struct {
 var configPatterns = []configPattern{
 	{
 		name:       "dangerouslyAllowSVG",
-		re:         regexp.MustCompile(`dangerouslyAllowSVG\s*:\s*true`),
+		re:         regexgate.MustCompile(`dangerouslyAllowSVG\s*:\s*true`),
 		cwe:        "CWE-79",
 		severity:   severity.Medium,
 		confidence: severity.Firm,
@@ -36,7 +37,7 @@ var configPatterns = []configPattern{
 	},
 	{
 		name:       "Wildcard Image Hostname",
-		re:         regexp.MustCompile(`hostname\s*:\s*['"]\*\*?['"]`),
+		re:         regexgate.MustCompile(`hostname\s*:\s*['"]\*\*?['"]`),
 		cwe:        "CWE-918",
 		severity:   severity.High,
 		confidence: severity.Firm,
@@ -44,7 +45,7 @@ var configPatterns = []configPattern{
 	},
 	{
 		name:       "HTTP Protocol in Image Config",
-		re:         regexp.MustCompile(`protocol\s*:\s*['"]http['"]`),
+		re:         regexgate.MustCompile(`protocol\s*:\s*['"]http['"]`),
 		cwe:        "CWE-319",
 		severity:   severity.Low,
 		confidence: severity.Firm,
@@ -52,7 +53,7 @@ var configPatterns = []configPattern{
 	},
 	{
 		name:       "Production Source Maps",
-		re:         regexp.MustCompile(`productionBrowserSourceMaps\s*:\s*true`),
+		re:         regexgate.MustCompile(`productionBrowserSourceMaps\s*:\s*true`),
 		cwe:        "CWE-540",
 		severity:   severity.Medium,
 		confidence: severity.Firm,
@@ -60,7 +61,7 @@ var configPatterns = []configPattern{
 	},
 	{
 		name:       "Internal API Exposure via Rewrites/Redirects",
-		re:         regexp.MustCompile(`(?:source|destination)\s*:\s*['"]\/api\/internal`),
+		re:         regexgate.MustCompile(`(?:source|destination)\s*:\s*['"]\/api\/internal`),
 		cwe:        "CWE-441",
 		severity:   severity.Medium,
 		confidence: severity.Firm,
@@ -69,8 +70,8 @@ var configPatterns = []configPattern{
 }
 
 var (
-	moduleExportRe  = regexp.MustCompile(`module\.exports|export\s+default`)
-	imagesConfigRe  = regexp.MustCompile(`images\s*[:\{]`)
+	moduleExportRe  = regexgate.MustCompile(`module\.exports|export\s+default`)
+	imagesConfigRe  = regexgate.MustCompile(`images\s*[:\{]`)
 	headersConfigRe = regexp.MustCompile(`headers\s*[:\(]`)
 )
 
@@ -151,13 +152,13 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 		return nil, nil
 	}
 
-	body := ctx.Response().BodyToString()
+	body := ctx.Response().BodyText()
 
 	var results []*output.ResultEvent
 
 	// Check each regex-based pattern
 	for _, pat := range configPatterns {
-		match := pat.re.FindString(body)
+		match := pat.re.FindText(body)
 		if match == "" {
 			continue
 		}
@@ -187,7 +188,7 @@ func (m *Module) ScanPerRequest(ctx *httpmsg.HttpRequestResponse, scanCtx *modki
 	}
 
 	// Check for missing security headers configuration
-	if moduleExportRe.MatchString(body) && imagesConfigRe.MatchString(body) && !headersConfigRe.MatchString(body) {
+	if moduleExportRe.MatchText(body) && imagesConfigRe.MatchText(body) && !headersConfigRe.MatchString(body.String()) {
 		results = append(results, &output.ResultEvent{
 			ModuleID: ModuleID,
 			Host:     urlx.Host,

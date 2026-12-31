@@ -141,11 +141,9 @@ func (q *queryRecordsTool) Execute(ctx context.Context, args map[string]any, _ t
 
 	// Pull just the summary columns we render — the raw bodies are multi-KB
 	// blobs and the agent gets the full bytes from inspect_record when it wants
-	// them. Single ScanAndCount roundtrip vs separate Count+Execute.
+	// them.
 	qb := database.NewQueryBuilder(repo.DB(), filters).OmitBodies()
-	sq := qb.BuildRecordsQuery()
-	records := make([]*database.HTTPRecord, 0, limit)
-	total, err := sq.ScanAndCount(ctx, &records)
+	records, total, err := qb.ExecuteWithCount(ctx)
 	if err != nil {
 		return tool.Result{
 			Content: fmt.Sprintf("query_records: %v", err),

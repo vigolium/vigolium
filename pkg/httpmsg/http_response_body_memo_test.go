@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/vigolium/vigolium/pkg/regexgate"
 )
 
 func newRespWithBody(body string) *HttpResponse {
@@ -146,5 +148,52 @@ func TestBodyMemo_LowerSharesTheBodyCopy(t *testing.T) {
 	// And the body cache is now populated from that same copy.
 	if got := r.BodyToString(); len(got) != bodySize {
 		t.Errorf("BodyToString after BodyLowerString returned %d bytes, want %d", len(got), bodySize)
+	}
+}
+
+func TestBodyText_FollowsTheBody(t *testing.T) {
+	sqlState := regexgate.MustCompile(`(?i)SQLSTATE\[`)
+	bodies := map[string]string{
+		"ascii":      "<b>SQLSTATE[42]</b> tail",
+		"long s":     "<b>\u017FQL\u017Ftate[42]</b> tail",
+		"binary":     "\xff\x00\xc5 SQLstate[42] tail",
+		"lower memo": "\xff SQLSTATE[42] tail",
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			r := newRespWithBody(body)
+			if name == "lower memo" {
+				r.BodyLowerString()
+			}
+			if got := r.BodyText().String(); got != body {
+				t.Fatalf("BodyText = %q, want %q", got, body)
+			}
+			if !sqlState.MatchText(r.BodyText()) {
+				t.Fatal("gate rejected a body the pattern matches")
+			}
+			r.TruncateBody(3)
+			if got := r.BodyText().String(); got != body[:3] {
+				t.Fatalf("BodyText after truncate = %q, want %q", got, body[:3])
+			}
+			if sqlState.CanMatch(r.BodyText()) {
+				t.Fatal("gate still sees the body from before TruncateBody")
+			}
+		})
+	}
+}
+
+func TestBodyText_ConcurrentReadsShareOneFold(t *testing.T) {
+	r := newRespWithBody(strings.Repeat("Concurrent BODY ", 1<<12))
+	var wg sync.WaitGroup
+	for range 64 {
+		wg.Go(func() {
+			if r.BodyText().String() != r.BodyToString() || len(r.BodyLowerString()) != len(r.BodyToString()) {
+				t.Error("body forms disagree under concurrency")
+			}
+		})
+	}
+	wg.Wait()
+	if n := testing.AllocsPerRun(100, func() { r.BodyText() }); n != 0 {
+		t.Fatalf("a warm BodyText allocates %v times, want 0", n)
 	}
 }

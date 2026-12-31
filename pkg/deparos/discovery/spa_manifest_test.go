@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"math/rand"
 	"net/url"
 	"strings"
 	"testing"
@@ -357,5 +358,50 @@ func TestViteManifestDiscovery(t *testing.T) {
 	harvestSPAManifest(mustParseURL(t, origin+"/manifest.json"), []byte(`{"name":"App","icons":[]}`), cb)
 	if len(queued) != before {
 		t.Errorf("web app manifest should queue nothing, got %v", sortedURLStrings(queued[before:]))
+	}
+}
+
+// TestManifestPrechecksMatchPlainRegex checks that the literal prechecks in front
+// of swRegisterRe and manifestLinkRe never hold back a body those regexes match.
+func TestManifestPrechecksMatchPlainRegex(t *testing.T) {
+	fragments := []string{
+		"navigator.", "serviceWorker", "service", "Worker", ".", " . ", "register", "(", " ( ", "'sw.js'", "\"/a.js\"", "')",
+		"<link", "<link ", "<li", "nk ", "rel=", "rel = ", "\"manifest\"", "manifest", "mani", "fest", " href='/m.json'", ">", "/>", "\n", " ",
+		"<link rel=\"manifest\" href=\"/m.json\">", "serviceWorker.register('/s.js')", "é", "\xff", "\u017f", "\u212a",
+	}
+	r := rand.New(rand.NewSource(1))
+	var swHits, linkHits int
+	for range 50000 {
+		var b strings.Builder
+		for n := r.Intn(8) + 1; n > 0; n-- {
+			fragment := fragments[r.Intn(len(fragments))]
+			switch r.Intn(5) {
+			case 0:
+				fragment = strings.ToUpper(fragment)
+			case 1:
+				fragment = strings.NewReplacer("s", "\u017f", "k", "\u212a").Replace(fragment)
+			}
+			b.WriteString(fragment)
+		}
+		body := b.String()
+		ls := strings.ToLower(body)
+		if swRegisterRe.MatchString(body) {
+			swHits++
+			if !mayHaveSWRegister(ls) {
+				t.Fatalf("precheck held back a serviceWorker.register match in %q", body)
+			}
+		}
+		if manifestLinkRe.MatchString(body) {
+			linkHits++
+			if !mayHaveManifestLink(ls) {
+				t.Fatalf("precheck held back a manifest link match in %q", body)
+			}
+		}
+	}
+	if swHits == 0 || linkHits == 0 {
+		t.Fatalf("prechecks not exercised: %d register hits, %d link hits", swHits, linkHits)
+	}
+	if plain := "<html><head><link rel=stylesheet href=/a.css></head><body>hello</body></html>"; mayHaveSWRegister(plain) || mayHaveManifestLink(plain) {
+		t.Error("a plain page would still be scanned by the regexes")
 	}
 }

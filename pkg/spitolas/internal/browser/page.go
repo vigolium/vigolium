@@ -59,6 +59,10 @@ type Page struct {
 	credRouter     atomic.Pointer[credentialRouter]
 	credRouterOnce sync.Once
 	routerMu       sync.Mutex
+
+	// idle ends settle waits early on a page known to be inert; nil for pages
+	// it cannot observe (frames, pages not created by NewPage).
+	idle *idleTracker
 }
 
 // crawlCtxDone reports whether the crawl context bound to this page (via
@@ -99,6 +103,7 @@ func (p *Page) Navigate(url string) error {
 		return fmt.Errorf("failed to navigate to %s: %w", url, err)
 	}
 
+	p.touched()
 	// Wait for page to load
 	if err := p.WaitStable(p.config.DOMStableTime); err != nil && !p.crawlCtxDone() {
 		// Non-fatal, log and continue
@@ -114,6 +119,7 @@ func (p *Page) Reload() error {
 		return fmt.Errorf("failed to reload: %w", err)
 	}
 
+	p.touched()
 	if err := p.WaitStable(p.config.WaitAfterReload); err != nil && !p.crawlCtxDone() {
 		time.Sleep(p.config.WaitAfterReload)
 	}
@@ -146,6 +152,7 @@ func (p *Page) NavigateCtx(ctx context.Context, url string) error {
 	if err := p.rodPage.Timeout(timeout).Navigate(url); err != nil {
 		return fmt.Errorf("failed to navigate to %s: %w", url, err)
 	}
+	p.touched()
 	if err := p.WaitStable(p.config.DOMStableTime); err != nil {
 		if ctxErr := sleepWithContext(ctx, p.config.DOMStableTime); ctxErr != nil {
 			return ctxErr
@@ -169,6 +176,7 @@ func (p *Page) ReloadCtx(ctx context.Context) error {
 	if err := p.rodPage.Timeout(timeout).Reload(); err != nil {
 		return fmt.Errorf("failed to reload: %w", err)
 	}
+	p.touched()
 	if err := p.WaitStable(p.config.WaitAfterReload); err != nil {
 		if ctxErr := sleepWithContext(ctx, p.config.WaitAfterReload); ctxErr != nil {
 			return ctxErr
@@ -221,7 +229,12 @@ func (p *Page) WaitStable(d time.Duration) error {
 		limit = p.config.PageLoadTimeout
 	}
 	start := time.Now()
-	err := p.rodPage.Timeout(limit).WaitStable(d)
+	var err error
+	if p.unlessIdle(func(ctx context.Context) {
+		err = p.rodPage.Context(ctx).Timeout(limit).WaitStable(d)
+	}) {
+		return nil
+	}
 	// rod reports reaching the bound either as a deadline error or as a nil
 	// return at the bound, depending on which internal wait it was in.
 	if (err == nil || errors.Is(err, context.DeadlineExceeded)) && time.Since(start) >= limit-50*time.Millisecond && !p.crawlCtxDone() {
@@ -251,11 +264,13 @@ func (p *Page) WaitNetworkIdle(idle, max time.Duration) {
 	if idle <= 0 {
 		idle = 500 * time.Millisecond
 	}
-	_ = safeRod("WaitNetworkIdle", func() error {
-		// Timeout caps the whole wait: when it fires the cloned page's context is
-		// cancelled and WaitRequestIdle's wait returns promptly.
-		p.rodPage.Timeout(max).WaitRequestIdle(idle, nil, nil, nil)()
-		return nil
+	p.unlessIdle(func(ctx context.Context) {
+		_ = safeRod("WaitNetworkIdle", func() error {
+			// Timeout caps the whole wait: when it fires the cloned page's context is
+			// cancelled and WaitRequestIdle's wait returns promptly.
+			p.rodPage.Context(ctx).Timeout(max).WaitRequestIdle(idle, nil, nil, nil)()
+			return nil
+		})
 	})
 }
 
@@ -505,9 +520,13 @@ func (p *Page) Elements(selector string) ([]*Element, error) {
 // ElementX finds an element by XPath with safe timeout.
 // Uses config.ElementTimeout to prevent infinite waits.
 func (p *Page) ElementX(xpath string) (*Element, error) {
+	return p.elementX(p.rodPage, xpath)
+}
+
+func (p *Page) elementX(rodPage *rod.Page, xpath string) (*Element, error) {
 	var rodElem *rod.Element
 	if err := safeRod("ElementX", func() (err error) {
-		rodElem, err = p.rodPage.Timeout(p.config.ElementTimeout).ElementX(xpath)
+		rodElem, err = rodPage.Timeout(p.config.ElementTimeout).ElementX(xpath)
 		return err
 	}); err != nil {
 		return nil, err
@@ -621,6 +640,14 @@ func contextIDFromObjectID(id proto.RuntimeRemoteObjectID) (proto.RuntimeExecuti
 // Eval evaluates JavaScript expression on the page.
 // Uses CDP RuntimeEvaluate directly to support arbitrary expressions (not just functions).
 func (p *Page) Eval(script string) (interface{}, error) {
+	defer p.touched()
+	return p.EvalReadOnly(script)
+}
+
+// EvalReadOnly is Eval for a script that only reads the page. Eval restarts the
+// quiet window the settle waits measure (see idleTracker); this does not, so it
+// must not be used for a script that clicks, mutates or requests anything.
+func (p *Page) EvalReadOnly(script string) (interface{}, error) {
 	ctxID, err := p.evalContextID()
 	if err != nil {
 		return nil, err
@@ -645,6 +672,7 @@ func (p *Page) Eval(script string) (interface{}, error) {
 
 // EvalWithArgs evaluates JavaScript with arguments.
 func (p *Page) EvalWithArgs(script string, args ...interface{}) (interface{}, error) {
+	defer p.touched()
 	var val interface{}
 	if err := safeRod("EvalWithArgs", func() error {
 		result, err := p.boundedPage(0).Evaluate(rod.Eval(script, args...))
@@ -664,6 +692,7 @@ func (p *Page) EvalWithArgs(script string, args ...interface{}) (interface{}, er
 // evaluation (0 = no explicit timeout). Used for in-page async work such as
 // priming service-worker assets with fetch().
 func (p *Page) EvalAwait(script string, timeout time.Duration) (interface{}, error) {
+	defer p.touched()
 	ctxID, err := p.evalContextID()
 	if err != nil {
 		return nil, err
@@ -695,6 +724,7 @@ func (p *Page) EvalAwait(script string, timeout time.Duration) (interface{}, err
 
 // EvalCDP executes a CDP command via Runtime.evaluate.
 func (p *Page) EvalCDP(expression string) (interface{}, error) {
+	defer p.touched()
 	ctxID, err := p.evalContextID()
 	if err != nil {
 		return nil, err
@@ -796,6 +826,7 @@ func (p *Page) Title() (string, error) {
 
 // NavigateBack navigates back in history and waits for navigation to complete.
 func (p *Page) NavigateBack() error {
+	defer p.touched()
 	// Setup wait BEFORE triggering navigation with timeout
 	// Use PageLoadTimeout to prevent infinite waiting
 	wait := p.rodPage.Timeout(p.config.PageLoadTimeout).WaitNavigation(proto.PageLifecycleEventNameNetworkAlmostIdle)
@@ -813,6 +844,7 @@ func (p *Page) NavigateBack() error {
 
 // NavigateForward navigates forward in history with timeout.
 func (p *Page) NavigateForward() error {
+	defer p.touched()
 	return p.rodPage.Timeout(p.config.PageLoadTimeout).NavigateForward()
 }
 
@@ -844,9 +876,11 @@ func (p *Page) WaitDOMStableBounded(window time.Duration, diff float64, max time
 	if window <= 0 {
 		window = 300 * time.Millisecond
 	}
-	_ = safeRod("WaitDOMStableBounded", func() error {
-		_ = p.rodPage.Timeout(max).WaitDOMStable(window, diff)
-		return nil
+	p.unlessIdle(func(ctx context.Context) {
+		_ = safeRod("WaitDOMStableBounded", func() error {
+			_ = p.rodPage.Context(ctx).Timeout(max).WaitDOMStable(window, diff)
+			return nil
+		})
 	})
 }
 
