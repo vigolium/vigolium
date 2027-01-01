@@ -39,7 +39,7 @@ All notable changes to this project will be documented in this file.
 - `traffic --unique` lists one row per page, with `similar_count`, so 500 hosts serving one login page take one row of a ranked sweep (#80).
 - Host facts `cdn_name`, `cdn_type`, `http2` and `csp` in `hosts -j`, `traffic -j` and jsonl; `hosts --has cdn` and `--has csp`. `traffic --fields hash,response_lines` gives a body's hashes and line count (#80).
 - Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key (#74).
-- `kit harvest -j` lists which sources failed and why (`source_errors`) (#74).
+- `kit harvest -j` lists which sources failed and why (`source_errors`), including AlienVault OTX and urlscan refusals that used to look like an empty result (#74).
 
 ### Changed
 
@@ -59,7 +59,7 @@ All notable changes to this project will be documented in this file.
 
 ### Performance
 
-- `run probe` starts requesting while names and schemes are still being resolved, uses 512 workers by default (100 behind a proxy; `-c`, a config or a profile still decide), asks failed hosts again at the end, and reads the certificate for `--tls-probe` off the request itself. At most 24 connects wait for an answer at once (#80).
+- `run probe` starts requesting while names and schemes are still being resolved, uses 512 workers by default (100 behind a proxy; `-c`, a config or a profile still decide), asks failed hosts again at the end, and reads the certificate for `--tls-probe` off the request itself (#80).
 - Scoring a page reads it once, and only the head and tail of a large one; the score update at the end of a scan rewrites only the records whose score changed (#80).
 - A scan of many hosts no longer queries the stored sessions once per host before it starts (#80).
 - Unresponsive hosts in a target list no longer stall the scan (#44).
@@ -83,9 +83,8 @@ All notable changes to this project will be documented in this file.
 - Ingest proxy streams server-sent events over plain HTTP instead of holding them back (#70).
 - Autopilot knowledge base applies the `-t` target to API specs only; raw requests keep their captured host (#31, #49).
 - Browser version probe no longer writes to `HOME` (#37).
-- URL harvesting reads every page of a urlscan search instead of the first, asks AlienVault OTX for subdomains under the right type, retries server errors, and stops asking Common Crawl after a refusal. `recon urls` also reads every page of a Common Crawl index and all of Arquivo's captures (#77, #78).
+- URL harvesting reads every page of a urlscan search instead of the first, asks AlienVault OTX for subdomains under the right type, retries server errors, and stops asking Common Crawl after a refusal (#77, #78).
 - The Wayback Machine is no longer asked again after it refuses a domain with a 403 (#77).
-- AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result (#74).
 - A page with certain non-ASCII text in its meta refresh tag no longer crashes discovery, and a panic on one page or target no longer ends the scan (#82).
 - A request cookie with a control character in its name no longer hangs the parser (#82).
 - A small GraphQL introspection reply or a large server-sent event stream can no longer stall a scan (#82).
