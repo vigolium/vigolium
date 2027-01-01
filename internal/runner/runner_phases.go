@@ -62,7 +62,7 @@ func (r *Runner) RunNativeScan() (err error) {
 
 	// Total scan budget: when --scanning-max-duration is set, bound the WHOLE scan
 	// (all phases combined). Each phase wraps this ctx with its own per-phase
-	// deadline via phaseDeadline, which keeps the earlier deadline — so phases can
+	// deadline via phaseDeadlineReserved, which keeps the earlier deadline — so phases can
 	// share and never exceed this total budget. End-of-scan DB bookkeeping below
 	// stays on r.ctx (the un-bounded parent) so the scan record is still finalized
 	// after the budget fires.

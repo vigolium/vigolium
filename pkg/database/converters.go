@@ -626,9 +626,8 @@ type responseColumns struct {
 
 // deriveResponseColumns computes the response-derived columns from resp, the
 // response exactly as it is stored. It is the one derivation behind
-// EnrichFromHttpRequestResponse, the decoded-response backfill and
-// OverwriteRecordResponseBody, so a record rewritten by any of them hashes as
-// one ingested with the same bytes would. path and url feed the normalized
+// EnrichFromHttpRequestResponse and the decoded-response backfill, so a record
+// rewritten by either hashes as one ingested with the same bytes would. path and url feed the normalized
 // hash; the title is only extracted when contentType names HTML.
 func deriveResponseColumns(resp *httpmsg.HttpResponse, contentType, path, url string) responseColumns {
 	body := resp.Body()

@@ -20,9 +20,9 @@ const (
 // reference. Returns (literal, true) on success, or ("", false) when the type
 // cannot be confidently rendered (e.g. an input object with an unrenderable
 // required field, or excessive recursion) so the caller can skip the field.
-func renderLiteral(s *Schema, ref *TypeRef, depth int) (string, bool) {
+func renderLiteral(s *Schema, ref *TypeRef) (string, bool) {
 	budget := maxLiteralValues
-	return renderLiteralWithin(s, ref, depth, &budget)
+	return renderLiteralWithin(s, ref, 0, &budget)
 }
 
 // renderLiteralWithin is renderLiteral spending one unit of budget per value,

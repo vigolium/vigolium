@@ -17,6 +17,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/utils"
+	"github.com/vigolium/vigolium/pkg/utils/textutil"
 )
 
 // adminPathPatterns contains path segments that indicate admin/privileged endpoints.
@@ -652,9 +653,8 @@ func confirmPrivilegedReproduces(
 // (case-insensitive), anchored so a pattern cannot match the leading word of a
 // longer identifier — see pathPatternMatches.
 func isAdminPath(path string) bool {
-	lower := strings.ToLower(path)
 	for _, pattern := range adminPathPatterns {
-		if pathPatternMatches(path, lower, pattern) {
+		if pathPatternMatches(path, pattern) {
 			return true
 		}
 	}
@@ -662,14 +662,12 @@ func isAdminPath(path string) bool {
 }
 
 // pathPatternMatches reports whether pattern (always "/word…", lowercase) occurs
-// in path with a clean right-hand boundary. lower must be strings.ToLower(path);
-// the caller supplies it so the lowercase copy is made once per request rather
-// than once per pattern, while boundaryTerminates still sees the original case.
+// in path, in any case, with a clean right-hand boundary.
 // Every pattern starts with "/", so the left edge is already a segment boundary
 // and only the trailing edge needs checking.
-func pathPatternMatches(path, lower, pattern string) bool {
-	for from := 0; from <= len(lower)-len(pattern); {
-		idx := strings.Index(lower[from:], pattern)
+func pathPatternMatches(path, pattern string) bool {
+	for from := 0; from <= len(path)-len(pattern); {
+		idx := textutil.IndexFoldASCII(path[from:], pattern)
 		if idx < 0 {
 			return false
 		}

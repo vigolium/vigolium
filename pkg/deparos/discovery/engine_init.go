@@ -192,20 +192,22 @@ func (e *Engine) learnBaselineFingerprintsForDirectory(dirURL *url.URL) error {
 				defer wg.Done()
 				defer func() { <-sem }() // release semaphore slot
 
-				learnURL := *probeBaseURL
+				guard("fingerprint learning", dirPath, func() {
+					learnURL := *probeBaseURL
 
-				_, err := e.fpCache.LearnAndCache(e.ctx, key, &learnURL)
-				if err != nil {
-					logger.Debug("Failed to learn fingerprint for extension",
-						zap.String("path", dirPath),
-						zap.String("extension", ext),
-						zap.Error(err))
-					return
-				}
-				learnedCount.Add(1)
+					_, err := e.fpCache.LearnAndCache(e.ctx, key, &learnURL)
+					if err != nil {
+						logger.Debug("Failed to learn fingerprint for extension",
+							zap.String("path", dirPath),
+							zap.String("extension", ext),
+							zap.Error(err))
+						return
+					}
+					learnedCount.Add(1)
 
-				// Brief delay between requests to avoid overwhelming the server
-				time.Sleep(200 * time.Millisecond)
+					// Brief delay between requests to avoid overwhelming the server
+					time.Sleep(200 * time.Millisecond)
+				})
 			}()
 		}
 

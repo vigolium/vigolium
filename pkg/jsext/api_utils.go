@@ -672,11 +672,7 @@ func utilsFuncDefs() []JSFuncDef {
 					}
 
 					arr := arg.ToObject(vm)
-					length := arr.Get("length")
-					if length == nil || sobek.IsUndefined(length) {
-						return vm.NewArray()
-					}
-					n := int(length.ToInteger())
+					n := jsArrayLen(arr)
 					if n < 2 {
 						return vm.NewArray() // need at least 2 responses to compare
 					}

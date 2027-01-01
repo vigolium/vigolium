@@ -401,42 +401,6 @@ func TestHasPrefix(t *testing.T) {
 	}
 }
 
-// TestResponseInfoGetters tests ResponseInfo getter methods.
-func TestResponseInfoGetters(t *testing.T) {
-	info := &ResponseInfo{
-		StatusCode:       200,
-		Headers:          []string{"HTTP/1.1 200 OK", "Content-Type: text/html"},
-		BodyOffset:       38,
-		StatedMimeType:   "text/html",
-		InferredMimeType: "HTML",
-		Cookies:          []*Cookie{{Name: "id", Value: "123"}},
-	}
-
-	if info.StatusCode != 200 {
-		t.Errorf("GetStatusCode() = %d, want 200", info.StatusCode)
-	}
-
-	if len(info.Headers) != 2 {
-		t.Errorf("GetHeaders() count = %d, want 2", len(info.Headers))
-	}
-
-	if info.BodyOffset != 38 {
-		t.Errorf("GetBodyOffset() = %d, want 38", info.BodyOffset)
-	}
-
-	if info.StatedMimeType != "text/html" {
-		t.Errorf("GetStatedMimeType() = %q, want %q", info.StatedMimeType, "text/html")
-	}
-
-	if info.InferredMimeType != "HTML" {
-		t.Errorf("GetInferredMimeType() = %q, want %q", info.InferredMimeType, "HTML")
-	}
-
-	if len(info.Cookies) != 1 {
-		t.Errorf("GetCookies() count = %d, want 1", len(info.Cookies))
-	}
-}
-
 // TestParseExpirationDate tests date parsing for cookie expiration.
 func TestParseExpirationDate(t *testing.T) {
 	tests := []struct {

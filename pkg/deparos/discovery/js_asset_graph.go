@@ -63,7 +63,6 @@ type JSAssetGraph struct {
 	// budget so they are not charged to MaxAssetsPerParent as well.
 	loaded     map[string]int
 	hostCounts map[string]int
-	content    map[string]string
 }
 
 func NewJSAssetGraph(config JSAssetGraphConfig) *JSAssetGraph {
@@ -85,7 +84,7 @@ func NewJSAssetGraph(config JSAssetGraphConfig) *JSAssetGraph {
 	}
 	return &JSAssetGraph{
 		config: config, nodes: make(map[string]*JSAssetNode), edges: make(map[string]map[string]struct{}),
-		loaded: make(map[string]int), hostCounts: make(map[string]int), content: make(map[string]string),
+		loaded: make(map[string]int), hostCounts: make(map[string]int),
 	}
 }
 

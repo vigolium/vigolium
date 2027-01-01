@@ -742,19 +742,7 @@ func (r *exportRun) itemProducer(ctx context.Context, db *database.DB) (output.R
 	if err != nil {
 		return nil, err
 	}
-	return replayItems(items), nil
-}
-
-// replayItems is the producer over an item set already in memory.
-func replayItems(items []any) output.ReportItemProducer {
-	return func(emit func(any) error) error {
-		for _, item := range items {
-			if err := emit(item); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
+	return output.ReplayItems(items), nil
 }
 
 // stagedOutputMode returns the mode (before the umask) to publish path with by

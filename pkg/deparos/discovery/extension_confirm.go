@@ -149,14 +149,13 @@ func (e *Engine) probeCandidateExtensions(dirURL *url.URL, depth uint16) {
 		go func(ext string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			for _, name := range names {
-				if e.ctx.Err() != nil {
-					return
+			guard("extension probe", ext, func() {
+				for _, name := range names {
+					if e.ctx.Err() != nil || e.probeExtensionRoute(dirURL, name, ext, depth) {
+						return // confirmed — stop probing this extension
+					}
 				}
-				if e.probeExtensionRoute(dirURL, name, ext, depth) {
-					return // confirmed — stop probing this extension
-				}
-			}
+			})
 		}(ne)
 	}
 

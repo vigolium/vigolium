@@ -8,27 +8,6 @@ import (
 	"time"
 )
 
-// ResponseInfo represents parsed HTTP response information.
-type ResponseInfo struct {
-	// StatusCode is the HTTP status code
-	StatusCode int16
-
-	// Headers is the list of HTTP headers (including status line)
-	Headers []string
-
-	// BodyOffset is the byte offset where response body starts
-	BodyOffset int
-
-	// StatedMimeType is the MIME type from Content-Type header
-	StatedMimeType string
-
-	// InferredMimeType is the inferred MIME type from body content
-	InferredMimeType string
-
-	// Cookies is the list of parsed Set-Cookie headers
-	Cookies []*Cookie
-}
-
 // Cookie represents an HTTP cookie from Set-Cookie header.
 type Cookie struct {
 	// Name is the cookie name

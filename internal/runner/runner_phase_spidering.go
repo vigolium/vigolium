@@ -744,7 +744,7 @@ func (r *Runner) runSpideringPhase(ctx context.Context, infra *phaseInfra) error
 	// max-duration × min(targets, spideringPhaseBudgetCap); each per-target
 	// context derives from it, so the last target before the ceiling gets
 	// whatever budget remains and any targets beyond it are skipped (logged).
-	// phaseDeadline treats a zero ceiling (unlimited max-duration) as unbounded.
+	// phaseDeadlineReserved treats a zero ceiling (unlimited max-duration) as unbounded.
 	//
 	// A first run on a machine with no browser downloads Chrome for Testing
 	// here, BEFORE the ceiling starts: the download is setup, not crawling, and

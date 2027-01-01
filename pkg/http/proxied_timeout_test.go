@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +53,14 @@ func TestProxiedTimeoutsAllCountTowardQuarantine(t *testing.T) {
 	}
 	if st := breaker.State("target.test:80"); st != hosterrors.StateOpen {
 		t.Fatalf("breaker = %v after %d unanswered requests, want open", st, sends)
+	}
+
+	// The breaker's recovery probe takes another way to doRequest.
+	probe := r.WithBaseline(rr)
+	for range sends {
+		if err := probe.sendBaselineProbe(context.Background(), "target.test:80", Options{}); err == nil || !strings.Contains(err.Error(), "Client.Timeout") {
+			t.Fatalf("recovery probe error = %v, want a named client timeout", err)
+		}
 	}
 }
 

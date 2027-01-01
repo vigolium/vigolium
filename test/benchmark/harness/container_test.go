@@ -2,7 +2,6 @@ package harness
 
 import (
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"syscall"
@@ -10,22 +9,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-)
 
-// closedPort returns the address of a local port that nothing listens on.
-func closedPort(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := l.Addr().String()
-	require.NoError(t, l.Close())
-	return addr
-}
+	"github.com/vigolium/vigolium/test/e2e-expect/lab"
+)
 
 func TestWaitForEndpointWhile_StopsWhenPortKeepsRefusing(t *testing.T) {
 	t.Parallel()
 	start := time.Now()
-	err := waitForEndpointWhile("http://"+closedPort(t)+"/", time.Minute, refusedFor(0))
+	err := waitForEndpointWhile(lab.DeadURL()+"/", time.Minute, refusedFor(0))
 	require.ErrorIs(t, err, syscall.ECONNREFUSED)
 	require.Less(t, time.Since(start), 30*time.Second, "must not wait for the full timeout")
 }

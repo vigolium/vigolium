@@ -14,36 +14,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/spitolas/internal/state"
 )
 
-// checkAllConditionsSatisfied checks if all conditions are satisfied for an element.
-func (c *Crawler) checkAllConditionsSatisfied(page *browser.Page, element *action.CandidateElement) bool {
-	// Check page-level crawl conditions first
-	if !c.shouldCrawl(page) {
-		return false
-	}
-
-	//   public boolean allConditionsSatisfied(EmbeddedBrowser browser) {
-	//       return eventableCondition == null || eventableCondition.checkCondition(browser);
-	//   }
-	eventableCondition := element.GetEventableCondition()
-	if eventableCondition == nil {
-		return true
-	}
-
-	// If we have an eventable condition checker, use it
-	if c.eventableConditions != nil {
-		// Get element XPath for condition check
-		elementXPath := ""
-		if element.GetIdentification() != nil {
-			elementXPath = element.GetIdentification().Value
-		}
-		// Check all conditions for this element
-		return c.eventableConditions.Check(elementXPath, page)
-	}
-
-	// If no specific condition or checker, assume satisfied
-	return true
-}
-
 // executeActionWithEventable executes an action with proper Eventable-based form handling.
 // Returns (newActionsCount, filledFormInputs, error) where:
 // - newActionsCount is the number of new actions discovered

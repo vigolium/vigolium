@@ -353,46 +353,14 @@ func TestCoalesceUUIDsByParamShape_PathIDs(t *testing.T) {
 	}
 }
 
-// coalesceUUIDsByParamShape walks uuids in their given (priority) order and
-// keeps at most maxSamples value-distinct representatives per param shape,
-// dropping identical-value duplicates and the long tail beyond the cap. Records
-// not present in descByUUID, and any request that is not a coalescable GET, are
-// always kept. Order is preserved, so when the input is risk-prioritized the
-// highest-value records claim the per-shape sample slots first.
-//
-// maxSamples <= 0 disables coalescing (returns the input unchanged).
+// coalesceUUIDsByParamShape runs the production coalescer over bare uuids. A uuid
+// missing from descByUUID becomes a record that is never coalesced.
 func coalesceUUIDsByParamShape(uuids []string, descByUUID map[string]recordURLDesc, maxSamples int) (kept []string, dropped int) {
-	if maxSamples <= 0 || len(uuids) == 0 {
-		return uuids, 0
+	rows := make([]riskPageRow, len(uuids))
+	for i, u := range uuids {
+		d := descByUUID[u]
+		rows[i] = riskPageRow{UUID: u, Method: d.method, URL: d.url, RequestContentType: d.contentType, RequestContentLength: d.contentLength, Parameters: d.params}
 	}
-	seenByShape := make(map[string]map[string]struct{})
-	kept = make([]string, 0, len(uuids))
-	for _, uuid := range uuids {
-		d, ok := descByUUID[uuid]
-		if !ok {
-			kept = append(kept, uuid)
-			continue
-		}
-		shapeKey, valueSig, coalescable := paramShapeRepresentative(d)
-		if !coalescable {
-			kept = append(kept, uuid)
-			continue
-		}
-		seen := seenByShape[shapeKey]
-		if seen == nil {
-			seen = make(map[string]struct{})
-			seenByShape[shapeKey] = seen
-		}
-		if _, dup := seen[valueSig]; dup {
-			dropped++ // identical query values as an already-kept representative
-			continue
-		}
-		if len(seen) >= maxSamples {
-			dropped++ // per-shape sample cap reached
-			continue
-		}
-		seen[valueSig] = struct{}{}
-		kept = append(kept, uuid)
-	}
-	return kept, dropped
+	kept, plan := newParamShapeCoalescer(maxSamples).selectKeepers(rows)
+	return kept, plan.dropped
 }

@@ -8,11 +8,9 @@ type XSSScanResult struct {
 	UsedPrefix          string            // Which bypass prefix worked (if any)
 
 	// Payload and response tracking
-	PrimaryPayload    *CanaryPayload // Primary payload used
-	SecondaryPayload  *CanaryPayload // Secondary payload used (if any)
-	PrimaryResponse   []byte         // Response from primary payload
-	SecondaryResponse []byte         // Response from secondary payload (if any)
-	InsertionPoint    string         // Description of insertion point
+	PrimaryPayload  *CanaryPayload // Primary payload used
+	PrimaryResponse []byte         // Response from primary payload
+	InsertionPoint  string         // Description of insertion point
 }
 
 // NewXSSScanResult creates a new scan result

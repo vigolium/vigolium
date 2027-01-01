@@ -51,11 +51,8 @@ var logger *zap.Logger
 // adoptGlobalLogger — the Once gives that read the required happens-before.
 var loggerOnce sync.Once
 
-// adoptGlobalLogger points the package logger at the process-wide zap logger
-// unless a caller installed its own first. Without it the package keeps the
-// zap.NewNop() installed by init(): nothing in the binary calls SetLogger, so
-// every discovery, jstangle, asset-graph and source-map log line was dropped and
-// --debug/-v showed nothing from this package.
+// adoptGlobalLogger points the package logger at the process-wide zap logger,
+// once. Until then it is the no-op logger set by init().
 func adoptGlobalLogger() {
 	loggerOnce.Do(func() {
 		logger = zap.L()
@@ -158,9 +155,6 @@ type Engine struct {
 	metrics   EngineMetrics
 	metricsMu sync.Mutex
 
-	// Display callback
-	displayCallback func(result *Result)
-
 	// Extension-confirm pipeline: callback fired (once per host) when a
 	// server-side extension is confirmed as a valid route and queued for
 	// wordlist fuzzing; confirmedExtensions dedups confirmations.
@@ -217,7 +211,6 @@ type Engine struct {
 	hashedAssetDirsMu sync.Mutex
 
 	// Module system
-	moduleRegistry *module.Registry
 	moduleExecutor *module.Executor
 	taskFilter     *module.TaskFilter
 
@@ -798,7 +791,7 @@ func (e *Engine) Start() error {
 		e.seeding.Store(true)
 		e.wg.Go(func() {
 			defer e.seeding.Store(false)
-			e.fetchSitemaps(targetURL, named)
+			guard("sitemap", targetURL.Host, func() { e.fetchSitemaps(targetURL, named) })
 			if e.ctx.Err() == nil {
 				e.generateInitialTasks()
 			}
@@ -998,7 +991,6 @@ func (e *Engine) SetExtensionConfirmCallback(cb func(ExtensionConfirmEvent)) {
 // initModuleSystem initializes the module system from config.
 func (e *Engine) initModuleSystem(cfg *config.ModuleConfig) {
 	registry := builtin.NewRegistry(cfg)
-	e.moduleRegistry = registry
 	e.taskFilter = module.NewTaskFilter(registry, logger)
 	e.moduleExecutor = module.NewExecutor(registry, e.taskFilter, logger)
 

@@ -94,17 +94,7 @@ func TestRESTSurvivesHostileInput(t *testing.T) {
 		for method, op := range ops {
 			method = strings.ToUpper(method)
 			fill := func(v string) string {
-				out := path
-				for strings.Contains(out, "{") {
-					i, j := strings.Index(out, "{"), strings.Index(out, "}")
-					name := out[i+1 : j]
-					if name == "table" {
-						out = out[:i] + "findings" + out[j+1:]
-						continue
-					}
-					out = out[:i] + v + out[j+1:]
-				}
-				return out
+				return docPathParam.ReplaceAllLiteralString(strings.ReplaceAll(path, "{table}", "findings"), v)
 			}
 			for _, v := range values {
 				target := fill(v)

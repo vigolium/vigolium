@@ -382,14 +382,14 @@ func TestExportBundleKeepsPreviousOnSessionFailure(t *testing.T) {
 	items, err := queryExportData(ctx, db, topExportQuery(""))
 	require.NoError(t, err)
 
-	_, err = writeBundleStream(io.Discard, "bundle", replayItems(items), output.HTMLReportMeta{
+	_, err = writeBundleStream(io.Discard, "bundle", output.ReplayItems(items), output.HTMLReportMeta{
 		GeneratedAt: "2026-06-15T00:00:00.000Z",
 	}, sessions, "")
 	require.Error(t, err, "an unreadable session directory must fail the bundle")
 
 	// And through the published path, which is what protects the artifact.
 	writeErr := atomicfile.WriteFile(out, 0o666, func(w *bufio.Writer) error {
-		_, werr := writeBundleStream(w, "bundle", replayItems(items), output.HTMLReportMeta{
+		_, werr := writeBundleStream(w, "bundle", output.ReplayItems(items), output.HTMLReportMeta{
 			GeneratedAt: "2026-06-15T00:00:00.000Z",
 		}, sessions, "")
 		return werr

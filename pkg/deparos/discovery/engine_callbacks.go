@@ -780,12 +780,6 @@ func (e *Engine) onResult(result *Result) {
 	// Trigger case sensitivity detection on first valid discovery (if auto-detect enabled)
 	e.triggerCaseSensitivityDetection(result)
 
-	// Skip displaying root URL matches - they're starting points, not discoveries.
-	// Root URLs (with or without trailing slash) should not appear as results.
-	if e.displayCallback != nil && !e.isRootURL(result.URL) {
-		e.displayCallback(result)
-	}
-
 	urlStr := result.URL.String()
 
 	// Compute fingerprint from ResponseChain if available
@@ -990,43 +984,6 @@ func (e *Engine) generateObservedExtensionTasks(extension string, currentDepth u
 	)
 
 	e.addTasks(tasks)
-}
-
-// isRootURL checks if a URL is the root/start URL (with or without trailing slash).
-// Root URLs should not be displayed as discovery results - they're starting points.
-func (e *Engine) isRootURL(u *url.URL) bool {
-	if u == nil {
-		return false
-	}
-
-	startURL, err := url.Parse(e.config.Target.StartURL)
-	if err != nil {
-		return false
-	}
-
-	// Compare scheme and host
-	if u.Scheme != startURL.Scheme || u.Host != startURL.Host {
-		return false
-	}
-
-	// Normalize paths for comparison
-	uPath := u.Path
-	startPath := startURL.Path
-
-	// Empty path is equivalent to "/"
-	if uPath == "" {
-		uPath = "/"
-	}
-	if startPath == "" {
-		startPath = "/"
-	}
-
-	// Normalize trailing slashes for comparison
-	uPathNorm := strings.TrimSuffix(uPath, "/")
-	startPathNorm := strings.TrimSuffix(startPath, "/")
-
-	// Match if normalized paths are equal
-	return uPathNorm == startPathNorm
 }
 
 // extractMIMEType extracts content type without charset from Content-Type header.

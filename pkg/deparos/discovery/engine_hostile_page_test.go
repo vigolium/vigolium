@@ -27,7 +27,6 @@ func TestEngineStartSurvivesGrowingMetaRefresh(t *testing.T) {
 }
 
 // A panic in one work item must not end the worker that runs it.
-func TestCoordinatorGuardRecovers(t *testing.T) {
-	c := &PayloadCoordinator{}
-	c.guard("work item", "http://h/", func() { panic("boom") })
+func TestGuardRecovers(t *testing.T) {
+	guard("work item", "http://h/", func() { panic("boom") })
 }

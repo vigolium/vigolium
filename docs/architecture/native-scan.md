@@ -673,7 +673,6 @@ type ScanContext struct {
     DedupManager        *dedup.Manager
     RiskScoreUpdater    RiskScoreUpdater
     RemarksAnnotator    RemarksAnnotator
-    RecordRewriter      RecordResponseRewriter
     ArtifactWriter      DerivedArtifactWriter
     RequestUUIDResolver RequestUUIDResolver
     Scope               ScopeChecker

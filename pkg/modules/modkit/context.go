@@ -154,18 +154,6 @@ type ScopeChecker interface {
 	IsHostInScope(host string) bool
 }
 
-// RecordResponseRewriter overwrites a stored HTTP record's raw response in place
-// and recomputes its derived hash/length/word fields. Used by the passive
-// js-beautify module to replace a minified JS body with its beautified,
-// bundle-unpacked form so downstream traffic/finding/fs views and manual review
-// see readable source. No-op when the record can't be resolved (e.g. stateless).
-type RecordResponseRewriter interface {
-	// RewriteRecordResponse replaces the raw response bytes of the record with
-	// the given UUID. rawResponse must be a complete HTTP response (status line
-	// + headers + body).
-	RewriteRecordResponse(ctx context.Context, uuid string, rawResponse []byte) error
-}
-
 // OASTProvider generates out-of-band callback URLs for blind vulnerability detection.
 type OASTProvider interface {
 	GenerateURL(targetURL, paramName, injectionType, moduleID, requestHash string) string
@@ -203,7 +191,6 @@ type ScanContext struct {
 	SurfaceScoreUpdater SurfaceScoreUpdater
 	RemarksAnnotator    RemarksAnnotator
 	TechAnnotator       TechnologyAnnotator
-	RecordRewriter      RecordResponseRewriter
 	ArtifactWriter      DerivedArtifactWriter
 	RequestUUIDResolver RequestUUIDResolver
 	Scope               ScopeChecker

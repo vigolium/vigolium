@@ -1546,7 +1546,6 @@ func (r *Requester) executeDirectly(ctx context.Context, input *httpmsg.HttpRequ
 			var sendErr error
 			resp, sendErr = r.doRequest(attemptCtx, input, opts, creds)
 			elapsed = time.Since(start)
-			sendErr = nameClientTimeout(ctx, sendErr)
 			if sendErr != nil && ctx.Err() == nil {
 				// Feed transport failures (timeout/reset/refused) to the adaptive
 				// limiter so it can back the host off; a no-op in static mode.
@@ -2110,6 +2109,7 @@ func (r *Requester) doRequest(ctx context.Context, input *httpmsg.HttpRequestRes
 		} else {
 			resp, err = r.client.Do(req)
 		}
+		err = nameClientTimeout(ctx, err)
 	}
 
 	if err != nil {

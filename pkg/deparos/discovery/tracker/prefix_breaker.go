@@ -80,7 +80,7 @@ type PrefixBreaker struct {
 
 	mu      sync.RWMutex
 	buckets map[string]*prefixBucket // key = host + "|" + prefix
-	tripped map[string]TrippedReason // key = host + "|" + prefix; presence = tripped
+	tripped map[string]struct{}      // key = host + "|" + prefix; presence = tripped
 }
 
 // TrippedReason describes why a prefix was marked dead, for telemetry/logging.
@@ -116,7 +116,7 @@ func NewPrefixBreaker(cfg BreakerConfig) *PrefixBreaker {
 	return &PrefixBreaker{
 		cfg:     cfg,
 		buckets: make(map[string]*prefixBucket),
-		tripped: make(map[string]TrippedReason),
+		tripped: make(map[string]struct{}),
 	}
 }
 
@@ -187,7 +187,7 @@ func (b *PrefixBreaker) Observe(reqURL *url.URL, status int, contentType string,
 		DominantLenLower: dominantKey.lenBkt * b.cfg.LengthBucket,
 		DominantCount:    dominantCount,
 	}
-	b.tripped[key] = reason
+	b.tripped[key] = struct{}{}
 	delete(b.buckets, key) // free memory; we no longer need samples
 	return reason, true
 }

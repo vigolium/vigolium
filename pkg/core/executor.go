@@ -373,13 +373,12 @@ func NewExecutor(
 	e.pool.passiveTaskSem = make(chan struct{}, passiveTaskLimit)
 
 	// Wire risk/surface score updaters, remarks and technology annotators,
-	// record-response rewriter, and request UUID resolver into ScanContext
+	// artifact writer, and request UUID resolver into ScanContext
 	if e.scanCtx != nil && cfg.Repository != nil {
 		e.scanCtx.RiskScoreUpdater = &repoRiskScoreUpdater{repo: cfg.Repository}
 		e.scanCtx.SurfaceScoreUpdater = &repoSurfaceScoreUpdater{repo: cfg.Repository}
 		e.scanCtx.RemarksAnnotator = &repoRemarksAnnotator{repo: cfg.Repository}
 		e.scanCtx.TechAnnotator = &repoTechnologyAnnotator{repo: cfg.Repository}
-		e.scanCtx.RecordRewriter = &repoRecordResponseRewriter{repo: cfg.Repository}
 		e.scanCtx.ArtifactWriter = &repoDerivedArtifactWriter{repo: cfg.Repository}
 		e.scanCtx.RequestUUIDResolver = e
 	}

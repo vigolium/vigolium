@@ -179,18 +179,11 @@ type CandidateElement struct {
 	Text       string `json:"text"`
 	Href       string `json:"href"`
 
-	// Using interface{} to avoid import cycle - will be *fragment.Fragment
-	ClosestFragment    interface{} `json:"-"`
-	ClosestDomFragment interface{} `json:"-"`
-
 	duplicateAccess  int  // Times this element led to a known state
 	equivalentAccess int  // Times this element was equivalent to another
 	directAccess     bool // Was this element directly accessed
 
 	EventType EventType `json:"eventType"`
-
-	// Using interface{} to avoid import cycle - will be *condition.EventableCondition
-	EventableCondition interface{} `json:"-"`
 }
 
 // NewCandidateElement creates a new CandidateElement.
@@ -249,13 +242,6 @@ func (c *CandidateElement) WasExplored() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.directAccess || c.duplicateAccess > 0 || c.equivalentAccess > 0
-}
-
-// GetEventableCondition returns the eventable condition.
-func (c *CandidateElement) GetEventableCondition() interface{} {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.EventableCondition
 }
 
 // GetGeneralString returns unique string WITHOUT atusa attribute.

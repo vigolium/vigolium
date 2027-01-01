@@ -29,12 +29,6 @@ type fixedResolver string
 
 func (f fixedResolver) ResolveRequestUUID(string) string { return string(f) }
 
-type captureRewriter struct {
-	uuid  string
-	raw   []byte
-	calls int
-}
-
 type captureArtifactWriter struct {
 	artifact *modkit.DerivedArtifact
 	calls    int
@@ -45,13 +39,6 @@ func (c *captureArtifactWriter) StoreDerivedArtifact(_ context.Context, artifact
 	clone := *artifact
 	clone.Content = append([]byte(nil), artifact.Content...)
 	c.artifact = &clone
-	return nil
-}
-
-func (c *captureRewriter) RewriteRecordResponse(_ context.Context, uuid string, raw []byte) error {
-	c.uuid = uuid
-	c.raw = raw
-	c.calls++
 	return nil
 }
 
@@ -77,12 +64,10 @@ func TestScanPerRequest_PreservesRawAndStoresArtifact(t *testing.T) {
 		modtest.Request(t, "http://target.test/_next/static/chunks/app.js"),
 		"application/javascript", webpackMinified,
 	)
-	rw := &captureRewriter{}
 	aw := &captureArtifactWriter{}
 	an := &captureAnnotator{}
 	sc := &modkit.ScanContext{
 		RequestUUIDResolver: fixedResolver("rec-1"),
-		RecordRewriter:      rw,
 		ArtifactWriter:      aw,
 		RemarksAnnotator:    an,
 	}
@@ -95,10 +80,7 @@ func TestScanPerRequest_PreservesRawAndStoresArtifact(t *testing.T) {
 		t.Fatalf("expected 1 finding, got %d", len(results))
 	}
 
-	// Captured traffic is immutable; the full derived document is stored beside it.
-	if rw.calls != 0 {
-		t.Fatalf("raw response rewriter called %d times, want 0", rw.calls)
-	}
+	// The full derived document is stored beside the captured traffic.
 	if aw.calls != 1 || aw.artifact == nil {
 		t.Fatalf("artifact writer called %d times, want 1", aw.calls)
 	}
@@ -134,11 +116,9 @@ func TestScanPerRequest_InlineHTML(t *testing.T) {
 		modtest.Request(t, "http://target.test/dashboard"),
 		"text/html", html,
 	)
-	rw := &captureRewriter{}
 	an := &captureAnnotator{}
 	sc := &modkit.ScanContext{
 		RequestUUIDResolver: fixedResolver("rec-2"),
-		RecordRewriter:      rw,
 		RemarksAnnotator:    an,
 	}
 
@@ -150,10 +130,6 @@ func TestScanPerRequest_InlineHTML(t *testing.T) {
 		t.Fatalf("expected 1 finding, got %d", len(results))
 	}
 
-	// An HTML page body must NOT be overwritten.
-	if rw.calls != 0 {
-		t.Errorf("HTML page response should not be rewritten, got %d calls", rw.calls)
-	}
 	// Tagged as inline, and finding metadata says inline.
 	if got := an.remarks["rec-2"]; !slices.Contains(got, "js-inline-beautified") {
 		t.Errorf("remarks for rec-2 = %v, want js-inline-beautified", got)

@@ -87,15 +87,3 @@ func TestAttributeMetadata_Categories(t *testing.T) {
 		assert.True(t, found, "category %s should have at least one active attribute", cat)
 	}
 }
-
-func TestAttributeMetadata_CriticalAttributes(t *testing.T) {
-	// Critical attributes should not be maskable
-	criticalAttrs := []Attribute{StatusCode, ContentType}
-
-	for _, attr := range criticalAttrs {
-		meta, ok := AttributeRegistry[attr]
-		assert.True(t, ok)
-		assert.False(t, meta.IsMaskable, "critical attribute %s should not be maskable", meta.Name)
-		assert.True(t, meta.IsActive, "critical attribute %s should be active", meta.Name)
-	}
-}

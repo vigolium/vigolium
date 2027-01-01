@@ -185,15 +185,7 @@ func patchReportTail(tail string) string {
 // Type and Data fields). The report is written in place, so a symlink or a device
 // at outputPath is written through; GenerateHTMLReportStreaming replaces it.
 func GenerateHTMLReport(items []any, outputPath string, meta HTMLReportMeta) error {
-	produce := func(emit func(any) error) error {
-		for _, item := range items {
-			if err := emit(item); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return renderHTMLReport(produce, meta, func(write func(*bufio.Writer) error) error {
+	return renderHTMLReport(ReplayItems(items), meta, func(write func(*bufio.Writer) error) error {
 		f, err := os.Create(outputPath)
 		if err != nil {
 			return err
@@ -209,6 +201,18 @@ func GenerateHTMLReport(items []any, outputPath string, meta HTMLReportMeta) err
 // GenerateHTMLReportStreaming so the report renders without ever materializing
 // the whole result set.
 type ReportItemProducer func(emit func(any) error) error
+
+// ReplayItems is the producer over an item set already in memory.
+func ReplayItems(items []any) ReportItemProducer {
+	return func(emit func(any) error) error {
+		for _, item := range items {
+			if err := emit(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
 
 // GenerateHTMLReportStreaming renders the embedded template.html to outputPath
 // by pulling items from produce one at a time, so the full result set never
@@ -257,26 +261,26 @@ func renderHTMLReport(produce ReportItemProducer, meta HTMLReportMeta, save func
 	// instead of silently rendering its demo data.
 	before := fillReportHead(head, title, generatedAt, meta)
 
-	// The writer is bound to the file's buffer once save opens it.
-	aw := newReportArrayWriter(nil, meta)
+	var stats reportTrimStats
 	err = save(func(w *bufio.Writer) error {
-		aw.w = w
 		if _, err := w.WriteString(before); err != nil {
 			return err
 		}
-		if err := produce(func(item any) error { return aw.add(item) }); err != nil {
+		aw := newReportArrayWriter(w, meta)
+		if err := produce(aw.add); err != nil {
 			return err
 		}
 		if err := aw.close(); err != nil {
 			return err
 		}
+		stats = aw.stats
 		_, err := w.WriteString(patchReportTail(tail))
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	emitReportTrim(aw.stats, meta.OnTrim)
+	emitReportTrim(stats, meta.OnTrim)
 	return nil
 }
 
