@@ -2,7 +2,6 @@ package jsext
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/grafana/sobek"
@@ -41,9 +40,9 @@ func dbGroupedFuncDefs() []JSFuncDef {
 						}
 						if v := optsObj.Get("methods"); v != nil && !sobek.IsUndefined(v) && !sobek.IsNull(v) {
 							methodsArr := v.ToObject(vm)
-							length := int(methodsArr.Get("length").ToInteger())
+							length := jsArrayLen(methodsArr)
 							for i := range length {
-								methods = append(methods, strings.ToUpper(methodsArr.Get(fmt.Sprintf("%d", i)).String()))
+								methods = append(methods, strings.ToUpper(jsArrayItem(methodsArr, i).String()))
 							}
 						}
 					}

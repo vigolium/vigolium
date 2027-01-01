@@ -48,6 +48,9 @@ const (
 	DefaultMaxSelectionFields = 6
 	// maxLiteralDepth bounds recursive input-object literal rendering.
 	maxLiteralDepth = 4
+	// maxLiteralValues bounds the values in one argument literal. A schema is
+	// server-controlled, and n required fields per input type render n^depth.
+	maxLiteralValues = 1000
 	// maxSelectionDepth bounds nested selection sets (object → object → …).
 	maxSelectionDepth = 3
 )
@@ -124,7 +127,7 @@ func buildOperation(s *Schema, kind OpKind, f *Field, opts BuildOptions) (Operat
 		if !a.Type.IsRequired() || a.DefaultValue != "" {
 			continue
 		}
-		lit, ok := renderLiteral(s, a.Type, 0)
+		lit, ok := renderLiteral(s, a.Type)
 		if !ok {
 			return Operation{}, false // cannot satisfy a required arg → skip field
 		}
@@ -351,7 +354,7 @@ func (s *Schema) IDLookupFields() []IDLookupField {
 				continue
 			}
 			if a.Type.IsRequired() && a.DefaultValue == "" {
-				if _, ok := renderLiteral(s, a.Type, 0); !ok {
+				if _, ok := renderLiteral(s, a.Type); !ok {
 					fillable = false
 					break
 				}
@@ -386,7 +389,7 @@ func (s *Schema) RenderProbe(f *Field, idArg, idLiteral string, maxSel int) (str
 		if !a.Type.IsRequired() || a.DefaultValue != "" {
 			continue
 		}
-		lit, ok := renderLiteral(s, a.Type, 0)
+		lit, ok := renderLiteral(s, a.Type)
 		if !ok {
 			return "", false
 		}

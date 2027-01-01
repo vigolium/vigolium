@@ -131,39 +131,9 @@ func (f *FormInput) SetInputValues(values ...string) {
 	}
 }
 
-// SetInputValuesChecked sets values for checkboxes/radio buttons.
-func (f *FormInput) SetInputValuesChecked(checks ...bool) {
-	for _, checked := range checks {
-		f.AddInputValue(InputValue{Checked: checked})
-	}
-}
-
 // GetType returns the input type.
 func (f *FormInput) GetType() InputType {
 	return f.Type
-}
-
-// GetIdentification returns the identification.
-func (f *FormInput) GetIdentification() *Identification {
-	return f.Identification
-}
-
-// GetInputValues returns the input values.
-func (f *FormInput) GetInputValues() []InputValue {
-	return f.InputValues
-}
-
-// HasValues returns true if the input has configured values.
-func (f *FormInput) HasValues() bool {
-	return len(f.InputValues) > 0
-}
-
-// GetFirstValue returns the first input value string, or empty if none.
-func (f *FormInput) GetFirstValue() string {
-	if len(f.InputValues) > 0 {
-		return f.InputValues[0].Value
-	}
-	return ""
 }
 
 // IsTextLike returns true if the input type accepts text input.
@@ -209,18 +179,11 @@ type CandidateElement struct {
 	Text       string `json:"text"`
 	Href       string `json:"href"`
 
-	// Using interface{} to avoid import cycle - will be *fragment.Fragment
-	ClosestFragment    interface{} `json:"-"`
-	ClosestDomFragment interface{} `json:"-"`
-
 	duplicateAccess  int  // Times this element led to a known state
 	equivalentAccess int  // Times this element was equivalent to another
 	directAccess     bool // Was this element directly accessed
 
 	EventType EventType `json:"eventType"`
-
-	// Using interface{} to avoid import cycle - will be *condition.EventableCondition
-	EventableCondition interface{} `json:"-"`
 }
 
 // NewCandidateElement creates a new CandidateElement.
@@ -241,19 +204,6 @@ func (c *CandidateElement) GetIdentification() *Identification {
 	return c.Identification
 }
 
-// GetIdentificationPair returns how and value for the state.CandidateElementIface interface.
-func (c *CandidateElement) GetIdentificationPair() (string, string) {
-	if c.Identification == nil {
-		return "", ""
-	}
-	return string(c.Identification.How), c.Identification.Value
-}
-
-// GetRelatedFrame returns the related frame.
-func (c *CandidateElement) GetRelatedFrame() string {
-	return c.RelatedFrame
-}
-
 // GetFormInputs returns the form inputs.
 func (c *CandidateElement) GetFormInputs() []*FormInput {
 	return c.FormInputs
@@ -266,67 +216,11 @@ func (c *CandidateElement) GetEventType() EventType {
 	return c.EventType
 }
 
-// SetEventType sets the event type.
-func (c *CandidateElement) SetEventType(eventType EventType) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.EventType = eventType
-}
-
-// GetClosestFragment returns the closest fragment.
-func (c *CandidateElement) GetClosestFragment() interface{} {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.ClosestFragment
-}
-
-// SetClosestFragment sets the closest fragment.
-func (c *CandidateElement) SetClosestFragment(fragment interface{}) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ClosestFragment = fragment
-}
-
-// GetClosestDomFragment returns the closest DOM fragment.
-func (c *CandidateElement) GetClosestDomFragment() interface{} {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.ClosestDomFragment
-}
-
-// SetClosestDomFragment sets the closest DOM fragment.
-func (c *CandidateElement) SetClosestDomFragment(fragment interface{}) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ClosestDomFragment = fragment
-}
-
-// GetDuplicateAccess returns the duplicate access count.
-func (c *CandidateElement) GetDuplicateAccess() int {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.duplicateAccess
-}
-
-// SetDuplicateAccess sets the duplicate access count.
-func (c *CandidateElement) SetDuplicateAccess(count int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.duplicateAccess = count
-}
-
 // GetEquivalentAccess returns the equivalent access count.
 func (c *CandidateElement) GetEquivalentAccess() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.equivalentAccess
-}
-
-// SetEquivalentAccess sets the equivalent access count.
-func (c *CandidateElement) SetEquivalentAccess(count int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.equivalentAccess = count
 }
 
 // SetDirectAccess sets direct access and increments duplicate access.
@@ -337,23 +231,9 @@ func (c *CandidateElement) SetDirectAccess(direct bool) {
 	c.incrementDuplicateAccessUnlocked()
 }
 
-// IncrementDuplicateAccess increments both duplicate and equivalent access.
-func (c *CandidateElement) IncrementDuplicateAccess() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.incrementDuplicateAccessUnlocked()
-}
-
 // incrementDuplicateAccessUnlocked is the internal unlocked version.
 func (c *CandidateElement) incrementDuplicateAccessUnlocked() {
 	c.duplicateAccess++
-	c.equivalentAccess++
-}
-
-// IncrementEquivalentAccess increments only equivalent access.
-func (c *CandidateElement) IncrementEquivalentAccess() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.equivalentAccess++
 }
 
@@ -362,45 +242,6 @@ func (c *CandidateElement) WasExplored() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.directAccess || c.duplicateAccess > 0 || c.equivalentAccess > 0
-}
-
-// ConditionChecker interface for checking eventable conditions.
-// This avoids import cycle with condition package.
-type ConditionChecker interface {
-	CheckAllConditionsSatisfied(page interface{}) bool
-}
-
-// AllConditionsSatisfied checks if all eventable conditions are satisfied.
-func (c *CandidateElement) AllConditionsSatisfied(page interface{}) bool {
-	c.mu.RLock()
-	ec := c.EventableCondition
-	c.mu.RUnlock()
-
-	if ec == nil {
-		return true
-	}
-
-	// Try to cast to ConditionChecker interface
-	if checker, ok := ec.(ConditionChecker); ok {
-		return checker.CheckAllConditionsSatisfied(page)
-	}
-
-	// No checker available, allow by default
-	return true
-}
-
-// GetEventableCondition returns the eventable condition.
-func (c *CandidateElement) GetEventableCondition() interface{} {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.EventableCondition
-}
-
-// SetEventableCondition sets the eventable condition.
-func (c *CandidateElement) SetEventableCondition(condition interface{}) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.EventableCondition = condition
 }
 
 // GetGeneralString returns unique string WITHOUT atusa attribute.

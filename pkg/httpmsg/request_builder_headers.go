@@ -4,7 +4,7 @@ package httpmsg
 //
 // This file contains all header operations:
 // - Core: AddHeader, RemoveHeader, UpdateContentLength
-// - Extensions: Replace, Get, Has, GetAll, GetByPrefix, ContentType, Host
+// - Extensions: Replace, Get, Has, ContentType, Host
 
 // ==================== CORE HEADER OPERATIONS ====================
 
@@ -316,38 +316,6 @@ func AddOrReplaceHeader(request []byte, name, value string) ([]byte, error) {
 	return ReplaceHeader(request, name, value)
 }
 
-// AddHeaderIfNotExists adds a header only if it doesn't already exist.
-//
-// Algorithm:
-//  1. Check if header exists
-//  2. If not exists, add header
-//  3. If exists, return unchanged
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - name: Header name
-//   - value: Header value
-//
-// Returns:
-//   - Modified request (unchanged if header exists)
-//   - Error if request malformed
-//
-// Example:
-//
-//	modified, _ := AddHeaderIfNotExists(request, "Accept", "application/json")
-func AddHeaderIfNotExists(request []byte, name, value string) ([]byte, error) {
-	exists, err := HasHeader(request, name)
-	if err != nil {
-		return nil, err
-	}
-
-	if exists {
-		return request, nil
-	}
-
-	return AddHeader(request, name, value)
-}
-
 // GetHeaderValue extracts a header value directly from request bytes.
 //
 // Algorithm:
@@ -398,102 +366,6 @@ func HasHeader(request []byte, name string) (bool, error) {
 	}
 
 	return value != "", nil
-}
-
-// GetAllHeaderValues returns all values for a header (for multi-value headers).
-//
-// Algorithm:
-//  1. Extract all headers
-//  2. Loop through and collect all matching header values
-//  3. Return as slice
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - name: Header name (case-insensitive)
-//
-// Returns:
-//   - Slice of all values for the header
-//   - Error if request malformed
-//
-// Example:
-//
-//	setCookies, _ := GetAllHeaderValues(request, "Set-Cookie")
-func GetAllHeaderValues(request []byte, name string) ([]string, error) {
-	headers, _, _, err := ExtractAllHeaders(request)
-	if err != nil {
-		return nil, err
-	}
-
-	var values []string
-	for i := 1; i < len(headers); i++ { // Skip request line at index 0
-		headerName := extractHeaderName(headers[i])
-		if EqualsCaseInsensitive(headerName, name) {
-			// Extract value after colon
-			for j := 0; j < len(headers[i]); j++ {
-				if headers[i][j] == ':' {
-					value := headers[i][j+1:]
-					// Trim leading space
-					if len(value) > 0 && value[0] == ' ' {
-						value = value[1:]
-					}
-					values = append(values, value)
-					break
-				}
-			}
-		}
-	}
-
-	return values, nil
-}
-
-// GetHeadersByPrefix returns all headers matching a prefix.
-// Useful for getting all X-* headers, etc.
-//
-// Algorithm:
-//  1. Extract all headers
-//  2. Loop through and collect headers starting with prefix
-//  3. Return as slice (full "Name: Value" format)
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - prefix: Header name prefix (case-insensitive)
-//
-// Returns:
-//   - Slice of matching headers in "Name: Value" format
-//   - Error if request malformed
-//
-// Example:
-//
-//	customHeaders, _ := GetHeadersByPrefix(request, "X-")
-func GetHeadersByPrefix(request []byte, prefix string) ([]string, error) {
-	headers, _, _, err := ExtractAllHeaders(request)
-	if err != nil {
-		return nil, err
-	}
-
-	var matching []string
-	prefixLower := ToLowerString(prefix)
-
-	for i := 1; i < len(headers); i++ { // Skip request line
-		headerName := extractHeaderName(headers[i])
-		headerNameLower := ToLowerString(headerName)
-
-		// Check if starts with prefix
-		if len(headerNameLower) >= len(prefixLower) {
-			match := true
-			for j := 0; j < len(prefixLower); j++ {
-				if headerNameLower[j] != prefixLower[j] {
-					match = false
-					break
-				}
-			}
-			if match {
-				matching = append(matching, headers[i])
-			}
-		}
-	}
-
-	return matching, nil
 }
 
 // GetContentType extracts the Content-Type header value.
@@ -552,60 +424,6 @@ func SetContentType(request []byte, contentType string) ([]byte, error) {
 //	host, _ := GetHost(request)
 func GetHost(request []byte) (string, error) {
 	return GetHeaderValue(request, "Host")
-}
-
-// AppendToHeader appends a value to an existing header.
-// If header doesn't exist, returns request unchanged.
-//
-// Algorithm:
-//  1. Find header offsets using GetHeaderOffsets
-//  2. If header not found, return unchanged
-//  3. Insert append value at the end of header value
-//  4. Return modified request
-//
-// Parameters:
-//   - request: HTTP request bytes
-//   - name: Header name to append to
-//   - appendValue: Value to append (e.g., ", text/html")
-//
-// Returns:
-//   - Modified request with appended header value
-//   - Error if request malformed
-//
-// Example:
-//
-//	req, _ := AppendToHeader(request, "Accept", ", text/html")
-//	// "Accept: text/plain" → "Accept: text/plain, text/html"
-func AppendToHeader(request []byte, name, appendValue string) ([]byte, error) {
-	if request == nil || name == "" {
-		return request, nil
-	}
-
-	// Find header offsets
-	offsets := GetHeaderOffsets(request, name)
-	if offsets == nil {
-		// Header not found, return unchanged
-		return request, nil
-	}
-
-	// offsets = [lineStart, valueStart, valueEnd]
-	valueEnd := offsets[2]
-
-	// Build new request with appended value
-	appendBytes := []byte(appendValue)
-	newSize := len(request) + len(appendBytes)
-	result := make([]byte, 0, newSize)
-
-	// Write up to value end
-	result = append(result, request[:valueEnd]...)
-
-	// Write append value
-	result = append(result, appendBytes...)
-
-	// Write rest of request
-	result = append(result, request[valueEnd:]...)
-
-	return result, nil
 }
 
 // GetHeaderOffsets returns [lineStart, valueStart, valueEnd] offsets for a header.

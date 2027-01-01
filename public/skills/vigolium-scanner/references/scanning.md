@@ -70,8 +70,7 @@ sidecars). Mutually exclusive with `--db`. Combine with `--format jsonl`,
 
 `-o` is **optional, not required**: without it the run warns that results will be
 discarded with the temp DB and continues. The warning is suppressed under
-`--silent`, `--split-by-host`, `-j`, and `--ci-output` — the last two stream
-every record to stdout as it is written, so nothing is actually lost.
+`--silent`, `--split-by-host` and `-j` (whose scan document carries the results).
 
 **A failed stateless run normally takes its findings with it.** `--keep-db-on-error`
 moves the working database to `~/.vigolium/recovered/` instead (mode `0600`),
@@ -304,7 +303,7 @@ vigolium scan -t https://example.com --only ext --ext ./custom-check.js
 vigolium scan -t https://example.com --skip discovery,spidering
 
 # Specific modules
-vigolium scan -t https://example.com -m xss-reflected,sqli-error
+vigolium scan -t https://example.com -m xss-light,sqli-error
 
 # Custom scanning profile
 vigolium scan -t https://example.com --scanning-profile aggressive
@@ -441,7 +440,7 @@ vigolium scan-url https://example.com/login \
 vigolium scan-url https://example.com --discover
 
 # Specific modules, no passive
-vigolium scan-url https://example.com/api -m xss-reflected --no-passive
+vigolium scan-url https://example.com/api -m xss-light --no-passive
 
 # Authenticated, quick intensity, capped at 10 minutes
 vigolium scan-url https://example.com/api/me --auth-file admin.yaml --intensity quick --scanning-max-duration 10m

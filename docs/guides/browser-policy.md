@@ -164,7 +164,5 @@ In-process probes (XSS confirmation, `web_fetch mode=browser`,
   separate processes for parallel targets.
 - **No public web search** tool for the agent; `web_fetch` fetches a URL it is
   given.
-- **Form training** (`FormTrainer`) is an internal component with no operator
-  workflow.
 - **Per-request credential routing** (sending a header to one origin and not
   another on the same page) needs request interception and is not done.

@@ -93,22 +93,6 @@ func (p *CanaryPayload) GetSegmentAfter(ch byte) string {
 	return ""
 }
 
-// GetSequenceSegmentBefore returns the segment before a sequence (using first char)
-func (p *CanaryPayload) GetSequenceSegmentBefore(seq string) string {
-	if len(seq) == 0 {
-		return ""
-	}
-	return p.GetSegmentBefore(seq[0])
-}
-
-// GetSequenceSegmentAfter returns the segment after a sequence (using first char)
-func (p *CanaryPayload) GetSequenceSegmentAfter(seq string) string {
-	if len(seq) == 0 {
-		return ""
-	}
-	return p.GetSegmentAfter(seq[0])
-}
-
 // GeneratePrimaryWithPrefix creates a primary payload with bypass prefix
 // Payload format: {prefix}{RAND}'{RAND}"{RAND}`{RAND}<{RAND}>{RAND} {RAND}={RAND}/{RAND}${RAND}{RAND}{RAND}}{RAND}-{RAND}
 func GeneratePrimaryWithPrefix(prefix BypassPrefix) *CanaryPayload {

@@ -260,61 +260,6 @@ func (m Model) renderSlashChooser() string {
 		Render(strings.Join(rows, "\n"))
 }
 
-// renderAssistant prints the assistant's markdown reply raw, except fenced
-// code block bodies get Chroma syntax highlighting. Fence lines and all prose
-// markdown markers remain visible so the user can copy the original content.
-//
-// On any chroma error (unknown lexer, format failure) we fall back to the
-// fence's raw text via styleBody — never drop content.
-func (m *Model) renderAssistant(text string) string {
-	if strings.TrimSpace(text) == "" {
-		return ""
-	}
-
-	lines := strings.Split(text, "\n")
-	var b strings.Builder
-	prose := make([]string, 0, len(lines))
-
-	flushProse := func(addTrailingNewline bool) {
-		if len(prose) == 0 {
-			return
-		}
-		b.WriteString(renderProse(strings.Join(prose, "\n")))
-		if addTrailingNewline {
-			b.WriteString("\n")
-		}
-		prose = prose[:0]
-	}
-
-	for i := 0; i < len(lines); {
-		lang, ok := parseFenceLine(lines[i])
-		if !ok {
-			prose = append(prose, lines[i])
-			i++
-			continue
-		}
-
-		closeIdx := findFenceClose(lines, i, lang)
-		if closeIdx < 0 {
-			prose = append(prose, lines[i])
-			i++
-			continue
-		}
-
-		flushProse(true)
-		fence := strings.Join(lines[i:closeIdx+1], "\n")
-		code := strings.Join(lines[i+1:closeIdx], "\n")
-		b.WriteString(renderHighlightedFence(fence, lang, code))
-		if closeIdx < len(lines)-1 {
-			b.WriteString("\n")
-		}
-		i = closeIdx + 1
-	}
-
-	flushProse(false)
-	return b.String()
-}
-
 func parseFenceLine(line string) (lang string, ok bool) {
 	line = strings.TrimRight(line, "\r")
 	trimmed := strings.TrimSpace(line)
@@ -322,42 +267,6 @@ func parseFenceLine(line string) (lang string, ok bool) {
 		return "", false
 	}
 	return strings.TrimSpace(strings.TrimPrefix(trimmed, "```")), true
-}
-
-func findFenceClose(lines []string, openIdx int, lang string) int {
-	if isMarkdownLang(lang) {
-		return findMarkdownFenceClose(lines, openIdx)
-	}
-	for i := openIdx + 1; i < len(lines); i++ {
-		closeLang, ok := parseFenceLine(lines[i])
-		if ok && strings.TrimSpace(closeLang) == "" {
-			return i
-		}
-	}
-	return -1
-}
-
-func findMarkdownFenceClose(lines []string, openIdx int) int {
-	inNestedFence := false
-	for i := openIdx + 1; i < len(lines); i++ {
-		innerLang, ok := parseFenceLine(lines[i])
-		if !ok {
-			continue
-		}
-		innerLang = strings.TrimSpace(innerLang)
-		if inNestedFence {
-			if innerLang == "" {
-				inNestedFence = false
-			}
-			continue
-		}
-		if innerLang != "" {
-			inNestedFence = true
-			continue
-		}
-		return i
-	}
-	return -1
 }
 
 // renderProse colors raw text with per-line markdown highlighting. Block-level

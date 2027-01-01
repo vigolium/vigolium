@@ -51,22 +51,8 @@ var logger *zap.Logger
 // adoptGlobalLogger — the Once gives that read the required happens-before.
 var loggerOnce sync.Once
 
-// SetLogger configures the global logger for the discovery package. Call it
-// before constructing an Engine; afterwards adoptGlobalLogger is a no-op.
-func SetLogger(l *zap.Logger) {
-	loggerOnce.Do(func() {})
-	if l == nil {
-		logger = zap.NewNop()
-	} else {
-		logger = l
-	}
-}
-
-// adoptGlobalLogger points the package logger at the process-wide zap logger
-// unless a caller installed its own first. Without it the package keeps the
-// zap.NewNop() installed by init(): nothing in the binary calls SetLogger, so
-// every discovery, jstangle, asset-graph and source-map log line was dropped and
-// --debug/-v showed nothing from this package.
+// adoptGlobalLogger points the package logger at the process-wide zap logger,
+// once. Until then it is the no-op logger set by init().
 func adoptGlobalLogger() {
 	loggerOnce.Do(func() {
 		logger = zap.L()
@@ -169,9 +155,6 @@ type Engine struct {
 	metrics   EngineMetrics
 	metricsMu sync.Mutex
 
-	// Display callback
-	displayCallback func(result *Result)
-
 	// Extension-confirm pipeline: callback fired (once per host) when a
 	// server-side extension is confirmed as a valid route and queued for
 	// wordlist fuzzing; confirmedExtensions dedups confirmations.
@@ -228,7 +211,6 @@ type Engine struct {
 	hashedAssetDirsMu sync.Mutex
 
 	// Module system
-	moduleRegistry *module.Registry
 	moduleExecutor *module.Executor
 	taskFilter     *module.TaskFilter
 
@@ -302,7 +284,6 @@ type EngineMetrics struct {
 	TasksDeduped     uint64
 	TasksBlocked     uint64
 	TasksCompleted   uint64
-	TasksFailed      uint64
 	RequestsSent     uint64
 	URLsDiscovered   uint64
 	UniqueTaskHashes int
@@ -810,7 +791,7 @@ func (e *Engine) Start() error {
 		e.seeding.Store(true)
 		e.wg.Go(func() {
 			defer e.seeding.Store(false)
-			e.fetchSitemaps(targetURL, named)
+			guard("sitemap", targetURL.Host, func() { e.fetchSitemaps(targetURL, named) })
 			if e.ctx.Err() == nil {
 				e.generateInitialTasks()
 			}
@@ -947,12 +928,6 @@ func (e *Engine) GetState() State {
 	return State(e.state.Load())
 }
 
-// IsIdle returns true if queue is empty and coordinator has no work pending.
-// Used by TUI to detect completion.
-func (e *Engine) IsIdle() bool {
-	return !e.seeding.Load() && e.taskQueue.IsEmpty() && e.coordinator.IsIdle()
-}
-
 // Done returns a channel that is closed when the engine's context is cancelled.
 // This happens when:
 // - The parent context is cancelled (SIGINT, timeout)
@@ -1006,11 +981,6 @@ func (e *Engine) newCallbacks() *Callbacks {
 	}
 }
 
-// SetDisplayCallback sets the real-time display callback.
-func (e *Engine) SetDisplayCallback(cb func(result *Result)) {
-	e.displayCallback = cb
-}
-
 // SetExtensionConfirmCallback sets the callback fired when a server-side
 // extension is confirmed as a valid route and queued for wordlist fuzzing.
 // Used to surface a console line; safe to leave nil.
@@ -1021,18 +991,12 @@ func (e *Engine) SetExtensionConfirmCallback(cb func(ExtensionConfirmEvent)) {
 // initModuleSystem initializes the module system from config.
 func (e *Engine) initModuleSystem(cfg *config.ModuleConfig) {
 	registry := builtin.NewRegistry(cfg)
-	e.moduleRegistry = registry
 	e.taskFilter = module.NewTaskFilter(registry, logger)
 	e.moduleExecutor = module.NewExecutor(registry, e.taskFilter, logger)
 
 	logger.Info("Module system initialized",
 		zap.Int("modules", registry.Count()),
 		zap.Int("enabled", len(registry.Enabled())))
-}
-
-// ModuleRegistry returns the module registry (may be nil).
-func (e *Engine) ModuleRegistry() *module.Registry {
-	return e.moduleRegistry
 }
 
 // getStateNotify returns the current state notification channel.
@@ -1352,15 +1316,6 @@ func (e *Engine) GetObservedPaths() *payload.ObservedProvider {
 	return e.observedPaths
 }
 
-// AddObservedFile records a full filename seen in discovered URLs.
-// Used for secondary sources (wordlist extraction from response bodies).
-func (e *Engine) AddObservedFile(filename string) {
-	if filename == "" {
-		return
-	}
-	e.observedFiles.Add([]byte(filename))
-}
-
 // AddObservedFileTrusted records full filename from trusted sources (URLs, spider links, JS paths).
 // Trusted sources get higher frequency to survive eviction over wordlist extraction items.
 func (e *Engine) AddObservedFileTrusted(filename string) {
@@ -1368,11 +1323,6 @@ func (e *Engine) AddObservedFileTrusted(filename string) {
 		return
 	}
 	e.observedFiles.AddWithFrequency([]byte(filename), payload.TrustedFrequencyBoost)
-}
-
-// GetObservedFiles returns the observed files provider.
-func (e *Engine) GetObservedFiles() *payload.ObservedProvider {
-	return e.observedFiles
 }
 
 // AddExtractedRequest adds an extracted request to the collection with deduplication.
@@ -1422,10 +1372,6 @@ func (e *Engine) AddRequestFact(sourceURL string, fact jstangle.HTTPRequestFact)
 		zap.String("source_url", sourceURL), zap.String("fact_id", fact.ID),
 		zap.String("confidence", fact.Provenance.Confidence), zap.String("extractor", fact.Provenance.Extractor))
 	return true
-}
-
-func (e *Engine) GetRequestTemplates() []ExtractedRequestTemplate {
-	return e.templateRegistry().All()
 }
 
 func (e *Engine) PendingRequestTemplates() []ExtractedRequestTemplate {
@@ -1623,13 +1569,6 @@ func (e *Engine) GetExtractedRequests() []jstangle.ExtractedRequest {
 	return result
 }
 
-// ExtractedRequestsCount returns the number of extracted requests collected.
-func (e *Engine) ExtractedRequestsCount() int {
-	e.extractedRequestsMu.Lock()
-	defer e.extractedRequestsMu.Unlock()
-	return len(e.extractedRequests)
-}
-
 // OnValidDiscovery is the callback function for case sensitivity detection.
 // Called by coordinator when executing CaseSenseDetectionTask.
 func (e *Engine) OnValidDiscovery(ctx context.Context, url *url.URL, sample *fingerprint.Sample, isDirectory bool) {
@@ -1783,11 +1722,6 @@ func (e *Engine) tryFlushPendingJSReplay() bool {
 		zap.Int("pending", pending),
 		zap.Int("round", e.jsReplayFlushCount))
 	return true
-}
-
-// TaskQueue returns the task queue (for UI integration).
-func (e *Engine) TaskQueue() *queue.TaskQueue {
-	return e.taskQueue
 }
 
 // Storage returns the storage backend (for UI integration).

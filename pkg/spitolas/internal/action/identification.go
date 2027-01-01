@@ -3,8 +3,6 @@ package action
 
 import (
 	"fmt"
-	"hash/fnv"
-	"strings"
 )
 
 // How defines the method used for identifying elements on the DOM tree.
@@ -51,11 +49,6 @@ func (i *Identification) GetHow() How {
 	return i.How
 }
 
-// SetHow sets the identification method.
-func (i *Identification) SetHow(how How) {
-	i.How = how
-}
-
 // GetValue returns the identification value.
 func (i *Identification) GetValue() string {
 	return i.Value
@@ -80,34 +73,4 @@ func (i *Identification) Equals(other *Identification) bool {
 		return true
 	}
 	return i.How == other.How && i.Value == other.Value
-}
-
-// HashCode returns hash for use as map key.
-func (i *Identification) HashCode() uint32 {
-	h := fnv.New32a()
-	h.Write([]byte(string(i.How)))
-	h.Write([]byte(i.Value))
-	return h.Sum32()
-}
-
-// ToXPath converts the identification to an XPath expression.
-// This is used for element lookup via Rod's ElementX().
-func (i *Identification) ToXPath() string {
-	switch i.How {
-	case HowID:
-		// Use attribute selector to handle special chars in IDs (e.g., ":rs:")
-		return fmt.Sprintf("//*[@id='%s']", i.Value)
-	case HowName:
-		return fmt.Sprintf("//*[@name='%s']", i.Value)
-	case HowXPath:
-		return strings.ReplaceAll(i.Value, "/BODY[1]/", "/BODY/")
-	case HowTag:
-		return fmt.Sprintf("//%s", i.Value)
-	case HowText:
-		return fmt.Sprintf("//a[text()='%s']", i.Value)
-	case HowPartialText:
-		return fmt.Sprintf("//a[contains(text(),'%s')]", i.Value)
-	default:
-		return ""
-	}
 }

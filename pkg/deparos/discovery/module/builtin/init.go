@@ -27,22 +27,6 @@ func RegisterBuiltins(registry *module.Registry, cfg *config.ModuleConfig) {
 	}
 }
 
-// RegisterAll registers all built-in modules regardless of config.
-func RegisterAll(registry *module.Registry) {
-	for _, constructor := range BuiltInModules {
-		registry.Register(constructor())
-	}
-}
-
-// AvailableModules returns list of available built-in module names.
-func AvailableModules() []string {
-	names := make([]string, 0, len(BuiltInModules))
-	for name := range BuiltInModules {
-		names = append(names, name)
-	}
-	return names
-}
-
 // NewRegistry creates a new registry with built-in modules based on config.
 func NewRegistry(cfg *config.ModuleConfig) *module.Registry {
 	registry := module.NewRegistry()
@@ -60,10 +44,4 @@ func NewRegistry(cfg *config.ModuleConfig) *module.Registry {
 	}
 
 	return registry
-}
-
-// NewDefaultRegistry creates a registry with all built-in modules enabled.
-func NewDefaultRegistry() *module.Registry {
-	cfg := config.DefaultModuleConfig()
-	return NewRegistry(&cfg)
 }

@@ -273,12 +273,3 @@ func IsURLAttribute(tagName, attributeName string) bool {
 
 	return false
 }
-
-// GetAllEventHandlers returns a list of all event handler names
-func GetAllEventHandlers() []string {
-	handlers := make([]string, 0, len(EventHandlers))
-	for handler := range EventHandlers {
-		handlers = append(handlers, handler)
-	}
-	return handlers
-}

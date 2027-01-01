@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"syscall"
@@ -84,6 +86,27 @@ func IsTransientTransportError(err error) bool {
 		return true
 	}
 	return false
+}
+
+// nameClientTimeout returns err with the "Client.Timeout exceeded" text that
+// net/http leaves out of some of its own timeouts. The dead-host breaker counts
+// a timeout by that text.
+//
+// http.Client arms one timer for a bare *http.Transport and always names it.
+// For any other RoundTripper (proxytarget.Wrap, so every scan through a proxy)
+// it arms two that race: when the request context's deadline fires first, the
+// error is a bare "context deadline exceeded". That text alone is ambiguous, so
+// it is resolved here, where the caller's own ctx tells the two apart. Only the
+// *url.Error of a failed Do is touched: a body cut short after the headers
+// arrived is not an unanswered request.
+func nameClientTimeout(ctx context.Context, err error) error {
+	var ue *url.Error
+	if err == nil || ctx.Err() != nil || !errors.As(err, &ue) ||
+		!errors.Is(ue.Err, context.DeadlineExceeded) || strings.Contains(ue.Err.Error(), "Client.Timeout") {
+		return err
+	}
+	ue.Err = fmt.Errorf("%w (Client.Timeout exceeded while awaiting headers)", ue.Err)
+	return err
 }
 
 func classifyTypedTransportError(err error) string {

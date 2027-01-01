@@ -66,10 +66,11 @@ var probes = []probe{
 	},
 	// Prometheus / OpenTelemetry metrics
 	{
-		path:        "/metrics",
-		name:        "Prometheus Metrics",
-		markers:     []string{"# HELP", "# TYPE", "process_", "dotnet_", "http_request"},
-		antiMarkers: []string{"404", "Not Found", "<html", "<!DOCTYPE"},
+		path:    "/metrics",
+		name:    "Prometheus Metrics",
+		markers: []string{"# HELP", "# TYPE", "process_", "dotnet_", "http_request"},
+		// No bare "404": it turns up in a page of byte counts and timings.
+		antiMarkers: []string{"Not Found", "<html", "<!DOCTYPE"},
 		sev:         severity.Medium,
 		desc:        "Prometheus metrics endpoint exposed, revealing application performance data, request patterns, and system resource usage",
 	},

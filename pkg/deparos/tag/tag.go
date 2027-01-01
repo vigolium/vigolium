@@ -16,8 +16,3 @@ const (
 func (t Tag) String() string {
 	return string(t)
 }
-
-// AllTags returns all available tags.
-func AllTags() []Tag {
-	return []Tag{TagVibeApp, TagHasJWT, TagHasAPIKey, TagErrorPage, TagModernApp, TagJSONData}
-}

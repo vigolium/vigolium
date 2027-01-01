@@ -1,6 +1,7 @@
 package authentication
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -336,4 +337,12 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// DiscoverLogin sends the given login request and auto-discovers auth tokens
+// from the response. It checks JSON body fields, Set-Cookie headers, and
+// auth response headers. Returns a Session with a LoginFlow populated with
+// auto-generated ExtractRules.
+func DiscoverLogin(loginReq *LoginRequest) (*DiscoverResult, error) {
+	return DiscoverLoginContext(context.Background(), loginReq, nil)
 }

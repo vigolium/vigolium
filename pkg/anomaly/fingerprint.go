@@ -1,9 +1,6 @@
 package anomaly
 
 import (
-	"bytes"
-	"io"
-	"net/http"
 	"sync"
 
 	"github.com/samber/lo"
@@ -36,20 +33,6 @@ func NewFingerprint(fingerprintTypes []Type) *Fingerprint {
 func NewFingerprint2(statusCode int, responseBody string, headers map[string][]string, fingerprintTypes []Type) *Fingerprint {
 	f := NewFingerprint(fingerprintTypes)
 	f.UpdateWith(statusCode, responseBody, headers)
-	return f
-}
-
-func NewFingerprint4(resp *http.Response, fingerprintTypes []Type) *Fingerprint {
-	f := NewFingerprint(fingerprintTypes)
-	var body string
-	bodyByte, err := io.ReadAll(resp.Body)
-	if err == nil {
-		body = b2s(bodyByte)
-		// reset to read later
-		resp.Body = io.NopCloser(bytes.NewBuffer(bodyByte))
-	}
-
-	f.UpdateWith(resp.StatusCode, body, resp.Header)
 	return f
 }
 

@@ -5,13 +5,14 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"github.com/vigolium/vigolium/pkg/safety"
 	"math/big"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/vigolium/vigolium/pkg/safety"
 
 	"go.uber.org/zap"
 
@@ -70,9 +71,7 @@ type CandidateElementExtractor struct {
 
 	formHandler FormHandler
 
-	checkedElements ExtractorManager
-
-	// Internal clickOnce tracking (when no ExtractorManager is provided).
+	// clickOnce tracking.
 	// clickOnceMutex guards clickOnce and currentStateID, which belong to this
 	// extractor; clickOnceSeen is shared with every ForTab copy, so a state's
 	// elements are deduplicated across the crawl's tabs.
@@ -466,7 +465,6 @@ func (e *CandidateElementExtractor) ForTab() *CandidateElementExtractor {
 		crawlScope:            e.crawlScope,
 		baseURL:               e.baseURL,
 		formHandler:           e.formHandler,
-		checkedElements:       e.checkedElements,
 		clickOnce:             e.clickOnce,
 		clickOnceSeen:         e.clickOnceSeen,
 		denyClick:             e.denyClick,
@@ -496,11 +494,6 @@ func (e *CandidateElementExtractor) Extract(ctx context.Context, page *browser.P
 		zap.Bool("use_cdp", e.useCDP),
 		zap.Bool("randomize", e.randomizeElements),
 		zap.Bool("click_once", e.clickOnce))
-
-	if e.checkedElements != nil && !e.checkedElements.CheckCrawlCondition(page) {
-		zap.L().Debug("Crawl condition not met, skipping extraction")
-		return nil, nil
-	}
 
 	// CRITICAL FIX: Single shared seen map for global deduplication across all methods
 	seen := make(map[string]bool)
@@ -746,10 +739,6 @@ func (e *CandidateElementExtractor) extractBySelectors(page *browser.Page, snap 
 
 			if e.markChecked(candidate) {
 				candidates = append(candidates, candidate)
-				// for each candidate added during extraction.
-				if e.checkedElements != nil {
-					e.checkedElements.IncreaseElementsCounter()
-				}
 			}
 		}
 	}
@@ -798,9 +787,6 @@ func (e *CandidateElementExtractor) extractBySelectors(page *browser.Page, snap 
 
 		if e.markChecked(candidate) {
 			candidates = append(candidates, candidate)
-			if e.checkedElements != nil {
-				e.checkedElements.IncreaseElementsCounter()
-			}
 		}
 	}
 
@@ -965,9 +951,6 @@ func (e *CandidateElementExtractor) buildCandidatesFromResults(page *browser.Pag
 
 		if e.markChecked(candidate) {
 			candidates = append(candidates, candidate)
-			if e.checkedElements != nil {
-				e.checkedElements.IncreaseElementsCounter()
-			}
 		}
 	}
 
@@ -1153,11 +1136,6 @@ func (e *CandidateElementExtractor) SetClickSelectors(selectors []string) {
 	e.clickSelectors = selectors
 }
 
-// AddClickSelector adds a click selector.
-func (e *CandidateElementExtractor) AddClickSelector(selector string) {
-	e.clickSelectors = append(e.clickSelectors, selector)
-}
-
 // AddExcludeSelector adds an exclude selector.
 func (e *CandidateElementExtractor) AddExcludeSelector(selector string) {
 	e.excludeSelectors = append(e.excludeSelectors, selector)
@@ -1166,9 +1144,4 @@ func (e *CandidateElementExtractor) AddExcludeSelector(selector string) {
 // EnableCDP enables or disables CDP detection.
 func (e *CandidateElementExtractor) EnableCDP(enabled bool) {
 	e.useCDP = enabled
-}
-
-// SetCheckedElements sets the ExtractorManager for global element deduplication.
-func (e *CandidateElementExtractor) SetCheckedElements(manager ExtractorManager) {
-	e.checkedElements = manager
 }

@@ -3,8 +3,6 @@ package nextjs_chunk_audit
 import (
 	"regexp"
 	"sort"
-
-	"github.com/vigolium/vigolium/pkg/deparos/jstangle/sourcemap"
 )
 
 var (
@@ -19,29 +17,6 @@ func ExtractChunkPaths(body []byte) []string {
 
 func ExtractAbsoluteURLs(body []byte) []string {
 	return uniqueSortedMatches(body, absoluteURLRe, trimURLTail)
-}
-
-// ExtractSourceMapRefs returns the external source-map references in a chunk.
-//
-// It delegates to the shared extractor so this module, the discovery crawl and
-// sourcemap_ingest cannot disagree about what a reference looks like — three
-// near-identical regexes previously described the same syntax, and only one of
-// them handled the CSS and eval-string forms. Inline data: maps are omitted:
-// callers here fetch by URL.
-func ExtractSourceMapRefs(body []byte) []string {
-	references := sourcemap.ExtractReferences(body)
-	if len(references) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(references))
-	for _, reference := range references {
-		if reference.URL == "" {
-			continue
-		}
-		out = append(out, reference.URL)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func uniqueSortedMatches(body []byte, re *regexp.Regexp, transform func(string) string) []string {

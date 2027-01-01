@@ -25,7 +25,7 @@ const kisMaxPrefixesPerHost = 20
 // ranked directory-prefix targets: per origin, prefixes holding more distinct
 // paths rank first (that is where an app actually lives), shallower before
 // deeper on ties, and at most maxPerHost survive. Target strings have no
-// trailing slash, matching buildKnownIssueScanTargetsFromPaths.
+// trailing slash.
 func buildKnownIssueScanTargetSets(paths []database.PathTarget, maxPerHost int) (origins, prefixes []string) {
 	type prefixStat struct {
 		target string

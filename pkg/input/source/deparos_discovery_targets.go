@@ -168,7 +168,7 @@ func (d *DeparosDiscoverySource) runDiscovery(parentCtx context.Context, cancel 
 			active[keys[idx]] = true
 			running++
 			go func(target, key string, threads int) {
-				results <- targetResult{target: target, key: key, err: discover(withTargetThreads(parentCtx, threads), target)}
+				results <- targetResult{target: target, key: key, err: discoverGuarded(withTargetThreads(parentCtx, threads), discover, target)}
 			}(targets[idx], keys[idx], threads)
 		}
 		if running == 0 {
@@ -239,4 +239,18 @@ func runnableKeys(pending []int, keys []string, active map[string]bool) int {
 		distinct[keys[idx]] = struct{}{}
 	}
 	return len(distinct)
+}
+
+// discoverGuarded runs discover and reports a panic as that target's error. Each
+// target runs on its own goroutine, where an unrecovered panic would end the
+// whole process, and the bytes it parses come from the target.
+func discoverGuarded(ctx context.Context, discover func(context.Context, string) error, target string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			zap.L().Error("Recovered panic in deparos discovery",
+				zap.String("target", target), zap.Any("panic", r), zap.Stack("stack"))
+			err = fmt.Errorf("discovery panicked: %v", r)
+		}
+	}()
+	return discover(ctx, target)
 }

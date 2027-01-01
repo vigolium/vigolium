@@ -48,25 +48,6 @@ func TestNewScanTask(t *testing.T) {
 	})
 }
 
-func TestNewScanTaskFromRequest(t *testing.T) {
-	t.Run("creates task with all fields", func(t *testing.T) {
-		url := "https://example.com"
-		rawReq := "GET / HTTP/1.1\r\n\r\n"
-		webhookURL := "https://webhook.example.com"
-		modules := []string{"xss"}
-		metadata := map[string]string{"key": "value"}
-
-		task := NewScanTaskFromRequest(url, rawReq, webhookURL, modules, metadata)
-
-		require.Equal(t, url, task.URL)
-		require.Equal(t, rawReq, task.RawRequest)
-		require.Equal(t, webhookURL, task.WebhookURL)
-		require.Equal(t, modules, task.EnableModules)
-		require.Equal(t, metadata, task.Metadata)
-		require.Equal(t, "value", task.Metadata["key"])
-	})
-}
-
 func TestScanTask_IsValid(t *testing.T) {
 	tests := []struct {
 		name     string

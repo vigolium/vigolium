@@ -137,18 +137,15 @@ func TestWriteKeeps0600(t *testing.T) {
 // A failed write must leave any existing destination exactly as it was — the
 // whole reason for temp-and-rename over a direct open.
 func TestWriteBytesLeavesDestinationOnFailure(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "evidence.bin")
+	// A name so long that the staging name derived from it cannot be created.
+	// A read-only directory would not do: root writes into it anyway.
+	dest := filepath.Join(t.TempDir(), strings.Repeat("e", 250))
 	if err := os.WriteFile(dest, []byte("original"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Skipf("cannot make the directory read-only here: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	if err := WriteBytes(dest, []byte("replacement")); err == nil {
-		t.Fatal("expected a failure writing into a read-only directory")
+		t.Fatal("expected a failure when the staging file cannot be created")
 	}
 	data, err := os.ReadFile(dest)
 	if err != nil {

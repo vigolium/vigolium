@@ -9,7 +9,6 @@ import "github.com/vigolium/vigolium/pkg/modules/modkit"
 
 const (
 	upperRatioBound    = modkit.UpperRatioBound
-	lowerRatioBound    = modkit.LowerRatioBound
 	ratioDiffTolerance = modkit.RatioDiffTolerance
 )
 
@@ -20,10 +19,6 @@ type responseSignature = modkit.ResponseSignature
 func newResponseSignature(statusCode int, body, reflect string) responseSignature {
 	return modkit.NewResponseSignature(statusCode, body, reflect)
 }
-
-func normalizeForRatio(body, reflect string) string { return modkit.NormalizeForRatio(body, reflect) }
-
-func tokenize(normalized string) (map[string]int, int) { return modkit.Tokenize(normalized) }
 
 func quickRatio(a, b responseSignature) float64 { return modkit.QuickRatio(a, b) }
 

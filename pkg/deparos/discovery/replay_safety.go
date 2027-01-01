@@ -84,19 +84,14 @@ func (p ReplaySafety) AllowsFact(fact *jstangle.HTTPRequestFact) bool {
 	}
 }
 
-// AllowsForm reports whether the policy permits submitting form during
-// discovery, where it is sent with session headers attached. A GET form needs read-only or above; any
-// other method needs state-changing. Never, under any policy: a form with a
-// password input (authentication is the login flow's job), a form whose
-// method override field names DELETE/PUT/PATCH, or one whose action, name, id,
-// class or submit label reads as destructive (pkg/safety).
-func (p ReplaySafety) AllowsForm(method string, form *spider.FormRequest) bool {
-	return p.FormWithheldReason(method, form) == ""
-}
-
-// FormWithheldReason is AllowsForm's reason when it refuses ("" = allowed):
-// metadata-only, form:password, form:method-override, form:destructive or
-// method:<M>.
+// FormWithheldReason is why the policy refuses to submit form during discovery,
+// where it is sent with session headers attached ("" = allowed): metadata-only,
+// form:password, form:method-override, form:destructive or method:<M>. A GET
+// form needs read-only or above; any other method needs state-changing. Never,
+// under any policy: a form with a password input (authentication is the login
+// flow's job), a form whose method override field names DELETE/PUT/PATCH, or one
+// whose action, name, id, class or submit label reads as destructive
+// (pkg/safety).
 func (p ReplaySafety) FormWithheldReason(method string, form *spider.FormRequest) string {
 	if form == nil {
 		return "form:invalid"

@@ -80,11 +80,10 @@ type PrefixBreaker struct {
 
 	mu      sync.RWMutex
 	buckets map[string]*prefixBucket // key = host + "|" + prefix
-	tripped map[string]TrippedReason // key = host + "|" + prefix; presence = tripped
+	tripped map[string]struct{}      // key = host + "|" + prefix; presence = tripped
 }
 
-// TrippedReason describes why a prefix was marked dead. Returned by IsDeadReason
-// for telemetry/logging.
+// TrippedReason describes why a prefix was marked dead, for telemetry/logging.
 type TrippedReason struct {
 	Host             string
 	Prefix           string
@@ -117,7 +116,7 @@ func NewPrefixBreaker(cfg BreakerConfig) *PrefixBreaker {
 	return &PrefixBreaker{
 		cfg:     cfg,
 		buckets: make(map[string]*prefixBucket),
-		tripped: make(map[string]TrippedReason),
+		tripped: make(map[string]struct{}),
 	}
 }
 
@@ -188,7 +187,7 @@ func (b *PrefixBreaker) Observe(reqURL *url.URL, status int, contentType string,
 		DominantLenLower: dominantKey.lenBkt * b.cfg.LengthBucket,
 		DominantCount:    dominantCount,
 	}
-	b.tripped[key] = reason
+	b.tripped[key] = struct{}{}
 	delete(b.buckets, key) // free memory; we no longer need samples
 	return reason, true
 }
@@ -207,23 +206,6 @@ func (b *PrefixBreaker) IsDead(reqURL *url.URL) bool {
 	_, dead := b.tripped[key]
 	b.mu.RUnlock()
 	return dead
-}
-
-// IsDeadReason is like IsDead but also returns the trip reason. The bool is
-// false when the prefix is not tripped.
-func (b *PrefixBreaker) IsDeadReason(reqURL *url.URL) (TrippedReason, bool) {
-	if b == nil || !b.cfg.Enabled || reqURL == nil {
-		return TrippedReason{}, false
-	}
-	prefix := b.effectivePrefix(reqURL.Path)
-	if prefix == "" {
-		return TrippedReason{}, false
-	}
-	key := reqURL.Host + "|" + prefix
-	b.mu.RLock()
-	r, dead := b.tripped[key]
-	b.mu.RUnlock()
-	return r, dead
 }
 
 // TrippedCount returns the number of prefixes currently in the dead state.

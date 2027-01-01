@@ -564,30 +564,6 @@ func IsJSFenceOpen(line string) bool {
 	return false
 }
 
-// ParseExtensionsFromJSON attempts to extract extensions from a structured
-// {"extensions": [...]} JSON block in the agent output. Returns nil if no
-// structured extensions are found.
-func ParseExtensionsFromJSON(raw string) []agenttypes.GeneratedExtension {
-	jsonStr, err := ExtractJSON(raw)
-	if err != nil {
-		return nil
-	}
-
-	// Try wrapped format: {"extensions": [...]}
-	var output agenttypes.AgentExtensionsOutput
-	if err := json.Unmarshal([]byte(jsonStr), &output); err == nil && len(output.Extensions) > 0 {
-		return output.Extensions
-	}
-
-	// Try as bare array: [{"filename": ..., "code": ..., "reason": ...}, ...]
-	var exts []agenttypes.GeneratedExtension
-	if err := json.Unmarshal([]byte(jsonStr), &exts); err == nil && len(exts) > 0 {
-		return exts
-	}
-
-	return nil
-}
-
 // ExtractExtensionMeta scans lines backwards from fenceIdx to find a heading
 // containing a .js filename and an optional "Reason:" line.
 func ExtractExtensionMeta(lines []string, fenceIdx int) (filename, reason string) {
@@ -635,11 +611,6 @@ func ExtractFilenameFromCode(code string) string {
 	return "extension.js"
 }
 
-// attackPlanWrapper wraps AttackPlan for JSON parsing flexibility.
-type attackPlanWrapper struct {
-	Plan agenttypes.AttackPlan `json:"plan"`
-}
-
 // triageResultWrapper wraps TriageResult for JSON parsing flexibility.
 type triageResultWrapper struct {
 	Triage agenttypes.TriageResult `json:"triage"`
@@ -648,41 +619,6 @@ type triageResultWrapper struct {
 // sourceAnalysisWrapper wraps SourceAnalysisResult for JSON parsing flexibility.
 type sourceAnalysisWrapper struct {
 	SourceAnalysis agenttypes.SourceAnalysisResult `json:"source_analysis"`
-}
-
-// AttackPlanHasContent returns true if the plan has at least one meaningful field.
-func AttackPlanHasContent(plan *agenttypes.AttackPlan) bool {
-	if plan == nil {
-		return false
-	}
-	return len(plan.ModuleTags) > 0 ||
-		len(plan.ModuleIDs) > 0 ||
-		len(plan.FocusAreas) > 0 ||
-		len(plan.SkipPaths) > 0 ||
-		len(plan.Endpoints) > 0 ||
-		plan.Notes != ""
-}
-
-// ParseAttackPlan extracts an AttackPlan from raw agent output.
-func ParseAttackPlan(raw string) (*agenttypes.AttackPlan, error) {
-	jsonStr, err := ExtractJSON(raw)
-	if err != nil {
-		return nil, fmt.Errorf("failed to extract JSON from agent output: %w", err)
-	}
-
-	// Try wrapped format: {"plan": {...}}
-	var wrapper attackPlanWrapper
-	if err := json.Unmarshal([]byte(jsonStr), &wrapper); err == nil && AttackPlanHasContent(&wrapper.Plan) {
-		return &wrapper.Plan, nil
-	}
-
-	// Try direct format: {...}
-	var plan agenttypes.AttackPlan
-	if err := json.Unmarshal([]byte(jsonStr), &plan); err == nil && AttackPlanHasContent(&plan) {
-		return &plan, nil
-	}
-
-	return nil, fmt.Errorf("failed to parse attack plan from JSON: no recognizable plan structure found")
 }
 
 // ParseTriageResult extracts a TriageResult from raw agent output.
@@ -1085,28 +1021,6 @@ func ExtractSessionConfigFromRegex(raw string) *agenttypes.AgentSessionConfig {
 		return &agenttypes.AgentSessionConfig{Sessions: entries}
 	}
 	return nil
-}
-
-// SessionConfigNeedsRepair determines whether LLM repair should be attempted for session config.
-func SessionConfigNeedsRepair(cfg *agenttypes.AgentSessionConfig, rawOutput string) bool {
-	// Case A: no config at all, but raw output has session-related keywords
-	if cfg == nil || len(cfg.Sessions) == 0 {
-		hasSessionKeywords := strings.Contains(rawOutput, `"session_config"`) ||
-			strings.Contains(rawOutput, `"sessions"`) ||
-			(strings.Contains(rawOutput, `"login"`) && strings.Contains(rawOutput, `"url"`))
-		return hasSessionKeywords
-	}
-
-	// Case B: config recovered but all login flows lost extract rules
-	if !strings.Contains(rawOutput, `"extract"`) {
-		return false
-	}
-	for _, s := range cfg.Sessions {
-		if s.Login != nil && len(s.Login.Extract) > 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // MergeExtensionsByFilename merges two extension slices, deduplicating by filename.

@@ -237,43 +237,6 @@ func (o *ObservedProvider) AddMultiple(filenames [][]byte) {
 	}
 }
 
-// AddMultipleWithFrequency adds multiple filenames with custom frequency boost.
-// Thread-safe. Single lock acquisition for all items.
-// Use for items from trusted sources (URLs, spider links, JS paths, third-party archives).
-func (o *ObservedProvider) AddMultipleWithFrequency(filenames [][]byte, frequency int) {
-	if len(filenames) == 0 || frequency <= 0 {
-		return
-	}
-
-	o.mu.Lock()
-	defer o.mu.Unlock()
-
-	for _, filename := range filenames {
-		if len(filename) > 0 {
-			o.addUnsafeWithFrequency(filename, frequency)
-		}
-	}
-}
-
-// AddWithExternalLock adds a filename assuming caller holds external synchronization.
-// CRITICAL: This method acquires o.mu lock internally. If caller holds another lock
-// that could conflict, use this method to maintain proper lock ordering.
-//
-// Use case: Engine's addObservedExtensionIfNew holds observedExtensionsMu and needs
-// to add to observedExtensions without nested locking issues.
-func (o *ObservedProvider) AddWithExternalLock(filename []byte) {
-	if len(filename) == 0 {
-		return
-	}
-
-	// This method is identical to Add() but is explicitly named to signal
-	// it's being called from a context with external locks
-	o.mu.Lock()
-	defer o.mu.Unlock()
-
-	o.addUnsafe(filename)
-}
-
 // Next returns the next observed filename or io.EOF when exhausted.
 func (o *ObservedProvider) Next(ctx context.Context) ([]byte, error) {
 	o.mu.Lock()

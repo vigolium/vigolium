@@ -330,12 +330,6 @@ func confirmBooleanDiffMulti(trueBodies, falseBodies []string, baselineBody stri
 	return true
 }
 
-// confirmBooleanDiff is the two-true/one-false shorthand retained for callers and
-// tests that only have a single re-probe; it delegates to the multi-sample logic.
-func confirmBooleanDiff(trueBody1, trueBody2, falseBody, baselineBody string) bool {
-	return confirmBooleanDiffMulti([]string{trueBody1, trueBody2}, []string{falseBody}, baselineBody)
-}
-
 // confirmBooleanDiffWithControl extends confirmBooleanDiffMulti with a benign
 // CONTROL cluster sampled on the same interleaved cadence as the true/false probes.
 // The control's self-consistency is the parity guard against schedule-correlated

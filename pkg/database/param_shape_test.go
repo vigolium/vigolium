@@ -352,3 +352,15 @@ func TestCoalesceUUIDsByParamShape_PathIDs(t *testing.T) {
 		t.Errorf("dropped = %d, want 47", dropped)
 	}
 }
+
+// coalesceUUIDsByParamShape runs the production coalescer over bare uuids. A uuid
+// missing from descByUUID becomes a record that is never coalesced.
+func coalesceUUIDsByParamShape(uuids []string, descByUUID map[string]recordURLDesc, maxSamples int) (kept []string, dropped int) {
+	rows := make([]riskPageRow, len(uuids))
+	for i, u := range uuids {
+		d := descByUUID[u]
+		rows[i] = riskPageRow{UUID: u, Method: d.method, URL: d.url, RequestContentType: d.contentType, RequestContentLength: d.contentLength, Parameters: d.params}
+	}
+	kept, plan := newParamShapeCoalescer(maxSamples).selectKeepers(rows)
+	return kept, plan.dropped
+}

@@ -579,7 +579,7 @@ type projectDeleteView struct {
 var projectConfigCmd = &cobra.Command{
 	Use:   "config [uuid]",
 	Short: "Show or edit a project's config file path",
-	Long:  "Print the path to the per-project config file (~/.vigolium/projects/<uuid>/vigolium-configs.yaml). Without a UUID, uses the active project. The file uses the same YAML overlay format as scanning profiles.",
+	Long:  "Print the path to the per-project config file (~/.vigolium/projects/<uuid>/config.yaml). Without a UUID, uses the active project. The file uses the same YAML overlay format as scanning profiles.",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		defer syncLogger()

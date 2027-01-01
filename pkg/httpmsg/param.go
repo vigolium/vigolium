@@ -125,31 +125,6 @@ func NewBodyParam(name, value string) *Param {
 	return NewParam(ParamBody, name, value)
 }
 
-// NewCookieParam creates a new cookie parameter.
-func NewCookieParam(name, value string) *Param {
-	return NewParam(ParamCookie, name, value)
-}
-
-// NewJSONParam creates a new JSON parameter.
-func NewJSONParam(name, value string) *Param {
-	return NewParam(ParamJSON, name, value)
-}
-
-// NewXMLParam creates a new XML element parameter.
-func NewXMLParam(name, value string) *Param {
-	return NewParam(ParamXML, name, value)
-}
-
-// NewPathFolderParam creates a new REST path folder parameter.
-func NewPathFolderParam(name, value string) *Param {
-	return NewParam(ParamPathFolder, name, value)
-}
-
-// NewPathFilenameParam creates a new REST path filename parameter.
-func NewPathFilenameParam(name, value string) *Param {
-	return NewParam(ParamPathFilename, name, value)
-}
-
 // ============== Constructors - Internal API (for parsers) ==============
 
 // NewParsedParam creates a Param with all fields including byte offsets.

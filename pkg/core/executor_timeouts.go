@@ -703,28 +703,37 @@ func (e *Executor) harvestLate(ctx context.Context, o callOutcome, deliver func(
 		defer e.pool.taskWG.Done()
 		timer := time.NewTimer(o.lateWait)
 		defer timer.Stop()
+		var r moduleCallResult
 		select {
-		case r := <-o.late:
-			if len(r.events) == 0 || ctx.Err() != nil {
+		case r = <-o.late:
+		case <-timer.C:
+			// On a stalled machine both can be ready at once; a result that is
+			// here is not dropped for the timer's sake.
+			select {
+			case r = <-o.late:
+			default:
 				return
 			}
-			refused := o.stats != nil && (o.stats.Refused.Load() > 0 || o.stats.Abandoned.Load() > 0)
-			for _, ev := range r.events {
-				if ev == nil {
-					continue
-				}
-				if ev.Metadata == nil {
-					ev.Metadata = map[string]any{}
-				}
-				ev.Metadata["late_result"] = true
-				if refused && ev.Info.Confidence > severity.Tentative {
-					ev.Info.Confidence = severity.Tentative
-					ev.Info.Description += " (reported after the module's call timed out; some of its requests were refused, so confirmation may be incomplete)"
-				}
-			}
-			deliver(r.events)
-		case <-timer.C:
 		case <-ctx.Done():
+			return
 		}
+		if len(r.events) == 0 || ctx.Err() != nil {
+			return
+		}
+		refused := o.stats != nil && (o.stats.Refused.Load() > 0 || o.stats.Abandoned.Load() > 0)
+		for _, ev := range r.events {
+			if ev == nil {
+				continue
+			}
+			if ev.Metadata == nil {
+				ev.Metadata = map[string]any{}
+			}
+			ev.Metadata["late_result"] = true
+			if refused && ev.Info.Confidence > severity.Tentative {
+				ev.Info.Confidence = severity.Tentative
+				ev.Info.Description += " (reported after the module's call timed out; some of its requests were refused, so confirmation may be incomplete)"
+			}
+		}
+		deliver(r.events)
 	}()
 }

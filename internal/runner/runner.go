@@ -328,7 +328,6 @@ func New(options *types.Options) (*Runner, error) {
 	// override / Postman {{baseUrl}}.
 	specOpts := source.SpecOptions{
 		BaseURL:              options.OpenAPIBaseURL,
-		UseSpecServers:       options.OpenAPIUseSpecServers,
 		Headers:              parseHeaders(options.SpecHeaders),
 		Variables:            parseVariables(options.OpenAPIVariables),
 		DefaultFallbackValue: options.OpenAPIDefaultParam,
@@ -601,9 +600,4 @@ func (r *Runner) IsPaused() bool {
 		return r.pauseCtrl.IsPaused()
 	}
 	return false
-}
-
-// ScanLogger returns the scan logger (may be nil if no repository is set).
-func (r *Runner) ScanLogger() *database.ScanLogger {
-	return r.scanLogger
 }

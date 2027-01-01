@@ -203,10 +203,3 @@ func (b *Builder) combineErrors() error {
 
 	return errors.New(errMsg)
 }
-
-// QuickConfig creates a minimal valid configuration with just a URL and default settings.
-func QuickConfig(startURL string) (*Config, error) {
-	return NewBuilder().
-		WithStartURL(startURL).
-		Build()
-}

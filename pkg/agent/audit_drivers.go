@@ -171,32 +171,6 @@ func BuildAuditDriverCfg(in AuditDriverCfgInput) AuditAgentConfig {
 	}
 }
 
-// ValidateAuditDriverMode returns an error when mode is not valid for
-// the given audit driver. driver=both restricts to the shared set so
-// both runners can dispatch the same mode without coercion surprises;
-// single-driver invocations accept the driver's full mode set.
-//
-// modeIsValidForPiolium and modeIsValidForAudit are injected to avoid
-// dragging the piolium and audit driver-specific validators into
-// pkg/agent's import graph.
-func ValidateAuditDriverMode(driver, mode string, modeIsValidForPiolium, modeIsValidForAudit func(string) bool) error {
-	switch driver {
-	case AuditDriverBoth, AuditDriverAuto:
-		if !IsSharedAuditMode(mode) {
-			return fmt.Errorf("mode %q is not supported with driver=%s (use lite, balanced, deep, revisit, confirm, or merge; or pass driver=piolium / driver=audit for driver-specific modes)", mode, driver)
-		}
-	case AuditDriverPiolium:
-		if !modeIsValidForPiolium(mode) {
-			return fmt.Errorf("invalid mode %q for piolium (must be one of: lite, balanced, deep, revisit, confirm, merge, diff, longshot, status, smoke)", mode)
-		}
-	case AuditDriverAudit:
-		if !modeIsValidForAudit(mode) {
-			return fmt.Errorf("invalid mode %q for audit (must be one of: lite, balanced, deep, revisit, reinvest, confirm, merge, diff, status, mock)", mode)
-		}
-	}
-	return nil
-}
-
 // ParseModesCSV splits a comma-separated --modes value into a clean,
 // order-preserving, de-duplicated slice. Whitespace around each token is
 // trimmed and empty tokens are dropped. A bare "" returns nil so callers

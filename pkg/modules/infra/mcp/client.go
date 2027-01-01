@@ -259,16 +259,6 @@ func (c *Client) send(method, path string, body []byte, contentType, accept stri
 	return resp, raw, nil
 }
 
-// PathOk indicates whether the response chain is a likely-successful MCP
-// response (HTTP 2xx, JSON-RPC body, or SSE stream). Helper for probing loops.
-func PathOk(resp *httpUtils.ResponseChain) bool {
-	if resp == nil || resp.Response() == nil {
-		return false
-	}
-	sc := resp.Response().StatusCode
-	return sc >= 200 && sc < 300
-}
-
 // HasSSEContentType reports whether the response Content-Type indicates SSE.
 func HasSSEContentType(resp *httpUtils.ResponseChain) bool {
 	if resp == nil || resp.Response() == nil {

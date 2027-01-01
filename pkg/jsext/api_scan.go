@@ -563,7 +563,7 @@ func jsStringArray(vm *sobek.Runtime, val sobek.Value) []string {
 	n := int(lengthVal.ToInteger())
 	result := make([]string, 0, n)
 	for i := range n {
-		item := arr.Get(fmt.Sprintf("%d", i))
+		item := jsArrayItem(arr, i)
 		if item != nil && !sobek.IsUndefined(item) {
 			result = append(result, item.String())
 		}

@@ -83,92 +83,10 @@ func (v ValueType) String() string {
 	}
 }
 
-// MutationIntent describes the purpose of a mutation set.
-type MutationIntent int
-
-const (
-	IntentNeighbor   MutationIntent = iota // Semantically close variants (increment, swap)
-	IntentBoundary                         // Edge cases, limits, overflows
-	IntentEscalation                       // Privilege escalation variants
-	IntentFormat                           // Format/type confusion
-	IntentEmpty                            // Null, empty, undefined
-)
-
-// String returns the human-readable name of the MutationIntent.
-func (m MutationIntent) String() string {
-	switch m {
-	case IntentNeighbor:
-		return "neighbor"
-	case IntentBoundary:
-		return "boundary"
-	case IntentEscalation:
-		return "escalation"
-	case IntentFormat:
-		return "format"
-	case IntentEmpty:
-		return "empty"
-	default:
-		return "unknown"
-	}
-}
-
-// Mutation represents a single mutated value with metadata.
-type Mutation struct {
-	Value  string         // The mutated value
-	Intent MutationIntent // Why this mutation was generated
-	Label  string         // Human-readable description (e.g., "increment by 1")
-}
-
-// MutationSet holds classified mutations for a single insertion point.
-type MutationSet struct {
-	OriginalValue string
-	DetectedType  ValueType
-	Mutations     []Mutation
-}
-
 // SchemaHint provides optional type information from OpenAPI or other specs.
 type SchemaHint struct {
 	Type      string   // "integer", "string", "boolean", "number"
 	Format    string   // "uuid", "email", "date-time", "uri", etc.
 	Enum      []string // Allowed values from spec
-	Minimum   *float64 // Minimum value constraint
-	Maximum   *float64 // Maximum value constraint
-	MinLength *int     // Minimum string length
-	MaxLength *int     // Maximum string length
-	Pattern   string   // Regex pattern from spec
 	ParamName string   // Parameter name for context-aware detection
-}
-
-// GenerateOptions controls variant generation.
-type GenerateOptions struct {
-	Intents      []MutationIntent // Which intents to include (default: all)
-	MaxPerIntent int              // Max mutations per intent (default: 5)
-	SchemaHint   *SchemaHint      // Optional spec constraints
-}
-
-// DefaultGenerateOptions returns default generation options.
-func DefaultGenerateOptions() *GenerateOptions {
-	return &GenerateOptions{
-		Intents: []MutationIntent{
-			IntentNeighbor,
-			IntentBoundary,
-			IntentEscalation,
-			IntentFormat,
-			IntentEmpty,
-		},
-		MaxPerIntent: 5,
-	}
-}
-
-// hasIntent checks whether the given intent is in the options.
-func (o *GenerateOptions) hasIntent(intent MutationIntent) bool {
-	if o == nil || len(o.Intents) == 0 {
-		return true // all intents enabled by default
-	}
-	for _, i := range o.Intents {
-		if i == intent {
-			return true
-		}
-	}
-	return false
 }

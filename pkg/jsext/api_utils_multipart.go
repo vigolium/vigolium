@@ -27,7 +27,7 @@ func multipartUtilsFuncDefs() []JSFuncDef {
 					}
 
 					fieldsArr := fieldsVal.ToObject(vm)
-					length := int(fieldsArr.Get("length").ToInteger())
+					length := jsArrayLen(fieldsArr)
 					if length == 0 {
 						result := vm.NewObject()
 						_ = result.Set("body", "")
@@ -39,7 +39,7 @@ func multipartUtilsFuncDefs() []JSFuncDef {
 
 					var sb strings.Builder
 					for i := range length {
-						field := fieldsArr.Get(fmt.Sprintf("%d", i)).ToObject(vm)
+						field := jsArrayItem(fieldsArr, i).ToObject(vm)
 
 						name := ""
 						if v := field.Get("name"); v != nil && !sobek.IsUndefined(v) {

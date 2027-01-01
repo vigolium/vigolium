@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"time"
 
 	"github.com/vigolium/vigolium/pkg/bulkhttp"
@@ -20,9 +19,6 @@ var (
 	ErrInvalidThreads        = errors.New("invalid thread count")
 	ErrEmptyCustomList       = errors.New("custom extensions enabled but list is empty")
 	ErrEmptyBackupExtensions = errors.New("backup extensions enabled but list is empty")
-	ErrFileNotFound          = errors.New("file not found")
-	ErrNotRegularFile        = errors.New("path is not a regular file")
-	ErrFileNotReadable       = errors.New("file is not readable")
 	ErrInvalidTimeout        = errors.New("timeout must be between 1s and 300s")
 )
 
@@ -214,32 +210,6 @@ func (e *EngineConfig) Validate() error {
 	if e.Timeout < 1*time.Second || e.Timeout > 300*time.Second {
 		return fmt.Errorf("%w: got %v", ErrInvalidTimeout, e.Timeout)
 	}
-
-	return nil
-}
-
-// validateFilePath validates that a file path exists, is a regular file, and is readable.
-func validateFilePath(path string) error {
-	// 1. Check if file exists
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("%w: %s", ErrFileNotFound, path)
-		}
-		return fmt.Errorf("stat file: %w", err)
-	}
-
-	// 2. Check if it's a regular file (not a directory or special file)
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: %s", ErrNotRegularFile, path)
-	}
-
-	// 3. Check if file is readable
-	file, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("%w: %s", ErrFileNotReadable, path)
-	}
-	_ = file.Close()
 
 	return nil
 }

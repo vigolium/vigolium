@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/vigolium/vigolium/pkg/core/hosterrors"
@@ -197,49 +198,51 @@ func TestBudget_TokenAndCount(t *testing.T) {
 // Soft enforcement: tracked (ungated) traffic counts toward the scan-wide
 // limit and the watcher fires the global hook once it goes past it.
 func TestBudget_TrackedCountersSoftEnforcement(t *testing.T) {
-	b := NewBudget(10, 0)
-	fired := make(chan *BudgetError, 1)
-	b.SetHooks(BudgetHooks{Global: func(e *BudgetError) { fired <- e }})
+	synctest.Test(t, func(t *testing.T) { // fake time: no slow machine can shift the timers
+		b := NewBudget(10, 0)
+		fired := make(chan *BudgetError, 1)
+		b.SetHooks(BudgetHooks{Global: func(e *BudgetError) { fired <- e }})
 
-	var browser atomic.Int64
-	browser.Store(100) // value before tracking does not count
-	b.Track(browser.Load)
-	stop := b.Watch(context.Background(), 5*time.Millisecond)
-	defer stop()
+		var browser atomic.Int64
+		browser.Store(100) // value before tracking does not count
+		b.Track(browser.Load)
+		stop := b.Watch(context.Background(), 5*time.Millisecond)
+		defer stop()
 
-	browser.Add(6)
-	time.Sleep(30 * time.Millisecond)
-	if b.Used() != 6 || b.Exhausted() {
-		t.Fatalf("Used = %d exhausted = %v, want 6 and not exhausted", b.Used(), b.Exhausted())
-	}
-	// Gated traffic sees the sampled share: only 4 more fit.
-	g := New(Config{}).WithBudget(b)
-	for range 4 {
-		release, err := g.Acquire(context.Background(), "a.test:80", LaneNormal)
-		if err != nil {
-			t.Fatalf("gated attempt refused early: %v", err)
+		browser.Add(6)
+		time.Sleep(30 * time.Millisecond)
+		if b.Used() != 6 || b.Exhausted() {
+			t.Fatalf("Used = %d exhausted = %v, want 6 and not exhausted", b.Used(), b.Exhausted())
 		}
-		release(Outcome{})
-	}
-	if b.Used() != 10 {
-		t.Fatalf("Used = %d, want 10", b.Used())
-	}
-	if b.Exhausted() {
-		t.Fatal("reaching the limit exactly is not exhaustion")
-	}
-
-	// A new tracked engine that goes past the limit trips the watcher.
-	var crawl atomic.Int64
-	b.Track(crawl.Load)
-	crawl.Add(1)
-	select {
-	case e := <-fired:
-		if e.Kind != BudgetGlobal {
-			t.Fatalf("hook kind = %s", e.Kind)
+		// Gated traffic sees the sampled share: only 4 more fit.
+		g := New(Config{}).WithBudget(b)
+		for range 4 {
+			release, err := g.Acquire(context.Background(), "a.test:80", LaneNormal)
+			if err != nil {
+				t.Fatalf("gated attempt refused early: %v", err)
+			}
+			release(Outcome{})
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("watcher did not fire the global hook")
-	}
+		if b.Used() != 10 {
+			t.Fatalf("Used = %d, want 10", b.Used())
+		}
+		if b.Exhausted() {
+			t.Fatal("reaching the limit exactly is not exhaustion")
+		}
+
+		// A new tracked engine that goes past the limit trips the watcher.
+		var crawl atomic.Int64
+		b.Track(crawl.Load)
+		crawl.Add(1)
+		select {
+		case e := <-fired:
+			if e.Kind != BudgetGlobal {
+				t.Fatalf("hook kind = %s", e.Kind)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("watcher did not fire the global hook")
+		}
+	})
 }
 
 // BudgetCause finds the budget error a parent context was cancelled with, from

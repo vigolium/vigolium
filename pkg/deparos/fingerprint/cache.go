@@ -304,23 +304,6 @@ func ExtractCacheKey(u *url.URL) CacheKey {
 	return key
 }
 
-// ExtractCacheKeyForDirectory extracts cache key for a directory URL.
-// The path should already end with "/".
-func ExtractCacheKeyForDirectory(u *url.URL) CacheKey {
-	dirPath := u.Path
-	if dirPath == "" {
-		dirPath = "/"
-	}
-	if !strings.HasSuffix(dirPath, "/") {
-		dirPath += "/"
-	}
-	return CacheKey{
-		Host:      u.Host,
-		Path:      dirPath,
-		Extension: "", // Directories have no extension
-	}
-}
-
 // CacheStats holds cache statistics.
 type CacheStats struct {
 	TotalKeys       int

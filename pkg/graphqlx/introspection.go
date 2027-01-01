@@ -1,7 +1,6 @@
 package graphqlx
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
 )
@@ -129,15 +128,4 @@ func toInputValue(w wireInputVal) *InputValue {
 		iv.DefaultValue = strings.TrimSpace(*w.DefaultValue)
 	}
 	return iv
-}
-
-// LooksLikeIntrospection reports whether a response body is a GraphQL
-// introspection result, cheaply (substring), without full parsing. Requires the
-// __schema marker plus a structural companion so a request that merely echoes
-// "__schema" as a string does not match.
-func LooksLikeIntrospection(body []byte) bool {
-	if !bytes.Contains(body, []byte(`"__schema"`)) {
-		return false
-	}
-	return containsAny(body, `"queryType"`, `"types"`, `"mutationType"`)
 }

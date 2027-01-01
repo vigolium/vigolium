@@ -28,50 +28,6 @@ func (nt NodeType) String() string {
 	}
 }
 
-// IsDirectory returns true if this is a directory node
-func (nt NodeType) IsDirectory() bool {
-	return nt == NodeTypeDirectory
-}
-
-// IsFile returns true if this is a file node
-func (nt NodeType) IsFile() bool {
-	return nt == NodeTypeFile
-}
-
-// ExportFormat defines supported export formats
-type ExportFormat int
-
-const (
-	// ExportJSON exports as JSON array
-	ExportJSON ExportFormat = iota
-	// ExportCSV exports as CSV file
-	ExportCSV
-)
-
-// String returns the string representation of ExportFormat
-func (ef ExportFormat) String() string {
-	switch ef {
-	case ExportJSON:
-		return "json"
-	case ExportCSV:
-		return "csv"
-	default:
-		return "unknown"
-	}
-}
-
-// ParseExportFormat converts string to ExportFormat
-func ParseExportFormat(s string) (ExportFormat, bool) {
-	switch s {
-	case "json":
-		return ExportJSON, true
-	case "csv":
-		return ExportCSV, true
-	default:
-		return ExportJSON, false
-	}
-}
-
 // Session represents a single scan session
 type Session struct {
 	DBID      int64  // Database primary key ID

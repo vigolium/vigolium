@@ -51,77 +51,6 @@ func TestCDPGetEventListeners(t *testing.T) {
 	}
 }
 
-// TestCDPGetAllEventListeners tests getting event listeners for multiple elements.
-func TestCDPGetAllEventListeners(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/index.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	time.Sleep(1 * time.Second)
-
-	// Get event listeners for anchor elements by xpath
-	xpaths := []string{"//a"}
-	listeners, err := page.GetAllEventListeners(xpaths)
-	if err != nil {
-		t.Fatalf("GetAllEventListeners() failed: %v", err)
-	}
-
-	// index.html has multiple anchors with click handlers
-	if len(listeners) == 0 {
-		t.Fatal("Expected at least 1 element with click listeners")
-	}
-
-	// Verify first listener has click
-	if !listeners[0].HasClick {
-		t.Error("Expected first anchor to have click handler")
-	}
-
-	if listeners[0].ListenerCount < 1 {
-		t.Errorf("Expected ListenerCount >= 1, got %d", listeners[0].ListenerCount)
-	}
-}
-
-// TestCDPDOMSnapshot tests capturing a DOM snapshot.
-// simple.html has 1 document with specific structure
-func TestCDPDOMSnapshot(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	if err := page.Navigate(server.URL + "/simple.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	// Capture DOM snapshot
-	snapshot, err := page.DOMSnapshot()
-	if err != nil {
-		t.Fatalf("DOMSnapshot() failed: %v", err)
-	}
-
-	// simple.html is a single document with no iframes
-	if snapshot.Documents != 1 {
-		t.Errorf("Expected exactly 1 document for simple.html, got %d", snapshot.Documents)
-	}
-
-	if snapshot.RawResult == nil {
-		t.Error("DOMSnapshot RawResult should not be nil")
-	}
-}
-
 // TestCDPEnableNetwork tests enabling network domain.
 func TestCDPEnableNetwork(t *testing.T) {
 	server := setupTestServer(t)
@@ -270,41 +199,6 @@ func TestCDPGetEventListenersOnClickableElement(t *testing.T) {
 		if len(arr) != 1 {
 			t.Errorf("Expected exactly 1 click listener, got %d", len(arr))
 		}
-	}
-}
-
-// TestCDPDOMSnapshotWithIframes tests DOM snapshot with iframes.
-func TestCDPDOMSnapshotWithIframes(t *testing.T) {
-	server := setupTestServer(t)
-	defer server.Close()
-
-	b := setupBrowser(t, server.URL)
-	page, err := b.NewPage()
-	if err != nil {
-		t.Fatalf("NewPage() failed: %v", err)
-	}
-
-	// Navigate to page with iframes
-	if err := page.Navigate(server.URL + "/iframe/index.html"); err != nil {
-		t.Fatalf("Navigate() failed: %v", err)
-	}
-
-	time.Sleep(1 * time.Second)
-
-	// Capture DOM snapshot
-	snapshot, err := page.DOMSnapshot()
-	if err != nil {
-		t.Fatalf("DOMSnapshot() failed: %v", err)
-	}
-
-	// iframe/index.html structure:
-	// - main document (1)
-	// - frame0 -> iframe.html (1) -> subiframe.html (1)
-	// - frame1 -> iframe2.html (1)
-	// Total: 5 documents (based on test run observation)
-	expectedDocuments := 5
-	if snapshot.Documents != expectedDocuments {
-		t.Errorf("Expected %d documents with iframes, got %d", expectedDocuments, snapshot.Documents)
 	}
 }
 

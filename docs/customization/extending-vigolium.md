@@ -790,21 +790,8 @@ Override per-run with the matching CLI flags on `vigolium agent autopilot` /
 `swarm` / `query` / `olium` (for example `--provider`, `--model`,
 `--oauth-cred`, `--llm-api-key`, `--base-url`, or the Vertex flags).
 
-### LLM config (for JS extensions only)
-
-The `agent.llm` section is unrelated to olium — it configures the lightweight LLM client used by `vigolium.agent.*` APIs inside JavaScript extensions:
-
-```yaml
-agent:
-  llm:
-    provider: anthropic    # or openai
-    model: claude-sonnet-4-6
-    api_key_env: ANTHROPIC_API_KEY
-    max_tokens: 4096
-    temperature: 0.0
-    cache_size: 256        # LRU cache; 0 = disabled
-    cache_ttl: 300         # seconds
-```
+The `vigolium.agent.*` APIs in JavaScript extensions use the same `agent.olium`
+provider. The older `agent.llm` block is deprecated and ignored.
 
 ### Notes
 
@@ -841,8 +828,8 @@ database:
     password: ${VIGOLIUM_DB_PASSWORD}
 
 agent:
-  llm:
-    api_key_env: ANTHROPIC_API_KEY
+  olium:
+    llm_api_key: ${ANTHROPIC_API_KEY}
 ```
 
 ### Pros

@@ -1426,7 +1426,7 @@ vigolium module ls --list-enabled
 vigolium module ls -v                  # verbose with descriptions
 vigolium module enable xss --force     # enable all xss modules (more than 5 match)
 vigolium module disable sqli --force   # disable all sqli modules
-vigolium module enable active-xss-reflected --id  # exact ID
+vigolium module enable xss-light-url-params --id  # exact ID
 vigolium scan -M                       # shortcut to list modules
 ```
 

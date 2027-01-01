@@ -413,14 +413,6 @@ func countDigits(value string) int {
 	return count
 }
 
-func containsSensitiveData(body string) bool {
-	if document, ok := parseJSONP(body); ok {
-		return len(sensitiveEvidence(document.value)) > 0
-	}
-	var value any
-	return json.Unmarshal([]byte(strings.TrimSpace(body)), &value) == nil && len(sensitiveEvidence(value)) > 0
-}
-
 func crossSiteSessionCookieKnown(ctx *httpmsg.HttpRequestResponse, scanCtx *modkit.ScanContext) bool {
 	if ctx == nil || ctx.Request() == nil || scanCtx == nil || strings.TrimSpace(ctx.Request().Header("Cookie")) == "" {
 		return false

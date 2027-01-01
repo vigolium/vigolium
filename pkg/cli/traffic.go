@@ -1008,7 +1008,6 @@ func trafficDisplayTable(records []*database.HTTPRecord, total int64, offset int
 // Burp-style display constants
 const (
 	burpMaxLineWidth = 120
-	burpMaxBodyLines = 50
 )
 
 const burpDivider = "───────────────────────────────────────────────────────────────────"

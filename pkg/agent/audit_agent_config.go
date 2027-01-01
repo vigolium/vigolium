@@ -84,30 +84,6 @@ func ResolvePioliumAuditConfig(mode, sourcePath string) *config.AuditAgentConfig
 	}
 }
 
-// sharedAuditModes is the intersection of modes supported by both audit
-// and piolium. Used to gate `vigolium agent audit --driver=both` — when
-// both drivers run sequentially, the mode must be one they both understand.
-// Driver-specific modes (piolium's longshot, audit's mock) require
-// `--driver=piolium` or `--driver=audit` so the user opts into the
-// single-driver path explicitly.
-var sharedAuditModes = map[string]bool{
-	"lite":     true,
-	"balanced": true,
-	"scan":     true, // legacy audit alias for balanced
-	"deep":     true,
-	"revisit":  true,
-	"confirm":  true,
-	"merge":    true,
-}
-
-// IsSharedAuditMode returns true when the given audit mode is supported by
-// both audit and piolium harnesses. Used by the unified audit dispatcher
-// to validate `--driver=both` runs, where the same mode is dispatched to
-// each driver in turn.
-func IsSharedAuditMode(mode string) bool {
-	return sharedAuditModes[mode]
-}
-
 // isValidAuditDriverMode returns true for recognized audit modes.
 // "scan" is accepted as a legacy alias for "balanced"; EffectiveMode()
 // normalizes it when the slash command is dispatched.

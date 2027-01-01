@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -46,54 +47,56 @@ func TestSpideringPhaseCeiling_Arithmetic(t *testing.T) {
 // TestSpideringPhaseCeiling_SkipsTargetsBeyondBudget models the phase loop: with
 // more targets than the cap, the per-target budgets draw down the shared ceiling
 // and the targets that don't fit are skipped rather than launched against an
-// already-expired context. Durations are small; tolerances are generous so the
-// test stays deterministic on slow CI.
+// already-expired context.
 func TestSpideringPhaseCeiling_SkipsTargetsBeyondBudget(t *testing.T) {
-	const maxDuration = 40 * time.Millisecond
-	const numTargets = spideringPhaseBudgetCap + 5 // deliberately over the cap
+	synctest.Test(t, func(t *testing.T) { // fake time: no slow machine can shift the timers
+		const maxDuration = 40 * time.Millisecond
+		const numTargets = spideringPhaseBudgetCap + 5 // deliberately over the cap
 
-	ceiling := spideringPhaseCeiling(maxDuration, numTargets)
-	if want := spideringPhaseBudgetCap * maxDuration; ceiling != want {
-		t.Fatalf("ceiling = %s, want %s (clamped to the cap)", ceiling, want)
-	}
-
-	phaseCtx, phaseCancel := context.WithTimeout(context.Background(), ceiling)
-	defer phaseCancel()
-
-	start := time.Now()
-	ran, skipped := 0, 0
-	for i := 0; i < numTargets; i++ {
-		if phaseCtx.Err() != nil {
-			skipped = numTargets - i
-			break
+		ceiling := spideringPhaseCeiling(maxDuration, numTargets)
+		if want := spideringPhaseBudgetCap * maxDuration; ceiling != want {
+			t.Fatalf("ceiling = %s, want %s (clamped to the cap)", ceiling, want)
 		}
-		ran++
-		// Mirror the real loop: per-target budget derives from phaseCtx, so it's
-		// min(maxDuration, remaining ceiling). A "busy" target uses its whole slice.
-		targetCtx, cancel := context.WithTimeout(phaseCtx, maxDuration)
-		_ = runUntilCtxDone(targetCtx)
-		cancel()
-	}
-	elapsed := time.Since(start)
 
-	if skipped == 0 {
-		t.Fatal("no targets were skipped — the overall ceiling did not bound the phase (the original bug)")
-	}
-	// Can't run more full budgets than the cap allows; allow a 1-target slack for
-	// boundary timing.
-	if ran > spideringPhaseBudgetCap {
-		t.Fatalf("ran %d targets, exceeding the cap of %d — the ceiling was not enforced", ran, spideringPhaseBudgetCap)
-	}
-	if ran < spideringPhaseBudgetCap-1 {
-		t.Fatalf("ran only %d targets; expected ~%d before the ceiling was reached", ran, spideringPhaseBudgetCap)
-	}
-	if skipped < numTargets-spideringPhaseBudgetCap {
-		t.Fatalf("skipped %d targets, want at least %d", skipped, numTargets-spideringPhaseBudgetCap)
-	}
-	// The phase must not run meaningfully past the ceiling.
-	if elapsed > ceiling+300*time.Millisecond {
-		t.Fatalf("phase ran %s, exceeding the ceiling of %s", elapsed, ceiling)
-	}
+		phaseCtx, phaseCancel := context.WithTimeout(context.Background(), ceiling)
+		defer phaseCancel()
+
+		start := time.Now()
+		ran, skipped := 0, 0
+		for i := 0; i < numTargets; i++ {
+			if phaseCtx.Err() != nil {
+				skipped = numTargets - i
+				break
+			}
+			ran++
+			// Mirror the real loop: per-target budget derives from phaseCtx, so it's
+			// min(maxDuration, remaining ceiling). A "busy" target uses its whole slice.
+			targetCtx, cancel := context.WithTimeout(phaseCtx, maxDuration)
+			_ = runUntilCtxDone(targetCtx)
+			cancel()
+			time.Sleep(time.Millisecond) // setup between targets
+		}
+		elapsed := time.Since(start)
+
+		if skipped == 0 {
+			t.Fatal("no targets were skipped — the overall ceiling did not bound the phase (the original bug)")
+		}
+		// Can't run more full budgets than the cap allows; allow a 1-target slack for
+		// boundary timing.
+		if ran > spideringPhaseBudgetCap {
+			t.Fatalf("ran %d targets, exceeding the cap of %d — the ceiling was not enforced", ran, spideringPhaseBudgetCap)
+		}
+		if ran < spideringPhaseBudgetCap-1 {
+			t.Fatalf("ran only %d targets; expected ~%d before the ceiling was reached", ran, spideringPhaseBudgetCap)
+		}
+		if skipped < numTargets-spideringPhaseBudgetCap {
+			t.Fatalf("skipped %d targets, want at least %d", skipped, numTargets-spideringPhaseBudgetCap)
+		}
+		// The phase must not run meaningfully past the ceiling.
+		if elapsed > ceiling+300*time.Millisecond {
+			t.Fatalf("phase ran %s, exceeding the ceiling of %s", elapsed, ceiling)
+		}
+	})
 }
 
 // TestSpideringPhaseCeiling_SmallListRunsAll confirms the common case is

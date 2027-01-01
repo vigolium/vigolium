@@ -1,8 +1,5 @@
-// Package claudecost computes estimated token usage and USD cost for an
-// vigolium-audit run by parsing the Claude CLI's stream-json transcript.
-//
-// Scope: Claude backend only. Codex does not emit per-turn usage
-// events on the same shape, so it's out of scope here.
+// Package claudecost estimates the USD cost of Claude token usage from a
+// published per-model price list.
 package claudecost
 
 import "strings"
@@ -87,16 +84,6 @@ type Usage struct {
 	// (which is the more common default).
 	CacheCreate5mTokens int64 `json:"cache_create_5m_tokens,omitempty"`
 	CacheCreate1hTokens int64 `json:"cache_create_1h_tokens,omitempty"`
-}
-
-// Add sums another Usage into u in place.
-func (u *Usage) Add(o Usage) {
-	u.InputTokens += o.InputTokens
-	u.OutputTokens += o.OutputTokens
-	u.CacheReadTokens += o.CacheReadTokens
-	u.CacheCreateTokens += o.CacheCreateTokens
-	u.CacheCreate5mTokens += o.CacheCreate5mTokens
-	u.CacheCreate1hTokens += o.CacheCreate1hTokens
 }
 
 // Price applies the given model's pricing to this usage and returns the

@@ -119,11 +119,6 @@ func (t *FormSubmissionTask) SourceURL() *url.URL {
 	return t.sourceURL
 }
 
-// GetFormRequestsFunc returns the function to get form requests.
-func (t *FormSubmissionTask) GetFormRequestsFunc() func() []*spider.FormRequest {
-	return t.getFormRequests
-}
-
 // Expand iterates through all form requests and emits URLs.
 // This is used for standard task expansion pattern, though forms are executed inline.
 func (t *FormSubmissionTask) Expand(ctx context.Context, callback func(url string, depth uint16)) error {

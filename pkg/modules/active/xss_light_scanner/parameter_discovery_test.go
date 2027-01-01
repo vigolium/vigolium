@@ -155,23 +155,6 @@ func TestNewParameterDiscovery(t *testing.T) {
 	}
 }
 
-func TestNewParameterDiscoveryWithParams(t *testing.T) {
-	customParams := []string{"foo", "bar", "baz"}
-	pd := NewParameterDiscoveryWithParams(customParams)
-
-	if pd == nil {
-		t.Fatal("NewParameterDiscoveryWithParams returned nil")
-	}
-	if len(pd.params) != len(customParams) {
-		t.Errorf("params count = %d, want %d", len(pd.params), len(customParams))
-	}
-	for i, p := range pd.params {
-		if p != customParams[i] {
-			t.Errorf("param[%d] = %q, want %q", i, p, customParams[i])
-		}
-	}
-}
-
 // ============================================================================
 // Canary Mapping Tests
 // ============================================================================

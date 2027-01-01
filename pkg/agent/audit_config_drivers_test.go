@@ -233,46 +233,6 @@ func TestFirstMode(t *testing.T) {
 	}
 }
 
-// --- ValidateAuditDriverMode --------------------------------------------------
-
-func TestValidateAuditDriverMode(t *testing.T) {
-	piolium := func(m string) bool { return m == "lite" || m == "longshot" }
-	audit := func(m string) bool { return m == "lite" || m == "mock" }
-
-	t.Run("both restricts to shared set", func(t *testing.T) {
-		if err := ValidateAuditDriverMode("both", "lite", piolium, audit); err != nil {
-			t.Errorf("lite is shared, should be valid for both: %v", err)
-		}
-		if err := ValidateAuditDriverMode("both", "longshot", piolium, audit); err == nil {
-			t.Error("longshot is not shared, should error for driver=both")
-		}
-	})
-
-	t.Run("auto also restricts to shared set", func(t *testing.T) {
-		if err := ValidateAuditDriverMode("auto", "mock", piolium, audit); err == nil {
-			t.Error("mock is not shared, should error for driver=auto")
-		}
-	})
-
-	t.Run("single piolium uses piolium validator", func(t *testing.T) {
-		if err := ValidateAuditDriverMode("piolium", "longshot", piolium, audit); err != nil {
-			t.Errorf("longshot valid for piolium: %v", err)
-		}
-		if err := ValidateAuditDriverMode("piolium", "mock", piolium, audit); err == nil {
-			t.Error("mock invalid for piolium, should error")
-		}
-	})
-
-	t.Run("single audit uses audit validator", func(t *testing.T) {
-		if err := ValidateAuditDriverMode("audit", "mock", piolium, audit); err != nil {
-			t.Errorf("mock valid for audit: %v", err)
-		}
-		if err := ValidateAuditDriverMode("audit", "longshot", piolium, audit); err == nil {
-			t.Error("longshot invalid for audit, should error")
-		}
-	})
-}
-
 // --- ValidateAuditDriverModes (chains, injected validators) -------------------
 // The real-validator coverage lives in audit_modes_test.go. This variant drives
 // the same function with controlled fake validators so the per-driver filtering

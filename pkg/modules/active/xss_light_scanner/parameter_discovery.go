@@ -45,13 +45,6 @@ func NewParameterDiscovery() *ParameterDiscovery {
 	}
 }
 
-// NewParameterDiscoveryWithParams creates a ParameterDiscovery with custom params.
-func NewParameterDiscoveryWithParams(params []string) *ParameterDiscovery {
-	return &ParameterDiscovery{
-		params: params,
-	}
-}
-
 // EchoParam represents a discovered parameter that echoes in response.
 type EchoParam struct {
 	Name     string

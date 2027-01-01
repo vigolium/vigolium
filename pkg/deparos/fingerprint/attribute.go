@@ -59,8 +59,6 @@ const (
 type AttributeMetadata struct {
 	ID          int      // Attribute ID (1-32)
 	Name        string   // Attribute name
-	IsRequest   bool     // Request vs Response attribute
-	IsMaskable  bool     // Can be masked in comparison
 	IsActive    bool     // Included in comparison
 	Category    Category // Attribute category
 	Description string   // Human-readable description
@@ -71,8 +69,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	StatusCode: {
 		ID:          1,
 		Name:        "status_code",
-		IsRequest:   false,
-		IsMaskable:  false, // Critical - always compared
 		IsActive:    true,
 		Category:    CategoryStatus,
 		Description: "HTTP status code",
@@ -80,8 +76,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	ETagHeader: {
 		ID:          2,
 		Name:        "etag_header",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "ETag header value (CRC32 hash)",
@@ -89,8 +83,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	LastModifiedHeader: {
 		ID:          3,
 		Name:        "last_modified_header",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "Last-Modified header (CRC32 hash)",
@@ -98,8 +90,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	ContentType: {
 		ID:          4,
 		Name:        "content_type",
-		IsRequest:   false,
-		IsMaskable:  false, // Critical - always compared
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "Content-Type header without charset",
@@ -107,8 +97,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	ContentLength: {
 		ID:          5,
 		Name:        "content_length",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "Content-Length value",
@@ -116,8 +104,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	CookieNames: {
 		ID:          6,
 		Name:        "cookie_names",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "Set-Cookie header names (CRC32 accumulated)",
@@ -125,8 +111,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	TagNames: {
 		ID:          7,
 		Name:        "tag_names",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "All HTML tag names (CRC32 accumulated)",
@@ -134,8 +118,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	TagIDs: {
 		ID:          8,
 		Name:        "tag_ids",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "All id attributes (CRC32 accumulated)",
@@ -143,8 +125,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	DivIDs: {
 		ID:          9,
 		Name:        "div_ids",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "Div id attributes only (CRC32 accumulated)",
@@ -152,8 +132,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	BodyContent: {
 		ID:          10,
 		Name:        "body_content",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "Full body content (CRC32 hash)",
@@ -161,8 +139,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	VisibleText: {
 		ID:          11,
 		Name:        "visible_text",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "Visible text only (CRC32 hash)",
@@ -170,8 +146,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	WordCount: {
 		ID:          12,
 		Name:        "word_count",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "Total word count",
@@ -179,8 +153,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	VisibleWordCount: {
 		ID:          13,
 		Name:        "visible_word_count",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "Visible word count",
@@ -188,8 +160,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	Comments: {
 		ID:          14,
 		Name:        "comments",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "HTML comment content (CRC32 accumulated)",
@@ -197,8 +167,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	InitialContent: {
 		ID:          15,
 		Name:        "initial_content",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "First N bytes of content (CRC32 hash)",
@@ -206,8 +174,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	LastContent: {
 		ID:          16,
 		Name:        "last_content",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "Last N bytes of content (CRC32 hash)",
@@ -215,8 +181,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	CanonicalLink: {
 		ID:          17,
 		Name:        "canonical_link",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "Canonical Link header",
@@ -224,8 +188,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	PageTitle: {
 		ID:          18,
 		Name:        "page_title",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "<title> tag content (CRC32 hash)",
@@ -233,8 +195,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	FirstHeaderTag: {
 		ID:          19,
 		Name:        "first_header_tag",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "First h1-h6 tag only (CRC32 hash)",
@@ -242,8 +202,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	HeaderTags: {
 		ID:          20,
 		Name:        "header_tags",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "All h1-h6 content (CRC32 accumulated)",
@@ -251,8 +209,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	AnchorLabels: {
 		ID:          21,
 		Name:        "anchor_labels",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryNavigation,
 		Description: "Link text content (CRC32 accumulated)",
@@ -260,8 +216,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	InputSubmitLabels: {
 		ID:          22,
 		Name:        "input_submit_labels",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryForms,
 		Description: "Submit input values (CRC32 accumulated)",
@@ -269,8 +223,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	ButtonSubmitLabels: {
 		ID:          23,
 		Name:        "button_submit_labels",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryForms,
 		Description: "Button text content (CRC32 accumulated)",
@@ -278,8 +230,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	CSSClasses: {
 		ID:          24,
 		Name:        "css_classes",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHTML,
 		Description: "CSS class names (CRC32 accumulated)",
@@ -287,8 +237,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	LineCount: {
 		ID:          25,
 		Name:        "line_count",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "Total line count",
@@ -296,8 +244,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	LimitedBodyContent: {
 		ID:          26,
 		Name:        "limited_body_content",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryContent,
 		Description: "Partial body content (CRC32 hash)",
@@ -305,8 +251,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	OutboundEdgeCount: {
 		ID:          27,
 		Name:        "outbound_edge_count",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryNavigation,
 		Description: "Total link count",
@@ -314,8 +258,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	OutboundEdgeTagNames: {
 		ID:          28,
 		Name:        "outbound_edge_tag_names",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryNavigation,
 		Description: "Link tag types (CRC32 accumulated)",
@@ -323,8 +265,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	InputImageLabels: {
 		ID:          29,
 		Name:        "input_image_labels",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryForms,
 		Description: "Image input alt text (CRC32 accumulated)",
@@ -332,8 +272,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	ContentLocation: {
 		ID:          30,
 		Name:        "content_location",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "Content-Location header",
@@ -341,8 +279,6 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	Location: {
 		ID:          31,
 		Name:        "location",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryHeaders,
 		Description: "Location header (CRC32 hash)",
@@ -350,30 +286,16 @@ var AttributeRegistry = map[Attribute]AttributeMetadata{
 	NonHiddenFormInputTypes: {
 		ID:          32,
 		Name:        "non_hidden_form_input_types",
-		IsRequest:   false,
-		IsMaskable:  true,
 		IsActive:    true,
 		Category:    CategoryForms,
 		Description: "Non-hidden input types (CRC32 accumulated)",
 	},
 }
 
-// GetMetadata returns metadata for an attribute
-func (a Attribute) GetMetadata() (AttributeMetadata, bool) {
-	meta, ok := AttributeRegistry[a]
-	return meta, ok
-}
-
 // IsActive returns true if the attribute is active (not deprecated)
 func (a Attribute) IsActive() bool {
 	meta, ok := AttributeRegistry[a]
 	return ok && meta.IsActive
-}
-
-// IsMaskable returns true if the attribute can be masked
-func (a Attribute) IsMaskable() bool {
-	meta, ok := AttributeRegistry[a]
-	return ok && meta.IsMaskable
 }
 
 // String returns the attribute name
@@ -394,16 +316,4 @@ func AllActiveAttributes() []Attribute {
 		}
 	}
 	return active
-}
-
-// GetAttributesByCategory returns all active attributes in a category
-func GetAttributesByCategory(category Category) []Attribute {
-	var attrs []Attribute
-	for attr := Attribute(1); attr <= MaxAttributeID; attr++ {
-		meta, ok := AttributeRegistry[attr]
-		if ok && meta.IsActive && meta.Category == category {
-			attrs = append(attrs, attr)
-		}
-	}
-	return attrs
 }

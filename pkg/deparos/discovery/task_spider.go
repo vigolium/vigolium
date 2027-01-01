@@ -140,11 +140,6 @@ func (t *SpiderTask) Depth() uint16 {
 	return t.depth
 }
 
-// TaskType returns the spider task type.
-func (t *SpiderTask) TaskType() SpiderTaskType {
-	return t.taskType
-}
-
 // IsFromSpider returns true - this is a spider task.
 func (t *SpiderTask) IsFromSpider() bool {
 	return true

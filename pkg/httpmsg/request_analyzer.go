@@ -383,8 +383,10 @@ func parseCookies(cookieValue string, headerOffset int) []*Param {
 	length := len(cookieValue)
 
 	for pos < length {
-		// Skip leading whitespace and separators
-		for pos < length && (IsWhitespace(cookieValue[pos]) || cookieValue[pos] == SEMI) {
+		// Skip leading whitespace and separators. Control characters end a cookie
+		// like ';' does, so they must be stepped over here: stopping at one
+		// would leave pos unchanged and loop forever.
+		for pos < length && (IsWhitespace(cookieValue[pos]) || cookieValue[pos] == SEMI || cookieValue[pos] < 32) {
 			pos++
 		}
 
@@ -462,18 +464,6 @@ func parseCookies(cookieValue string, headerOffset int) []*Param {
 	}
 
 	return params
-}
-
-// mapContentType converts MIME type string to ContentType enum.
-//
-// Parameters:
-//   - mimeType: MIME type string (e.g., "application/json")
-//
-// Returns:
-//   - ContentType enum value
-func mapContentType(mimeType string) ContentType {
-	_, ct := ClassifyMediaType(mimeType, nil)
-	return ct
 }
 
 // StartsWithIgnoreCase checks if string starts with prefix (case-insensitive).

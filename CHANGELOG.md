@@ -39,6 +39,7 @@ All notable changes to this project will be documented in this file.
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
 - `-h` prints at most 10 examples and points to `vigolium man` for the rest.
 - `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.
+- Release binary is about 6 MB smaller.
 
 ### Fixed
 
@@ -46,6 +47,17 @@ All notable changes to this project will be documented in this file.
 - A scan of many hosts no longer queries the stored sessions once per host before it starts.
 - The Wayback Machine is no longer asked again after it refuses a domain with a 403.
 - AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result.
+- A page with certain non-ASCII text in its meta refresh tag no longer crashes discovery, and a panic on one page or target no longer ends the scan.
+- A request cookie with a control character in its name no longer hangs the parser.
+- A small GraphQL introspection reply or a large server-sent event stream can no longer stall a scan.
+- Hosts that time out behind a proxy are now quarantined like any other unresponsive host.
+- Discovery of single-page apps no longer runs out of its script limit on guessed names that return the index page, so it finds more real chunks.
+- A `/metrics` page is reported even when one of its numbers contains `404`.
+- `vigolium import` accepts archives made with `tar czf x.tgz .`.
+- `server` shuts down cleanly when it gets SIGTERM right after it reports ready.
+- The fallback browser download no longer prints progress into `-j` output.
+- `POST /api/db/tables/:table/records` with a `null` body answers 400 instead of 500.
+- `utils.multipart`, `extractToken` and `detectAnomaly` raise a JavaScript error for wrong argument types.
 
 ### Performance
 

@@ -361,8 +361,6 @@ func (m *URLParamsModule) scanWithPrefix(
 		return result, nil
 	}
 
-	result.SecondaryPayload = secondaryPayload
-
 	secondaryBody, err := sendAndValidatePayload(ctx, ip, secondaryPayload, httpClient)
 	if err != nil {
 		return nil, err
@@ -370,8 +368,6 @@ func (m *URLParamsModule) scanWithPrefix(
 	if secondaryBody == nil {
 		return result, nil
 	}
-
-	result.SecondaryResponse = secondaryBody
 
 	// Analyze Phase 2 transforms for each test sequence
 	phase2Transforms := m.transformAnalyzer.AnalyzeSequenceTransforms(

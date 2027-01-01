@@ -24,6 +24,7 @@ import (
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/launcher/flags"
 	"github.com/go-rod/rod/lib/proto"
+	rodutils "github.com/go-rod/rod/lib/utils"
 	"github.com/vigolium/vigolium/internal/scratch"
 	"go.uber.org/zap"
 )
@@ -321,7 +322,7 @@ func (b *Browser) Kill() {
 // cheaper candidate has already failed.
 type browserCandidate struct {
 	label   string
-	resolve func() (string, error) // returns bin path; "" means "let rod auto-download"
+	resolve func() (string, error) // returns bin path
 }
 
 // browserCandidates builds the ordered candidate list for the current host. It
@@ -436,10 +437,25 @@ func buildBrowserCandidates(ctx context.Context, goos, goarch, configPath string
 	//    linux/arm64 build), so if no browser is installed launch() returns an
 	//    "install chromium" hint instead of hanging.
 	if !isLinuxARM64For(goos, goarch) {
-		add("rod auto-download", func() (string, error) { return "", nil })
+		add("rod auto-download", func() (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, browserLaunchTimeout)
+			defer cancel()
+			return rodDownloader(ctx).Get()
+		})
 	}
 
 	return cands
+}
+
+// rodDownloader is rod's own browser download, reporting to the log. Left to
+// itself rod prints its progress to stdout, inside a -j document.
+func rodDownloader(ctx context.Context) *launcher.Browser {
+	d := launcher.NewBrowser()
+	d.Context = ctx
+	d.Logger = rodutils.Log(func(msg ...interface{}) {
+		zap.L().Debug("rod browser download", zap.String("message", strings.TrimSpace(fmt.Sprintln(msg...))))
+	})
+	return d
 }
 
 // isLinuxARM64For reports whether goos/goarch is linux/arm64. Only the automatic

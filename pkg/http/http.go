@@ -2212,6 +2212,7 @@ func (r *Requester) doRequest(ctx context.Context, input *httpmsg.HttpRequestRes
 		} else {
 			resp, err = r.client.Do(req)
 		}
+		err = nameClientTimeout(ctx, err)
 	}
 
 	if err != nil {

@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"strings"
 	"testing"
+
+	"github.com/vigolium/vigolium/pkg/modules/modkit"
 )
 
 func TestQuickRatio(t *testing.T) {
@@ -319,3 +321,7 @@ func TestPayloadPairsAreValid(t *testing.T) {
 		}
 	}
 }
+
+func normalizeForRatio(body, reflect string) string { return modkit.NormalizeForRatio(body, reflect) }
+
+func tokenize(normalized string) (map[string]int, int) { return modkit.Tokenize(normalized) }

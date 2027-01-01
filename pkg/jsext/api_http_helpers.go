@@ -60,10 +60,10 @@ func httpHelperFuncDefs() []JSFuncDef {
 
 						if v := o.Get("field_names"); v != nil && !sobek.IsUndefined(v) {
 							arr := v.ToObject(vm)
-							length := int(arr.Get("length").ToInteger())
+							length := jsArrayLen(arr)
 							fieldNames = make([]string, 0, length)
 							for i := range length {
-								fieldNames = append(fieldNames, arr.Get(fmt.Sprintf("%d", i)).String())
+								fieldNames = append(fieldNames, jsArrayItem(arr, i).String())
 							}
 						}
 
@@ -467,10 +467,10 @@ func httpHelperFuncDefs() []JSFuncDef {
 						}
 						if v := o.Get("retry_on"); v != nil && !sobek.IsUndefined(v) {
 							arr := v.ToObject(vm)
-							length := int(arr.Get("length").ToInteger())
+							length := jsArrayLen(arr)
 							retryOn = make(map[int]bool, length)
 							for i := range length {
-								code := int(arr.Get(fmt.Sprintf("%d", i)).ToInteger())
+								code := int(jsArrayItem(arr, i).ToInteger())
 								retryOn[code] = true
 							}
 						}

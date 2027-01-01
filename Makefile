@@ -1,4 +1,4 @@
-.PHONY: build build-full build-prof build-embedded build-all snapshot public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-agent test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs release-verify release-sign bump-version npm-build npm-pack npm-publish
+.PHONY: build build-full build-prof build-embedded build-all snapshot public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race fuzz test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs release-verify release-sign bump-version npm-build npm-pack npm-publish
 # Phony targets defined in their own sections below (declared here so a stray
 # same-named file can never shadow them).
 .PHONY: all build-linux build-darwin build-windows deps-chrome-cft sync-platform sync-skills \
@@ -11,7 +11,6 @@
 GOCMD=go
 GOBUILD=$(GOCMD) build
 GOTEST=$(GOCMD) test
-GOGET=$(GOCMD) get
 GOFMT=$(GOCMD) fmt
 GOMOD=$(GOCMD) mod
 GORUN=$(GOCMD) run
@@ -37,7 +36,7 @@ COVERAGE_MIN ?= 45
 # (server/agent REST handlers + the hermetic scan-runner orchestration tests)
 # run without Docker, so they're safe to fold into a CI-friendly report.
 # Override to widen/narrow the e2e contribution.
-COVERAGE_E2E_RUN ?= TestAPI_|TestAgentAPI_|TestScanRunnerHermetic
+COVERAGE_E2E_RUN ?= TestAPI_|TestScanRunnerHermetic
 
 # Console output prefix (cyan color)
 PREFIX=\033[36m[*]\033[0m
@@ -72,6 +71,15 @@ LDFLAGS_STAMP=-X $(CLI_PKG).Version=$(VERSION)$(VERSION_SUFFIX) -X $(CLI_PKG).Co
 LDFLAGS_INNER=-s -w $(LDFLAGS_STAMP)
 LDFLAGS=-ldflags "$(LDFLAGS_INNER)"
 
+# Build tags for every vigolium binary; .goreleaser.yaml and the go build steps
+# in ci.yml repeat them. nomsgpack leaves out gin's MessagePack codec (6 MB):
+# vigolium never serves HTTP with gin, which only comes along with a logger that
+# nuclei's IKE library imports.
+SLIM_TAGS=nomsgpack
+# Per-target extra tags (see build-full and build-embedded).
+GO_TAGS ?=
+BUILD_TAGS=-tags "$(strip $(SLIM_TAGS) $(GO_TAGS))"
+
 # R2 CDN prefix for `make public-release` — public/stable release uploads. Served
 # at cdn.vigolium.com/vigolium-release/ via build/scripts/install.sh.
 R2_PUBLIC_PREFIX=vigolium-release
@@ -90,7 +98,6 @@ all: build
 # Build main binary and install to GOBIN. vigolium-audit is not embedded: the
 # binary downloads the helper pinned in pkg/audit/bin/pins_gen.go from npm on
 # the first audit run. GO_TAGS adds build tags (set per target below).
-GO_TAGS ?=
 build:
 	@if [ -z "$$(ls $(JSTANGLE_RES_DST_DIR)/ 2>/dev/null)" ]; then \
 		echo "$(PREFIX) First build on this machine — jstangle binaries not found, running 'make deps' to prepare dependencies..."; \
@@ -99,7 +106,7 @@ build:
 	@$(MAKE) --no-print-directory pack-jstangle-host
 	@echo "$(PREFIX) Building $(BINARY_NAME)$(if $(GO_TAGS), (tags: $(GO_TAGS)))..."
 	@mkdir -p $(BINARY_DIR)
-	$(GOBUILD) $(LDFLAGS) $(if $(GO_TAGS),-tags "$(GO_TAGS)") -o $(BINARY_DIR)/$(BINARY_NAME) ./cmd/vigolium
+	$(GOBUILD) $(LDFLAGS) $(BUILD_TAGS) -o $(BINARY_DIR)/$(BINARY_NAME) ./cmd/vigolium
 	@echo "$(PREFIX) Installing $(BINARY_NAME) to $(GOPATH_BIN)..."
 	@mkdir -p $(GOPATH_BIN)
 	@rm -f $(GOPATH_BIN)/$(BINARY_NAME)
@@ -128,7 +135,7 @@ build-prof: VERSION_SUFFIX=-prof
 build-prof: pack-jstangle-host
 	@echo "$(PREFIX) Building $(BINARY_NAME)-prof (symbols retained, not installed)..."
 	@mkdir -p $(BINARY_DIR)
-	$(GOBUILD) -ldflags "$(LDFLAGS_STAMP)" -o $(BINARY_DIR)/$(BINARY_NAME)-prof ./cmd/vigolium
+	$(GOBUILD) -ldflags "$(LDFLAGS_STAMP)" $(BUILD_TAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-prof ./cmd/vigolium
 	@echo "$(PREFIX) Profiling binary: $(BINARY_DIR)/$(BINARY_NAME)-prof"
 
 # Build for multiple platforms
@@ -136,16 +143,16 @@ build-all: build build-linux build-darwin build-windows
 
 build-linux:
 	@echo "$(PREFIX) Building for Linux..."
-	GOOS=linux GOARCH=amd64 $(GOBUILD) $(LDFLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/vigolium
+	GOOS=linux GOARCH=amd64 $(GOBUILD) $(LDFLAGS) $(BUILD_TAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/vigolium
 
 build-darwin:
 	@echo "$(PREFIX) Building for macOS..."
-	GOOS=darwin GOARCH=amd64 $(GOBUILD) $(LDFLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-darwin-amd64 ./cmd/vigolium
-	GOOS=darwin GOARCH=arm64 $(GOBUILD) $(LDFLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-darwin-arm64 ./cmd/vigolium
+	GOOS=darwin GOARCH=amd64 $(GOBUILD) $(LDFLAGS) $(BUILD_TAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-darwin-amd64 ./cmd/vigolium
+	GOOS=darwin GOARCH=arm64 $(GOBUILD) $(LDFLAGS) $(BUILD_TAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-darwin-arm64 ./cmd/vigolium
 
 build-windows:
 	@echo "$(PREFIX) Building for Windows..."
-	GOOS=windows GOARCH=amd64 $(GOBUILD) $(LDFLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-windows-amd64.exe ./cmd/vigolium
+	GOOS=windows GOARCH=amd64 $(GOBUILD) $(LDFLAGS) $(BUILD_TAGS) -o $(BINARY_DIR)/$(BINARY_NAME)-windows-amd64.exe ./cmd/vigolium
 
 # Install gotestsum (idempotent - silent if already installed)
 install-gotestsum:
@@ -169,6 +176,22 @@ test: install-gotestsum ensure-jstangle
 test-race: install-gotestsum ensure-jstangle
 	@echo "$(PREFIX) Running tests with race detector..."
 	$(TESTCMD) $(TESTFLAGS) -race -timeout 30m $$(go list ./... | grep -Ev '$(GOLIST_EXCLUDE)')
+
+# Run every native fuzz target for FUZZTIME each, one at a time. FUZZPKG narrows
+# the packages, e.g. make fuzz FUZZTIME=5m FUZZPKG=./pkg/httpmsg/...
+# Go saves a crasher under the package's testdata/fuzz/, where `go test` replays it.
+FUZZTIME ?= 30s
+FUZZPKG ?= ./pkg/... ./internal/...
+FUZZPARALLEL ?= 2
+fuzz: ensure-jstangle
+	@failed=0; \
+	for dir in $$(go list -f '{{.Dir}}' $(FUZZPKG)); do \
+		for name in $$(cat "$$dir"/*_test.go 2>/dev/null | sed -n 's/^func \(Fuzz[A-Za-z0-9_]*\)(f \*testing\.F).*/\1/p'); do \
+			echo "$(PREFIX) $$name ($$dir)"; \
+			go test -run '^$$' -fuzz "^$$name\$$" -fuzztime $(FUZZTIME) -parallel $(FUZZPARALLEL) "$$dir" || failed=1; \
+		done; \
+	done; \
+	exit $$failed
 
 # Run unit tests (excludes integration, e2e; see GOLIST_EXCLUDE for what's filtered)
 test-unit: install-gotestsum ensure-jstangle
@@ -219,11 +242,6 @@ test-e2e: install-gotestsum
 test-e2e-api: install-gotestsum
 	@echo "$(PREFIX) Running API E2E tests..."
 	$(TESTCMD) $(TESTFLAGS) -tags=e2e -run TestAPI_ ./test/e2e/...
-
-# Run Agent API E2E tests only (agent endpoint tests, no Docker needed)
-test-e2e-agent: install-gotestsum
-	@echo "$(PREFIX) Running Agent API E2E tests..."
-	$(TESTCMD) $(TESTFLAGS) -tags=e2e -run TestAgentAPI_ ./test/e2e/...
 
 # Run the REST scan-trigger E2E tests: boot the API server in-process and drive a
 # native scan AND an agentic (autopilot/swarm) scan entirely through the REST API
@@ -523,13 +541,21 @@ test-coverage-check: install-gotestsum ensure-jstangle
 # denominators: per-package unit is over packages-with-tests; whole-tree combined
 # is over every package (the e2e leg's untested-package blocks are in the base).
 # `set -e` makes any failing leg or merge abort the target (no silent stale report).
+# COVERAGE_UNIT_PROFILE=<file> reuses a profile that a unit run already wrote
+# (CI passes the unit job's) instead of running the unit leg again.
+COVERAGE_UNIT_PROFILE ?=
 coverage-combined: install-gotestsum ensure-jstangle
 	@echo "$(PREFIX) Combined coverage (unit + no-Docker e2e; report only, not gated)..."
 	@set -e; \
 	pkgs=$$($(GOCMD) list ./... | grep -Ev '$(GOLIST_EXCLUDE)'); \
 	cpkg=$$(echo "$$pkgs" | paste -sd, -); \
-	echo "$(PREFIX)   unit leg (per-package -short)..."; \
-	$(GOCMD) test -short -coverprofile=coverage-unit.out $$pkgs > /dev/null; \
+	if [ -n "$(COVERAGE_UNIT_PROFILE)" ]; then \
+		echo "$(PREFIX)   unit leg: reusing $(COVERAGE_UNIT_PROFILE)"; \
+		cp "$(COVERAGE_UNIT_PROFILE)" coverage-unit.out; \
+	else \
+		echo "$(PREFIX)   unit leg (per-package -short)..."; \
+		$(GOCMD) test -short -coverprofile=coverage-unit.out $$pkgs > /dev/null; \
+	fi; \
 	echo "$(PREFIX)   no-Docker e2e leg (-coverpkg across the tree)..."; \
 	errlog=$$(mktemp); \
 	if ! $(GOCMD) test -tags=e2e -coverpkg="$$cpkg" -coverprofile=coverage-e2e.out -run '$(COVERAGE_E2E_RUN)' ./test/e2e/ >/dev/null 2>"$$errlog"; then \
@@ -802,7 +828,6 @@ JSTANGLE_SRC_DIR=platform/jstangle/bin
 JSTANGLE_DST_DIR=internal/resources/deparos/jstangle
 
 # jstangle embedded resources (internal/resources)
-JSTANGLE_RES_SRC_DIR=platform/jstangle/bin
 JSTANGLE_RES_DST_DIR=internal/resources/deparos/jstangle
 JSTANGLE_RES_BINS=jstangle-darwin-amd64 jstangle-darwin-arm64 jstangle-linux-amd64 jstangle-linux-arm64 jstangle-windows-amd64.exe
 JSTANGLE_RES_TARGETS=darwin-amd64 darwin-arm64 linux-amd64 linux-arm64 windows-amd64
@@ -1457,7 +1482,7 @@ public-release: test-unit prepare-public-scripts audit-npm-verify ensure-jstangl
 		echo "$(PREFIX)   -> $${GOOS}/$${GOARCH}"; \
 		mkdir -p $${stage_dir}; \
 		GOOS=$${GOOS} GOARCH=$${GOARCH} CGO_ENABLED=0 \
-			$(GOBUILD) $(LDFLAGS) \
+			$(GOBUILD) $(LDFLAGS) $(BUILD_TAGS) \
 			-o $${stage_dir}/$${bin_name} ./cmd/vigolium \
 			|| exit 1; \
 		cp LICENSE THIRD_PARTY_NOTICES.md $${stage_dir}/ || exit 1; \
@@ -1765,13 +1790,13 @@ help:
 	@echo "\033[33m  TEST\033[0m"
 	@echo "    make test             Run all tests"
 	@echo "    make test-race        Run all tests with race detector"
+	@echo "    make fuzz             Run the native fuzz targets (FUZZTIME=30s each; FUZZPKG narrows them)"
 	@echo "    make test-unit        Run unit tests (fast, no external deps)"
 	@echo "    make test-integration Run integration tests (XSS gym benchmark)"
 	@echo "    make test-browser-conformance  Browser crawler integration contracts (needs a local Chrome/Chromium)"
 	@echo "    make test-benchmark   Run benchmark tests (alias for test-integration)"
 	@echo "    make test-e2e         Run E2E tests (requires Docker)"
 	@echo "    make test-e2e-api     Run API E2E tests only (server endpoints)"
-	@echo "    make test-e2e-agent   Run Agent API E2E tests only (agent endpoints)"
 	@echo "    make test-e2e-rest-scan  Native + agentic scan driven through the REST API (hermetic, no Docker/LLM)"
 	@echo "    make test-e2e-postgres  Run PostgreSQL E2E tests (requires make postgres-up)"
 	@echo "    make test-pg-full     Full PG validation cycle: e2e + canary (auto up/down)"

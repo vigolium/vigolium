@@ -495,6 +495,9 @@ func extractTarStream(tr *tar.Reader, destDir string) error {
 		}
 
 		fPath := filepath.Join(destDir, hdr.Name)
+		if fPath == filepath.Clean(destDir) {
+			continue // "./", the destination itself: an archive made of "."
+		}
 		if !strings.HasPrefix(fPath, filepath.Clean(destDir)+string(os.PathSeparator)) {
 			return fmt.Errorf("illegal file path in archive: %s", hdr.Name)
 		}
@@ -532,6 +535,9 @@ func extractZip(archivePath, destDir string) error {
 	cleanDest := filepath.Clean(destDir) + string(os.PathSeparator)
 	for _, f := range r.File {
 		fPath := filepath.Join(destDir, f.Name)
+		if fPath == filepath.Clean(destDir) {
+			continue
+		}
 		if !strings.HasPrefix(fPath, cleanDest) {
 			return fmt.Errorf("illegal file path in archive: %s", f.Name)
 		}

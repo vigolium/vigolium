@@ -23,16 +23,6 @@ type Config struct {
 	Cleanup bool
 }
 
-// New creates a new URL tracker with default temp storage.
-// namespace should be unique per tracker instance (e.g., "directories", "files").
-func New(namespace string) *URLTracker {
-	ds, _ := dedup.NewDiskSet(&dedup.Config{
-		Namespace: namespace,
-		Cleanup:   true,
-	})
-	return &URLTracker{ds: ds}
-}
-
 // NewWithConfig creates a URL tracker with explicit configuration.
 func NewWithConfig(cfg *Config) (*URLTracker, error) {
 	if cfg == nil {
@@ -49,16 +39,6 @@ func NewWithConfig(cfg *Config) (*URLTracker, error) {
 	}
 
 	return &URLTracker{ds: ds}, nil
-}
-
-// HasBeenSeen returns true if URL has already been tracked.
-func (t *URLTracker) HasBeenSeen(url string) bool {
-	return t.ds.Contains(url)
-}
-
-// MarkSeen marks a URL as seen.
-func (t *URLTracker) MarkSeen(url string) {
-	t.ds.IsSeen(url)
 }
 
 // MarkSeenIfNew marks a URL as seen and returns true if newly added.

@@ -331,7 +331,7 @@ func (x *expander) shutdown() {
 func (c *PayloadCoordinator) runInlineWorker(ctx context.Context) {
 	for task := range c.inlineChan {
 		if ctx.Err() == nil {
-			c.executeInlineTask(ctx, task)
+			guard("inline task", task.Description(), func() { c.executeInlineTask(ctx, task) })
 		}
 		c.metrics.InlineInFlight.Add(-1)
 	}

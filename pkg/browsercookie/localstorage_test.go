@@ -362,3 +362,17 @@ func TestReadLocalStorageMarksPartitionedOriginsAndKeepsThemOutOfPlaywright(t *t
 		t.Errorf("storageState carried the wrong entry: %+v", got[0])
 	}
 }
+
+// parseLocalStorageKey splits a value key into its storage key and decoded
+// entry name. In a loop prefer splitLocalStorageKey: this decodes the name
+// whether or not the caller keeps the row.
+func parseLocalStorageKey(key []byte) (storageKey, name string, ok bool) {
+	storageKey, nameBytes, ok := splitLocalStorageKey(key)
+	if !ok {
+		return "", "", false
+	}
+	if name = decodeDOMStorageString(nameBytes); name == "" {
+		return "", "", false
+	}
+	return storageKey, name, true
+}

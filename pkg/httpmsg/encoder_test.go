@@ -29,34 +29,6 @@ func TestURLEncoderStandalone(t *testing.T) {
 	}
 }
 
-// TestURLEncoderExtendedStandalone tests extended URL encoder in isolation
-func TestURLEncoderExtendedStandalone(t *testing.T) {
-	encoder := NewURLEncoderExtended()
-
-	// Set a character mapping: replace 'a' with "XXX"
-	encoder.SetCharMapping('a', []byte("XXX"))
-
-	input := []byte("bar")
-	offsets := []int{0, 0}
-	result := encoder.Encode(input, offsets)
-	expected := "bXXXr"
-
-	if string(result) != expected {
-		t.Errorf("Extended URL encoding failed: got %q, expected %q", string(result), expected)
-	}
-
-	// Test that special chars are still encoded
-	input = []byte("a=b")
-	offsets = []int{0, 0}
-	result = encoder.Encode(input, offsets)
-	// 'a' -> "XXX", '=' -> "%3D", 'b' -> "b"
-	expected = "XXX%3Db"
-
-	if string(result) != expected {
-		t.Errorf("Extended URL encoding with special chars: got %q, expected %q", string(result), expected)
-	}
-}
-
 // TestBase64EncoderStandalone tests Base64 encoder in isolation
 func TestBase64EncoderStandalone(t *testing.T) {
 	encoder := NewBase64Encoder()
@@ -88,32 +60,6 @@ func TestBase64EncoderStandalone(t *testing.T) {
 	}
 }
 
-// TestGzipEncoderStandalone tests Gzip encoder in isolation
-func TestGzipEncoderStandalone(t *testing.T) {
-	encoder := NewGzipEncoder()
-
-	// Test compression
-	input := []byte("hello world hello world hello world")
-	offsets := []int{0, 0}
-	compressed := encoder.Encode(input, offsets)
-
-	// Compressed should be different from input
-	if bytes.Equal(compressed, input) {
-		t.Errorf("Gzip compression did not change the data")
-	}
-
-	// Test decompression
-	decompressed := encoder.Decode(compressed)
-	if string(decompressed) != string(input) {
-		t.Errorf("Gzip decompression failed: got %q, expected %q", string(decompressed), string(input))
-	}
-
-	// Verify offsets are reset
-	if offsets[0] != 0 || offsets[1] != len(compressed) {
-		t.Errorf("Gzip offset tracking failed: got [%d, %d], expected [0, %d]", offsets[0], offsets[1], len(compressed))
-	}
-}
-
 // TestAllEncodersRoundTrip tests that all encoders can round-trip data
 func TestAllEncodersRoundTrip(t *testing.T) {
 	testData := []byte("The quick brown fox jumps over the lazy dog")
@@ -126,9 +72,7 @@ func TestAllEncodersRoundTrip(t *testing.T) {
 		}
 	}{
 		{"URLEncoder", NewURLEncoder()},
-		{"URLEncoderExtended", NewURLEncoderExtended()},
 		{"Base64Encoder", NewBase64Encoder()},
-		{"GzipEncoder", NewGzipEncoder()},
 	}
 
 	for _, enc := range encoders {
@@ -199,42 +143,6 @@ func TestURLEncoderAllowedChars(t *testing.T) {
 	}
 }
 
-// TestBase64MIMEMode tests MIME mode with line breaks
-func TestBase64MIMEMode(t *testing.T) {
-	encoder := NewBase64MIMEEncoder()
-
-	// Create long input that will trigger line breaks
-	input := bytes.Repeat([]byte("a"), 100)
-	offsets := []int{0, 0}
-	result := encoder.Encode(input, offsets)
-
-	// MIME mode should have line breaks for long input
-	if len(result) > 76 && !bytes.Contains(result, []byte("\n")) {
-		t.Errorf("MIME encoding should contain line breaks for long input")
-	}
-
-	// Should still decode correctly
-	decoded := encoder.Decode(result)
-	if !bytes.Equal(decoded, input) {
-		t.Errorf("MIME decoding failed")
-	}
-}
-
-// TestGzipConvenienceFunctions tests the standalone compress/decompress functions
-func TestGzipConvenienceFunctions(t *testing.T) {
-	input := []byte("test data for compression")
-
-	compressed := CompressBytes(input)
-	if bytes.Equal(compressed, input) {
-		t.Errorf("CompressBytes did not compress the data")
-	}
-
-	decompressed := DecompressBytes(compressed)
-	if !bytes.Equal(decompressed, input) {
-		t.Errorf("DecompressBytes failed: got %q, expected %q", string(decompressed), string(input))
-	}
-}
-
 // TestEncoderNilHandling tests nil input handling across all encoders
 func TestEncoderNilHandling(t *testing.T) {
 	t.Run("URLEncoder", func(t *testing.T) {
@@ -250,34 +158,8 @@ func TestEncoderNilHandling(t *testing.T) {
 		}
 	})
 
-	t.Run("URLEncoderExtended", func(t *testing.T) {
-		encoder := NewURLEncoderExtended()
-		offsets := []int{0, 0}
-		result := encoder.Encode(nil, offsets)
-		if result != nil {
-			t.Errorf("Encode(nil) should return nil")
-		}
-		result = encoder.Decode(nil)
-		if result != nil {
-			t.Errorf("Decode(nil) should return nil")
-		}
-	})
-
 	t.Run("Base64Encoder", func(t *testing.T) {
 		encoder := NewBase64Encoder()
-		offsets := []int{0, 0}
-		result := encoder.Encode(nil, offsets)
-		if result != nil {
-			t.Errorf("Encode(nil) should return nil")
-		}
-		result = encoder.Decode(nil)
-		if result != nil {
-			t.Errorf("Decode(nil) should return nil")
-		}
-	})
-
-	t.Run("GzipEncoder", func(t *testing.T) {
-		encoder := NewGzipEncoder()
 		offsets := []int{0, 0}
 		result := encoder.Encode(nil, offsets)
 		if result != nil {

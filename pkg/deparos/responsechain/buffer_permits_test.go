@@ -47,7 +47,7 @@ func availablePermits(t *testing.T) int {
 			break
 		}
 		held = append(held, buf)
-		if len(held) > int(GetPoolSize())+1 {
+		if len(held) > int(bufPool.Size())+1 {
 			t.Fatalf("drained more buffers (%d) than the pool's capacity", len(held))
 		}
 	}

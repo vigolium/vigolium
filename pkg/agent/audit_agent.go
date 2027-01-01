@@ -1012,13 +1012,6 @@ func (r *AuditAgenticScanner) processStartedAt() time.Time {
 	return r.ProcessStartedAt()
 }
 
-// Harness returns the harness spec the runner was configured with. Lets
-// callers label output and tag findings without re-reading config or
-// hard-coding harness names like "piolium" / "audit".
-func (r *AuditAgenticScanner) Harness() HarnessSpec {
-	return r.cfg.Harness
-}
-
 // CostSummary returns the priced token summary for this audit run. The
 // zero value is returned when the run is still active, used an
 // unsupported backend, or the backend transcript could not be parsed.

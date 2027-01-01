@@ -224,5 +224,3 @@ var AllFingerprintAttributes = []Type{
 	BUTTON_SUBMIT_LABELS,
 	NON_HIDDEN_FORM_INPUT_TYPES,
 }
-
-var TotalFingerprintAttributes = len(AllFingerprintAttributes)

@@ -58,7 +58,7 @@ func (*runModuleTool) Schema() map[string]any {
 			"modules": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Module ids or substring patterns (e.g. ['xss-reflected','sqli']). At least one of modules/tags is required.",
+				"description": "Module ids or substring patterns (e.g. ['xss-light','sqli']). At least one of modules/tags is required.",
 			},
 			"tags": map[string]any{
 				"type":        "array",

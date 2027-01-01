@@ -2,31 +2,11 @@ package htmlutils
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
 
 	"github.com/andybalholm/cascadia"
 	"golang.org/x/net/html"
 )
-
-// https://github.com/antchfx/htmlquery
-var (
-	rxPunctuation      = regexp.MustCompile(`\s+([.?!,;])\s*(\S*)`)
-	rxTempNewline      = regexp.MustCompile(`\s*\|\\/\|\s*`)
-	rxDisplayNone      = regexp.MustCompile(`(?i)display:\s*none`)
-	rxVisibilityHidden = regexp.MustCompile(`(?i)visibility:\s*(:?hidden|collapse)`)
-)
-
-// QuerySelectorAll returns array of document's elements that match
-// the specified group of selectors.
-func QuerySelectorAll(doc *html.Node, selectors string) []*html.Node {
-	matcher, err := cascadia.ParseGroup(selectors)
-	if err != nil {
-		return nil
-	}
-
-	return cascadia.QueryAll(doc, matcher)
-}
 
 // QuerySelector returns the first document's element that match
 // the specified group of selectors.
@@ -73,53 +53,6 @@ func GetElementByID(doc *html.Node, id string) *html.Node {
 	return nil
 }
 
-// GetElementsByClassName returns an array of all child elements which
-// have all of the given class name(s).
-func GetElementsByClassName(doc *html.Node, classNames string) []*html.Node {
-	// Convert class name to map
-	classes := map[string]struct{}{}
-	for _, class := range strings.Fields(classNames) {
-		classes[class] = struct{}{}
-	}
-
-	nClasses := len(classes)
-	if nClasses == 0 {
-		return nil
-	}
-
-	// Create finder method
-	var results []*html.Node
-	var finder func(*html.Node)
-	var allClassExist = func(node *html.Node) bool {
-		matchCount := 0
-		nodeClasses := GetAttribute(node, "class")
-		for _, nodeClass := range strings.Fields(nodeClasses) {
-			if _, exist := classes[nodeClass]; exist {
-				matchCount++
-			}
-		}
-
-		return matchCount == nClasses
-	}
-
-	finder = func(node *html.Node) {
-		if node.Type == html.ElementNode && allClassExist(node) {
-			results = append(results, node)
-		}
-
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			finder(child)
-		}
-	}
-
-	// Check all nodes
-	for child := doc.FirstChild; child != nil; child = child.NextSibling {
-		finder(child)
-	}
-
-	return results
-}
-
 // GetElementsByTagName returns a collection of all elements in the document with
 // the specified tag name, as an array of Node object.
 // The special tag "*" will represents all elements.
@@ -137,26 +70,6 @@ func GetElementsByTagName(doc *html.Node, tagName string) []*html.Node {
 		}
 	}
 
-	for child := doc.FirstChild; child != nil; child = child.NextSibling {
-		finder(child)
-	}
-
-	return results
-}
-
-func GetElementsByElementNode(doc *html.Node, nodeType html.NodeType) []*html.Node {
-	var results []*html.Node
-	var finder func(*html.Node)
-
-	finder = func(node *html.Node) {
-		if node.Type == nodeType {
-			results = append(results, node)
-		}
-
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			finder(child)
-		}
-	}
 	for child := doc.FirstChild; child != nil; child = child.NextSibling {
 		finder(child)
 	}
@@ -279,52 +192,6 @@ func TextContent(node *html.Node) string {
 	return buffer.String()
 }
 
-// InnerText in JS used to capture text from an element while excluding text from hidden
-// children. A child is hidden if it's computed width is 0, whether because its CSS (e.g
-// `display: none`, `visibility: hidden`, etc), or if the child has `hidden` attribute.
-// Since we can't compute stylesheet, we only look at `hidden` attribute and inline style.
-//
-// Besides excluding text from hidden children, difference between this function and
-// `TextContent` is the latter will skip <br> tag while this function will preserve
-// <br> as newline.
-func InnerText(node *html.Node) string {
-	var buffer bytes.Buffer
-	var finder func(*html.Node)
-
-	finder = func(n *html.Node) {
-		switch n.Type {
-		case html.TextNode:
-			buffer.WriteString(" " + n.Data + " ")
-
-		case html.ElementNode:
-			if n.Data == "br" {
-				buffer.WriteString(`|\/|`)
-				return
-			}
-
-			if HasAttribute(n, "hidden") {
-				return
-			}
-
-			styleAttr := GetAttribute(n, "style")
-			if rxDisplayNone.MatchString(styleAttr) || rxVisibilityHidden.MatchString(styleAttr) {
-				return
-			}
-		}
-
-		for child := n.FirstChild; child != nil; child = child.NextSibling {
-			finder(child)
-		}
-	}
-
-	finder(node)
-	text := buffer.String()
-	text = strings.Join(strings.Fields(text), " ")
-	text = rxPunctuation.ReplaceAllString(text, "$1 $2")
-	text = rxTempNewline.ReplaceAllString(text, "\n")
-	return text
-}
-
 // OuterHTML returns an HTML serialization of the element and its descendants.
 // The returned HTML value is escaped.
 func OuterHTML(node *html.Node) string {
@@ -341,30 +208,6 @@ func OuterHTML(node *html.Node) string {
 	return buffer.String()
 }
 
-// InnerHTML returns the HTML content (inner HTML) of an element.
-// The returned HTML value is escaped.
-func InnerHTML(node *html.Node) string {
-	var err error
-	var buffer bytes.Buffer
-
-	if node == nil {
-		return ""
-	}
-
-	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		err = html.Render(&buffer, child)
-		if err != nil {
-			return ""
-		}
-	}
-
-	return strings.TrimSpace(buffer.String())
-}
-
-// func GetNodeTagName(node *html.Node) string {
-//
-// }
-
 // DocumentElement returns the Element that is the root element
 // of the document. Since we are working with HTML document,
 // the root will be <html> element for HTML documents).
@@ -373,22 +216,6 @@ func DocumentElement(doc *html.Node) *html.Node {
 		return nodes[0]
 	}
 	return nil
-}
-
-// ID returns the value of the id attribute of the specified element.
-func ID(node *html.Node) string {
-	id := GetAttribute(node, "id")
-	id = strings.TrimSpace(id)
-	return id
-}
-
-// ClassName returns the value of the class attribute of
-// the specified element.
-func ClassName(node *html.Node) string {
-	className := GetAttribute(node, "class")
-	className = strings.TrimSpace(className)
-	className = strings.Join(strings.Fields(className), " ")
-	return className
 }
 
 // Children returns an HTMLCollection of the direct child elements of Node.
@@ -405,15 +232,6 @@ func Children(node *html.Node) []*html.Node {
 	}
 
 	return children
-}
-
-// ChildNodes returns list of a node's direct children.
-func ChildNodes(node *html.Node) []*html.Node {
-	var childNodes []*html.Node
-	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		childNodes = append(childNodes, child)
-	}
-	return childNodes
 }
 
 // FirstElementChild returns the object's first child Element,
@@ -529,16 +347,6 @@ func Clone(src *html.Node, deep bool) *html.Node {
 	}
 
 	return clone
-}
-
-// GetAllNodesWithTag is wrapper for GetElementsByTagName()
-// which allow to get several tags at once.
-func GetAllNodesWithTag(node *html.Node, tagNames ...string) []*html.Node {
-	var result []*html.Node
-	for i := 0; i < len(tagNames); i++ {
-		result = append(result, GetElementsByTagName(node, tagNames[i])...)
-	}
-	return result
 }
 
 // ForEachNode iterates over a NodeList and runs fn on each node.

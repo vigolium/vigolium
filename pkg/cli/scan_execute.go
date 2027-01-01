@@ -293,7 +293,7 @@ func runNativeScanLifecycle(p nativeScanPass) (err error) {
 	}()
 	// Persisted (non-stateless) --format jsonl emits the same scan-scoped
 	// unified envelope post-scan instead of StandardWriter's live nuclei stream
-	// (suppressed via DeferredJSONLExport). No-ops for stateless and CI runs.
+	// (suppressed via DeferredJSONLExport). No-op for stateless runs.
 	defer func() {
 		if skipDeferredJSONLExport(err, opts.Stateless, statelessOutputPath) {
 			return

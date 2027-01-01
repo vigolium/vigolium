@@ -110,6 +110,9 @@ func ExtractTarGz(archivePath, destDir string, stripTopDir bool) (int, error) {
 			name = name[i+1:]
 		}
 		fPath := filepath.Join(destDir, filepath.FromSlash(name))
+		if fPath+string(os.PathSeparator) == cleanDest {
+			continue // "./", the destination itself: an archive made of "."
+		}
 		if !strings.HasPrefix(fPath, cleanDest) {
 			return files, fmt.Errorf("illegal file path in archive: %s", hdr.Name)
 		}
@@ -149,6 +152,9 @@ func extractZipInto(archivePath, destDir string) error {
 	cleanDest := filepath.Clean(destDir) + string(os.PathSeparator)
 	for _, zf := range zr.File {
 		fPath := filepath.Join(destDir, zf.Name)
+		if fPath+string(os.PathSeparator) == cleanDest {
+			continue
+		}
 		if !strings.HasPrefix(fPath, cleanDest) {
 			return fmt.Errorf("illegal file path in archive: %s", zf.Name)
 		}

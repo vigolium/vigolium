@@ -88,29 +88,6 @@ func ExampleParseMultipartBody_multipleFields() {
 	// message: Hello World
 }
 
-// ExampleParseMultipartRequest demonstrates automatic boundary extraction.
-func ExampleParseMultipartRequest() {
-	request := []byte(
-		"POST /api/data HTTP/1.1\r\n" +
-			"Host: example.com\r\n" +
-			"Content-Type: multipart/form-data; boundary=----WebKitFormBoundary\r\n\r\n" +
-			"------WebKitFormBoundary\r\n" +
-			"Content-Disposition: form-data; name=\"field\"\r\n\r\n" +
-			"value\r\n" +
-			"------WebKitFormBoundary--")
-
-	params, err := httpmsg.ParseMultipartRequest(request)
-	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		return
-	}
-
-	for _, param := range params {
-		fmt.Printf("%s=%s\n", param.Name(), param.Value())
-	}
-	// Output: field=value
-}
-
 // ExampleParseMultipartBody_withMetadata demonstrates accessing metadata.
 func ExampleParseMultipartBody_withMetadata() {
 	boundary := "----WebKitFormBoundary"

@@ -113,8 +113,3 @@ func (e *Engine) RankAndSort(records []*ResponseRecord) error {
 
 	return nil
 }
-
-// GetAttributeTypes returns the attribute types this engine uses.
-func (e *Engine) GetAttributeTypes() []Type {
-	return e.attributeTypes
-}

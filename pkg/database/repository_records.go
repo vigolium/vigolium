@@ -1127,53 +1127,6 @@ func (r *Repository) UpdateRecordAnnotations(ctx context.Context, uuid string, r
 	return nil
 }
 
-// OverwriteRecordResponseBody replaces the stored raw response of the record
-// with the given UUID and recomputes its derived fields (response_hash,
-// response_norm_hash, response_words, response_content_length), keeping them
-// consistent with dedup/resume/fingerprinting that key off those columns.
-//
-// rawResponse must be a complete HTTP response (status line + headers + body).
-// Used by the passive js-beautify module to overwrite a minified JS body with
-// its beautified form in place. The derivation is deriveResponseColumns, as at
-// ingest, so a rewritten record hashes identically to one ingested with the new body.
-// (Distinct from UpdateRecordResponse, which is the replay feature's full
-// response-field swap.)
-func (r *Repository) OverwriteRecordResponseBody(ctx context.Context, uuid string, rawResponse []byte) error {
-	if uuid == "" || len(rawResponse) == 0 {
-		return fmt.Errorf("OverwriteRecordResponseBody: empty uuid or response")
-	}
-
-	// Path + URL are needed for the reflected-URL-robust normalized body hash.
-	recs, err := r.getRecordsByUUIDs(ctx, []string{uuid}, "uuid", "path", "url")
-	if err != nil {
-		return fmt.Errorf("OverwriteRecordResponseBody: load record: %w", err)
-	}
-	if len(recs) == 0 {
-		return fmt.Errorf("OverwriteRecordResponseBody: no record found with uuid %s", uuid)
-	}
-	rec := recs[0]
-
-	// No content type: response_title is not one of the columns this rewrites.
-	cols := deriveResponseColumns(httpmsg.NewHttpResponse(rawResponse), "", rec.Path, rec.URL)
-
-	result, err := r.db.NewUpdate().
-		Model((*HTTPRecord)(nil)).
-		Where("uuid = ?", uuid).
-		Set("raw_response = ?", rawResponse).
-		Set("response_hash = ?", cols.Hash).
-		Set("response_norm_hash = ?", cols.NormHash).
-		Set("response_words = ?", cols.Words).
-		Set("response_content_length = ?", cols.ContentLength).
-		Exec(ctx)
-	if err != nil {
-		return fmt.Errorf("OverwriteRecordResponseBody: update failed: %w", err)
-	}
-	if rows, _ := result.RowsAffected(); rows == 0 {
-		return fmt.Errorf("OverwriteRecordResponseBody: no record found with uuid %s", uuid)
-	}
-	return nil
-}
-
 // HasRecordsFromSources reports whether projectUUID holds any record whose
 // source is one of sources (an index probe on (project_uuid, source)).
 func (r *Repository) HasRecordsFromSources(ctx context.Context, projectUUID string, sources []string) (bool, error) {

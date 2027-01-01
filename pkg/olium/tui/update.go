@@ -360,9 +360,8 @@ func (m *Model) handleTextDelta(delta string) tea.Cmd {
 
 // feedFence consumes one line while inside a fenced code block. When the line
 // closes the fence, returns (rendered block, true); otherwise the line is
-// appended to fenceBuf and the call returns ("", false). The close rule
-// mirrors findFenceClose / findMarkdownFenceClose so streaming and batch
-// rendering produce the same fence boundaries.
+// appended to fenceBuf and the call returns ("", false). Only an
+// empty-lang fence closes a block.
 func (m *Model) feedFence(line string) (string, bool) {
 	innerLang, isFence := parseFenceLine(line)
 	if !isFence {
@@ -392,7 +391,7 @@ func (m *Model) feedFence(line string) (string, bool) {
 		return m.finishFence(line), true
 	}
 	// Fence-like line carrying a lang inside a non-markdown fence is just
-	// content — findFenceClose only treats empty-lang fences as closers.
+	// content — only empty-lang fences are closers.
 	m.fenceBuf = append(m.fenceBuf, line)
 	return "", false
 }

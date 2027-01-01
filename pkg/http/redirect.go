@@ -17,12 +17,10 @@ import (
 
 // Redirect modes accepted by Options.RedirectMode / --redirect-mode.
 //
-// These replace the FollowRedirects/FollowHostRedirects bool pair, which had no
-// spelling for the case a host sweep needs: follow inside the registrable
+// same-apex is the case a host sweep needs: follow inside the registrable
 // domain. `www.example.com -> example.com` is the same application answering
 // under its canonical name, while `example.com -> tracker.example.net` is a
-// different party — and exact-host matching cannot tell those apart, so the
-// only options were "follow everything" or "follow nothing".
+// different party — and exact-host matching cannot tell those apart.
 const (
 	// RedirectModeOff records the 3xx itself and never follows it.
 	RedirectModeOff = "off"
@@ -59,32 +57,17 @@ func ValidRedirectMode(s string) bool {
 	return slices.Contains(RedirectModes, strings.ToLower(strings.TrimSpace(s)))
 }
 
-// ResolveRedirectMode collapses the redirect options into one mode.
-//
-// An explicit RedirectMode always wins. Otherwise the legacy bools are mapped
-// so nothing that set them changes behaviour: DisableRedirects means off,
-// FollowHostRedirects means same-host, and anything else means any.
+// ResolveRedirectMode normalizes Options.RedirectMode. Unset means in-scope.
 func ResolveRedirectMode(options *types.Options) string {
-	if options == nil {
-		return RedirectModeInScope
-	}
-	if m := strings.ToLower(strings.TrimSpace(options.RedirectMode)); m != "" {
-		if ValidRedirectMode(m) {
+	if options != nil {
+		if m := strings.ToLower(strings.TrimSpace(options.RedirectMode)); ValidRedirectMode(m) {
 			return m
 		}
-		// An unrecognised value is caught at flag-validation time; falling back
-		// to the default here keeps a library caller that set it by hand from
-		// silently getting "follow nothing".
-		return RedirectModeInScope
 	}
-	switch {
-	case options.DisableRedirects:
-		return RedirectModeOff
-	case options.FollowHostRedirects:
-		return RedirectModeSameHost
-	default:
-		return RedirectModeInScope
-	}
+	// An unrecognised value is caught at flag-validation time; falling back to
+	// the default here keeps a library caller that set it by hand from silently
+	// getting "follow nothing".
+	return RedirectModeInScope
 }
 
 // crossHostKeepHeaders are the request headers that survive every redirect

@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vigolium/vigolium/pkg/deparos/discovery/payload"
 	"github.com/vigolium/vigolium/pkg/deparos/discovery/tracker"
+	"github.com/vigolium/vigolium/pkg/deparos/jstangle/sourcemap"
 	"github.com/vigolium/vigolium/pkg/deparos/responsechain"
 )
 
@@ -171,4 +173,43 @@ func TestProcessSourceMapLeads_ParsesMapWhateverFetchedIt(t *testing.T) {
 			assert.Equal(t, tt.body, string(gotBody))
 		})
 	}
+}
+
+// A catch-all host answers guessed bundle names with its page. Those guesses
+// must not use up the per-host asset budget: the real bundle, parsed later,
+// still has to get its lazy chunks fetched.
+func TestSourceMapLeads_PageAnswersSpendNoAssetBudget(t *testing.T) {
+	const host = "http://example.test"
+	graph := NewJSAssetGraph(JSAssetGraphConfig{MaxAssetsPerHost: 8})
+	coordinator := &PayloadCoordinator{callbacks: &Callbacks{
+		ProcessSourceMapCandidates: func(_ context.Context, parent string, candidates []sourcemap.Candidate) {
+			graph.AddRoot(parent, AssetScript)
+			for _, c := range candidates {
+				graph.Add(parent, c.URL, AssetSourceMap)
+			}
+		},
+	}}
+	fetch := func(path, contentType, body string) {
+		rc := responsechain.NewResponseChain(&http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{contentType}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, 0)
+		require.NoError(t, rc.Fill())
+		defer rc.Close()
+		target, err := url.Parse(host + path)
+		require.NoError(t, err)
+		coordinator.processSourceMapLeads(context.Background(), target, rc, coordinator.callbacks)
+	}
+
+	for i := range 50 {
+		fetch(fmt.Sprintf("/guess%d/main.js", i), "text/html; charset=UTF-8", "\n<!doctype html><title>app</title>")
+	}
+	assert.Empty(t, graph.Nodes(), "a page is not a script")
+
+	fetch("/main.js", "text/javascript", "import('./chunk.js')")
+	fetch("/legacy.js", "text/html", "var served = 'as html by a careless server';")
+	assert.Len(t, graph.Nodes(), 4, "each script and its guessed map")
+	_, added, reason := graph.Add(host+"/main.js", "./chunk.js", AssetDynamicImport)
+	assert.True(t, added, reason)
 }

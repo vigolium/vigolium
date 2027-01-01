@@ -10,12 +10,6 @@ import (
 // It creates insertion points for different path manipulation strategies.
 type PathInjectionGenerator struct{}
 
-// PathVariant represents a path manipulation variant with its insertion point.
-type PathVariant struct {
-	InsertionPoint httpmsg.InsertionPoint
-	Strategy       string // "recursive", "cut", or "append"
-}
-
 // GenerateRecursivePathPoints creates insertion points for each path segment.
 // Example: /api/v1/users → [/api, /v1, /users] each as separate insertion points
 func (g *PathInjectionGenerator) GenerateRecursivePathPoints(request []byte) ([]httpmsg.InsertionPoint, error) {
@@ -211,17 +205,4 @@ func (g *PathInjectionGenerator) findSegmentPosition(request []byte, pathOnly st
 	end = start + segmentLen
 
 	return start, end
-}
-
-// CreatePathInsertionPoint creates an insertion point for a specific path position.
-func CreatePathInsertionPoint(request []byte, start, end int, name string) httpmsg.InsertionPoint {
-	return httpmsg.NewEncodedInsertionPoint(
-		name,
-		request,
-		start,
-		end,
-		&httpmsg.NoopEncoder{},
-		nil,
-		httpmsg.INS_URL_PATH_FOLDER,
-	)
 }

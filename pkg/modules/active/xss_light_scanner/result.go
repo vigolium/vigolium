@@ -8,11 +8,9 @@ type XSSScanResult struct {
 	UsedPrefix          string            // Which bypass prefix worked (if any)
 
 	// Payload and response tracking
-	PrimaryPayload    *CanaryPayload // Primary payload used
-	SecondaryPayload  *CanaryPayload // Secondary payload used (if any)
-	PrimaryResponse   []byte         // Response from primary payload
-	SecondaryResponse []byte         // Response from secondary payload (if any)
-	InsertionPoint    string         // Description of insertion point
+	PrimaryPayload  *CanaryPayload // Primary payload used
+	PrimaryResponse []byte         // Response from primary payload
+	InsertionPoint  string         // Description of insertion point
 }
 
 // NewXSSScanResult creates a new scan result
@@ -59,34 +57,6 @@ func (r *XSSScanResult) GetContextSummary() string {
 	}
 
 	return summary
-}
-
-// GetEvidence returns evidence strings for reporting
-func (r *XSSScanResult) GetEvidence() []string {
-	var evidence []string
-
-	if r.PrimaryPayload != nil {
-		evidence = append(evidence, fmt.Sprintf("Primary payload: %s", r.PrimaryPayload.FullPayload))
-	}
-
-	if r.SecondaryPayload != nil {
-		evidence = append(evidence, fmt.Sprintf("Secondary payload: %s", r.SecondaryPayload.FullPayload))
-	}
-
-	if r.UsedPrefix != "" && r.UsedPrefix != "none" {
-		evidence = append(evidence, fmt.Sprintf("Bypass prefix: %s", r.UsedPrefix))
-	}
-
-	for i, ea := range r.ExploitableAnalyses {
-		evidence = append(evidence, fmt.Sprintf(
-			"Reflection %d: %s at offset %d",
-			i+1,
-			ea.Context.String(),
-			ea.Offset,
-		))
-	}
-
-	return evidence
 }
 
 // String returns a string representation

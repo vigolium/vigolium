@@ -16,7 +16,7 @@ type ResponseSnapshot struct {
 	// Filtered response for keyword tracking and anchor reflection counting
 	FilteredResponse []byte
 
-	// Full fingerprint for structural comparison (replaces FastResponseVariations + QuantFingerprint)
+	// Full fingerprint for structural comparison
 	Fingerprint *anomaly.Fingerprint
 
 	// WAF detection metadata

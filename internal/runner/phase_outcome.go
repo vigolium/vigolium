@@ -81,7 +81,7 @@ func (s *scanOutcome) snapshot() ([]database.PhaseOutcome, string) {
 	return phases, s.stopReason
 }
 
-// trackedPhaseDeadline is phaseDeadline plus one fact: whether the deadline it
+// trackedPhaseDeadline is phaseDeadlineReserved plus one fact: whether the deadline it
 // installed is what ended the phase.
 //
 // A phase's own max_duration used to be invisible in the result. The runner

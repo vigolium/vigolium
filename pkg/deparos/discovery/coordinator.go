@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	stdhttp "net/http"
@@ -238,10 +239,24 @@ func (c *PayloadCoordinator) runWorker(ctx context.Context, ch <-chan *WorkItem)
 			// Track in-flight items to prevent premature idle detection.
 			// This ensures verification requests complete before engine shutdown.
 			c.metrics.InFlightItems.Add(1)
-			c.executeWorkItem(ctx, item)
+			guard("work item", item.URL, func() { c.executeWorkItem(ctx, item) })
 			c.metrics.InFlightItems.Add(-1)
 		}
 	}
+}
+
+// guard runs fn and turns a panic into an error log. Wrap it around work that
+// handles bytes the scanned server controls: on a goroutine of its own an
+// unrecovered panic ends the process, and in a worker it leaves the in-flight
+// counter raised, so the crawl never goes idle.
+func guard(what, detail string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("Recovered panic in discovery "+what,
+				zap.String("item", detail), zap.Any("panic", r), zap.Stack("stack"))
+		}
+	}()
+	fn()
 }
 
 // executeWorkItem executes a single HTTP request.
@@ -384,6 +399,12 @@ func (c *PayloadCoordinator) processSourceMapLeads(
 	}
 	body := rc.BodyBytes()
 	if len(body) > maxJSSize {
+		return
+	}
+	// A catch-all host answers every guessed bundle name with its page. A page
+	// has no map, and registering one per guess spends the asset graph's
+	// per-host budget before the real bundles name their chunks.
+	if isHTMLContentType(resp.Header.Get("Content-Type")) && bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
 		return
 	}
 	candidates := sourcemap.CandidatesFor(assetURL.String(), resp.Header.Get, body)

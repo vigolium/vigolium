@@ -281,16 +281,6 @@ func (p *Page) WaitElement(selector string, timeout time.Duration) error {
 	return err
 }
 
-// WaitVisible waits for an element to be visible.
-func (p *Page) WaitVisible(selector string, timeout time.Duration) error {
-	rodPage := p.rodPage.Timeout(timeout)
-	elem, err := rodPage.Element(selector)
-	if err != nil {
-		return err
-	}
-	return elem.WaitVisible()
-}
-
 // SetCookies sets cookies on the page from http.Cookie slice.
 // Converts net/http cookies to rod's NetworkCookieParam format (cookieParams).
 func (p *Page) SetCookies(cookies []*http.Cookie) error {
@@ -534,24 +524,6 @@ func (p *Page) elementX(rodPage *rod.Page, xpath string) (*Element, error) {
 	return p.adopt(rodElem), nil
 }
 
-// ElementsX finds all elements matching an XPath with safe timeout.
-// Uses config.ElementTimeout to prevent infinite waits.
-func (p *Page) ElementsX(xpath string) ([]*Element, error) {
-	var rodElems rod.Elements
-	if err := safeRod("ElementsX", func() (err error) {
-		rodElems, err = p.rodPage.Timeout(p.config.ElementTimeout).ElementsX(xpath)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-
-	elements := make([]*Element, len(rodElems))
-	for i, re := range rodElems {
-		elements[i] = p.adopt(re)
-	}
-	return elements, nil
-}
-
 // Click clicks an element by selector.
 func (p *Page) Click(selector string) error {
 	elem, err := p.Element(selector)
@@ -559,15 +531,6 @@ func (p *Page) Click(selector string) error {
 		return err
 	}
 	return elem.Click()
-}
-
-// Hover hovers over an element by selector.
-func (p *Page) Hover(selector string) error {
-	elem, err := p.Element(selector)
-	if err != nil {
-		return err
-	}
-	return elem.Hover()
 }
 
 // firstPositiveDuration returns the first argument greater than zero, or 0 if
@@ -747,33 +710,6 @@ func (p *Page) EvalCDP(expression string) (interface{}, error) {
 	return result.Result.Value.Val(), nil
 }
 
-// ExecuteCDP runs a CDP command directly.
-func (p *Page) ExecuteCDP(method string, params map[string]interface{}) (interface{}, error) {
-	// This would require direct CDP access through rod
-	// For now, use Eval as workaround
-	return nil, fmt.Errorf("ExecuteCDP not implemented - use EvalCDP instead")
-}
-
-// Screenshot takes a viewport screenshot as PNG.
-func (p *Page) Screenshot() ([]byte, error) {
-	return p.boundedPage(0).Screenshot(false, nil)
-}
-
-// FullScreenshot takes a full page screenshot as PNG.
-func (p *Page) FullScreenshot() ([]byte, error) {
-	return p.boundedPage(0).Screenshot(true, nil)
-}
-
-// ScreenshotCompact captures a viewport screenshot as JPEG at reduced quality.
-// Optimized for AI agent consumption: small file size, sufficient visual fidelity.
-func (p *Page) ScreenshotCompact(quality int) ([]byte, error) {
-	return p.boundedPage(0).Screenshot(false, &proto.PageCaptureScreenshot{
-		Format:           proto.PageCaptureScreenshotFormatJpeg,
-		Quality:          &quality,
-		OptimizeForSpeed: true,
-	})
-}
-
 // Close closes the page. Two hazards to navigate at teardown:
 //   - The crawl context is usually cancelled by now (the deadline fired), so
 //     closing on the page's own context would fail and leak the tab — detach to
@@ -854,11 +790,6 @@ func (p *Page) SetViewport(width, height int) error {
 		Width:  width,
 		Height: height,
 	})
-}
-
-// WaitDOMStable waits for DOM to be stable.
-func (p *Page) WaitDOMStable(d time.Duration, diff float64) error {
-	return p.rodPage.Timeout(p.config.PageLoadTimeout).WaitDOMStable(d, diff)
 }
 
 // WaitDOMStableBounded waits until the DOM stops mutating — successive snapshots
@@ -1009,67 +940,6 @@ func (p *Page) FramesWithInfo() ([]FrameInfo, error) {
 		})
 	}
 	return frames, nil
-}
-
-// HTMLWithFrames returns the page HTML with all iframe content embedded.
-// builds a combined DOM by importing frame content into iframe elements.
-// This is critical for proper state comparison when content changes in iframes.
-func (p *Page) HTMLWithFrames() (string, error) {
-	return p.htmlWithFramesRecursive("", make(map[string]bool))
-}
-
-// htmlWithFramesRecursive recursively builds HTML with frame content.
-// This approach is simpler than DOM manipulation and works for state comparison.
-func (p *Page) htmlWithFramesRecursive(parentFramePath string, visited map[string]bool) (string, error) {
-	// Use the guarded HTML() — p may be a (possibly cross-origin/detached) frame
-	// page here, and rod's HTML() goes through getJSCtxID, which can panic.
-	mainHTML, err := p.HTML()
-	if err != nil {
-		return "", err
-	}
-
-	// Get all iframes with their info
-	frameInfos, err := p.FramesWithInfo()
-	if err != nil {
-		return mainHTML, nil // Return main HTML if can't get frames
-	}
-
-	// Collect frame HTML parts
-	var frameParts []string
-	for _, fi := range frameInfos {
-		// Build frame identification
-		frameIdent := fi.ID
-		if frameIdent == "" {
-			frameIdent = fmt.Sprintf("frame%d", fi.Index)
-		}
-
-		// Build full frame path
-		fullPath := frameIdent
-		if parentFramePath != "" {
-			fullPath = parentFramePath + "." + frameIdent
-		}
-
-		// Avoid infinite recursion
-		if visited[fullPath] {
-			continue
-		}
-		visited[fullPath] = true
-
-		// Get frame content recursively
-		frameHTML, err := fi.Page.htmlWithFramesRecursive(fullPath, visited)
-		if err != nil {
-			continue
-		}
-
-		// Simply append frame HTML (no markers that could cause spurious state differences)
-		frameParts = append(frameParts, frameHTML)
-	}
-
-	// Combine main HTML with frame HTML
-	if len(frameParts) > 0 {
-		return mainHTML + strings.Join(frameParts, ""), nil
-	}
-	return mainHTML, nil
 }
 
 // HTMLWithFramesFiltered returns HTML with frame content, respecting ignore patterns.
@@ -1279,21 +1149,6 @@ func (p *Page) HandlePopups() error {
 	// Dialog handler is already running in background from setupAutoDialogHandler()
 	// This method can be used to trigger immediate check if needed
 	return nil
-}
-
-// DismissDialog dismisses any currently open dialog.
-func (p *Page) DismissDialog() error {
-	return proto.PageHandleJavaScriptDialog{
-		Accept: false, // Dismiss/cancel
-	}.Call(p.boundedPage(0))
-}
-
-// AcceptDialog accepts any currently open dialog.
-func (p *Page) AcceptDialog(promptText string) error {
-	return proto.PageHandleJavaScriptDialog{
-		Accept:     true,
-		PromptText: promptText,
-	}.Call(p.boundedPage(0))
 }
 
 // HandleFileDialog enables file chooser interception and returns a handler function.

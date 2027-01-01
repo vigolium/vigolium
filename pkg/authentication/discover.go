@@ -52,14 +52,6 @@ type DiscoverResult struct {
 	RawResponse  string   // raw response for storage in login_response
 }
 
-// DiscoverLogin sends the given login request and auto-discovers auth tokens
-// from the response. It checks JSON body fields, Set-Cookie headers, and
-// auth response headers. Returns a Session with a LoginFlow populated with
-// auto-generated ExtractRules.
-func DiscoverLogin(loginReq *LoginRequest) (*DiscoverResult, error) {
-	return DiscoverLoginContext(context.Background(), loginReq, nil)
-}
-
 // DiscoverLoginContext is DiscoverLogin bounded by ctx and sent over client's
 // transport (pkg/http.LoginTransport: the scan's proxy and TLS stance). client
 // is copied, never mutated; nil keeps the old direct, certificate-ignoring

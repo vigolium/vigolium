@@ -450,15 +450,3 @@ func TestScanRequestRequest_Accessors(t *testing.T) {
 		}
 	})
 }
-
-func TestAgentAuditDriverRequest_EffectivePlatform(t *testing.T) {
-	if got := (AgentAuditDriverRequest{Platform: "claude", Agent: "codex"}).EffectivePlatform(); got != "claude" {
-		t.Errorf("EffectivePlatform = %q, want claude (platform wins)", got)
-	}
-	if got := (AgentAuditDriverRequest{Agent: "codex"}).EffectivePlatform(); got != "codex" {
-		t.Errorf("EffectivePlatform = %q, want codex (agent fallback)", got)
-	}
-	if got := (AgentAuditDriverRequest{}).EffectivePlatform(); got != "" {
-		t.Errorf("EffectivePlatform = %q, want empty", got)
-	}
-}

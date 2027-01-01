@@ -351,98 +351,6 @@ func TestBuildHttpMessage_EdgeCases(t *testing.T) {
 	}
 }
 
-// TestBuildHttpRequest_EdgeCases adds edge cases not in existing tests
-func TestBuildHttpRequest_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name        string
-		urlStr      string
-		expectError bool
-		validate    func(*testing.T, []byte)
-	}{
-		{
-			name:        "URL with fragment should ignore it",
-			urlStr:      "http://example.com/path#fragment",
-			expectError: false,
-			validate: func(t *testing.T, result []byte) {
-				// Fragment should not be in request
-				if bytes.Contains(result, []byte("#fragment")) {
-					t.Error("Fragment should not be included in request")
-				}
-			},
-		},
-		{
-			name:        "URL with empty query value",
-			urlStr:      "http://example.com/path?key=",
-			expectError: false,
-			validate: func(t *testing.T, result []byte) {
-				if !bytes.Contains(result, []byte("/path?key=")) {
-					t.Error("Should preserve empty query value")
-				}
-			},
-		},
-		{
-			name:        "URL with only query no path",
-			urlStr:      "http://example.com?query=1",
-			expectError: false,
-			validate: func(t *testing.T, result []byte) {
-				if !bytes.Contains(result, []byte("GET /?query=1")) {
-					t.Error("Should add / before query")
-				}
-			},
-		},
-		{
-			name:        "IPv6 address URL",
-			urlStr:      "http://[::1]/path",
-			expectError: false,
-			validate: func(t *testing.T, result []byte) {
-				// Check it doesn't crash - exact behavior depends on ParseURL
-				if result == nil {
-					t.Error("Should return a result for IPv6")
-				}
-			},
-		},
-		{
-			name:        "URL with port 0",
-			urlStr:      "http://example.com:0/path",
-			expectError: false,
-			validate: func(t *testing.T, result []byte) {
-				// Behavior depends on ParseURL implementation
-				if result == nil {
-					t.Error("Should handle port 0")
-				}
-			},
-		},
-		{
-			name:        "URL with very large port number",
-			urlStr:      "http://example.com:99999/path",
-			expectError: false,
-			validate: func(t *testing.T, result []byte) {
-				// May fail in ParseURL or succeed
-				t.Log("Handling of invalid port:", result)
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := BuildHttpRequest(tt.urlStr)
-
-			if tt.expectError && err == nil {
-				t.Error("Expected error but got none")
-				return
-			}
-
-			if !tt.expectError && err != nil {
-				t.Logf("Unexpected error (may be acceptable): %v", err)
-			}
-
-			if result != nil && tt.validate != nil {
-				tt.validate(t, result)
-			}
-		})
-	}
-}
-
 // TestIntToString_EdgeCases adds edge cases for integer conversion
 func TestIntToString_EdgeCases(t *testing.T) {
 	tests := []struct {
@@ -664,36 +572,6 @@ func generateTestHeaders(n int) []string {
 
 // TestRequestBuilderCore_Integration tests complete workflow
 func TestRequestBuilderCore_Integration(t *testing.T) {
-	t.Run("Build and validate complete request", func(t *testing.T) {
-		url := "http://api.example.com:8080/v1/users?active=true&sort=name"
-
-		request, err := BuildHttpRequest(url)
-		if err != nil {
-			t.Fatalf("BuildHttpRequest() error = %v", err)
-		}
-
-		// Validate structure
-		if !bytes.HasPrefix(request, []byte("GET ")) {
-			t.Error("Request should start with GET")
-		}
-
-		if !bytes.Contains(request, []byte("HTTP/1.1")) {
-			t.Error("Request should contain HTTP/1.1")
-		}
-
-		if !bytes.Contains(request, []byte("/v1/users?active=true&sort=name")) {
-			t.Error("Request should contain full path and query")
-		}
-
-		if !bytes.Contains(request, []byte("Host: api.example.com:8080")) {
-			t.Error("Request should contain Host with port")
-		}
-
-		if !bytes.HasSuffix(request, []byte("\r\n\r\n")) {
-			t.Error("Request should end with CRLF CRLF")
-		}
-	})
-
 	t.Run("Build message and verify size calculation", func(t *testing.T) {
 		headers := []string{
 			"POST /api HTTP/1.1",

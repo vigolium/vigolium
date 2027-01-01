@@ -1,6 +1,7 @@
 package httpmsg
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -694,48 +695,21 @@ func TestParseCookies(t *testing.T) {
 	}
 }
 
-// TestMapContentType tests content type mapping
-func TestMapContentType(t *testing.T) {
-	tests := []struct {
-		mimeType     string
-		expectedType ContentType
-	}{
-		{
-			mimeType:     "application/x-www-form-urlencoded",
-			expectedType: ContentTypeURLEncoded,
-		},
-		{
-			mimeType:     "multipart/form-data",
-			expectedType: ContentTypeMultipart,
-		},
-		{
-			mimeType:     "application/json",
-			expectedType: ContentTypeJSON,
-		},
-		{
-			mimeType:     "application/xml",
-			expectedType: ContentTypeXML,
-		},
-		{
-			mimeType:     "text/xml",
-			expectedType: ContentTypeXML,
-		},
-		{
-			mimeType:     "application/x-amf",
-			expectedType: ContentTypeAMF,
-		},
-		{
-			mimeType:     "text/plain",
-			expectedType: ContentTypeUnknown,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.mimeType, func(t *testing.T) {
-			result := mapContentType(tt.mimeType)
-			if result != tt.expectedType {
-				t.Errorf("Expected %d, got %d", tt.expectedType, result)
-			}
-		})
+// A control character inside a cookie name used to keep the cookie parser in an
+// endless loop.
+func TestParseCookiesControlCharacters(t *testing.T) {
+	for value, want := range map[string][]string{
+		"\x01":           nil,
+		"a\x01b; c=d":    {"b; c=d"},
+		"a=1\x00b=2;c=3": {"a=1", "b=2", "c=3"},
+		"=\x02=;\x7f=1":  {"\x7f=1"},
+	} {
+		var got []string
+		for _, p := range parseCookies(value, 0) {
+			got = append(got, p.Name()+"="+p.Value())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("parseCookies(%q) = %q, want %q", value, got, want)
+		}
 	}
 }

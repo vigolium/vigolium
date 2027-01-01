@@ -594,7 +594,7 @@ The `AgenticScan` DB row is populated with:
 | `estimated_cost_usd` | Sum of `usage.cost.total` |
 | `token_usage` | Full `picost.Summary` JSON (incl. per-session breakdown) |
 
-Unlike `claudecost` and `codexcost`, `picost` has no local pricing table — Pi has already computed prices against the active provider's rates by the time the message lands in the transcript.
+`picost` has no local pricing table — Pi has already computed prices against the active provider's rates by the time the message lands in the transcript.
 
 ---
 
@@ -792,7 +792,7 @@ The folder must contain `audit-state.json` and either `findings/` or `findings-d
 | **Env prefix** | `ARCHON_*` | `PIOLIUM_*` |
 | **Session-flag prefix** | n/a | `--plm-*` (passthrough on the `pi` argv) |
 | **Modes** | `lite`/`balanced`/`deep`/`revisit`/`confirm`/`merge`/`diff`/`status`/`mock` | `lite`/`balanced`/`deep`/`revisit`/`confirm`/`merge`/`diff`/`longshot` |
-| **Cost source** | `claudecost` (audit-stream.jsonl), `codexcost` (~/.codex/sessions) | `picost` (~/.pi/agent/sessions) |
+| **Cost source** | the final `result` event of `vigolium-audit` (already priced) | `picost` (~/.pi/agent/sessions) |
 | **DB tagging** | `mode=audit`, `module_id=audit:…` | `mode=piolium`, `module_id=piolium:…` |
 | **Audit-state.json** | Same schema (snake_case keys, interchangeable) | Same schema |
 | **Finding format** | Same (YAML frontmatter + cold-verify overlays) | Same |

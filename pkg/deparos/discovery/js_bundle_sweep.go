@@ -208,11 +208,13 @@ sweep:
 				go func(n, x string) {
 					defer wg.Done()
 					defer func() { <-sem }()
-					if u := e.probeBundleName(base, n, x); u != nil {
-						mu.Lock()
-						hits = append(hits, u)
-						mu.Unlock()
-					}
+					guard("bundle probe", n, func() {
+						if u := e.probeBundleName(base, n, x); u != nil {
+							mu.Lock()
+							hits = append(hits, u)
+							mu.Unlock()
+						}
+					})
 				}(name, ext)
 			}
 			wg.Wait()

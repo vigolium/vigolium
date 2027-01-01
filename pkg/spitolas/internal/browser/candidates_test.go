@@ -2,6 +2,8 @@ package browser
 
 import (
 	"context"
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -330,5 +332,22 @@ func TestBrowserPreferenceOrderWindowsBareEnv(t *testing.T) {
 	other := browserPreferenceOrderFor("freebsd")
 	if len(other) == 0 {
 		t.Error("unknown GOOS should fall back to a non-empty default order")
+	}
+}
+
+// rod's own logger writes to stdout, where a -j run puts its document.
+func TestRodDownloaderKeepsStdoutClean(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	d := rodDownloader(t.Context())
+	d.Logger.Println("Progress:", "43%")
+	os.Stdout = stdout
+	_ = w.Close()
+	if out, _ := io.ReadAll(r); len(out) > 0 {
+		t.Fatalf("the download printed to stdout: %q", out)
 	}
 }

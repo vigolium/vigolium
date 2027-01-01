@@ -115,12 +115,10 @@ func paramShapeRepresentative(d recordURLDesc) (shapeKey, valueSig string, coale
 	return shapeKey, valueSig, true
 }
 
-// paramShapeCoalescer is the streaming form of coalesceUUIDsByParamShape: it
-// decides record-by-record, in priority order, whether a record survives
+// paramShapeCoalescer decides record-by-record, in priority order, whether a record survives
 // coalescing or is dropped as a redundant same-shape sample. State persists
 // across pages so the per-shape cap applies to the whole stream, and its memory
-// is bounded by the number of distinct shapes (not the number of records). Fed
-// the same sequence, it makes identical keep/drop decisions to the batch helper.
+// is bounded by the number of distinct shapes (not the number of records).
 type paramShapeCoalescer struct {
 	maxSamples  int
 	seenByShape map[string]map[string]struct{}
@@ -225,48 +223,4 @@ func (c *paramShapeCoalescer) commit(plan keepPlan) {
 		seen[sv.valueSig] = struct{}{}
 	}
 	c.dropped += plan.dropped
-}
-
-// coalesceUUIDsByParamShape walks uuids in their given (priority) order and
-// keeps at most maxSamples value-distinct representatives per param shape,
-// dropping identical-value duplicates and the long tail beyond the cap. Records
-// not present in descByUUID, and any request that is not a coalescable GET, are
-// always kept. Order is preserved, so when the input is risk-prioritized the
-// highest-value records claim the per-shape sample slots first.
-//
-// maxSamples <= 0 disables coalescing (returns the input unchanged).
-func coalesceUUIDsByParamShape(uuids []string, descByUUID map[string]recordURLDesc, maxSamples int) (kept []string, dropped int) {
-	if maxSamples <= 0 || len(uuids) == 0 {
-		return uuids, 0
-	}
-	seenByShape := make(map[string]map[string]struct{})
-	kept = make([]string, 0, len(uuids))
-	for _, uuid := range uuids {
-		d, ok := descByUUID[uuid]
-		if !ok {
-			kept = append(kept, uuid)
-			continue
-		}
-		shapeKey, valueSig, coalescable := paramShapeRepresentative(d)
-		if !coalescable {
-			kept = append(kept, uuid)
-			continue
-		}
-		seen := seenByShape[shapeKey]
-		if seen == nil {
-			seen = make(map[string]struct{})
-			seenByShape[shapeKey] = seen
-		}
-		if _, dup := seen[valueSig]; dup {
-			dropped++ // identical query values as an already-kept representative
-			continue
-		}
-		if len(seen) >= maxSamples {
-			dropped++ // per-shape sample cap reached
-			continue
-		}
-		seen[valueSig] = struct{}{}
-		kept = append(kept, uuid)
-	}
-	return kept, dropped
 }

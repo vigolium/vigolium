@@ -218,35 +218,6 @@ func safeMethodObservation(urlx *urlutil.URL, name, description, fuzzingParamete
 	}
 }
 
-// isSuccessfulMethod checks if a response indicates the method was accepted.
-func isSuccessfulMethod(statusCode int, body string) bool {
-	if statusCode < 200 || statusCode >= 300 {
-		return false
-	}
-
-	// Filter out common false positives
-	bodyLower := strings.ToLower(body)
-	if strings.Contains(bodyLower, "method not allowed") ||
-		strings.Contains(bodyLower, "not supported") ||
-		strings.Contains(bodyLower, "/login") ||
-		strings.Contains(bodyLower, "/signin") ||
-		// Framework soft-errors: a 200 that is actually a session/CSRF/validation
-		// rejection, not a performed action. Salesforce Aura answers ANY verb
-		// (including DELETE) with an aura:invalidSession / exceptionEvent event at
-		// HTTP 200 — the action never ran, so this is not a "successful" method.
-		strings.Contains(bodyLower, "aura:invalidsession") ||
-		strings.Contains(bodyLower, "\"exceptionevent\"") {
-		return false
-	}
-
-	// Require meaningful body (not just empty 200)
-	if len(body) < 50 {
-		return false
-	}
-
-	return true
-}
-
 // markAndShouldContinue limits checks per host.
 func (m *Module) markAndShouldContinue(urlx *urlutil.URL, scanCtx *modkit.ScanContext) bool {
 	diskSet := m.ds.Get(scanCtx.DedupMgr())

@@ -7,11 +7,8 @@ package httpmsg
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/base64"
-	"errors"
 	"fmt"
-	"io"
 	"strconv"
 )
 
@@ -33,27 +30,6 @@ type Encoder interface {
 	Decode(encoded []byte) []byte
 }
 
-// Encoder type constants
-const (
-	EncoderNoop       = iota // Passthrough encoder (no encoding)
-	EncoderJSONString        // Escapes only double quotes for JSON string values
-	EncoderJSONEscape        // Full JSON escaping including control characters
-)
-
-// GetEncoder returns an encoder instance for the specified type.
-func GetEncoder(encoderType int) Encoder {
-	switch encoderType {
-	case EncoderNoop:
-		return &NoopEncoder{}
-	case EncoderJSONString:
-		return &JSONStringEncoder{}
-	case EncoderJSONEscape:
-		return &JSONEscapeEncoder{}
-	default:
-		return &NoopEncoder{}
-	}
-}
-
 // =============================================================================
 // NoopEncoder - Passthrough encoder
 // =============================================================================
@@ -69,64 +45,6 @@ func (e *NoopEncoder) Encode(payload []byte, offsets []int) []byte {
 // Decode returns the encoded payload unchanged.
 func (e *NoopEncoder) Decode(encoded []byte) []byte {
 	return encoded
-}
-
-// =============================================================================
-// JSONStringEncoder - Quote escaping only
-// =============================================================================
-
-// JSONStringEncoder escapes double quotes for JSON string values.
-// Only handles: " → \"
-type JSONStringEncoder struct{}
-
-// Encode escapes double quotes and tracks offset positions.
-func (e *JSONStringEncoder) Encode(payload []byte, offsets []int) []byte {
-	var buf bytes.Buffer
-	updatedOffsets := []int{offsets[0], offsets[1]}
-
-	for i := 0; i < len(payload); i++ {
-		e.updateOffsets(offsets, updatedOffsets, buf.Len(), i)
-		b := payload[i]
-
-		// Escape double quotes: " → \"
-		if b == 34 { // ASCII 34 = "
-			buf.WriteByte(92) // ASCII 92 = \
-		}
-		buf.WriteByte(b)
-	}
-
-	e.updateOffsets(offsets, updatedOffsets, buf.Len(), len(payload))
-	offsets[0] = updatedOffsets[0]
-	offsets[1] = updatedOffsets[1]
-
-	return buf.Bytes()
-}
-
-func (e *JSONStringEncoder) updateOffsets(originalOffsets, updatedOffsets []int, bufferSize, inputPos int) {
-	if inputPos == originalOffsets[0] {
-		updatedOffsets[0] = bufferSize
-	}
-	if inputPos == originalOffsets[1] {
-		updatedOffsets[1] = bufferSize
-	}
-}
-
-// Decode reverses quote escaping: \" → "
-func (e *JSONStringEncoder) Decode(encoded []byte) []byte {
-	var buf bytes.Buffer
-
-	for i := 0; i < len(encoded); i++ {
-		b := encoded[i]
-
-		// If backslash followed by quote, skip backslash
-		if b == 92 && i < len(encoded)-1 && encoded[i+1] == 34 {
-			i++
-			b = 34
-		}
-		buf.WriteByte(b)
-	}
-
-	return buf.Bytes()
 }
 
 // =============================================================================
@@ -348,105 +266,6 @@ func percentEncode(output *bytes.Buffer, b byte) {
 }
 
 // =============================================================================
-// URLEncoderExtended - URL encoding with character substitution
-// =============================================================================
-
-// URLEncoderExtended implements URL encoding with character substitution.
-type URLEncoderExtended struct {
-	charMap map[byte][]byte
-}
-
-// NewURLEncoderExtended creates a new extended URL encoder instance.
-func NewURLEncoderExtended() *URLEncoderExtended {
-	return &URLEncoderExtended{
-		charMap: make(map[byte][]byte),
-	}
-}
-
-// Encode performs URL encoding with character substitution.
-func (e *URLEncoderExtended) Encode(input []byte, offsets []int) []byte {
-	if len(input) == 0 {
-		return input
-	}
-
-	if len(offsets) < 2 {
-		offsets = []int{0, 0}
-	}
-
-	var output bytes.Buffer
-	tempOffsets := []int{offsets[0], offsets[1]}
-
-	for i := 0; i < len(input); i++ {
-		e.updateOffsetsExt(offsets, tempOffsets, output.Len(), i)
-		b := input[i]
-
-		// Check special characters that should be encoded
-		switch b {
-		case ' ', '"', '#', '%', '&', '+', ',', ':', ';', '<', '=', '>', '?', '\\', '^', '`', '{', '|', '}':
-			e.percentEncodeExt(&output, b)
-			continue
-		}
-
-		// Look up byte in substitution map
-		replacement, found := e.charMap[b]
-
-		if !found {
-			if isNonPrintable(b) {
-				e.percentEncodeExt(&output, b)
-				continue
-			}
-			output.WriteByte(b)
-			continue
-		}
-
-		output.Write(replacement)
-	}
-
-	e.updateOffsetsExt(offsets, tempOffsets, output.Len(), len(input))
-	offsets[0] = tempOffsets[0]
-	offsets[1] = tempOffsets[1]
-
-	return output.Bytes()
-}
-
-// Decode performs URL decoding.
-func (e *URLEncoderExtended) Decode(input []byte) []byte {
-	decoded, _ := UrlDecodeBytes(input)
-	return decoded
-}
-
-// SetCharMapping sets a character substitution in the map.
-func (e *URLEncoderExtended) SetCharMapping(char byte, replacement []byte) {
-	e.charMap[char] = replacement
-}
-
-// RemoveCharMapping removes a character substitution from the map.
-func (e *URLEncoderExtended) RemoveCharMapping(char byte) {
-	delete(e.charMap, char)
-}
-
-// ClearCharMappings removes all character substitutions.
-func (e *URLEncoderExtended) ClearCharMappings() {
-	e.charMap = make(map[byte][]byte)
-}
-
-func (e *URLEncoderExtended) updateOffsetsExt(originalOffsets []int, tempOffsets []int, currentOutputSize int, currentInputPos int) {
-	if currentInputPos == originalOffsets[0] {
-		tempOffsets[0] = currentOutputSize
-	}
-	if currentInputPos == originalOffsets[1] {
-		tempOffsets[1] = currentOutputSize
-	}
-}
-
-func (e *URLEncoderExtended) percentEncodeExt(output *bytes.Buffer, b byte) {
-	output.WriteByte('%')
-	val := uint8(b)
-	output.WriteByte(hexChars[val/16])
-	output.WriteByte(hexChars[val%16])
-}
-
-// =============================================================================
 // Base64Encoder - Base64 encoding with offset tracking
 // =============================================================================
 
@@ -455,7 +274,6 @@ func (e *URLEncoderExtended) percentEncodeExt(output *bytes.Buffer, b byte) {
 // selects the RFC 4648 URL-safe alphabet ('-', '_') and unpadded drops the
 // '=' padding, so a nested value is re-encoded exactly the way it was found.
 type Base64Encoder struct {
-	mimeMode    bool
 	urlAlphabet bool
 	unpadded    bool
 }
@@ -482,12 +300,7 @@ func (e *Base64Encoder) encoding() *base64.Encoding {
 
 // NewBase64Encoder creates a new Base64 encoder in standard mode.
 func NewBase64Encoder() *Base64Encoder {
-	return &Base64Encoder{mimeMode: false}
-}
-
-// NewBase64MIMEEncoder creates a new Base64 encoder in MIME mode (76-char line breaks).
-func NewBase64MIMEEncoder() *Base64Encoder {
-	return &Base64Encoder{mimeMode: true}
+	return &Base64Encoder{}
 }
 
 // Encode performs Base64 encoding with offset tracking.
@@ -504,9 +317,6 @@ func (e *Base64Encoder) Encode(input []byte, offsets []int) []byte {
 	origEnd := offsets[1]
 
 	encoded := e.encoding().EncodeToString(input)
-	if e.mimeMode {
-		encoded = addMIMELineBreaks(encoded)
-	}
 
 	// Track offsets proportionally
 	inputLen := len(input)
@@ -550,25 +360,6 @@ func (e *Base64Encoder) Decode(input []byte) []byte {
 	return decoded
 }
 
-func addMIMELineBreaks(input string) string {
-	if len(input) <= 76 {
-		return input
-	}
-
-	var result bytes.Buffer
-	for i := 0; i < len(input); i += 76 {
-		end := i + 76
-		if end > len(input) {
-			end = len(input)
-		}
-		result.WriteString(input[i:end])
-		if end < len(input) {
-			result.WriteByte('\n')
-		}
-	}
-	return result.String()
-}
-
 func removeNonBase64(input []byte) []byte {
 	var cleaned bytes.Buffer
 	for _, b := range input {
@@ -593,100 +384,4 @@ func isValidBase64Char(b byte) bool {
 		return true
 	}
 	return false
-}
-
-// =============================================================================
-// GzipEncoder - Gzip compression encoder
-// =============================================================================
-
-// GzipEncoder implements Gzip compression with offset tracking.
-type GzipEncoder struct{}
-
-// NewGzipEncoder creates a new Gzip encoder instance.
-func NewGzipEncoder() *GzipEncoder {
-	return &GzipEncoder{}
-}
-
-// Encode performs Gzip compression with offset tracking.
-func (e *GzipEncoder) Encode(input []byte, offsets []int) []byte {
-	if input == nil {
-		return nil
-	}
-
-	if len(offsets) < 2 {
-		offsets = []int{0, 0}
-	}
-
-	var output bytes.Buffer
-	gzipWriter := gzip.NewWriter(&output)
-
-	_, err := gzipWriter.Write(input)
-	if err != nil {
-		return input
-	}
-
-	err = gzipWriter.Close()
-	if err != nil {
-		return input
-	}
-
-	compressed := output.Bytes()
-
-	// Reset offsets for compressed data (opaque)
-	offsets[0] = 0
-	offsets[1] = len(compressed)
-
-	return compressed
-}
-
-// Decode performs Gzip decompression.
-func (e *GzipEncoder) Decode(input []byte) []byte {
-	if input == nil {
-		return nil
-	}
-
-	reader := bytes.NewReader(input)
-	gzipReader, err := gzip.NewReader(reader)
-	if err != nil {
-		return input
-	}
-	defer func() { _ = gzipReader.Close() }()
-
-	var output bytes.Buffer
-	buffer := make([]byte, 4096)
-
-	for {
-		n, err := gzipReader.Read(buffer)
-		if n > 0 {
-			output.Write(buffer[:n])
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if output.Len() > 0 {
-				return output.Bytes()
-			}
-			return input
-		}
-	}
-
-	return output.Bytes()
-}
-
-// =============================================================================
-// Convenience functions
-// =============================================================================
-
-// CompressBytes is a convenience function for simple gzip compression.
-func CompressBytes(input []byte) []byte {
-	encoder := NewGzipEncoder()
-	offsets := []int{0, 0}
-	return encoder.Encode(input, offsets)
-}
-
-// DecompressBytes is a convenience function for simple gzip decompression.
-func DecompressBytes(input []byte) []byte {
-	encoder := NewGzipEncoder()
-	return encoder.Decode(input)
 }

@@ -2,7 +2,6 @@ package queue
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -294,85 +293,6 @@ func (q *DiskQueue) Enqueue(ctx context.Context, task *ScanTask) error {
 	return nil
 }
 
-// EnqueueBatch enqueues multiple tasks efficiently using batch writes.
-func (q *DiskQueue) EnqueueBatch(ctx context.Context, tasks []*ScanTask) error {
-	if q.closed.Load() {
-		return ErrQueueClosed
-	}
-	if len(tasks) == 0 {
-		return nil
-	}
-
-	// Validate all tasks first
-	for _, task := range tasks {
-		if !task.IsValid() {
-			return ErrInvalidTask
-		}
-	}
-
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-q.closeChan:
-		return ErrQueueClosed
-	default:
-	}
-
-	if q.activeSegment == nil {
-		return ErrNoActiveSegment
-	}
-
-	// Prepare tasks
-	now := time.Now()
-	for _, task := range tasks {
-		task.Status = TaskStatusPending
-		if task.CreatedAt.IsZero() {
-			task.CreatedAt = now
-		}
-		task.UpdatedAt = task.CreatedAt
-	}
-
-	// Write in chunks no larger than the per-segment cap so an oversized batch
-	// can't blow past maxRecordsPerSeg in a single segment. Each chunk runs the
-	// same rotate-if-full check a normal batch does.
-	chunkMax := q.maxRecordsPerSeg
-	if chunkMax <= 0 {
-		chunkMax = len(tasks)
-	}
-	for start := 0; start < len(tasks); start += chunkMax {
-		end := start + chunkMax
-		if end > len(tasks) {
-			end = len(tasks)
-		}
-		chunk := tasks[start:end]
-
-		// Rotate before writing when this chunk would fill/overflow the segment.
-		if q.activeSegment.TotalTasks()+int64(len(chunk)) >= int64(q.maxRecordsPerSeg) {
-			q.activeSegment.Seal()
-			if err := q.createNewSegment(); err != nil {
-				return fmt.Errorf("failed to create new segment: %w", err)
-			}
-		}
-
-		if err := q.activeSegment.WriteTasks(chunk); err != nil {
-			q.enqueueErrors.Add(int64(len(chunk)))
-			return err
-		}
-		q.totalEnqueued.Add(int64(len(chunk)))
-	}
-
-	// Wake up blocked Dequeue callers
-	select {
-	case q.notify <- struct{}{}:
-	default:
-	}
-
-	return nil
-}
-
 // Dequeue retrieves the next pending task.
 // Blocks until a task is available or context is cancelled.
 // Uses event-driven wakeup from Enqueue with a fallback ticker for recovery
@@ -640,28 +560,4 @@ func (q *DiskQueue) Metrics() *QueueMetrics {
 		SegmentCount:   len(q.segments),
 		DiskUsageBytes: diskUsage,
 	}
-}
-
-// SaveMetadata saves queue metadata to disk for recovery.
-func (q *DiskQueue) SaveMetadata() error {
-	q.mu.RLock()
-	defer q.mu.RUnlock()
-
-	metadata := struct {
-		NextSegmentID uint64 `json:"next_segment_id"`
-		SegmentCount  int    `json:"segment_count"`
-		UpdatedAt     string `json:"updated_at"`
-	}{
-		NextSegmentID: q.nextSegmentID,
-		SegmentCount:  len(q.segments),
-		UpdatedAt:     time.Now().Format(time.RFC3339),
-	}
-
-	data, err := json.MarshalIndent(metadata, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	metadataPath := filepath.Join(q.baseDir, "metadata.json")
-	return os.WriteFile(metadataPath, data, 0644)
 }

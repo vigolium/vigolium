@@ -4,167 +4,6 @@ import (
 	"testing"
 )
 
-// TestAnalyzeResponse tests the main response analysis function.
-func TestAnalyzeResponse(t *testing.T) {
-	tests := []struct {
-		name               string
-		response           []byte
-		expectedStatus     int16
-		expectedHeaders    int
-		expectedBodyOffset int
-		expectedStated     string
-		expectedInferred   string
-		expectedCookies    int
-	}{
-		{
-			name: "Simple 200 OK with HTML",
-			response: []byte("HTTP/1.1 200 OK\r\n" +
-				"Content-Type: text/html\r\n" +
-				"\r\n" +
-				"<html><body>Test</body></html>"),
-			expectedStatus:     200,
-			expectedHeaders:    2,
-			expectedBodyOffset: 44,
-			expectedStated:     "text/html",
-			expectedInferred:   "HTML",
-			expectedCookies:    0,
-		},
-		{
-			name: "404 with JSON body",
-			response: []byte("HTTP/1.1 404 Not Found\r\n" +
-				"Content-Type: application/json\r\n" +
-				"\r\n" +
-				`{"error":"not found"}`),
-			expectedStatus:     404,
-			expectedHeaders:    2,
-			expectedBodyOffset: 58,
-			expectedStated:     "application/json",
-			expectedInferred:   "JSON",
-			expectedCookies:    0,
-		},
-		{
-			name: "Response with single cookie",
-			response: []byte("HTTP/1.1 200 OK\r\n" +
-				"Set-Cookie: sessionid=abc123\r\n" +
-				"\r\n"),
-			expectedStatus:     200,
-			expectedHeaders:    2,
-			expectedBodyOffset: 49,
-			expectedStated:     "",
-			expectedInferred:   "",
-			expectedCookies:    1,
-		},
-		{
-			name: "Response with multiple cookies",
-			response: []byte("HTTP/1.1 200 OK\r\n" +
-				"Set-Cookie: id=123\r\n" +
-				"Set-Cookie: token=xyz\r\n" +
-				"\r\n"),
-			expectedStatus:     200,
-			expectedHeaders:    3,
-			expectedBodyOffset: 62,
-			expectedStated:     "",
-			expectedInferred:   "",
-			expectedCookies:    2,
-		},
-		{
-			name: "Response with cookie attributes",
-			response: []byte("HTTP/1.1 200 OK\r\n" +
-				"Set-Cookie: id=123; Domain=.example.com; Path=/; Expires=Mon, 01-Jan-2024 00:00:00 GMT\r\n" +
-				"\r\n"),
-			expectedStatus:     200,
-			expectedHeaders:    2,
-			expectedBodyOffset: 107,
-			expectedStated:     "",
-			expectedInferred:   "",
-			expectedCookies:    1,
-		},
-		{
-			name: "500 Internal Server Error",
-			response: []byte("HTTP/1.1 500 Internal Server Error\r\n" +
-				"Content-Type: text/plain\r\n" +
-				"\r\n" +
-				"Error occurred"),
-			expectedStatus:     500,
-			expectedHeaders:    2,
-			expectedBodyOffset: 64,
-			expectedStated:     "text/plain",
-			expectedInferred:   "",
-			expectedCookies:    0,
-		},
-		{
-			name: "Response with LF line endings",
-			response: []byte("HTTP/1.1 200 OK\n" +
-				"Content-Type: text/html\n" +
-				"\n" +
-				"<html>test</html>"),
-			expectedStatus:     200,
-			expectedHeaders:    2,
-			expectedBodyOffset: 41,
-			expectedStated:     "text/html",
-			expectedInferred:   "HTML",
-			expectedCookies:    0,
-		},
-		{
-			name: "Response with XML body",
-			response: []byte("HTTP/1.1 200 OK\r\n" +
-				"Content-Type: application/xml\r\n" +
-				"\r\n" +
-				"<?xml version=\"1.0\"?><root></root>"),
-			expectedStatus:     200,
-			expectedHeaders:    2,
-			expectedBodyOffset: 50,
-			expectedStated:     "application/xml",
-			expectedInferred:   "XML",
-			expectedCookies:    0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			info, err := AnalyzeResponse(tt.response)
-			if err != nil {
-				t.Fatalf("AnalyzeResponse failed: %v", err)
-			}
-
-			if info.StatusCode != tt.expectedStatus {
-				t.Errorf("StatusCode = %d, want %d", info.StatusCode, tt.expectedStatus)
-			}
-
-			if len(info.Headers) != tt.expectedHeaders {
-				t.Errorf("Headers count = %d, want %d", len(info.Headers), tt.expectedHeaders)
-			}
-
-			if info.BodyOffset != tt.expectedBodyOffset {
-				t.Errorf("BodyOffset = %d, want %d", info.BodyOffset, tt.expectedBodyOffset)
-			}
-
-			if info.StatedMimeType != tt.expectedStated {
-				t.Errorf("StatedMimeType = %q, want %q", info.StatedMimeType, tt.expectedStated)
-			}
-
-			if info.InferredMimeType != tt.expectedInferred {
-				t.Errorf("InferredMimeType = %q, want %q", info.InferredMimeType, tt.expectedInferred)
-			}
-
-			if len(info.Cookies) != tt.expectedCookies {
-				t.Errorf("Cookies count = %d, want %d", len(info.Cookies), tt.expectedCookies)
-			}
-		})
-	}
-}
-
-// TestAnalyzeResponseNil tests nil response handling.
-func TestAnalyzeResponseNil(t *testing.T) {
-	info, err := AnalyzeResponse(nil)
-	if err != nil {
-		t.Errorf("Expected no error for nil response, got %v", err)
-	}
-	if info != nil {
-		t.Errorf("Expected nil info for nil response, got %+v", info)
-	}
-}
-
 // TestParseStatusLine tests status line parsing.
 func TestParseStatusLine(t *testing.T) {
 	tests := []struct {
@@ -419,64 +258,6 @@ func TestParseSetCookieHeaders(t *testing.T) {
 	}
 }
 
-// TestInferMimeType tests MIME type inference from body content.
-func TestInferMimeType(t *testing.T) {
-	tests := []struct {
-		name     string
-		body     []byte
-		expected string
-	}{
-		{"HTML with <html>", []byte("<html><body>Test</body></html>"), "HTML"},
-		{"HTML with <!DOCTYPE>", []byte("<!DOCTYPE html><html></html>"), "HTML"},
-		{"HTML with <body>", []byte("<body>Test</body>"), "HTML"},
-		{"HTML with <head>", []byte("<head><title>Test</title></head>"), "HTML"},
-		{"HTML uppercase", []byte("<HTML><BODY>Test</BODY></HTML>"), "HTML"},
-		{"JSON object", []byte(`{"key":"value"}`), "JSON"},
-		{"JSON array", []byte(`[1,2,3]`), "JSON"},
-		{"JSON with whitespace", []byte("  \n\t{\"key\":\"value\"}"), "JSON"},
-		{"XML declaration", []byte("<?xml version=\"1.0\"?><root></root>"), "XML"},
-		{"XML tag", []byte("<root><item>test</item></root>"), "XML"},
-		{"XML uppercase", []byte("<?XML version=\"1.0\"?><root></root>"), "XML"},
-		{"Plain text", []byte("This is plain text"), ""},
-		{"Empty body", []byte(""), ""},
-		{"Whitespace only", []byte("   \n\t  "), ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := inferMimeType(tt.body)
-			if result != tt.expected {
-				t.Errorf("inferMimeType(%q) = %q, want %q", string(tt.body), result, tt.expected)
-			}
-		})
-	}
-}
-
-// TestExtractMimeType tests MIME type extraction from Content-Type header.
-func TestExtractMimeType(t *testing.T) {
-	tests := []struct {
-		name        string
-		contentType string
-		expected    string
-	}{
-		{"Simple type", "text/html", "text/html"},
-		{"Type with charset", "text/html; charset=utf-8", "text/html"},
-		{"Type with boundary", "multipart/form-data; boundary=----WebKit", "multipart/form-data"},
-		{"Type with multiple params", "text/html; charset=utf-8; boundary=xyz", "text/html"},
-		{"Type with spaces", "  text/html  ; charset=utf-8", "text/html"},
-		{"Empty string", "", ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractMimeType(tt.contentType)
-			if result != tt.expected {
-				t.Errorf("extractMimeType(%q) = %q, want %q", tt.contentType, result, tt.expected)
-			}
-		})
-	}
-}
-
 // TestParseTokens tests token parsing.
 func TestParseTokens(t *testing.T) {
 	tests := []struct {
@@ -620,42 +401,6 @@ func TestHasPrefix(t *testing.T) {
 	}
 }
 
-// TestResponseInfoGetters tests ResponseInfo getter methods.
-func TestResponseInfoGetters(t *testing.T) {
-	info := &ResponseInfo{
-		StatusCode:       200,
-		Headers:          []string{"HTTP/1.1 200 OK", "Content-Type: text/html"},
-		BodyOffset:       38,
-		StatedMimeType:   "text/html",
-		InferredMimeType: "HTML",
-		Cookies:          []*Cookie{{Name: "id", Value: "123"}},
-	}
-
-	if info.StatusCode != 200 {
-		t.Errorf("GetStatusCode() = %d, want 200", info.StatusCode)
-	}
-
-	if len(info.Headers) != 2 {
-		t.Errorf("GetHeaders() count = %d, want 2", len(info.Headers))
-	}
-
-	if info.BodyOffset != 38 {
-		t.Errorf("GetBodyOffset() = %d, want 38", info.BodyOffset)
-	}
-
-	if info.StatedMimeType != "text/html" {
-		t.Errorf("GetStatedMimeType() = %q, want %q", info.StatedMimeType, "text/html")
-	}
-
-	if info.InferredMimeType != "HTML" {
-		t.Errorf("GetInferredMimeType() = %q, want %q", info.InferredMimeType, "HTML")
-	}
-
-	if len(info.Cookies) != 1 {
-		t.Errorf("GetCookies() count = %d, want 1", len(info.Cookies))
-	}
-}
-
 // TestParseExpirationDate tests date parsing for cookie expiration.
 func TestParseExpirationDate(t *testing.T) {
 	tests := []struct {
@@ -690,20 +435,6 @@ func TestParseExpirationDate(t *testing.T) {
 
 // Benchmarks
 
-func BenchmarkAnalyzeResponse(b *testing.B) {
-	response := []byte("HTTP/1.1 200 OK\r\n" +
-		"Content-Type: text/html; charset=utf-8\r\n" +
-		"Set-Cookie: id=123; Domain=.example.com; Path=/\r\n" +
-		"Set-Cookie: token=xyz; Max-Age=3600\r\n" +
-		"\r\n" +
-		"<html><body>Test response body</body></html>")
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, _ = AnalyzeResponse(response)
-	}
-}
-
 func BenchmarkParseStatusLine(b *testing.B) {
 	statusLine := "HTTP/1.1 200 OK"
 
@@ -719,15 +450,6 @@ func BenchmarkParseSetCookie(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = parseSetCookie(setCookieValue)
-	}
-}
-
-func BenchmarkInferMimeType(b *testing.B) {
-	body := []byte("<html><head><title>Test</title></head><body>Test content</body></html>")
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_ = inferMimeType(body)
 	}
 }
 
@@ -747,112 +469,6 @@ func BenchmarkParseSetCookieHeaders(b *testing.B) {
 }
 
 // ==================== NEW UTILITY FUNCTION TESTS ====================
-
-func TestIsResponse(t *testing.T) {
-	tests := []struct {
-		name     string
-		message  []byte
-		expected bool
-	}{
-		{
-			name:     "HTTP/1.1 response",
-			message:  []byte("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"),
-			expected: true,
-		},
-		{
-			name:     "HTTP/1.0 response",
-			message:  []byte("HTTP/1.0 200 OK\r\n\r\n"),
-			expected: true,
-		},
-		{
-			name:     "HTTP/2 response",
-			message:  []byte("HTTP/2 200 OK\r\n\r\n"),
-			expected: true,
-		},
-		{
-			name:     "Lowercase http response",
-			message:  []byte("http/1.1 200 OK\r\n\r\n"),
-			expected: true,
-		},
-		{
-			name:     "HTTP request",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			expected: false,
-		},
-		{
-			name:     "POST request",
-			message:  []byte("POST /api HTTP/1.1\r\n\r\n"),
-			expected: false,
-		},
-		{
-			name:     "Nil message",
-			message:  nil,
-			expected: false,
-		},
-		{
-			name:     "Short message",
-			message:  []byte("HTTP"),
-			expected: false,
-		},
-		{
-			name:     "Empty message",
-			message:  []byte{},
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := IsResponse(tt.message)
-			if result != tt.expected {
-				t.Errorf("IsResponse() = %v, expected %v", result, tt.expected)
-			}
-		})
-	}
-}
-
-func TestIsRequest(t *testing.T) {
-	tests := []struct {
-		name     string
-		message  []byte
-		expected bool
-	}{
-		{
-			name:     "GET request",
-			message:  []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
-			expected: true,
-		},
-		{
-			name:     "POST request",
-			message:  []byte("POST /api HTTP/1.1\r\n\r\n"),
-			expected: true,
-		},
-		{
-			name:     "HTTP response",
-			message:  []byte("HTTP/1.1 200 OK\r\n\r\n"),
-			expected: false,
-		},
-		{
-			name:     "Nil message",
-			message:  nil,
-			expected: false,
-		},
-		{
-			name:     "Empty message",
-			message:  []byte{},
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := IsRequest(tt.message)
-			if result != tt.expected {
-				t.Errorf("IsRequest() = %v, expected %v", result, tt.expected)
-			}
-		})
-	}
-}
 
 func TestGetStatusCode(t *testing.T) {
 	tests := []struct {
@@ -985,60 +601,6 @@ func TestGetStartType(t *testing.T) {
 			result := GetStartType(tt.response)
 			if result != tt.expected {
 				t.Errorf("GetStartType() = %q, expected %q", result, tt.expected)
-			}
-		})
-	}
-}
-
-func TestGetNestedResponse(t *testing.T) {
-	tests := []struct {
-		name     string
-		response []byte
-		expected []byte
-	}{
-		{
-			name:     "Nested HTTP response in body",
-			response: []byte("HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html>"),
-			expected: []byte("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html>"),
-		},
-		{
-			name:     "No nested response",
-			response: []byte("HTTP/1.1 200 OK\r\n\r\n<html>plain content</html>"),
-			expected: nil,
-		},
-		{
-			name:     "Lowercase nested response",
-			response: []byte("HTTP/1.1 200 OK\r\n\r\nSome data http/1.1 200 OK"),
-			expected: []byte("http/1.1 200 OK"),
-		},
-		{
-			name:     "Nil response",
-			response: nil,
-			expected: nil,
-		},
-		{
-			name:     "Empty body",
-			response: []byte("HTTP/1.1 200 OK\r\n\r\n"),
-			expected: nil,
-		},
-		{
-			name:     "Body too short for nested HTTP",
-			response: []byte("HTTP/1.1 200 OK\r\n\r\nHTTP"),
-			expected: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := GetNestedResponse(tt.response)
-			if tt.expected == nil {
-				if result != nil {
-					t.Errorf("GetNestedResponse() = %q, expected nil", result)
-				}
-				return
-			}
-			if string(result) != string(tt.expected) {
-				t.Errorf("GetNestedResponse() = %q, expected %q", result, tt.expected)
 			}
 		})
 	}

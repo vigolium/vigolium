@@ -844,31 +844,3 @@ func TestCreateAgenticScan_PersistsSessionDirNested(t *testing.T) {
 		t.Errorf("child row ParentAgenticScanUUID = %q, want %q", childRow.ParentAgenticScanUUID, parentUUID)
 	}
 }
-
-func TestIsSharedAuditMode(t *testing.T) {
-	cases := []struct {
-		mode string
-		want bool
-	}{
-		{"lite", true},
-		{"balanced", true},
-		{"scan", true},
-		{"deep", true},
-		{"revisit", true},
-		{"confirm", true},
-		{"merge", true},
-
-		{"longshot", false}, // piolium-only
-		{"smoke", false},    // piolium-only
-		{"mock", false},     // audit-only
-		{"diff", false},     // not in shared set
-		{"status", false},   // not in shared set
-		{"", false},
-		{"random", false},
-	}
-	for _, tc := range cases {
-		if got := IsSharedAuditMode(tc.mode); got != tc.want {
-			t.Errorf("IsSharedAuditMode(%q) = %v, want %v", tc.mode, got, tc.want)
-		}
-	}
-}

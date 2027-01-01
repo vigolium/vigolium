@@ -109,3 +109,14 @@ func TestSelectReSpiderSeeds_TotalCap(t *testing.T) {
 		t.Fatalf("chosen = %d, want 3 (total cap)", len(chosen))
 	}
 }
+
+// selectReSpiderSeeds reduces rows then selects seeds. Kept as a thin wrapper
+// over selectReSpiderSeedsFromEvaluated so the pure selection stays directly
+// unit-testable from in-memory candidate rows.
+func selectReSpiderSeeds(rows []database.ReSpiderCandidate, perHost, total int) (chosen []respiderSeed, skips map[string]int, kept int) {
+	evals := make([]respiderEvaluated, len(rows))
+	for i := range rows {
+		evals[i] = reduceReSpiderRow(&rows[i])
+	}
+	return selectReSpiderSeedsFromEvaluated(evals, perHost, total)
+}

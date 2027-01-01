@@ -20,37 +20,17 @@ import (
 const (
 	// DefaultChunkSize defines the default chunk size for reading response
 	// bodies.
-	//
-	// Use [SetChunkSize] to adjust the size.
 	DefaultChunkSize = 32 * 1024 // 32KB
 )
 
 var (
-	chunkSize = DefaultChunkSize
 	chunkPool = sync.Pool{
 		New: func() any {
-			b := make([]byte, chunkSize)
+			b := make([]byte, DefaultChunkSize)
 			return &b
 		},
 	}
 )
-
-// SetChunkSize sets the chunk size for reading response bodies.
-//
-// If size is less than or equal to zero, it resets to the default chunk size.
-func SetChunkSize(size int) {
-	if size <= 0 {
-		size = DefaultChunkSize
-	}
-
-	chunkSize = size
-	chunkPool = sync.Pool{
-		New: func() any {
-			b := make([]byte, chunkSize)
-			return &b
-		},
-	}
-}
 
 // limitedBuffer wraps [bytes.Buffer] to prevent capacity growth beyond maxCap.
 // This prevents bytes.Buffer.ReadFrom() from over-allocating when it doesn't
@@ -70,8 +50,8 @@ func (lb *limitedBuffer) ReadFrom(r io.Reader) (n int64, err error) {
 
 	for {
 		available := lb.buf.Cap() - lb.buf.Len()
-		if available < chunkSize && lb.buf.Cap() < lb.maxCap {
-			needed := min(lb.buf.Len()+chunkSize, lb.maxCap)
+		if available < DefaultChunkSize && lb.buf.Cap() < lb.maxCap {
+			needed := min(lb.buf.Len()+DefaultChunkSize, lb.maxCap)
 			lb.buf.Grow(needed - lb.buf.Len())
 		}
 

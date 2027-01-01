@@ -313,19 +313,11 @@ func (l *Learner) RequestAndExtract(ctx context.Context, url *url.URL) (*Sample,
 	return NewSampleFromRC(rc)
 }
 
-// ValidateSignature checks if signature is usable
-// A good signature should have:
-// - At least 5 stable attributes (structural stability)
-// - Include critical attributes (StatusCode, ContentType)
+// ValidateSignature checks that signature carries the critical attributes.
 func (l *Learner) ValidateSignature(sig *Signature) error {
 	if sig == nil {
 		return fmt.Errorf("signature is nil")
 	}
-
-	// stableCount := sig.StableAttributeCount()
-	// if stableCount < 5 {
-	// 	return fmt.Errorf("signature has too few stable attributes (%d), need at least 5", stableCount)
-	// }
 
 	// Check for critical attributes
 	if !sig.HasAttribute(StatusCode) {

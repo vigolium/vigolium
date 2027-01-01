@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
@@ -262,102 +261,6 @@ func TestEngine_NetworkErrorTracker_Callbacks(t *testing.T) {
 	callbacks := engine.newCallbacks()
 	assert.NotNil(t, callbacks.ErrorTracker)
 	assert.Equal(t, engine.errorTracker, callbacks.ErrorTracker)
-}
-
-func TestEngine_IsRootURL(t *testing.T) {
-	server := testServer()
-	defer server.Close()
-
-	tests := []struct {
-		name     string
-		startURL string
-		testURL  string
-		expected bool
-	}{
-		{
-			name:     "exact match without trailing slash",
-			startURL: "https://example.com",
-			testURL:  "https://example.com",
-			expected: true,
-		},
-		{
-			name:     "exact match with trailing slash",
-			startURL: "https://example.com/",
-			testURL:  "https://example.com/",
-			expected: true,
-		},
-		{
-			name:     "start without slash, test with slash",
-			startURL: "https://example.com",
-			testURL:  "https://example.com/",
-			expected: true,
-		},
-		{
-			name:     "start with slash, test without slash",
-			startURL: "https://example.com/",
-			testURL:  "https://example.com",
-			expected: true,
-		},
-		{
-			name:     "non-root path should not match",
-			startURL: "https://example.com",
-			testURL:  "https://example.com/admin",
-			expected: false,
-		},
-		{
-			name:     "non-root path with trailing slash should not match",
-			startURL: "https://example.com",
-			testURL:  "https://example.com/admin/",
-			expected: false,
-		},
-		{
-			name:     "different host should not match",
-			startURL: "https://example.com",
-			testURL:  "https://other.com/",
-			expected: false,
-		},
-		{
-			name:     "different scheme should not match",
-			startURL: "https://example.com",
-			testURL:  "http://example.com/",
-			expected: false,
-		},
-		{
-			name:     "start with path, test with root",
-			startURL: "https://example.com/app",
-			testURL:  "https://example.com/",
-			expected: false,
-		},
-		{
-			name:     "start with path, test matching path",
-			startURL: "https://example.com/app",
-			testURL:  "https://example.com/app",
-			expected: true,
-		},
-		{
-			name:     "start with path, test matching path with slash",
-			startURL: "https://example.com/app",
-			testURL:  "https://example.com/app/",
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := testConfig(server.URL)
-			cfg.Target.StartURL = tt.startURL
-
-			engine, err := testEngineWithConfig(cfg)
-			require.NoError(t, err)
-			defer engine.Stop()
-
-			testURL, err := http.NewRequest("GET", tt.testURL, nil)
-			require.NoError(t, err)
-
-			result := engine.isRootURL(testURL.URL)
-			assert.Equal(t, tt.expected, result, "isRootURL(%s) with startURL=%s", tt.testURL, tt.startURL)
-		})
-	}
 }
 
 // TestEngine_WAFBlockTracker_Disabled tests that WAF block tracker is nil when threshold is 0

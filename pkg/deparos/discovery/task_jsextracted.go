@@ -92,9 +92,6 @@ func (t *JSExtractedRequestTask) Extension() string                 { return "" 
 func (t *JSExtractedRequestTask) Depth() uint16                     { return t.depth }
 func (t *JSExtractedRequestTask) IsFromSpider() bool                { return false }
 func (t *JSExtractedRequestTask) DirURL() *url.URL                  { return t.dirURL }
-func (t *JSExtractedRequestTask) GetExtractedRequestsFunc() func() []jstangle.ExtractedRequest {
-	return t.getExtractedRequests
-}
 
 func (t *JSExtractedRequestTask) Expand(ctx context.Context, callback func(url string, depth uint16)) error {
 	for _, variant := range t.GenerateAllVariants() {

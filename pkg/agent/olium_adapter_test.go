@@ -10,7 +10,7 @@ import (
 // (sessionDir, template) pair gets the clean name and subsequent ones in the
 // same dir are suffixed so concurrent same-template phases never collide.
 func TestUniqueTranscriptNameCleanFirstUse(t *testing.T) {
-	dir := "/tmp/sess-" + t.Name()
+	dir := t.TempDir()
 	if got := uniqueTranscriptName(dir, "plan"); got != "transcript-plan.jsonl" {
 		t.Fatalf("first use = %q, want transcript-plan.jsonl", got)
 	}
@@ -32,7 +32,7 @@ func TestUniqueTranscriptNameCleanFirstUse(t *testing.T) {
 
 // TestUniqueTranscriptNameEmptyTemplate covers the inline (no-template) case.
 func TestUniqueTranscriptNameEmptyTemplate(t *testing.T) {
-	dir := "/tmp/sess-" + t.Name()
+	dir := t.TempDir()
 	if got := uniqueTranscriptName(dir, ""); got != "transcript-inline.jsonl" {
 		t.Fatalf("empty template = %q, want transcript-inline.jsonl", got)
 	}
@@ -45,7 +45,7 @@ func TestUniqueTranscriptNameEmptyTemplate(t *testing.T) {
 // one (dir, template) pair hand out distinct filenames — the property that
 // keeps swarm plan batches from corrupting one shared transcript file.
 func TestUniqueTranscriptNameConcurrentNoCollision(t *testing.T) {
-	dir := "/tmp/sess-" + t.Name()
+	dir := t.TempDir()
 	const n = 50
 	var wg sync.WaitGroup
 	var mu sync.Mutex

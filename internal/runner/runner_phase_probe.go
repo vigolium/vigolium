@@ -80,7 +80,7 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	// MaxDuration reaches the executor as ExecutorConfig.MaxDuration, whose clock
 	// starts in Execute and stops before the TLS answers are completed. Wrapping
 	// the phase context makes the number mean what it says: every stage of the
-	// probe. phaseDeadline keeps the earlier deadline, so an outer scan-wide cap
+	// probe. phaseDeadlineReserved keeps the earlier deadline, so an outer scan-wide cap
 	// still wins.
 	if pace.MaxDuration > 0 {
 		var phaseCancel context.CancelFunc
@@ -401,11 +401,8 @@ func (r *Runner) probePaceInfra(infra *phaseInfra, pace config.ResolvedPhasePace
 // It is shown unconditionally because "did this sweep follow the 301 or record
 // it" changes what every row in the output means.
 func (r *Runner) probeRedirectDesc() string {
-	// ResolveRedirectMode is what NewRequester resolves the live policy with,
-	// including the legacy DisableRedirects/FollowHostRedirects pair. Re-deriving
-	// the default here would print "any" for a scan the requester is actually
-	// running as same-host or off — and this line exists precisely because the
-	// redirect policy changes what every row in the output means.
+	// ResolveRedirectMode is what NewRequester resolves the live policy with;
+	// re-deriving the default here could print a mode the scan is not using.
 	mode := vighttp.ResolveRedirectMode(r.options)
 	if r.options.RecordRedirectChain {
 		return mode + " (hops recorded)"

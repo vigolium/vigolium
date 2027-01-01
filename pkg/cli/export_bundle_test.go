@@ -297,7 +297,7 @@ func TestStageBundleItemsCompressesJSONL(t *testing.T) {
 		items = append(items, env)
 		require.NoError(t, encodeJSONLine(&want, env))
 	}
-	counts, size, err := stageBundleItems(replayItems(items), staged, filepath.Join(dir, "report.html"), output.HTMLReportMeta{})
+	counts, size, err := stageBundleItems(output.ReplayItems(items), staged, filepath.Join(dir, "report.html"), output.HTMLReportMeta{})
 	require.NoError(t, err)
 	require.Equal(t, 500, counts.total)
 	require.EqualValues(t, want.Len(), size)

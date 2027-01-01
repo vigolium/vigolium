@@ -112,10 +112,10 @@ Then copy the skill folder to your agent's configuration directory:
 
 ```bash
 # For Claude Code
-cp -R vigolium-scanner ~/.claude
+cp -R vigolium-scanner ~/.claude/skills/
 
 # For other agents
-cp -R vigolium-scanner ~/.agents
+cp -R vigolium-scanner ~/.agents/skills/
 ```
 
 Once installed, the skill **auto-triggers** when you mention keywords like `scan`, `vigolium`, `agent autopilot`, `vulnerability scanner`, `openapi scan`, etc. In Claude Code, you can also invoke it explicitly with `/vigolium-scanner`.

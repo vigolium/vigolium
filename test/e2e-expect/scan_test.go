@@ -62,17 +62,11 @@ var knownDefects = map[string]knownDefect{
 	"discovery/ignores-default-rate-limit": {intermittent: true, why: "discovery is paced only when --rate-limit " +
 		"(or scanning_pace.discovery.rate_limit) is set: a `run discovery` under the default 100/s sent 8,259 " +
 		"requests in one second to Juice Shop"},
-	"live/native-scan-misses-search-sqli": {why: "the default native scan (rate 80/s, discovery and spidering capped at 3m, " +
-		"--max-time 20m) spends ~14 min in dynamic assessment over ~140 records and hits scan_budget without " +
-		"reporting /rest/products/search's SQLi, which a module-scoped scan of that URL finds in seconds"},
 	"contract/fingerprint-stack-confidence": {why: "`run fingerprint -j` prints fingerprint.stacks[].confidence " +
 		"as a string (\"high\"); the published schema says integer, so the document fails `vigolium schema` validation"},
 	"live/juice-shop-false-edge-block": {intermittent: true, why: "a native scan of Juice Shop (no WAF in front) ends with dynamic-assessment " +
 		"partial(edge_blocked): the requester's block detector counts some of the app's own responses as edge blocks " +
 		"(unconfirmed which), and block handling slows the phase"},
-	"live/juice-shop-exhausted-by-scan": {intermittent: true, why: "Juice Shop grows ~110 MB per 1k requests (per-path metrics); at Node's " +
-		"default 4 GB heap an unpaced discovery pass (14–19k requests in 4 min) OOMs it; the kit gives it an 8 GB " +
-		"heap, which a full native scan (~40–75k requests) can still exhaust"},
 	"discovery/exceeds-max-per-host": {intermittent: true, why: "a discovery-only run held 47 requests in flight against one host under the " +
 		"default --max-per-host 40"},
 	"budget/persistence-stop-reason": {intermittent: true, why: "about half the runs that exhaust --max-requests report stop_reason " +

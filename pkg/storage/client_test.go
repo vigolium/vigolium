@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -299,5 +301,33 @@ func TestParseGCSPath_RejectsTraversal(t *testing.T) {
 		if !tt.wantErr && err != nil {
 			t.Errorf("ParseGCSPath(%q) error: %v", tt.input, err)
 		}
+	}
+}
+
+// An archive made of "." (tar czf x.tgz .) starts with an entry for the
+// destination itself.
+func TestExtractTarOfCurrentDirectory(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, h := range []*tar.Header{
+		{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "./a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
+	} {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tw.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	if err := extractTarStream(tar.NewReader(&buf), dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "a.txt")); err != nil || string(got) != "hi" {
+		t.Fatalf("a.txt = %q, %v", got, err)
 	}
 }

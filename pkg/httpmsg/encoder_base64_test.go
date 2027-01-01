@@ -356,40 +356,6 @@ func TestBase64Encoder_InvalidBase64(t *testing.T) {
 	}
 }
 
-// TestBase64MIMEEncoder_LineBreaks tests MIME mode with line breaks
-func TestBase64MIMEEncoder_LineBreaks(t *testing.T) {
-	encoder := NewBase64MIMEEncoder()
-
-	// Create a long string that will require line breaks
-	longInput := bytes.Repeat([]byte("a"), 100)
-
-	offsets := []int{0, 0}
-	result := encoder.Encode(longInput, offsets)
-
-	// MIME encoding should have line breaks every 76 characters
-	resultStr := string(result)
-	if len(resultStr) > 76 {
-		// Should contain newlines
-		if !bytes.Contains(result, []byte("\n")) {
-			t.Errorf("MIME encoding should contain line breaks for long input")
-		}
-	}
-}
-
-// TestBase64MIMEEncoder_Decode tests decoding MIME-encoded Base64
-func TestBase64MIMEEncoder_Decode(t *testing.T) {
-	encoder := NewBase64MIMEEncoder()
-
-	// Test with line breaks
-	input := "aGVsbG8g\nd29ybGQ="
-	expected := "hello world"
-
-	result := encoder.Decode([]byte(input))
-	if string(result) != expected {
-		t.Errorf("Decode with line breaks: got %q, expected %q", string(result), expected)
-	}
-}
-
 // TestBase64Encoder_Alphabet tests Base64 alphabet encoding
 func TestBase64Encoder_Alphabet(t *testing.T) {
 	encoder := NewBase64Encoder()

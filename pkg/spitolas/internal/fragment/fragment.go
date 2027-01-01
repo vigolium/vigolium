@@ -21,14 +21,6 @@ func (r Rect) Contains(other Rect) bool {
 		r.Y+r.Height >= other.Y+other.Height
 }
 
-// Overlaps returns true if this rect overlaps with the other rect.
-func (r Rect) Overlaps(other Rect) bool {
-	return r.X < other.X+other.Width &&
-		r.X+r.Width > other.X &&
-		r.Y < other.Y+other.Height &&
-		r.Y+r.Height > other.Y
-}
-
 // Area returns the area of the rect.
 func (r Rect) Area() float64 {
 	return r.Width * r.Height

@@ -593,7 +593,7 @@ func (c *Crawler) crawlThroughActions(ctx context.Context, w *tabWorker) {
 			zap.L().Debug("No current page available, exiting crawl loop")
 			return
 		}
-		if !c.checkAllConditionsSatisfied(page, element) {
+		if !c.shouldCrawl(page) {
 			zap.L().Debug("Element not clicked because not all crawl conditions were satisfied",
 				zap.String("xpath", element.GetIdentification().Value))
 			afterBacktrack = false

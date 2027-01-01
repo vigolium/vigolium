@@ -148,68 +148,6 @@ func TestHasParameter(t *testing.T) {
 	}
 }
 
-// TestGetParameterOrDefault tests parameter extraction with default
-func TestGetParameterOrDefault(t *testing.T) {
-	tests := []struct {
-		name       string
-		request    string
-		paramName  string
-		paramType  ParamType
-		defaultVal string
-		want       string
-	}{
-		{
-			name:       "Parameter exists",
-			request:    "GET /path?limit=50 HTTP/1.1\r\nHost: example.com\r\n\r\n",
-			paramName:  "limit",
-			paramType:  ParamURL,
-			defaultVal: "10",
-			want:       "50",
-		},
-		{
-			name:       "Parameter does not exist - use default",
-			request:    "GET /path HTTP/1.1\r\nHost: example.com\r\n\r\n",
-			paramName:  "limit",
-			paramType:  ParamURL,
-			defaultVal: "10",
-			want:       "10",
-		},
-		{
-			name:       "Parameter exists with empty value - use default",
-			request:    "GET /path?limit= HTTP/1.1\r\nHost: example.com\r\n\r\n",
-			paramName:  "limit",
-			paramType:  ParamURL,
-			defaultVal: "10",
-			want:       "10",
-		},
-		{
-			name:       "Body parameter exists",
-			request:    "POST /path HTTP/1.1\r\nHost: example.com\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\npage=5",
-			paramName:  "page",
-			paramType:  ParamBody,
-			defaultVal: "1",
-			want:       "5",
-		},
-		{
-			name:       "Zero value parameter exists",
-			request:    "GET /path?count=0 HTTP/1.1\r\nHost: example.com\r\n\r\n",
-			paramName:  "count",
-			paramType:  ParamURL,
-			defaultVal: "100",
-			want:       "0",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := GetParameterOrDefault([]byte(tt.request), tt.paramName, tt.paramType, tt.defaultVal)
-			if got != tt.want {
-				t.Errorf("GetParameterOrDefault = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 // TestGetAllParameters tests getting all parameters
 func TestGetAllParameters(t *testing.T) {
 	tests := []struct {
@@ -418,54 +356,6 @@ func TestSetBodyParametersMap(t *testing.T) {
 				if !strings.Contains(resultStr, wantParam) {
 					t.Errorf("Result does not contain expected parameter\nGot:\n%s\nWant to contain: %s", resultStr, wantParam)
 				}
-			}
-		})
-	}
-}
-
-// TestAppendBodyParameter tests appending body parameters
-func TestAppendBodyParameter(t *testing.T) {
-	tests := []struct {
-		name         string
-		request      string
-		paramName    string
-		paramValue   string
-		wantContains string
-	}{
-		{
-			name:         "Append to empty body",
-			request:      "POST /path HTTP/1.1\r\nHost: example.com\r\n\r\n",
-			paramName:    "data",
-			paramValue:   "test",
-			wantContains: "data=test",
-		},
-		{
-			name:         "Append to existing body",
-			request:      "POST /path HTTP/1.1\r\nHost: example.com\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nfoo=bar",
-			paramName:    "id",
-			paramValue:   "123",
-			wantContains: "foo=bar&id=123",
-		},
-		{
-			name:       "Append special characters",
-			request:    "POST /path HTTP/1.1\r\nHost: example.com\r\n\r\n",
-			paramName:  "data",
-			paramValue: "a b&c=d",
-			// Values are written as-is without encoding
-			// User must pre-encode values if needed
-			wantContains: "data=a b&c=d",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := AppendBodyParameter([]byte(tt.request), tt.paramName, tt.paramValue)
-			if err != nil {
-				t.Fatalf("AppendBodyParameter error: %v", err)
-			}
-			resultStr := string(result)
-			if !strings.Contains(resultStr, tt.wantContains) {
-				t.Errorf("Result does not contain expected content\nGot:\n%s\nWant to contain: %s", resultStr, tt.wantContains)
 			}
 		})
 	}

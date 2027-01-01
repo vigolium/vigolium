@@ -2,9 +2,11 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -177,6 +179,10 @@ func StartAppFromDefinition(ctx context.Context, app AppConfig) (*VulnerableApp,
 	}
 }
 
+// externalStackGrace is how long an externally managed stack may refuse
+// connections before it counts as not running.
+const externalStackGrace = 10 * time.Second
+
 // startComposeApp starts a Docker Compose application.
 // For compose apps, we assume the services are managed externally (e.g., make crapi-up)
 // and just verify the base URL is reachable.
@@ -196,7 +202,9 @@ func startComposeApp(ctx context.Context, app AppConfig) (*VulnerableApp, error)
 		timeout = 120 * time.Second
 	}
 
-	if err := waitForEndpoint(baseURL+waitEndpoint, timeout); err != nil {
+	// `make crapi-up` returns once the port is published, so a port that keeps
+	// refusing belongs to a stack that is not up, and waiting longer is useless.
+	if err := waitForEndpointWhile(baseURL+waitEndpoint, timeout, refusedFor(externalStackGrace)); err != nil {
 		return nil, fmt.Errorf("compose app %s not ready at %s: %w", app.Name, baseURL, err)
 	}
 
@@ -208,6 +216,13 @@ func startComposeApp(ctx context.Context, app AppConfig) (*VulnerableApp, error)
 
 // waitForEndpoint waits for an HTTP endpoint to become available.
 func waitForEndpoint(url string, timeout time.Duration) error {
+	return waitForEndpointWhile(url, timeout, nil)
+}
+
+// waitForEndpointWhile is waitForEndpoint for an app that can be known to be
+// gone: after each failed request it calls alive with the request's error, and
+// stops waiting when alive returns an error. A nil alive only times out.
+func waitForEndpointWhile(url string, timeout time.Duration, alive func(reqErr error) error) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	deadline := time.Now().Add(timeout)
 
@@ -219,8 +234,35 @@ func waitForEndpoint(url string, timeout time.Duration) error {
 				return nil
 			}
 		}
-		time.Sleep(1 * time.Second)
+		if alive != nil {
+			if gone := alive(err); gone != nil {
+				return fmt.Errorf("endpoint %s will not become available: %w", url, gone)
+			}
+		}
+		time.Sleep(endpointPollInterval)
 	}
 
 	return fmt.Errorf("endpoint %s not available after %v", url, timeout)
+}
+
+// endpointPollInterval is the pause between two readiness requests.
+const endpointPollInterval = 1 * time.Second
+
+// refusedFor returns an alive check that gives up once every request for the
+// length of grace was refused, which means that nothing listens on the port.
+func refusedFor(grace time.Duration) func(error) error {
+	var since time.Time
+	return func(reqErr error) error {
+		if !errors.Is(reqErr, syscall.ECONNREFUSED) {
+			since = time.Time{}
+			return nil
+		}
+		if since.IsZero() {
+			since = time.Now()
+		}
+		if time.Since(since) >= grace {
+			return fmt.Errorf("nothing listened on the port for %v: %w", grace, reqErr)
+		}
+		return nil
+	}
 }

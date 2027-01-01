@@ -150,14 +150,6 @@ func TestModuleResult_MergeResult(t *testing.T) {
 	})
 }
 
-func TestNewStopRecursionResult(t *testing.T) {
-	result := NewStopRecursionResult()
-
-	assert.True(t, result.StopRecursion)
-	assert.True(t, result.SkipDefaultLogic)
-	assert.False(t, result.StopProcessing)
-}
-
 func TestNormalizeExtension(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -197,31 +189,6 @@ func TestNormalizeExtension(t *testing.T) {
 			assert.Equal(t, tt.expect, result)
 		})
 	}
-}
-
-func TestNewBlockTaskResult(t *testing.T) {
-	result := NewBlockTaskResult(".*/css/.*", ".*/images/.*")
-
-	assert.Len(t, result.BlockTaskPatterns, 2)
-	assert.Contains(t, result.BlockTaskPatterns, ".*/css/.*")
-	assert.Contains(t, result.BlockTaskPatterns, ".*/images/.*")
-}
-
-func TestNewQueueCleanupResult(t *testing.T) {
-	t.Run("remove action", func(t *testing.T) {
-		result := NewQueueCleanupResult("/admin.*", QueueActionRemoveMatching)
-
-		require.NotNil(t, result.QueueCleanup)
-		assert.Equal(t, "/admin.*", result.QueueCleanup.Pattern)
-		assert.Equal(t, QueueActionRemoveMatching, result.QueueCleanup.Action)
-	})
-
-	t.Run("pause action", func(t *testing.T) {
-		result := NewQueueCleanupResult("/test.*", QueueActionPauseMatching)
-
-		require.NotNil(t, result.QueueCleanup)
-		assert.Equal(t, QueueActionPauseMatching, result.QueueCleanup.Action)
-	})
 }
 
 func TestTaskSpec(t *testing.T) {

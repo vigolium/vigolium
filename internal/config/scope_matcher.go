@@ -488,14 +488,6 @@ func (m *ScopeMatcher) InScopeWithReason(input ScopeMatchInput) (bool, string) {
 	return class == "", class
 }
 
-// InScopeBytes is like InScope but accepts raw []byte for request/response body
-// to avoid string conversion allocations on the hot path.
-func (m *ScopeMatcher) InScopeBytes(host, path string, statusCode int,
-	reqContentType, respContentType string,
-	requestRaw, responseBody []byte) bool {
-	return m.RejectClassBytes(host, path, statusCode, reqContentType, respContentType, requestRaw, responseBody) == ""
-}
-
 // RejectClassBytes names the rule class that refuses the record, "" when it is
 // in scope. The []byte form of InScopeWithReason.
 func (m *ScopeMatcher) RejectClassBytes(host, path string, statusCode int,

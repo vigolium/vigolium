@@ -2,6 +2,7 @@ package network
 
 import (
 	"fmt"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -1260,4 +1261,15 @@ func TestShouldLogEntry404Suppressed(t *testing.T) {
 	if cv.shouldLogEntry(notFound) != true {
 		t.Errorf("404 should be logged under verbose mode")
 	}
+}
+
+// computeHash generates the value-blind shape hash for an entry by parsing its
+// URL; writeEntry already has the URL parsed and calls computeShapeHash itself.
+func computeHash(entry *TrafficEntry) string {
+	parsedURL, err := url.Parse(entry.Request.URL)
+	var query url.Values
+	if err == nil {
+		query = parsedURL.Query()
+	}
+	return computeShapeHash(entry, parsedURL, query, err)
 }

@@ -441,9 +441,9 @@ func httpSessionFuncDefs() []JSFuncDef {
 					var extractRules []jsExtractRule
 					if v := o.Get("extract"); v != nil && !sobek.IsUndefined(v) {
 						rulesArr := v.ToObject(vm)
-						length := int(rulesArr.Get("length").ToInteger())
+						length := jsArrayLen(rulesArr)
 						for i := range length {
-							item := rulesArr.Get(fmt.Sprintf("%d", i)).ToObject(vm)
+							item := jsArrayItem(rulesArr, i).ToObject(vm)
 							rule := jsExtractRule{}
 							if rv := item.Get("source"); rv != nil && !sobek.IsUndefined(rv) {
 								rule.Source = rv.String()
@@ -535,7 +535,7 @@ func httpSessionFuncDefs() []JSFuncDef {
 						return vm.NewArray()
 					}
 					reqsArr := reqsVal.ToObject(vm)
-					length := int(reqsArr.Get("length").ToInteger())
+					length := jsArrayLen(reqsArr)
 					if length == 0 {
 						return vm.NewArray()
 					}
@@ -560,7 +560,7 @@ func httpSessionFuncDefs() []JSFuncDef {
 					}
 					reqs := make([]batchReq, length)
 					for i := range length {
-						item := reqsArr.Get(fmt.Sprintf("%d", i)).ToObject(vm)
+						item := jsArrayItem(reqsArr, i).ToObject(vm)
 						r := batchReq{method: "GET", headers: make(map[string]string)}
 						if v := item.Get("method"); v != nil && !sobek.IsUndefined(v) {
 							r.method = strings.ToUpper(v.String())
@@ -651,14 +651,14 @@ func httpSessionFuncDefs() []JSFuncDef {
 						return vm.NewArray()
 					}
 					variationsArr := variationsVal.ToObject(vm)
-					length := int(variationsArr.Get("length").ToInteger())
+					length := jsArrayLen(variationsArr)
 					if length == 0 {
 						return vm.NewArray()
 					}
 
 					results := make([]interface{}, length)
 					for i := range length {
-						variation := variationsArr.Get(fmt.Sprintf("%d", i))
+						variation := jsArrayItem(variationsArr, i)
 						if sobek.IsUndefined(variation) || sobek.IsNull(variation) {
 							results[i] = doRawRequest(vm, opts.HTTPClient, rawReq)
 							continue
@@ -670,7 +670,7 @@ func httpSessionFuncDefs() []JSFuncDef {
 						currentRaw := rawReq
 						if v := overridesObj.Get("remove_headers"); v != nil && !sobek.IsUndefined(v) {
 							removeArr := v.ToObject(vm)
-							removeLen := int(removeArr.Get("length").ToInteger())
+							removeLen := jsArrayLen(removeArr)
 							if removeLen > 0 {
 								// We need to strip these headers from the raw request before applying other overrides
 								currentRaw = removeHeadersFromRaw(currentRaw, vm, removeArr, removeLen)
@@ -700,7 +700,7 @@ func httpSessionFuncDefs() []JSFuncDef {
 						return sobek.Undefined()
 					}
 					stepsArr := stepsVal.ToObject(vm)
-					length := int(stepsArr.Get("length").ToInteger())
+					length := jsArrayLen(stepsArr)
 					if length == 0 {
 						return sobek.Undefined()
 					}
@@ -791,7 +791,7 @@ func httpSessionFuncDefs() []JSFuncDef {
 					}
 
 					for i := range length {
-						step := stepsArr.Get(fmt.Sprintf("%d", i)).ToObject(vm)
+						step := jsArrayItem(stepsArr, i).ToObject(vm)
 
 						// Check condition
 						if v := step.Get("condition"); v != nil && !sobek.IsUndefined(v) {
@@ -1050,7 +1050,7 @@ func stripQuotes(s string) string {
 func removeHeadersFromRaw(rawReq string, vm *sobek.Runtime, removeArr *sobek.Object, removeLen int) string {
 	toRemove := make(map[string]bool, removeLen)
 	for i := range removeLen {
-		name := removeArr.Get(fmt.Sprintf("%d", i)).String()
+		name := jsArrayItem(removeArr, i).String()
 		toRemove[strings.ToLower(name)] = true
 	}
 
@@ -1184,11 +1184,11 @@ func tokenUtilsFuncDefs() []JSFuncDef {
 					}
 
 					rulesArr := rulesVal.ToObject(vm)
-					length := int(rulesArr.Get("length").ToInteger())
+					length := jsArrayLen(rulesArr)
 
 					result := vm.NewObject()
 					for i := range length {
-						ruleObj := rulesArr.Get(fmt.Sprintf("%d", i)).ToObject(vm)
+						ruleObj := jsArrayItem(rulesArr, i).ToObject(vm)
 						rule := jsExtractRule{}
 						if v := ruleObj.Get("source"); v != nil && !sobek.IsUndefined(v) {
 							rule.Source = v.String()

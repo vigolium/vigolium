@@ -12,7 +12,6 @@ import (
 
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/filter"
-	"github.com/syndtr/goleveldb/leveldb/iterator"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 	"github.com/vmihailenco/msgpack/v5"
@@ -259,11 +258,6 @@ func (s *Segment) TotalTasks() int64 {
 	return s.totalTasks.Load()
 }
 
-// CompletedTasks returns the number of completed tasks.
-func (s *Segment) CompletedTasks() int64 {
-	return s.completedTasks.Load()
-}
-
 // PendingTasks returns the number of pending tasks.
 func (s *Segment) PendingTasks() int64 {
 	return s.totalTasks.Load() - s.completedTasks.Load()
@@ -491,38 +485,9 @@ func (s *Segment) IsClosed() bool {
 	return s.db == nil
 }
 
-// DiskSize returns the approximate disk usage of this segment in bytes.
-// Walks the segment directory and sums file sizes.
-func (s *Segment) DiskSize() int64 {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	var total int64
-	entries, err := os.ReadDir(s.path)
-	if err != nil {
-		return 0
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		total += info.Size()
-	}
-	return total
-}
-
 // CachedDiskSize returns the approximate disk usage without filesystem access.
 func (s *Segment) CachedDiskSize() int64 {
 	return s.cachedDiskSize.Load()
-}
-
-// Iterator returns a LevelDB iterator for task keys.
-func (s *Segment) Iterator() iterator.Iterator {
-	return s.db.NewIterator(util.BytesPrefix([]byte(prefixTask)), nil)
 }
 
 // makePendingKey creates a pending index key with timestamp for ordering.

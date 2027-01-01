@@ -35,28 +35,6 @@ func NewPayloadInjector(
 	}
 }
 
-// MapInsertionPointToPosition maps insertion point type to position string
-func MapInsertionPointToPosition(ipType httpmsg.InsertionPointType) string {
-	switch ipType {
-	case httpmsg.INS_PARAM_URL:
-		return "query"
-	case httpmsg.INS_PARAM_BODY:
-		return "body"
-	case httpmsg.INS_PARAM_COOKIE:
-		return "cookie"
-	case httpmsg.INS_HEADER:
-		return "header"
-	case httpmsg.INS_URL_PATH_FOLDER, httpmsg.INS_URL_PATH_FILENAME:
-		return "path"
-	case httpmsg.INS_PARAM_JSON:
-		return "json"
-	case httpmsg.INS_PARAM_XML, httpmsg.INS_PARAM_XML_ATTR:
-		return "xml"
-	default:
-		return "unknown"
-	}
-}
-
 // IsCookieInsertionPoint checks if insertion point is for cookies
 func IsCookieInsertionPoint(ip httpmsg.InsertionPoint) bool {
 	return ip.Type() == httpmsg.INS_PARAM_COOKIE
@@ -65,11 +43,6 @@ func IsCookieInsertionPoint(ip httpmsg.InsertionPoint) bool {
 // IsHeaderInsertionPoint checks if insertion point is for headers
 func IsHeaderInsertionPoint(ip httpmsg.InsertionPoint) bool {
 	return ip.Type() == httpmsg.INS_HEADER
-}
-
-// GetPosition returns the position string for this injector's insertion point
-func (s *PayloadInjector) GetPosition() string {
-	return MapInsertionPointToPosition(s.InsertionPoint.Type())
 }
 
 // IsCookie returns true if the insertion point is a cookie parameter
@@ -382,15 +355,6 @@ func (s *PayloadInjector) buildRequest(
 
 	// Create snapshot and close ResponseChain immediately
 	return NewResponseSnapshot(resp), nil
-}
-
-func (s *PayloadInjector) ProbeAttack(payload string) (*Attack, error) {
-	snap, err := s.buildRequest(payload, true)
-	if err != nil {
-		return nil, err
-	}
-
-	return NewAttackFromSnapshotSimple(snap, "", s.Options.QuantitativeDiffKeys, s.Options.QuantileFactor, s.Options.CustomCanary), nil
 }
 
 func (s *PayloadInjector) BuildAttack(payload string, random bool) (*Attack, error) {

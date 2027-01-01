@@ -2,9 +2,6 @@ package graphqlx
 
 import "bytes"
 
-// TypenameQuery is the minimal probe used to confirm an endpoint speaks GraphQL.
-const TypenameQuery = `{"query":"{ __typename }"}`
-
 // LooksLikeGraphQLResponse reports whether a response body is plausibly from a
 // GraphQL backend: it must be JSON-shaped and carry a GraphQL envelope key
 // ("data" or a spec-shaped "errors" array), not merely contain the word
@@ -19,23 +16,6 @@ func LooksLikeGraphQLResponse(body []byte) bool {
 		return false
 	}
 	return containsAny(trimmed, `"data"`, `"errors"`)
-}
-
-// ConfirmsTypename reports whether a probe response actually reflects the
-// __typename query result, i.e. a real GraphQL engine answered. A generic 200
-// JSON page or GraphiQL HTML will not carry both the data envelope and the
-// echoed __typename key.
-func ConfirmsTypename(body []byte) bool {
-	return containsAll(body, `"data"`, `"__typename"`)
-}
-
-func containsAll(body []byte, subs ...string) bool {
-	for _, s := range subs {
-		if !bytes.Contains(body, []byte(s)) {
-			return false
-		}
-	}
-	return true
 }
 
 func containsAny(body []byte, subs ...string) bool {

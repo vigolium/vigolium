@@ -204,13 +204,6 @@ func (u *repoTechnologyAnnotator) SetRecordTechnology(ctx context.Context, techn
 	return u.repo.SetRecordTechnology(ctx, technology)
 }
 
-// repoRecordResponseRewriter adapts *database.Repository to
-// modkit.RecordResponseRewriter (used by the passive js-beautify module to
-// overwrite a record's minified JS body with its beautified form).
-type repoRecordResponseRewriter struct {
-	repo *database.Repository
-}
-
 // repoDerivedArtifactWriter stores immutable analysis companions without
 // modifying the raw HTTP record.
 type repoDerivedArtifactWriter struct {
@@ -234,10 +227,6 @@ func (w *repoDerivedArtifactWriter) StoreDerivedArtifact(ctx context.Context, ar
 		Content:        append([]byte(nil), artifact.Content...),
 		Metadata:       string(metadata),
 	})
-}
-
-func (u *repoRecordResponseRewriter) RewriteRecordResponse(ctx context.Context, uuid string, rawResponse []byte) error {
-	return u.repo.OverwriteRecordResponseBody(ctx, uuid, rawResponse)
 }
 
 // executorScopeChecker adapts *config.ScopeMatcher to modkit.ScopeChecker so
