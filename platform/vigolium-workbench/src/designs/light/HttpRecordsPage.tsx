@@ -3,7 +3,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { AgGridReact } from 'ag-grid-react';
 import type { ColDef, RowClickedEvent, SelectionChangedEvent } from 'ag-grid-community';
-import { Activity, Globe, Server, Search, RefreshCw, List, Layers, ChevronRight, ChevronDown, X } from 'lucide-react';
+import { Activity, Globe, Server, Search, RefreshCw, List, Layers, ChevronDown, X } from 'lucide-react';
 import { useHttpRecords, useScanRecords, useDeleteHttpRecord } from '@/api/hooks';
 import { withDemoKey } from '@/api/client';
 import { useToast } from '@/contexts/ToastContext';
@@ -18,6 +18,7 @@ import PageShell from './PageShell';
 import HttpRecordDetailPanel from './HttpRecordDetailPanel';
 import Dropdown from './Dropdown';
 import ColumnChooser from './ColumnChooser';
+import { Collapse, HoldButton, TabGroup } from '@/components/motion';
 
 registerAgGrid();
 
@@ -137,19 +138,15 @@ function GroupedByHostView({
         <div key={host}>
           <button
             onClick={() => toggle(host)}
+            aria-expanded={!collapsed.has(host)}
             className="w-full flex items-center gap-1.5 px-3 py-1.5 border-b border-[#bbc3c4] hover:bg-[#ede4d1] text-left"
           >
-            {collapsed.has(host) ? (
-              <ChevronRight className="w-3 h-3 text-[#708e8e] shrink-0" />
-            ) : (
-              <ChevronDown className="w-3 h-3 text-[#708e8e] shrink-0" />
-            )}
+            <ChevronDown className="v-caret-side w-3 h-3 text-[#708e8e] shrink-0" />
             <span className="text-[#0078c8] text-xs font-bold truncate">{host}</span>
             <span className="text-[#708e8e] text-xs ml-auto shrink-0">{recs.length}</span>
           </button>
-          {!collapsed.has(host) && (
-            <div>
-              {recs.map((r) => (
+          <Collapse open={!collapsed.has(host)}>
+              {() => recs.map((r) => (
                 <button
                   key={r.uuid}
                   onClick={() => onSelectRecord(r.uuid)}
@@ -170,8 +167,7 @@ function GroupedByHostView({
                   <span className="text-[#708e8e] w-12 shrink-0 text-right">{r.response_time_ms ? `${r.response_time_ms}ms` : '-'}</span>
                 </button>
               ))}
-            </div>
-          )}
+          </Collapse>
         </div>
       ))}
       {grouped.length === 0 && (
@@ -180,6 +176,8 @@ function GroupedByHostView({
     </div>
   );
 }
+
+const rowId = ({ data }: { data: { uuid: string } }) => String(data.uuid);
 
 export default function HttpRecordsPage({ initialId }: { initialId?: string | null }) {
   const [params, setParams] = useState<HttpRecordsQueryParams>({
@@ -424,9 +422,10 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                 <RefreshCw className={`w-3 h-3 ${isFetching ? 'animate-spin' : ''}`} />
               </button>
               {/* View tabs */}
-              <div className="flex items-center gap-0.5 ml-2 border border-[#bbc3c4] rounded-sm">
+              <TabGroup className="flex items-center gap-0.5 ml-2 border border-[#bbc3c4] v-seg">
                 <button
                   onClick={() => setViewTab('table')}
+                  data-active={viewTab === 'table'}
                   className={`flex items-center gap-1 px-1.5 py-0.5 text-xs transition-colors ${
                     viewTab === 'table'
                       ? 'text-[#0078c8] bg-[#0078c8]/10'
@@ -439,6 +438,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                 </button>
                 <button
                   onClick={() => setViewTab('by-host')}
+                  data-active={viewTab === 'by-host'}
                   className={`flex items-center gap-1 px-1.5 py-0.5 text-xs transition-colors ${
                     viewTab === 'by-host'
                       ? 'text-[#0078c8] bg-[#0078c8]/10'
@@ -449,7 +449,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                   <Layers className="w-3 h-3" />
                   By Host
                 </button>
-              </div>
+              </TabGroup>
             </div>
             <div className="flex items-center gap-2 text-xs flex-wrap">
               <button
@@ -484,7 +484,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                 options={sourceOptions}
                 onChange={(v) => { setSourceFilter(v); resetOffset(); }}
               />
-              <div className="flex items-center gap-0.5">
+              <TabGroup className="flex items-center gap-0.5">
                 {[
                   { value: '', label: 'ALL' },
                   { value: '2', label: '2xx' },
@@ -495,6 +495,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                   <button
                     key={btn.value}
                     onClick={() => setStatusFilter(btn.value)}
+                    data-active={statusFilter === btn.value}
                     className={`px-1.5 py-0.5 border text-xs transition-colors ${
                       statusFilter === btn.value
                         ? 'border-[#0078c8]/50 text-[#0078c8] bg-[#0078c8]/10'
@@ -505,7 +506,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                     {btn.label}
                   </button>
                 ))}
-              </div>
+              </TabGroup>
               <div className="flex items-center border border-[#bbc3c4] bg-[#f6edda] focus-within:border-[#0078c8]/50">
                 <Search className="w-3 h-3 text-[#708e8e] ml-1.5 shrink-0" />
                 <input type="text" value={searchInput} onChange={(e) => { setSearchInput(e.target.value); resetOffset(); }} onKeyDown={(e) => e.key === 'Enter' && searchNow()} placeholder="search..." className="bg-transparent text-[#005661] text-xs px-1.5 py-0.5 w-36 focus:outline-none" />
@@ -553,15 +554,16 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
 
           {/* Action toolbar */}
           {selectedRows.length > 0 && viewTab === 'table' && (
-            <div className="px-3 py-1.5 border-b border-[#bbc3c4] bg-[#ede4d1] flex items-center gap-3 text-xs flex-wrap">
+            <div className="v-fade-in px-3 py-1.5 border-b border-[#bbc3c4] bg-[#ede4d1] flex items-center gap-3 text-xs flex-wrap">
               <span className="text-[#005661]">{selectedRows.length} selected</span>
-              <button
-                onClick={handleDeleteSelected}
+              <HoldButton
+                onHold={handleDeleteSelected}
+                title={`Hold for 2 seconds to delete ${selectedRows.length} selected`}
                 disabled={deleteRecord.isPending}
                 className="px-2 py-0.5 border border-[#e34e1c]/50 text-[#e34e1c] hover:bg-[#e34e1c]/10 disabled:opacity-50 transition-colors"
               >
-                {deleteRecord.isPending ? 'deleting...' : '[DELETE SELECTED]'}
-              </button>
+                [DELETE SELECTED]
+              </HoldButton>
               <button
                 onClick={handleScanSelected}
                 disabled={scanRecords.isPending}
@@ -570,7 +572,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                 {scanRecords.isPending ? 'scanning...' : '[SCAN SELECTED]'}
               </button>
               {scanRecords.isError && (
-                <span className="text-[#e34e1c]">error: {(scanRecords.error as Error).message}</span>
+                <span key={scanRecords.submittedAt} className="v-shake text-[#e34e1c]">error: {(scanRecords.error as Error).message}</span>
               )}
             </div>
           )}
@@ -586,6 +588,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
                   loading={isLoading}
                   suppressCellFocus
                   animateRows
+                  getRowId={rowId}
                   domLayout="normal"
                   onRowClicked={onRowClicked}
                   rowSelection={{ mode: 'multiRow', headerCheckbox: true, checkboxes: true, enableClickSelection: false }}
@@ -641,7 +644,7 @@ export default function HttpRecordsPage({ initialId }: { initialId?: string | nu
 
         {/* Detail panel */}
         {selectedRecordUuid !== null && (
-          <div className="w-1/2">
+          <div className="w-1/2 v-panel-enter">
             <HttpRecordDetailPanel
               uuid={selectedRecordUuid}
               onClose={() => navigateToRecord(null)}

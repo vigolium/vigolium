@@ -1,0 +1,103 @@
+/* Motion for src/motion, the same pieces the workbench uses. Nothing here waits on
+   an animation, and the print rules in index.css switch all of it off. */
+
+:root { --v-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+body { font-variant-numeric: tabular-nums; }
+
+/* ── Menus grow out of their trigger ── */
+.v-pop { animation: v-pop-in 150ms var(--v-ease); }
+.v-pop[data-closing] { animation: v-pop-out 120ms ease-in forwards; }
+@keyframes v-pop-in { from { opacity: 0; transform: scale(0.94, 0.88); } }
+@keyframes v-pop-out { to { opacity: 0; transform: scale(0.96, 0.92); } }
+.v-caret { display: inline-block; transition: transform 150ms var(--v-ease); }
+[aria-expanded='true'] > .v-caret { transform: rotate(180deg); }
+
+/* ── Height reveal ── */
+.v-collapse { display: grid; grid-template-rows: 1fr; animation: v-expand 200ms var(--v-ease); }
+.v-collapse > * { min-height: 0; min-width: 0; }
+.v-collapse[data-closing] { animation: v-shut 180ms ease-in forwards; }
+/* Clip only while moving, so menus inside an open section are not cut off. */
+.v-collapse > * { animation: v-clip 200ms; }
+.v-collapse[data-closing] > * { overflow: hidden; animation: none; }
+/* Already open when the page loaded. */
+.v-collapse[data-still], .v-collapse[data-still] > * { animation: none; }
+@keyframes v-expand { from { grid-template-rows: 0fr; opacity: 0; } }
+@keyframes v-shut { to { grid-template-rows: 0fr; opacity: 0; } }
+@keyframes v-clip { from, to { overflow: hidden; } }
+
+/* ── Sliding tab highlight ── */
+.v-tab-ghost { display: none; position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; }
+[data-gliding] { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+
+/* ── Copy to check ── */
+.v-icon-swap { position: relative; display: inline-block; flex-shrink: 0; vertical-align: -0.125em; }
+.v-icon-swap > svg, .v-icon-swap-next { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 180ms, filter 180ms, transform 180ms var(--v-ease); }
+.v-icon-swap-next { opacity: 0; filter: blur(3px); transform: rotate(-45deg) scale(0.6); }
+.v-icon-swap[data-swapped] > svg { opacity: 0; filter: blur(3px); transform: rotate(45deg) scale(0.6); }
+.v-icon-swap[data-swapped] > .v-icon-swap-next { opacity: 1; filter: none; transform: none; color: var(--v-success); }
+.v-check-draw { overflow: visible; }
+.v-check-draw path { stroke-dasharray: 1; animation: v-draw 220ms 70ms ease-out backwards; }
+@keyframes v-draw { from { stroke-dashoffset: 1; } }
+
+/* ── Numbers ── */
+.v-roll { white-space: pre; }
+.v-roll-digit { display: inline-block; height: 1lh; overflow: hidden; vertical-align: bottom; }
+.v-roll-digit > span { display: flex; flex-direction: column; transform: translateY(var(--roll-to)); animation: v-roll 440ms var(--v-ease) both; }
+.v-roll-digit > span > span { height: 1lh; }
+@keyframes v-roll { from { transform: translateY(var(--roll-from)); } to { transform: translateY(var(--roll-to)); } }
+.v-pulse { display: inline-block; animation: v-pulse 300ms var(--v-ease); }
+@keyframes v-pulse {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
+  40% { transform: scale(1.1); }
+  100% { transform: scale(1); box-shadow: 0 0 0 6px transparent; }
+}
+
+/* ── Errors ── */
+.v-shake { animation: v-shake 280ms ease-in-out; }
+@keyframes v-shake {
+  20% { transform: translateX(-5px); } 40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); } 80% { transform: translateX(2px); }
+}
+.v-field-error { border-color: var(--v-error) !important; background-color: color-mix(in srgb, var(--v-error) 6%, transparent) !important; }
+
+/* ── Entrances ── */
+.v-swap-in { animation: v-swap-in 150ms var(--v-ease); }
+@keyframes v-swap-in { from { opacity: 0; transform: translateX(4px); } }
+.backtop { animation: v-rise 180ms var(--v-ease); }
+.floating-toc { transform-origin: bottom right; }
+.floating-toc[data-closing], .backtop[data-closing] { animation: v-sink 160ms ease-in forwards; }
+@keyframes v-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes v-sink { to { opacity: 0; transform: translateY(8px); } }
+@keyframes v-fade { from { opacity: 0; } }
+@keyframes v-fade-out { to { opacity: 0; } }
+@keyframes v-fade-in-up { from { opacity: 0; transform: translateY(6px); } }
+.v-panel-enter { animation: v-panel 200ms var(--v-ease); }
+@keyframes v-panel { from { opacity: 0; transform: translateX(-10px); } }
+/* Later rows are off screen in long lists, so they skip it. */
+.v-stagger > :nth-child(-n + 12) { animation: v-fade-in-up 200ms ease-out backwards; }
+.v-stagger > :nth-child(2) { animation-delay: 15ms; } .v-stagger > :nth-child(3) { animation-delay: 30ms; }
+.v-stagger > :nth-child(4) { animation-delay: 45ms; } .v-stagger > :nth-child(5) { animation-delay: 60ms; }
+.v-stagger > :nth-child(6) { animation-delay: 75ms; } .v-stagger > :nth-child(7) { animation-delay: 90ms; }
+.v-stagger > :nth-child(8) { animation-delay: 105ms; } .v-stagger > :nth-child(n + 9) { animation-delay: 120ms; }
+
+/* ── Tooltips ── */
+.v-tooltip { position: fixed; z-index: 70; max-width: min(26rem, calc(100vw - 12px)); padding: 3px 7px; font: 11px/1.4 "JetBrains Mono", "Fira Code", monospace; color: var(--v-text); background: var(--v-surface); border: 1px solid var(--v-border); box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; animation: v-pop-in 120ms var(--v-ease); }
+.v-tooltip[data-warm] { animation: none; }
+
+/* ── Theme change opens from the button that was pressed ── */
+/* Colours must land at once or the circle would open on the old theme. */
+.v-theme-wipe, .v-theme-wipe *, .v-theme-wipe *::before, .v-theme-wipe *::after { transition: none !important; }
+.v-theme-wipe::view-transition { pointer-events: none; }
+.v-theme-wipe::view-transition-old(root), .v-theme-wipe::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@media (prefers-reduced-motion: reduce) {
+  .v-pop, .v-tooltip, .v-panel-enter, .v-stagger > :nth-child(-n + 12), .v-swap-in, .v-collapse, .floating-toc, .backtop {
+    animation: v-fade 120ms ease-out;
+    animation-delay: 0ms !important;
+  }
+  .v-pop[data-closing], .v-collapse[data-closing], .floating-toc[data-closing], .backtop[data-closing] { animation: v-fade-out 100ms ease-in forwards; }
+  .v-shake, .v-pulse, .v-check-draw path, .v-roll-digit > span { animation: none; }
+  .v-caret { transition: none; }
+  .v-icon-swap > svg, .v-icon-swap-next { filter: none !important; transform: none !important; transition: opacity 120ms; }
+}

@@ -97,10 +97,15 @@ all Common Crawl indexes; it can take long and return millions of lines.
 
 --from, --to and the status and type filters look at the archived capture, not at
 the site today. Only Wayback, Common Crawl, Arquivo and urlscan can apply them, so
-the other sources are left out.`,
+the other sources are left out.
+
+--match-url keeps URLs that contain a text. Wayback, Common Crawl and Arquivo
+search for it on their side, so it also works on hosting and collaboration sites
+too large to list, such as notion.so or trello.com.`,
 	Example: "  vigolium recon urls example.com\n" +
 		"  vigolium recon urls example.com --full --timeout 1h > urls.txt\n" +
 		"  vigolium recon urls example.com --from 2024 --match-status 200,403\n" +
+		"  vigolium recon urls notion.so trello.com --match-url example\n" +
 		"  vigolium recon urls -T domains.txt --sources wayback,urlscan -j",
 	RunE: withInterruptContext(runReconURLs),
 }
@@ -149,6 +154,7 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	noFilter := []string{}
+	run.options.Filter = reconURLsFilter
 	if reconURLsFilter.Active() {
 		run.sources = slices.DeleteFunc(run.sources, func(s harvester.Source) bool {
 			if harvester.CanFilter(s) {
@@ -161,7 +167,6 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 			return usageErrorf("none of the sources (%s) can filter by date, status or media type", strings.Join(noFilter, ", "))
 		}
 		run.names = slices.DeleteFunc(run.names, func(n string) bool { return slices.Contains(noFilter, n) })
-		run.options.Filter = reconURLsFilter
 		if len(noFilter) > 0 && !globalJSON && !globalSilent {
 			fmt.Fprintf(os.Stderr, "%s left out, cannot filter: %s\n", terminal.InfoSymbol(), strings.Join(noFilter, ", "))
 		}
@@ -218,4 +223,5 @@ func init() {
 	f.StringSliceVar(&reconURLsFilter.DropStatus, "filter-status", nil, "Leave out captures with these HTTP status codes (comma-separated)")
 	f.StringSliceVar(&reconURLsFilter.MatchMIME, "match-type", nil, "Only captures of these media types, such as text/html or application/* (comma-separated)")
 	f.StringSliceVar(&reconURLsFilter.DropMIME, "filter-type", nil, "Leave out captures of these media types (comma-separated)")
+	f.StringSliceVar(&reconURLsFilter.MatchURL, "match-url", nil, "Only URLs that contain one of these texts, in any case (comma-separated)")
 }

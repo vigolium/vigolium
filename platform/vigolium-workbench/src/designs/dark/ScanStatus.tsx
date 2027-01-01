@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { ScanStatusResponse, StatsResponse, Scan } from '@/api/types';
 import Link from '@/components/shared/DemoAwareLink';
+import { RollingNumber } from '@/components/motion';
 
 interface Props {
   scanStatus?: ScanStatusResponse;
@@ -81,10 +82,10 @@ export default function ScanStatus({
         {stats && (
           <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[#918175]">
             {active && (
-              <div>Active Modules: <span className="text-[#fce8c3]">{active.enabled}/{active.total}</span></div>
+              <div>Active Modules: <span className="text-[#fce8c3]"><RollingNumber value={active.enabled} />/{active.total}</span></div>
             )}
             {passive && (
-              <div>Passive Modules: <span className="text-[#fce8c3]">{passive.enabled}/{passive.total}</span></div>
+              <div>Passive Modules: <span className="text-[#fce8c3]"><RollingNumber value={passive.enabled} />/{passive.total}</span></div>
             )}
           </div>
         )}
@@ -93,10 +94,10 @@ export default function ScanStatus({
         {(scanCounts || oastTotal !== undefined) && (
           <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[#918175]">
             {scanCounts && (
-              <div>Scans: running: <span className="text-[#98bc37]">{scanCounts['running'] || 0}</span> completed: <span className="text-[#fce8c3]">{scanCounts['completed'] || 0}</span> failed: <span className="text-[#ef2f27]">{scanCounts['failed'] || 0}</span></div>
+              <div>Scans: running: <span className="text-[#98bc37]"><RollingNumber value={scanCounts['running'] || 0} /></span> completed: <span className="text-[#fce8c3]"><RollingNumber value={scanCounts['completed'] || 0} /></span> failed: <span className="text-[#ef2f27]"><RollingNumber value={scanCounts['failed'] || 0} /></span></div>
             )}
             {oastTotal !== undefined && (
-              <div>OAST: <span className="text-[#fce8c3]">{oastTotal}</span></div>
+              <div>OAST: <span className="text-[#fce8c3]"><RollingNumber value={oastTotal} /></span></div>
             )}
           </div>
         )}

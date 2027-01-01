@@ -1,13 +1,13 @@
 import { Moon, ShieldCheck, Coins, Loader2, Menu } from 'lucide-react';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef } from 'react';
 import Link from 'next/link';
 import { useTheme } from '@/contexts/ThemeContext';
-import { useToast } from '@/contexts/ToastContext';
 import { useProjectContext } from '@/contexts/ProjectContext';
 import { isStaticBuild } from '@/lib/buildMode';
 import type { ServerInfoResponse } from '@/api/types';
 import { getUserInfo } from '@/api/client';
 import { useCurrentUser, useCredits } from '@/api/hooks';
+import { Pop, Pulse, ToastStack, useDismiss } from '@/components/motion';
 
 interface HeaderProps {
   serverInfo?: ServerInfoResponse;
@@ -16,7 +16,6 @@ interface HeaderProps {
 
 export default function Header({ serverInfo, isConnected }: HeaderProps) {
   const { toggleTheme } = useTheme();
-  const { toasts, dismiss } = useToast();
   const { projectUUID, projects, setProject, createProject } = useProjectContext();
   const { data: currentUser } = useCurrentUser();
   const { data: creditBalance } = useCredits();
@@ -34,16 +33,7 @@ export default function Header({ serverInfo, isConnected }: HeaderProps) {
   const fallbackLabel = isStaticBuild ? 'ALL PROJECTS' : 'no project selected';
   const displayName = currentProject?.name ?? fallbackLabel;
 
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
-        setCreating(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
+  useDismiss(dropdownRef, dropdownOpen, () => { setDropdownOpen(false); setCreating(false); });
 
   const handleCreate = async () => {
     if (!newName.trim()) return;
@@ -95,12 +85,12 @@ export default function Header({ serverInfo, isConnected }: HeaderProps) {
           <div className="relative" ref={dropdownRef}>
             <button
               onClick={() => setDropdownOpen(!dropdownOpen)}
+              aria-expanded={dropdownOpen}
               className="v-header-link transition-colors"
             >
-              {isAllProjects && <ShieldCheck className="w-3 h-3 inline mr-1" />}[PROJECT: <span style={{ color: '#e879f9' }}>{displayName}</span> ▼]
+              {isAllProjects && <ShieldCheck className="w-3 h-3 inline mr-1" />}[PROJECT: <span style={{ color: '#e879f9' }}>{displayName}</span> <span className="v-caret">▼</span>]
             </button>
-            {dropdownOpen && (
-              <div className="absolute top-full left-0 mt-1 min-w-[200px] z-50 shadow-lg border" style={{ backgroundColor: 'var(--v-surface)', borderColor: 'var(--v-border)' }}>
+            <Pop open={dropdownOpen} className="absolute top-full left-0 mt-1 min-w-[200px] z-50 shadow-lg border" style={{ backgroundColor: 'var(--v-surface)', borderColor: 'var(--v-border)' }}>
                 {isStaticBuild && (
                   <button
                     onClick={() => switchProject(null)}
@@ -152,34 +142,19 @@ export default function Header({ serverInfo, isConnected }: HeaderProps) {
                     <Menu className="w-3 h-3" /> Select Project
                   </a>
                 </div>
-              </div>
-            )}
+            </Pop>
           </div>
         </div>
         <div className="flex items-center gap-2 md:gap-4">
           {serverInfo?.proxy_addr && (
             <span className="hidden md:inline" style={{ color: 'var(--v-text-muted)' }}>proxy:{serverInfo.proxy_addr}</span>
           )}
-          {toasts.map((t) => {
-            const toastColor = t.type === 'success' ? 'var(--v-success)' : t.type === 'error' ? 'var(--v-error)' : 'var(--v-secondary)';
-            return (
-              <span
-                key={t.id}
-                className="animate-toast-in flex items-center gap-1 border px-2 py-0.5"
-                style={{ color: toastColor, borderColor: toastColor, backgroundColor: 'var(--v-surface)' }}
-              >
-                {t.message}
-                <button onClick={() => dismiss(t.id)} className="v-header-btn">[x]</button>
-              </span>
-            );
-          })}
-
           {/* Static mode: connection status + local user info */}
           {isStaticBuild && (
             <>
-              <span style={{ color: isConnected ? 'var(--v-success)' : 'var(--v-error)' }}>
+              <Pulse value={String(isConnected)} style={{ color: isConnected ? 'var(--v-success)' : 'var(--v-error)' }}>
                 {isConnected ? '[CONNECTED]' : '[OFFLINE]'}
-              </span>
+              </Pulse>
               {isConnected && getUserInfo() && (
                 <span className="hidden lg:inline" style={{ color: 'var(--v-secondary)' }}>
                   [Login as <span style={{ color: '#e879f9' }}>{getUserInfo()!.name}</span>]
@@ -274,6 +249,7 @@ export default function Header({ serverInfo, isConnected }: HeaderProps) {
           </button>
         </div>
       </div>
+      <ToastStack />
     </header>
   );
 }

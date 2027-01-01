@@ -41,7 +41,8 @@ database, no project.
   vigolium recon tenant <domain...>        Microsoft 365, Okta and Auth0 tenants
   vigolium recon dns <domain...>           mail spoofing protection, mail and SaaS vendors
   vigolium recon apps <domain...>          Android apps a site vouches for
-  vigolium recon code <text...>            public code that mentions the text
+  vigolium recon code <text...>            public code and packages that mention the text
+  vigolium recon web <query...>            web pages, from ten search engines
   vigolium recon keys                      which subfinder and uncover keys were found
 
 Input is arguments, -T files, or one per line on stdin. Output is one value per

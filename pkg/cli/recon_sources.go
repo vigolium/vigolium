@@ -61,6 +61,7 @@ func reconSourceTable() []reconSourceRow {
 		{"dns", free("doh")},
 		{"apps", free("assetlinks")},
 		{"code", withSubfinder(osint.CodeSourceInfo)},
+		{"web", free(osint.WebEngines...)},
 	}
 }
 

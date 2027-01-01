@@ -1,5 +1,6 @@
 import type { StatsResponse, ServerInfoResponse } from '@/api/types';
 import { formatNumber } from '@/lib/formatters';
+import { RollingNumber } from '@/components/motion';
 
 interface Props {
   stats?: StatsResponse;
@@ -41,7 +42,7 @@ export default function SummaryCards({ stats }: Props) {
               style={{ color: item.color || '#7fd962' }}
               className="font-bold tabular-nums v-fade-in"
             >
-              {item.value}
+              <RollingNumber value={item.value} fromZero />
             </span>
           )}
         </span>

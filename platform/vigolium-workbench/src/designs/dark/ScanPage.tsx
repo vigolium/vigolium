@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useCallback, useMemo } from 'react';
-import { Copy, Check, Upload, Loader2, Zap, Scale, Layers } from 'lucide-react';
+import { Upload, Loader2, Zap, Scale, Layers } from 'lucide-react';
 import { zipSync } from 'fflate';
 import { useScanURL, useScanRequest, useRunScan, useUploadRepo, useScans, useDeleteScan, useStopScan, usePauseScan, useResumeScan, useScanLogs } from '@/api/hooks';
 import type { ScanURLRequest, ScanRequestRequest, RunScanRequest, ScansQueryParams, Scan, ScanLog } from '@/api/types';
@@ -9,6 +9,7 @@ import { useFollowTail } from '@/lib/useFollowTail';
 import { formatDate } from '@/lib/formatters';
 import PageShell from './PageShell';
 import Dropdown from './Dropdown';
+import { CheckDraw, Collapse, CopyIcon, DecodeText, RollingNumber, RowList, TabGroup } from '@/components/motion';
 
 type ScanMode = 'full_scan' | 'url' | 'raw_request' | 'repo_scan';
 
@@ -80,7 +81,7 @@ function StatusBadge({ status }: { status: string }) {
     '#918175';
   return (
     <span className="text-xs font-bold uppercase" style={{ color }}>
-      {status}
+      <DecodeText text={status} />
     </span>
   );
 }
@@ -132,7 +133,7 @@ function ScanDetailPanel({ scan, onClose }: { scan: Scan; onClose: () => void })
               <span className="text-[#918175]">modules:</span>
               <span className="text-[#68a8e4] text-[10px]">{scan.modules === 'all' ? 'all' : scan.modules.split(',').length + ' modules'}</span>
               <button onClick={() => { navigator.clipboard.writeText(scan.modules!); setModulesCopied(true); setTimeout(() => setModulesCopied(false), 1500); }} className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]">
-                {modulesCopied ? <><Check size={10} className="inline-block mr-0.5 -mt-px" />copied!</> : <><Copy size={10} className="inline-block mr-0.5 -mt-px" />copy</>}
+                <CopyIcon copied={modulesCopied} className="w-2.5 h-2.5 mr-0.5" />{modulesCopied ? 'copied!' : 'copy'}
               </button>
             </div>
             <textarea readOnly rows={3} value={scan.modules} className="mt-0.5 w-full bg-[#141310] border border-[#2e2b26] text-[#fce8c3] text-xs p-1.5 resize-none focus:outline-none" />
@@ -183,7 +184,7 @@ function ScanActions({ scan, onStop, onDelete, onPause, onResume }: { scan: Scan
       {!confirmDel ? (
         <button onClick={() => setConfirmDel(true)} className="text-[10px] text-[#918175] hover:text-[#ef2f27]">[del]</button>
       ) : (
-        <span className="flex items-center gap-1">
+        <span className="v-swap-in flex items-center gap-1">
           <button onClick={() => { onDelete(scan.uuid); setConfirmDel(false); }} className="text-[10px] text-[#ef2f27] hover:underline">[confirm]</button>
           <button onClick={() => setConfirmDel(false)} className="text-[10px] text-[#918175] hover:underline">[cancel]</button>
         </span>
@@ -506,9 +507,10 @@ export default function ScanPage() {
 
           {/* 3. Strategy presets (only for full_scan) */}
           {activeMode === 'full_scan' && (
-            <div className="grid grid-cols-3 gap-0">
+            <TabGroup className="grid grid-cols-3 gap-0">
               <button
                 onClick={() => setStrategy('lite')}
+                data-active={strategy === 'lite'}
                 className={`border px-3 py-2 text-center transition-colors ${
                   strategy === 'lite'
                     ? 'border-[#68a8e4] bg-[#68a8e4]/10'
@@ -523,6 +525,7 @@ export default function ScanPage() {
               </button>
               <button
                 onClick={() => setStrategy('balanced')}
+                data-active={strategy === 'balanced'}
                 className={`border px-3 py-2 text-center transition-colors ${
                   strategy === 'balanced'
                     ? 'border-[#68a8e4] bg-[#68a8e4]/10'
@@ -537,6 +540,7 @@ export default function ScanPage() {
               </button>
               <button
                 onClick={() => setStrategy('deep')}
+                data-active={strategy === 'deep'}
                 className={`border px-3 py-2 text-center transition-colors ${
                   strategy === 'deep'
                     ? 'border-[#68a8e4] bg-[#68a8e4]/10'
@@ -549,7 +553,7 @@ export default function ScanPage() {
                 </div>
                 <p className="text-[10px] text-[#706560] leading-tight">Exhaustive scan with full discovery and verification</p>
               </button>
-            </div>
+            </TabGroup>
           )}
 
           {/* 4. Scan button */}
@@ -563,8 +567,7 @@ export default function ScanPage() {
             )}
             <button onClick={() => setAdvancedOpen(v => !v)} className={`px-2 py-1 text-xs border transition-colors shrink-0 ${advancedOpen ? 'border-[#f2c55c]/50 text-[#f2c55c] bg-[#f2c55c]/10' : 'border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]'}`}>ADVANCED</button>
           </div>
-          {advancedOpen && (
-            <div className="space-y-2 pl-4 border-l-2 border-[#2e2b26]">
+          <Collapse open={advancedOpen} className="space-y-2 pl-4 border-l-2 border-[#2e2b26]">
               {/* Modules */}
               <div className="flex gap-2">
                 <div className="flex-1">
@@ -617,7 +620,7 @@ export default function ScanPage() {
                     )}
                     <p className="text-[10px] text-[#918175] mt-1">.zip, .tar.gz, .tgz, .tar — or drop a folder (auto-zipped) — max 500 MB</p>
                     {uploadRepo.isSuccess && <p className="text-[10px] text-[#98bc37] mt-1">uploaded — source path set</p>}
-                    {uploadRepo.isError && <p className="text-[10px] text-[#ef2f27] mt-1">upload failed: {(uploadRepo.error as Error).message}</p>}
+                    {uploadRepo.isError && <p key={uploadRepo.submittedAt} className="v-shake text-[10px] text-[#ef2f27] mt-1">upload failed: {(uploadRepo.error as Error).message}</p>}
                   </div>
                   <div className="flex gap-2">
                     <div className="flex-1"><label className="text-[#918175] text-[10px] uppercase block mb-0.5">SOURCE (local path or uploaded)</label><input type="text" value={repoPath} onChange={(e) => { setRepoPath(e.target.value); if (e.target.value) setRepoUrl(''); }} placeholder="/path/to/repo" className={inputClass} /></div>
@@ -673,13 +676,12 @@ export default function ScanPage() {
                   <button onClick={addHeader} className="text-xs text-[#918175] hover:text-[#7fd962]">[+ header]</button>
                 </div>
               </div>
-            </div>
-          )}
+          </Collapse>
 
           {/* 6. Result display */}
           {mutation.isSuccess && mutation.data && (
-            <div className="border border-[#2e2b26] p-2 text-xs flex items-center gap-4 flex-wrap">
-              <span className="text-[#7fd962] font-bold">RESULT</span>
+            <div className="v-fade-in border border-[#2e2b26] p-2 text-xs flex items-center gap-4 flex-wrap">
+              <span className="text-[#7fd962] font-bold"><CheckDraw badge className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5" />RESULT</span>
               <span><span className="text-[#918175]">scan_uuid:</span> <span className="text-[#fce8c3]">{mutation.data.scan_uuid}</span></span>
               <span><span className="text-[#918175]">status:</span> <span className="text-[#fce8c3]">{mutation.data.status}</span></span>
               {mutation.data.scan_mode && <span><span className="text-[#918175]">mode:</span> <span className="text-[#fce8c3]">{mutation.data.scan_mode}</span></span>}
@@ -689,7 +691,7 @@ export default function ScanPage() {
               {mutation.data.message && <span><span className="text-[#918175]">msg:</span> <span className="text-[#fce8c3]">{mutation.data.message}</span></span>}
             </div>
           )}
-          {mutation.isError && <div className="text-xs text-[#ef2f27]">error: {(mutation.error as Error).message}</div>}
+          {mutation.isError && <div key={mutation.submittedAt} className="v-shake text-xs text-[#ef2f27]">error: {(mutation.error as Error).message}</div>}
         </div>
       </div>
 
@@ -710,7 +712,7 @@ export default function ScanPage() {
                   <th className="text-left px-3 py-1.5 text-[#918175] text-[10px] uppercase font-normal">ACTIONS</th>
                 </tr>
               </thead>
-              <tbody>
+              <RowList as="tbody">
                 {scansLoading && <tr><td colSpan={7} className="px-3 py-4 text-center text-[#918175]">loading...</td></tr>}
                 {!scansLoading && (!scansData?.data || scansData.data.length === 0) && <tr><td colSpan={7} className="px-3 py-4 text-center text-[#403d38]">no scans</td></tr>}
                 {scansData?.data?.map((scan) => (
@@ -718,16 +720,16 @@ export default function ScanPage() {
                     <td className="px-3 py-1.5"><StatusBadge status={scan.status} /></td>
                     <td className="px-3 py-1.5 text-[#fce8c3]">{scan.name || scan.uuid.slice(0, 8)}</td>
                     <td className="px-3 py-1.5 text-[#918175]">{[scan.scan_mode, scan.scan_source].filter(Boolean).join(' / ') || '-'}</td>
-                    <td className="px-3 py-1.5 text-right text-[#fce8c3]">{scan.total_findings}</td>
-                    <td className="px-3 py-1.5 text-right text-[#fce8c3]">{scan.processed_count}</td>
+                    <td className="px-3 py-1.5 text-right text-[#fce8c3]"><RollingNumber value={scan.total_findings} /></td>
+                    <td className="px-3 py-1.5 text-right text-[#fce8c3]"><RollingNumber value={scan.processed_count} /></td>
                     <td className="px-3 py-1.5 text-[#918175]">{formatDate(scan.started_at)}</td>
                     <td className="px-3 py-1.5"><ScanActions scan={scan} onStop={(uuid) => stopScan.mutate(uuid)} onDelete={(uuid) => deleteScan.mutate(uuid)} onPause={(uuid) => pauseScan.mutate(uuid)} onResume={(uuid) => resumeScan.mutate(uuid)} /></td>
                   </tr>
                 ))}
-              </tbody>
+              </RowList>
             </table>
           </div>
-          {selectedScan && <div className="w-1/2"><ScanDetailPanel scan={selectedScan} onClose={() => setExpandedScanUuid(null)} /></div>}
+          {selectedScan && <div className="w-1/2 v-panel-enter"><ScanDetailPanel scan={selectedScan} onClose={() => setExpandedScanUuid(null)} /></div>}
         </div>
         {(scansData?.total || 0) > HISTORY_PAGE_SIZE && (
           <div className="flex items-center justify-between px-3 py-1 border-t border-[#2e2b26] text-xs text-[#918175]">

@@ -17,7 +17,8 @@ sends nothing to the target and stores nothing about it: no database, no project
 | `recon tenant <domain>` | sign-in tenants | Microsoft, Okta, Auth0 |
 | `recon dns <domain>` | mail spoofing protection, mail and SaaS vendors | public DNS |
 | `recon apps <domain>` | Android apps the site vouches for | Google Digital Asset Links |
-| `recon code <text>` | public code containing the text | grep.app, Sourcegraph, GitHub |
+| `recon code <text>` | public code, packages and pages containing the text | see [Code sources](#code-sources) |
+| `recon web <query>` | web pages | Google, Bing, DuckDuckGo, Brave, Startpage, Mojeek, Ecosia, Yahoo, Qwant, Yandex |
 | `recon keys` | which API keys were found | local config files |
 
 `vigolium recon` on its own, and `vigolium man recon`, list every source by command
@@ -49,6 +50,47 @@ check your plan first.
 - Lookups that would touch the target are left out: DNS brute force, takeover and
   API endpoint checks, and services that start a scan of the domain.
   So are sources that return only email addresses, people or breaches.
+
+## Code sources
+
+| Looks in | Sources |
+|---|---|
+| code | `grepapp`, `sourcegraph`, `github` (needs a token), `gists` |
+| files inside packages | `npm`, `pypi`, `chromewebstore` |
+| text of pages | `huggingface`, `stackoverflow` |
+| names and descriptions | `githubrepos`, `gitlab`, `bitbucket`, `codeberg`, `gitee`, `dockerhub`, `postman`, `huggingface` |
+
+- Rows from files and pages contain the text itself: many of these services match
+  loosely, and what does not contain it is dropped. The services that only know names
+  are asked for the company part of a domain (`example` for `example.com`), and their
+  rows have no `path`.
+- Packages are downloaded and searched: 25 per `--max-pages`, up to 24 MB each and 20
+  files reported per package. `source_errors` counts the ones that could not be read.
+- `bitbucket` lists the workspace with that name. Bitbucket's own search and GitLab's
+  code search need an account.
+- `githubrepos` passes GitHub's qualifiers on: `org:example` lists an organization's
+  repositories, the last pushed first.
+- `code` prints what it finds. Treat leaked keys in it as secrets, and do not try them.
+
+## Web search
+
+`recon web` runs a query on ten engines side by side and reads their result pages: with a
+plain request where that works, else in the installed Chrome, headless. `--site
+pastebin.com,trello.com` runs each query once per site, and results from other sites
+are dropped.
+
+Engines refuse callers they take for programs, above all from cloud servers. Vigolium
+does not solve their checks or decode addresses they hide: the engine is listed in
+`source_errors`.
+
+## Filter URLs by text
+
+`--match-url` keeps URLs that contain a text. Wayback, Common Crawl and Arquivo search
+for it on their side, so it works on sites too large to list:
+
+```bash
+vigolium recon urls notion.so trello.com --match-url example
+```
 
 ## Filter URLs by capture
 

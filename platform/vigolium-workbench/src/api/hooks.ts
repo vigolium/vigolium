@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import {
   apiGet, apiPost, apiPut, apiPatch, apiDelete, apiUpload, getProjectUUID, setDemoMode, assertNotDemo, withDemoKey, apiGetJSONOrText } from './client';
 import { isStaticBuild } from '@/lib/buildMode';
+import { patchRow, primaryKeyValue, removeRow } from '@/lib/optimistic';
 import { isTerminalAgentStatus } from './types';
 import type {
   Project,
@@ -62,6 +63,34 @@ import type {
 /** Prefix query keys with current project UUID so switching projects invalidates all data. */
 function projectKey(...parts: unknown[]): unknown[] {
   return [getProjectUUID() ?? 'default', ...parts];
+}
+
+/**
+ * A delete that leaves the list at once and comes back if the server refuses.
+ * Lists refetch only when the last delete of a batch settles, so a refetch
+ * cannot bring back rows whose request is still on its way.
+ */
+function useOptimisticDelete<TVars, TResult>(opts: {
+  name: string;
+  request: (vars: TVars) => Promise<TResult>;
+  /** Narrows the lists under `name` that can hold the row. */
+  scope?: (vars: TVars) => unknown[];
+  matches: (vars: TVars) => (row: Record<string, unknown>) => boolean;
+  /** Other queries that count or summarise these rows. */
+  also?: () => unknown[][];
+}) {
+  const qc = useQueryClient();
+  const mutationKey = ['delete', opts.name];
+  return useMutation({
+    mutationKey,
+    mutationFn: opts.request,
+    onMutate: (vars: TVars) => removeRow(qc, projectKey(opts.name, ...(opts.scope?.(vars) ?? [])), opts.matches(vars)),
+    onError: (_err, _vars, undo) => undo?.(),
+    onSettled: () => {
+      if (qc.isMutating({ mutationKey }) > 1) return;
+      for (const queryKey of [projectKey(opts.name), ...(opts.also?.() ?? [])]) qc.invalidateQueries({ queryKey });
+    },
+  });
 }
 
 // Current user from WorkOS session (server-side)
@@ -135,6 +164,8 @@ export function useCreateProject() {
 
 export function useDeleteProject() {
   const qc = useQueryClient();
+  // Not optimistic: dropping the active project from the list makes
+  // ProjectContext switch projects before the server has agreed to the delete.
   return useMutation({
     mutationFn: (uuid: string) =>
       apiDelete<DeleteProjectResponse>(`/api/projects/${uuid}`),
@@ -262,26 +293,20 @@ export function useOASTInteraction(id: number | null) {
 }
 
 export function useDeleteOASTInteraction() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: number) =>
-      apiDelete<DeleteOASTInteractionResponse>(`/api/oast-interactions/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: projectKey('oast-interactions') });
-      qc.invalidateQueries({ queryKey: projectKey('stats') });
-    },
+  return useOptimisticDelete({
+    name: 'oast-interactions',
+    request: (id: number) => apiDelete<DeleteOASTInteractionResponse>(`/api/oast-interactions/${id}`),
+    matches: (id) => (row) => row.id === id,
+    also: () => [projectKey('stats')],
   });
 }
 
 export function useDeleteFinding() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: number) =>
-      apiDelete<DeleteFindingResponse>(`/api/findings/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: projectKey('findings') });
-      qc.invalidateQueries({ queryKey: projectKey('stats') });
-    },
+  return useOptimisticDelete({
+    name: 'findings',
+    request: (id: number) => apiDelete<DeleteFindingResponse>(`/api/findings/${id}`),
+    matches: (id) => (row) => row.id === id,
+    also: () => [projectKey('stats')],
   });
 }
 
@@ -290,23 +315,29 @@ export function useUpdateFindingStatus() {
   return useMutation({
     mutationFn: ({ id, status }: { id: number; status: string }) =>
       apiPatch<Finding>(`/api/findings/${id}/status`, { status }),
-    onSuccess: (updated) => {
+    onMutate: async ({ id, status }) => {
+      const matches = (row: Record<string, unknown>) => row.id === id;
+      const undos = await Promise.all([
+        patchRow(qc, projectKey('findings'), matches, { status }),
+        patchRow(qc, projectKey('finding', id), matches, { status }),
+      ]);
+      return () => undos.forEach((undo) => undo());
+    },
+    onError: (_err, _vars, undo) => undo?.(),
+    onSettled: (_data, _err, { id }) => {
       qc.invalidateQueries({ queryKey: projectKey('findings') });
-      qc.invalidateQueries({ queryKey: projectKey('finding', updated?.id) });
+      qc.invalidateQueries({ queryKey: projectKey('finding', id) });
       qc.invalidateQueries({ queryKey: projectKey('stats') });
     },
   });
 }
 
 export function useDeleteHttpRecord() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (uuid: string) =>
-      apiDelete<DeleteHttpRecordResponse>(`/api/http-records/${uuid}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: projectKey('http-records') });
-      qc.invalidateQueries({ queryKey: projectKey('stats') });
-    },
+  return useOptimisticDelete({
+    name: 'http-records',
+    request: (uuid: string) => apiDelete<DeleteHttpRecordResponse>(`/api/http-records/${uuid}`),
+    matches: (uuid) => (row) => row.uuid === uuid,
+    also: () => [projectKey('stats')],
   });
 }
 
@@ -379,14 +410,11 @@ export function useScans(params: ScansQueryParams) {
 }
 
 export function useDeleteScan() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (uuid: string) => apiDelete<DeleteScanResponse>(`/api/scans/${uuid}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: projectKey('scans') });
-      qc.invalidateQueries({ queryKey: projectKey('scan-status') });
-      qc.invalidateQueries({ queryKey: projectKey('stats') });
-    },
+  return useOptimisticDelete({
+    name: 'scans',
+    request: (uuid: string) => apiDelete<DeleteScanResponse>(`/api/scans/${uuid}`),
+    matches: (uuid) => (row) => row.uuid === uuid,
+    also: () => [projectKey('scan-status'), projectKey('stats')],
   });
 }
 
@@ -641,14 +669,13 @@ export function useDbUpdateRecord() {
 }
 
 export function useDbDeleteRecord() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ table, id }: { table: string; id: string }) =>
+  return useOptimisticDelete({
+    name: 'db-records',
+    request: ({ table, id }: { table: string; id: string; primaryKey: string[] }) =>
       apiDelete<DbMutationResponse>(`/api/db/tables/${table}/records/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['db-records'] });
-      qc.invalidateQueries({ queryKey: ['db-tables'] });
-    },
+    scope: ({ table }) => [table],
+    matches: ({ id, primaryKey }) => (row) => primaryKeyValue(row, primaryKey) === id,
+    also: () => [['db-tables']],
   });
 }
 

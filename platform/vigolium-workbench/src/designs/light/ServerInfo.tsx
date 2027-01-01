@@ -1,4 +1,5 @@
 import type { ServerInfoResponse } from '@/api/types';
+import { RollingNumber } from '@/components/motion';
 
 interface Props {
   serverInfo?: ServerInfoResponse;
@@ -41,7 +42,7 @@ export default function ServerInfo({ serverInfo }: Props) {
           {items.map((item) => (
             <div key={item.key} className="flex items-center">
               <span className="text-[#708e8e] w-[70px] shrink-0">{item.key}: </span>
-              <span className="text-[#005661] truncate">{item.value}</span>
+              <span className="text-[#005661] truncate"><RollingNumber value={item.value} /></span>
             </div>
           ))}
         </div>
