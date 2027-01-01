@@ -213,6 +213,7 @@ var machineContractRows = map[string]contractRow{
 	"recon search":    {skip: "needs the network and a search engine key"},
 	"recon subs":      {skip: "needs the network: queries passive DNS sources and certificate logs"},
 	"recon urls":      {skip: "needs the network: queries public URL archives"},
+	"recon web":       {skip: "needs the network: queries web search engines"},
 	"kit js-beautify": {args: []string{"{F}/app.js"}},
 	"kit jwt-crack":   {args: []string{sampleJWT}},
 	"kit oast new":    {skip: "needs an interactsh server"},

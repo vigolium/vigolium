@@ -395,7 +395,10 @@ func TestLive_VAmPI_SpecScanWithModules(t *testing.T) {
 	app := startLive(t, vampi)
 	c := newCLI(t)
 	r := c.run(t, 5*time.Minute, "scan", "-i", vampiSpec(t, app.Base), "-I", "openapi", "--spec-url",
-		"--only", "dynamic-assessment", "-m", strings.Join(vampiModules, ","), "-j")
+		"--only", "dynamic-assessment", "-m", strings.Join(vampiModules, ","), "-j",
+		// /createdb drops and recreates every table: a scan that requests it makes
+		// the other endpoints answer "no such table" at random. startLive seeded it.
+		"--set", "scope.path.exclude=[/createdb]")
 	requireDoc(t, r)
 
 	s := openStore(t, c.db)
