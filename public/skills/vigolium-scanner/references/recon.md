@@ -27,7 +27,9 @@ arguments, `-T` files, or stdin (`-`).
 | Can mail from the domain be forged? Which vendors does it use? | `vigolium recon dns target.example` |
 | Which Microsoft 365, Okta or Auth0 tenant? | `vigolium recon tenant target.example` |
 | Which Android apps does it publish? | `vigolium recon apps target.example` |
-| Does public code mention it? | `vigolium recon code target.example` |
+| Do public code, gists, npm or PyPI packages, Docker Hub, Postman or Hugging Face mention it? | `vigolium recon code target.example` |
+| What do web search engines find, such as on paste sites? | `vigolium recon web '"target.example"' --site pastebin.com` |
+| Are there Notion or Trello pages about it? | `vigolium recon urls notion.so trello.com --match-url target` |
 | Which sources does each lookup ask, and which lack a key? | `vigolium recon` (`vigolium man recon -j` for `sources` as data) |
 | Which API keys were found? (names only) | `vigolium recon keys` |
 
@@ -94,8 +96,12 @@ vigolium recon asn AS64500 --sources ripestat | vigolium recon ptr - --max 20000
 - **search**: spends the engine's credits. Without `-e` it uses the engine in
   uncover's config, else shodan; `-e all` asks every engine with a key.
 - **apps**: Google reads one file from the target to answer.
-- **code**: grep.app and Sourcegraph need no key; GitHub needs `GITHUB_TOKEN`.
-  grep.app returns its best 10 files only.
+- **code**: only the `github` source needs a key (`GITHUB_TOKEN`). grep.app returns its
+  best 10 files only. A row without a `path` is a repository, image or package whose
+  name or description has the company part of the domain: a weak lead. Leaked keys in
+  the output are secrets: report where they are, never use them.
+- **web**: operators such as `site:` go in the query. From a cloud server most engines
+  refuse; `source_errors` says which. Do not take their silence for no results.
 - BuiltWith, ViewDNS, asnlookup.com and the bgp.he.net search have bot checks.
   Vigolium retries them in headless Chrome and does not solve challenges.
   `--no-browser` skips that step.

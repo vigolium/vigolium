@@ -390,6 +390,7 @@ var nextOffsetExempt = map[string]string{
 	"recon ptr":       reconUnpaged,
 	"recon tenant":    reconUnpaged,
 	"recon code":      reconUnpaged,
+	"recon web":       reconUnpaged,
 	"recon keys":      "one short listing",
 	"recon ports":     reconUnpaged,
 	"recon related":   reconUnpaged,

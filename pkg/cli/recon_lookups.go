@@ -312,12 +312,24 @@ func runReconRelated(cmd *cobra.Command, args []string) error {
 
 var reconCodeCmd = &cobra.Command{
 	Use:   "code [text...|-]",
-	Short: "Search public code for a domain, key prefix or other text",
-	Long: `Search public repositories for each text, matched literally, on grep.app,
-Sourcegraph and GitHub's code search. GitHub needs a token: GITHUB_TOKEN, or the github entry of
-subfinder's provider-config.yaml. grep.app returns its best 10 files only.
-Plain output is the file URLs; -j has the matching lines.`,
+	Short: "Search public code, gists and packages for a domain, key prefix or other text",
+	Long: `Search public code and packages for each text, matched literally:
+
+  code       grep.app, Sourcegraph, GitHub's code search, gists
+  packages   the files inside npm and PyPI packages and Chrome extensions
+  text       Hugging Face files, Stack Overflow posts
+  names      GitHub, GitLab, Bitbucket, Codeberg and Gitee repositories, Docker
+             Hub images, Postman workspaces, Hugging Face models and datasets
+
+The last group finds names and descriptions. It is asked for the company part of a
+domain, "example" for example.com, and its rows have no path. Only GitHub's code
+search needs a token: GITHUB_TOKEN, or the github entry of subfinder's
+provider-config.yaml. grep.app returns its best 10 files only.
+
+Plain output is the URLs, printed as they arrive; -j has the matching lines.`,
 	Example: "  vigolium recon code example.com\n" +
+		"  vigolium recon code example.com --sources npm,pypi,chromewebstore -j\n" +
+		"  vigolium recon code org:example --sources githubrepos\n" +
 		"  vigolium recon code 'api.example.com' --sources github --max-pages 5 -j",
 	RunE: withInterruptContext(runReconCode),
 }
@@ -340,12 +352,13 @@ func runReconCode(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	line := reconPrinter(format)
 	res, err := osint.NewCodeClient(reconClient(), osint.GitHubTokens(cfg)).
-		CodeSearch(cmdContext(cmd), queries, reconSources, reconPagesMax)
+		CodeSearch(cmdContext(cmd), queries, reconSources, reconPagesMax, func(m osint.CodeMatch) { line(m.URL) })
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
-	return reconResult(reconCodeShaping, format, queries, res, func(m osint.CodeMatch) string { return m.URL }).emit(cmd)
+	return reconResult(reconCodeShaping, format, queries, res, nil).emit(cmd)
 }
 
 // --- keys ---
@@ -443,8 +456,66 @@ func runReconKeys(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// --- web ---
+
+var reconWebCmd = &cobra.Command{
+	Use:   "web [query...|-]",
+	Short: "Search the web on ten engines at once, without a key",
+	Long: `Run each query on Google, Bing, DuckDuckGo, Brave, Startpage, Mojeek, Ecosia,
+Yahoo, Qwant and Yandex, side by side. A query is passed as written, so operators
+such as "site:" and quotes work; quote it for the shell. --site runs every query
+once per site.
+
+The result pages are read with a plain request where that works, else in the
+installed Chrome, headless. Vigolium does not solve challenges: an engine that asks
+for one is listed in source_errors. That depends on your network and is common from
+cloud servers.`,
+	Example: "  vigolium recon web '\"example.com\" password filetype:xlsx'\n" +
+		"  vigolium recon web '\"example.com\"' --site pastebin.com,trello.com,notion.site\n" +
+		"  vigolium recon web '\"Example Inc\" confidential' --engine bing,yahoo --max-pages 5 -j",
+	RunE: withInterruptContext(runReconWeb),
+}
+
+var (
+	reconWebShaping = rowShaping{path: "recon web", defaultTSV: []string{"url", "title", "source"}}
+	reconWebSites   []string
+	reconWebPages   int
+)
+
+func runReconWeb(cmd *cobra.Command, args []string) error {
+	format, err := reconWebShaping.prepare(cmd)
+	if err != nil {
+		return err
+	}
+	if reconWebPages < 1 {
+		return usageErrorf("--max-pages must be >= 1, got %d", reconWebPages)
+	}
+	queries, err := reconInput(args, reconVerbatim)
+	if err != nil {
+		return err
+	}
+	if len(reconWebSites) > 0 {
+		var each []string
+		for _, q := range queries {
+			for _, s := range reconWebSites {
+				each = append(each, q+" site:"+strings.TrimSpace(s))
+			}
+		}
+		queries = each
+	}
+	reconTimeout = cmp.Or(reconTimeout, 20*time.Second)
+	pages, _ := reconPages()
+	defer pages.Close()
+	line := reconPrinter(format)
+	res, err := osint.WebSearch(cmdContext(cmd), pages, queries, reconEngines, reconWebPages, func(h osint.WebHit) { line(h.URL) })
+	if err != nil {
+		return usageErrorf("%v", err)
+	}
+	return reconResult(reconWebShaping, format, queries, res, nil).emit(cmd)
+}
+
 func init() {
-	reconCmd.AddCommand(reconSubsCmd, reconSearchCmd, reconPortsCmd, reconASNCmd, reconRelatedCmd, reconCodeCmd, reconKeysCmd)
+	reconCmd.AddCommand(reconSubsCmd, reconSearchCmd, reconPortsCmd, reconASNCmd, reconRelatedCmd, reconCodeCmd, reconWebCmd, reconKeysCmd)
 
 	registerReconFlags(reconSubsCmd, "domains", "Time to wait for one request (default subfinder's config, else 30s)")
 	f := reconSubsCmd.Flags()
@@ -477,6 +548,13 @@ func init() {
 	f = reconCodeCmd.Flags()
 	f.IntVar(&reconPagesMax, "max-pages", 3, "Result pages to read per source and text")
 	f.StringVar(&reconProviderConfig, "provider-config", "", "subfinder "+providerConfigUsage)
+
+	registerReconFlags(reconWebCmd, "queries", "Time to wait for one result page (default 20s)")
+	f = reconWebCmd.Flags()
+	f.StringSliceVarP(&reconEngines, "engine", "e", nil, "Only these engines (comma-separated): "+strings.Join(osint.WebEngines, ", "))
+	f.StringSliceVar(&reconWebSites, "site", nil, "Run every query once for each of these sites (comma-separated)")
+	f.IntVar(&reconWebPages, "max-pages", 1, "Result pages to read per engine and query")
+	f.BoolVar(&reconNoBrowser, "no-browser", false, "Use plain requests only; most engines then refuse")
 
 	registerRowShapingFlags(reconKeysCmd.Flags())
 	registerTSVFlags(reconKeysCmd.Flags())
