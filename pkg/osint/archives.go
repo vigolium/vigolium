@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"sync"
-	"sync/atomic"
 
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 )
@@ -45,16 +44,11 @@ var errArchiveTooBig = errors.New("too big to read")
 // text, or the package itself when only its name or description mentions it.
 func searchArchives(ctx context.Context, q *sourceQuery, in []archive, emit func(CodeMatch)) error {
 	var (
-		failed atomic.Int64
-		once   sync.Once
-		first  error
+		mu     sync.Mutex
+		failed []error
 		name   = searchName(q.domain)
 	)
-	fail := func(a archive, err error) {
-		failed.Add(1)
-		once.Do(func() { first = fmt.Errorf("%s: %w", a.repo, err) })
-	}
-	_ = eachOf(q, archivesAtOnce, in, func(error) bool { return ctx.Err() != nil }, func(q *sourceQuery, a archive) error {
+	_ = eachOf(q, archivesAtOnce, in, anyError, func(q *sourceQuery, a archive) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -65,7 +59,7 @@ func searchArchives(ctx context.Context, q *sourceQuery, in []archive, emit func
 		}
 		if err == nil && a.url != "" {
 			err = readArchive(ctx, q, a.url, func(path string, body []byte) bool {
-				snippet := linesWith(body, []byte(q.domain))
+				snippet := linesWith(body, q.domain)
 				if snippet == "" {
 					return true
 				}
@@ -79,7 +73,9 @@ func searchArchives(ctx context.Context, q *sourceQuery, in []archive, emit func
 			})
 		}
 		if err != nil {
-			fail(a, err)
+			mu.Lock()
+			failed = append(failed, fmt.Errorf("%s: %w", a.repo, err))
+			mu.Unlock()
 		}
 		if hits == 0 && anyContains(name, a.repo, a.about) {
 			emit(CodeMatch{Repo: a.repo, URL: a.page, Snippet: oneLine(a.about)})
@@ -89,8 +85,8 @@ func searchArchives(ctx context.Context, q *sourceQuery, in []archive, emit func
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if n := failed.Load(); n > 0 {
-		return fmt.Errorf("%d of %d packages could not be read, such as %w", n, len(in), first)
+	if n := len(failed); n > 0 {
+		return fmt.Errorf("%d of %d packages could not be read, such as %w", n, len(in), failed[0])
 	}
 	return nil
 }

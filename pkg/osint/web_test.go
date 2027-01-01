@@ -37,7 +37,7 @@ func TestWebResults(t *testing.T) {
 			if e.name != engine {
 				continue
 			}
-			hits := e.results(body)
+			hits, _ := e.results(body)
 			require.Len(t, hits, 2, engine)
 			assert.Equal(t, tc.want, hits[0].URL, engine)
 			assert.Equal(t, "A title", hits[0].Title, engine)

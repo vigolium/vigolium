@@ -46,16 +46,33 @@ type PageFetcher struct {
 	// browserPath is the Chrome to use; "" disables the fallback.
 	browserPath string
 
-	mu sync.Mutex
-	// turns let one page of a host load at a time: these are small free services.
-	// Different hosts load side by side.
-	turns   map[string]*sync.Mutex
+	mu      sync.Mutex
+	hosts   map[string]*pageHost
 	browser *rod.Browser
 	launch  *launcher.Launcher
 	dataDir string
-	// blocked are the hosts whose bot check refused the browser: the next page
-	// would only wait for the same refusal.
-	blocked map[string]bool
+}
+
+// pageHost lets one page of a host load at a time: these are small free services.
+// Different hosts load side by side.
+type pageHost struct {
+	turn sync.Mutex
+	// blocked says the bot check refused the browser: the next page would only
+	// wait for the same refusal. It is read and set in turn.
+	blocked bool
+}
+
+// PageCheck is how to tell what a page is. Its functions see the raw body of the
+// plain request, then the browser's HTML (or, for a JSON document, its text).
+type PageCheck struct {
+	// Ready accepts the page that was asked for.
+	Ready func(string) bool
+	// Refused, when set, accepts a page that says no, which is then not waited on
+	// as one that is still loading.
+	Refused func(string) bool
+	// Browser says that a plain request is of no use. It is then only made when
+	// there is no browser.
+	Browser bool
 }
 
 // NewPageFetcher returns a fetcher; useBrowser allows the Chrome fallback, with
@@ -77,22 +94,22 @@ func NewPageFetcher(timeout time.Duration, proxy string, useBrowser bool, browse
 			browserPath = p
 		}
 	}
-	return &PageFetcher{client: harvester.NewHTTPClient(timeout, proxy), proxy: proxy, timeout: timeout, browserPath: browserPath, turns: map[string]*sync.Mutex{}, blocked: map[string]bool{}}
+	return &PageFetcher{client: harvester.NewHTTPClient(timeout, proxy), proxy: proxy, timeout: timeout, browserPath: browserPath, hosts: map[string]*pageHost{}}
 }
 
-// Get returns the page at rawURL once ready accepts it. ready sees the raw body
-// of the plain request, then the browser's HTML (or, for a JSON document, its
-// text).
+// Get returns the page at rawURL once ready accepts it.
 func (f *PageFetcher) Get(ctx context.Context, rawURL string, ready func(string) bool) (string, error) {
-	return f.GetUnless(ctx, rawURL, ready, nil)
+	return f.Fetch(ctx, rawURL, PageCheck{Ready: ready})
 }
 
-// GetUnless is Get for a site whose refusal can be told from a page that is still
-// loading: once refused accepts the browser's page, it is not waited for.
-func (f *PageFetcher) GetUnless(ctx context.Context, rawURL string, ready, refused func(string) bool) (string, error) {
+// Fetch returns the page at rawURL once check.Ready accepts it.
+func (f *PageFetcher) Fetch(ctx context.Context, rawURL string, check PageCheck) (string, error) {
+	if check.Browser && f.browserPath != "" {
+		return f.viaBrowser(ctx, rawURL, check, true)
+	}
 	// Several sites refuse Go's default User-Agent outright.
 	body, err := get(ctx, f.client, rawURL, map[string]string{"User-Agent": httpmsg.BuiltinUserAgent}, pageMaxBody)
-	if err == nil && ready(string(body)) {
+	if err == nil && check.Ready(string(body)) {
 		return string(body), nil
 	}
 	if ctx.Err() != nil {
@@ -105,49 +122,32 @@ func (f *PageFetcher) GetUnless(ctx context.Context, rawURL string, ready, refus
 		}
 		return "", fmt.Errorf("%w (HTTP %d, and no browser to retry with)", errBotCheck, status)
 	}
-	return f.viaBrowser(ctx, rawURL, ready, refused, err != nil)
+	return f.viaBrowser(ctx, rawURL, check, err != nil)
 }
 
-// Browse is GetUnless for a page that is known to be of no use to a plain request.
-// That request is only made when there is no browser.
-func (f *PageFetcher) Browse(ctx context.Context, rawURL string, ready, refused func(string) bool) (string, error) {
-	if f.browserPath == "" {
-		return f.GetUnless(ctx, rawURL, ready, refused)
-	}
-	return f.viaBrowser(ctx, rawURL, ready, refused, true)
-}
-
-// viaBrowser opens rawURL in Chrome. turnedAway says the plain request was, rather
-// than answered with a page ready does not accept.
-func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready, refused func(string) bool, turnedAway bool) (string, error) {
-	host := httpmsg.HostnameFromURL(rawURL)
+// viaBrowser opens rawURL in Chrome. blockOnTimeout says that a page which never
+// gets ready means the host refuses the caller, not that this page is different.
+func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, check PageCheck, blockOnTimeout bool) (string, error) {
+	name := httpmsg.HostnameFromURL(rawURL)
 	f.mu.Lock()
-	turn := f.turns[host]
-	if turn == nil {
-		turn = &sync.Mutex{}
-		f.turns[host] = turn
+	host := f.hosts[name]
+	if host == nil {
+		host = &pageHost{}
+		f.hosts[name] = host
 	}
 	f.mu.Unlock()
-	turn.Lock()
-	defer turn.Unlock()
-
-	f.mu.Lock()
-	blocked, err := f.blocked[host], error(nil)
-	if !blocked {
-		err = f.start()
-	}
-	browser := f.browser
-	f.mu.Unlock()
-	if blocked {
+	host.turn.Lock()
+	defer host.turn.Unlock()
+	if host.blocked {
 		return "", fmt.Errorf("%w (as on an earlier page)", errBotCheck)
 	}
+
+	f.mu.Lock()
+	err := f.start()
+	browser := f.browser
+	f.mu.Unlock()
 	if err != nil {
 		return "", err
-	}
-	block := func() {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.blocked[host] = true
 	}
 	page, err := browser.Context(ctx).Page(proto.TargetCreateTarget{URL: "about:blank"})
 	if err != nil {
@@ -159,8 +159,11 @@ func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready, refu
 	navErr := page.Navigate(rawURL)
 	// Navigate returns once the server has answered.
 	opened := time.Now()
-	var last string // the page when ready first accepted it
-	var accepted time.Time
+	var (
+		last     string
+		ready    bool      // whether last is
+		accepted time.Time // when a page first was
+	)
 	for {
 		// Chrome shows a JSON document as text inside a <pre>.
 		if res, err := page.Eval(`() => {
@@ -168,32 +171,30 @@ func (f *PageFetcher) viaBrowser(ctx context.Context, rawURL string, ready, refu
 			return pre && document.body.children.length <= 2 ? pre.textContent : document.documentElement.outerHTML;
 		}`); err == nil {
 			body := res.Value.Str()
-			if ready(body) {
+			grown := len(body) != len(last)
+			if body != last {
+				last, ready = body, check.Ready(body)
+				if !ready && check.Refused != nil && check.Refused(body) {
+					host.blocked = true
+					return "", fmt.Errorf("%w (also in a browser)", errBotCheck)
+				}
+			}
+			if ready {
+				if accepted.IsZero() {
+					accepted, grown = time.Now(), true
+				}
 				// The rest of a list may still be on its way.
-				if len(body) == len(last) || (last != "" && time.Since(accepted) > pageGrow) {
+				if !grown || time.Since(accepted) > pageGrow || !sleep(page.GetContext(), pagePoll/2) {
 					return body, nil
 				}
-				if last == "" {
-					accepted = time.Now()
-				}
-				last = body
-				if sleep(page.GetContext(), pagePoll/2) {
-					continue
-				}
-				return body, nil
-			}
-			if refused != nil && refused(body) {
-				block()
-				return "", fmt.Errorf("%w (also in a browser)", errBotCheck)
+				continue
 			}
 		}
 		if navErr != nil && ctx.Err() == nil {
 			return "", fmt.Errorf("open page in browser: %w", navErr)
 		}
 		if waited := time.Since(opened); waited > pageSettle {
-			if turnedAway {
-				block()
-			}
+			host.blocked = host.blocked || blockOnTimeout
 			return "", fmt.Errorf("%w (also in a browser, after %s)", errBotCheck, waited.Round(time.Second))
 		}
 		if !sleep(page.GetContext(), pagePoll) {

@@ -56,8 +56,8 @@ type Options struct {
 	// a scan's harvest phase short, and stylesheets and PDFs are kept: not worth a
 	// scan's request, but part of what is known about the domain.
 	Exhaustive bool
-	// Filter limits the sources that can apply it (CanFilter); leave the others
-	// out of a filtered harvest.
+	// Filter limits the sources that can apply it. Leave those that know nothing
+	// about captures (CanFilter) out of a harvest whose filter is Active.
 	Filter CaptureFilter
 }
 

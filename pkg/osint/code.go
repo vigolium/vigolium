@@ -35,6 +35,34 @@ type CodeMatch struct {
 	Query   string `json:"query"`
 }
 
+// collector keeps the first item of each key and shows it to on, when set, one at
+// a time.
+type collector[T any] struct {
+	mu    sync.Mutex
+	seen  map[string]bool
+	items []T
+	on    func(T)
+}
+
+func newCollector[T any](on func(T)) *collector[T] {
+	return &collector[T]{seen: map[string]bool{}, items: []T{}, on: on}
+}
+
+// add reports whether key was new.
+func (c *collector[T]) add(key string, item T) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen[key] {
+		return false
+	}
+	c.seen[key] = true
+	c.items = append(c.items, item)
+	if c.on != nil {
+		c.on(item)
+	}
+	return true
+}
+
 // GitHubTokens returns the tokens for GitHub's code search: GITHUB_TOKEN, else
 // the github entry of subfinder's config.
 func GitHubTokens(cfg *ToolConfig) []string {
@@ -77,22 +105,10 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 		noKey = []string{"github"}
 		selected = slices.DeleteFunc(slices.Clone(selected), func(s string) bool { return s == "github" })
 	}
-	var (
-		mu   sync.Mutex
-		seen = map[string]bool{}
-		out  = []CodeMatch{}
-	)
+	matches := newCollector(onMatch)
 	add := func(s, q string, m CodeMatch) {
 		m.Source, m.Query = s, q
-		mu.Lock()
-		defer mu.Unlock()
-		if key := s + "\x00" + q + "\x00" + m.URL; !seen[key] {
-			seen[key] = true
-			out = append(out, m)
-			if onMatch != nil {
-				onMatch(m)
-			}
-		}
+		matches.add(s+"\x00"+q+"\x00"+m.URL, m)
 	}
 	keys := &sourceQuery{keys: c.tokens, http: c.http, pace: &pacer{every: c.pageWait}}
 	var tasks []task
@@ -100,10 +116,14 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 		if i := slices.IndexFunc(openCodeSources, func(o codeSource) bool { return o.name == s }); i >= 0 {
 			own := openCodeSources[i]
 			tasks = append(tasks, task{source: s, run: func(ctx context.Context) error {
-				all := &sourceQuery{http: c.http, pace: &pacer{every: own.every}, emit: func(string) {}}
+				all := &sourceQuery{http: c.http, pace: &pacer{every: own.every}}
+				fetch := own.fetch
+				if own.prepare != nil {
+					fetch = own.prepare()
+				}
 				return eachOf(all, textsAtOnce, queries, rateLimited, func(q *sourceQuery, text string) error {
 					q.domain = text
-					return own.fetch(ctx, q, maxPages, func(m CodeMatch) { add(s, text, m) })
+					return fetch(ctx, q, maxPages, func(m CodeMatch) { add(s, text, m) })
 				})
 			}})
 			continue
@@ -132,10 +152,10 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 		}})
 	}
 	errs := runTasks(ctx, max(1, len(tasks)), tasks, newRedactor(map[string][]string{"github": c.tokens}))
-	slices.SortStableFunc(out, func(a, b CodeMatch) int {
+	slices.SortStableFunc(matches.items, func(a, b CodeMatch) int {
 		return strings.Compare(a.Query+"\x00"+a.Repo+"\x00"+a.Path+a.Source, b.Query+"\x00"+b.Repo+"\x00"+b.Path+b.Source)
 	})
-	return &Result[CodeMatch]{Items: out, Sources: taskSources(tasks), Errors: errs, NoKey: noKey}, nil
+	return &Result[CodeMatch]{Items: matches.items, Sources: taskSources(tasks), Errors: errs, NoKey: noKey}, nil
 }
 
 // grepapp asks grep.app's public MCP endpoint, the service's interface for

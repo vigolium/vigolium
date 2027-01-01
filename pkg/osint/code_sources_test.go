@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -71,10 +72,10 @@ func TestSearchName(t *testing.T) {
 }
 
 func TestLinesWith(t *testing.T) {
-	assert.Empty(t, linesWith([]byte("nothing here"), []byte("example.com")))
-	assert.Equal(t, "a example.com example.com\nb example.com", linesWith([]byte("x\n a example.com example.com\r\ny\nb example.com"), []byte("example.com")))
+	assert.Empty(t, linesWith([]byte("nothing here"), "example.com"))
+	assert.Equal(t, "a example.com example.com\nb example.com", linesWith([]byte("x\n a example.com example.com\r\ny\nb example.com"), "example.com"))
 	long := strings.Repeat("a", 5000) + "example.com" + strings.Repeat("b", 5000)
-	got := linesWith([]byte(long), []byte("example.com"))
+	got := linesWith([]byte(long), "example.com")
 	assert.Len(t, got, 2*snippetSide+len("example.com"))
 	assert.Contains(t, got, "example.com")
 }
@@ -128,6 +129,19 @@ func TestSearchPyPI(t *testing.T) {
 	require.Len(t, res.Items, 2)
 	assert.Equal(t, "https://inspector.pypi.io/project/Example/1.0/packages/aa/s.tar.gz/example-1.0/settings.py", res.Items[0].URL)
 	assert.Equal(t, "m/x.py", res.Items[1].Path)
+}
+
+// The list of projects is about 10 MB, so the texts of a search share it.
+func TestSearchPyPIListOnce(t *testing.T) {
+	var lists atomic.Int32
+	res, err := NewCodeClient(&http.Client{Transport: everyHost{func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/simple/", r.URL.Path)
+		lists.Add(1)
+		_, _ = fmt.Fprint(w, `{"projects":[{"name":"unrelated"}]}`)
+	}}}, nil).CodeSearch(context.Background(), []string{"example.com", "example.org", "other.net"}, []string{"pypi"}, 1, nil)
+	require.NoError(t, err)
+	assert.Empty(t, res.Errors)
+	assert.EqualValues(t, 1, lists.Load())
 }
 
 // The extension list is data in the page, and a package is a zip behind a header.

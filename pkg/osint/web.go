@@ -1,6 +1,7 @@
 package osint
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -10,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -36,41 +36,35 @@ type webEngine struct {
 	own []string
 	// result finds the results whose title is not a heading.
 	result string
+	// unwrap, when set, reads the result out of the engine's own address that
+	// clicks go through. It returns "" for other links.
+	unwrap func(*url.URL) string
 	// browser says that a plain request never gets results.
 	browser bool
 }
 
-const webResultsPerPage = 10
-
-func webURL(base, param string, more func(v url.Values, n int)) func(string, int) string {
+// webURL is a search address whose pageParam is n*step+first after the first page.
+func webURL(base, param, pageParam string, step, first int) func(string, int) string {
 	return func(query string, n int) string {
 		v := url.Values{param: {query}}
 		if n > 0 {
-			more(v, n)
+			v.Set(pageParam, strconv.Itoa(n*step+first))
 		}
 		return base + "?" + v.Encode()
 	}
 }
 
-func webOffset(param string, first int) func(url.Values, int) {
-	return func(v url.Values, n int) { v.Set(param, strconv.Itoa(n*webResultsPerPage+first)) }
-}
-
-func webPage(param string, first int) func(url.Values, int) {
-	return func(v url.Values, n int) { v.Set(param, strconv.Itoa(n+first)) }
-}
-
 var webEngines = []webEngine{
-	{name: "google", url: webURL("https://www.google.com/search", "q", webOffset("start", 0)), own: []string{"google.com", "googleusercontent.com", "gstatic.com"}, browser: true},
-	{name: "bing", url: webURL("https://www.bing.com/search", "q", webOffset("first", 1)), own: []string{"bing.com", "bing.net"}},
-	{name: "duckduckgo", url: webURL("https://html.duckduckgo.com/html/", "q", webOffset("s", 0)), own: []string{"duckduckgo.com"}},
-	{name: "brave", url: webURL("https://search.brave.com/search", "q", webPage("offset", 0)), own: []string{"brave.com"}, result: "a:has(.title)", browser: true},
-	{name: "startpage", url: webURL("https://www.startpage.com/sp/search", "query", webPage("page", 1)), own: []string{"startpage.com"}, result: "a.result-link, a.result-title", browser: true},
-	{name: "mojeek", url: webURL("https://www.mojeek.com/search", "q", webOffset("s", 1)), own: []string{"mojeek.com"}},
-	{name: "ecosia", url: webURL("https://www.ecosia.org/search", "q", webPage("p", 0)), own: []string{"ecosia.org"}, result: "a[data-test-id='result-link']", browser: true},
-	{name: "yahoo", url: webURL("https://search.yahoo.com/search", "p", webOffset("b", 1)), own: []string{"yahoo.com"}, browser: true},
-	{name: "qwant", url: webURL("https://www.qwant.com/", "q", webPage("p", 1)), own: []string{"qwant.com"}, result: "[data-testid='webResult'] a[href]", browser: true},
-	{name: "yandex", url: webURL("https://yandex.com/search/", "text", webPage("p", 0)), own: []string{"yandex.com", "yandex.ru", "yandex.net", "ya.ru"}, result: "a.OrganicTitle-Link", browser: true},
+	{name: "google", url: webURL("https://www.google.com/search", "q", "start", searchPageSize, 0), own: []string{"google.com", "googleusercontent.com", "gstatic.com"}, browser: true, unwrap: googleTarget},
+	{name: "bing", url: webURL("https://www.bing.com/search", "q", "first", searchPageSize, 1), own: []string{"bing.com", "bing.net"}, unwrap: bingTarget},
+	{name: "duckduckgo", url: webURL("https://html.duckduckgo.com/html/", "q", "s", searchPageSize, 0), own: []string{"duckduckgo.com"}, unwrap: duckduckgoTarget},
+	{name: "brave", url: webURL("https://search.brave.com/search", "q", "offset", 1, 0), own: []string{"brave.com"}, result: "a:has(.title)", browser: true},
+	{name: "startpage", url: webURL("https://www.startpage.com/sp/search", "query", "page", 1, 1), own: []string{"startpage.com"}, result: "a.result-link, a.result-title", browser: true},
+	{name: "mojeek", url: webURL("https://www.mojeek.com/search", "q", "s", searchPageSize, 1), own: []string{"mojeek.com"}},
+	{name: "ecosia", url: webURL("https://www.ecosia.org/search", "q", "p", 1, 0), own: []string{"ecosia.org"}, result: "a[data-test-id='result-link']", browser: true},
+	{name: "yahoo", url: webURL("https://search.yahoo.com/search", "p", "b", searchPageSize, 1), own: []string{"yahoo.com"}, browser: true, unwrap: yahooTarget},
+	{name: "qwant", url: webURL("https://www.qwant.com/", "q", "p", 1, 1), own: []string{"qwant.com"}, result: "[data-testid='webResult'] a[href]", browser: true},
+	{name: "yandex", url: webURL("https://yandex.com/search/", "text", "p", 1, 0), own: []string{"yandex.com", "yandex.ru", "yandex.net", "ya.ru"}, result: "a.OrganicTitle-Link", browser: true},
 }
 
 // WebEngines are the engines WebSearch asks by default.
@@ -82,15 +76,25 @@ var WebEngines = func() []string {
 	return names
 }()
 
-// webRefused is what the engines say instead of results when they take the caller
-// for a program. Checks that a browser may pass by itself are not listed.
-var webRefused = regexp.MustCompile(`(?i)unusual traffic from your computer network|/sorry/index|access temporarily suspended|error-pages/blocked|` +
-	`showcaptcha|home-error/418|anomaly-modal|(?:verifying|confirm) you(?:'|’|&#39;)re not a (?:ro)?bot|confirm that you are not a robot|` +
-	`qwant is temporarily unavailable|href="/go/v1[/#][\w-]{40}`)
+// webRefusals is what the engines say, in lower case, instead of results when they
+// take the caller for a program. Checks that a browser may pass by itself are not
+// listed.
+var webRefusals = []string{
+	"unusual traffic from your computer network", "/sorry/index", "access temporarily suspended", "error-pages/blocked",
+	"showcaptcha", "home-error/418", "anomaly-modal", "confirm that you are not a robot", "qwant is temporarily unavailable",
+	"verifying you're not a bot", "verifying you're not a robot", "confirm you're not a bot", "confirm you're not a robot",
+}
+
+var plainApostrophes = strings.NewReplacer("’", "'", "&#39;", "'")
 
 // webHidden is a result whose address the engine keeps from a caller it distrusts,
 // as Brave does.
 var webHidden = regexp.MustCompile(`href="/go/v1[/#][\w-]{40}`)
+
+func webRefused(body string) bool {
+	text := plainApostrophes.Replace(strings.ToLower(body))
+	return slices.ContainsFunc(webRefusals, func(s string) bool { return strings.Contains(text, s) }) || webHidden.MatchString(body)
+}
 
 // webNone is what they say when nothing matches.
 var webNone = regexp.MustCompile(`(?i)did not match any documents|there are no results for|no results found|no results for|not many great matches|` +
@@ -110,11 +114,7 @@ func WebSearch(ctx context.Context, pages *PageFetcher, queries, engines []strin
 	if err != nil {
 		return nil, err
 	}
-	var (
-		mu   sync.Mutex
-		seen = map[string]bool{}
-		out  = []WebHit{}
-	)
+	hits := newCollector(onHit)
 	var tasks []task
 	for _, e := range webEngines {
 		if !slices.Contains(selected, e.name) {
@@ -126,18 +126,7 @@ func WebSearch(ctx context.Context, pages *PageFetcher, queries, engines []strin
 			for _, query := range queries {
 				err := e.search(ctx, pages, pace, query, maxPages, func(h WebHit) bool {
 					h.Source, h.Query = e.name, query
-					mu.Lock()
-					defer mu.Unlock()
-					key := e.name + "\x00" + query + "\x00" + h.URL
-					if seen[key] {
-						return false
-					}
-					seen[key] = true
-					out = append(out, h)
-					if onHit != nil {
-						onHit(h)
-					}
-					return true
+					return hits.add(e.name+"\x00"+query+"\x00"+h.URL, h)
 				})
 				if err != nil {
 					errs = append(errs, fmt.Errorf("%s: %w", query, err))
@@ -151,10 +140,10 @@ func WebSearch(ctx context.Context, pages *PageFetcher, queries, engines []strin
 		}})
 	}
 	errs := runTasks(ctx, max(1, len(tasks)), tasks, newRedactor(nil))
-	slices.SortStableFunc(out, func(a, b WebHit) int {
+	slices.SortStableFunc(hits.items, func(a, b WebHit) int {
 		return strings.Compare(a.Query+"\x00"+a.URL+"\x00"+a.Source, b.Query+"\x00"+b.URL+"\x00"+b.Source)
 	})
-	return &Result[WebHit]{Items: out, Sources: taskSources(tasks), Errors: errs}, nil
+	return &Result[WebHit]{Items: hits.items, Sources: taskSources(tasks), Errors: errs}, nil
 }
 
 // search reads result pages until one has nothing new. emit reports whether a
@@ -168,16 +157,16 @@ func (e webEngine) search(ctx context.Context, pages *PageFetcher, pace *pacer, 
 		if err := pace.wait(ctx); err != nil {
 			return err
 		}
-		open := pages.GetUnless
-		if e.browser {
-			open = pages.Browse
-		}
+		var found []WebHit
 		pageCtx, cancel := context.WithTimeout(ctx, pages.timeout)
-		body, err := open(pageCtx, e.url(query, n),
-			func(body string) bool {
-				return len(e.results(body)) > 0 || (!webRefused.MatchString(body) && webNone.MatchString(visibleText(body)))
+		body, err := pages.Fetch(pageCtx, e.url(query, n), PageCheck{
+			Ready: func(body string) bool {
+				var text string
+				found, text = e.results(body)
+				return len(found) > 0 || (webNone.MatchString(text) && !webRefused(body))
 			},
-			webRefused.MatchString)
+			Refused: webRefused, Browser: e.browser,
+		})
 		cancel()
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			err = fmt.Errorf("no answer within %s", pages.timeout)
@@ -188,7 +177,6 @@ func (e webEngine) search(ctx context.Context, pages *PageFetcher, pace *pacer, 
 			}
 			return err
 		}
-		found := e.results(body)
 		kept, fresh := 0, false
 		for _, h := range found {
 			// An engine that distrusts the caller drops the operators of the query.
@@ -201,7 +189,7 @@ func (e webEngine) search(ctx context.Context, pages *PageFetcher, pace *pacer, 
 		if n == 0 && kept == 0 && len(found) > 0 {
 			return fmt.Errorf("%w: none of its %d results are on %s", errSiteIgnored, len(found), strings.Join(sites, ", "))
 		}
-		if hidden := len(webHidden.FindAllString(body, -1)); hidden > 0 {
+		if webHidden.MatchString(body) {
 			return fmt.Errorf("%w: it kept the addresses of its other results to itself", errBotCheck)
 		}
 		if !fresh {
@@ -222,39 +210,33 @@ func onSite(rawURL string, sites []string) bool {
 	return slices.ContainsFunc(sites, func(site string) bool {
 		domain, path, _ := strings.Cut(site, "/")
 		domain = strings.TrimPrefix(domain, "*.")
-		return (host == domain || strings.HasSuffix(host, "."+domain)) &&
+		return underDomain(host, domain) &&
 			(path == "" || strings.HasPrefix(strings.ToLower(u.Path), "/"+path))
 	})
 }
 
-// visibleText is the text of a page without its scripts, whose strings include
-// every message the page could show.
-func visibleText(body string) string {
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(body))
-	if err != nil {
-		return ""
-	}
-	doc.Find("script, style, noscript, template").Remove()
-	return doc.Text()
-}
-
 // results reads the links to other sites that are titles: the ones that contain a
-// heading or are inside one, and those the engine marks in another way.
-func (e webEngine) results(body string) []WebHit {
+// heading or are inside one, and those the engine marks in another way. When there
+// are none it returns the text of the page instead, without its scripts, whose
+// strings include every message the page could show.
+func (e webEngine) results(body string) (hits []WebHit, text string) {
+	base, err := url.Parse(e.url("", 0))
+	if err != nil {
+		return nil, ""
+	}
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(body))
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	doc.Find("script, style, noscript, template, svg").Remove()
 	selector := "h2 a[href], h3 a[href], a[href]:has(h2), a[href]:has(h3)"
 	if e.result != "" {
 		selector += ", " + e.result
 	}
-	var out []WebHit
 	seen := map[string]bool{}
 	doc.Find(selector).Each(func(_ int, a *goquery.Selection) {
 		href, _ := a.Attr("href")
-		link := e.target(href)
+		link := e.target(base, href)
 		if link == "" || seen[link] {
 			return
 		}
@@ -267,9 +249,12 @@ func (e webEngine) results(body string) []WebHit {
 			return
 		}
 		seen[link] = true
-		out = append(out, WebHit{URL: link, Title: name, Snippet: resultText(a, name)})
+		hits = append(hits, WebHit{URL: link, Title: name, Snippet: resultText(a, name)})
 	})
-	return out
+	if len(hits) == 0 {
+		text = doc.Text()
+	}
+	return hits, text
 }
 
 // resultText is the text around a title: the smallest enclosing element that says
@@ -286,41 +271,17 @@ func resultText(a *goquery.Selection, title string) string {
 	return ""
 }
 
-// target is the result behind a link: engines send clicks through an address of
-// their own that has the real one as a parameter. It is "" for other links.
-func (e webEngine) target(href string) string {
-	base, err := url.Parse(e.url("", 0))
-	if err != nil {
-		return ""
-	}
+// target is the result behind a link of a page at base, or "" for other links.
+func (e webEngine) target(base *url.URL, href string) string {
 	u, err := base.Parse(strings.TrimSpace(href))
 	if err != nil {
 		return ""
 	}
 	if e.isOwn(u) {
-		q := u.Query()
-		next := ""
-		switch {
-		case q.Get("uddg") != "": // DuckDuckGo
-			next = q.Get("uddg")
-		case u.Path == "/url": // Google
-			next = q.Get("q")
-			if next == "" {
-				next = q.Get("url")
-			}
-		case strings.HasPrefix(q.Get("u"), "a1"): // Bing
-			raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(q.Get("u")[2:], "="))
-			if err != nil {
-				return ""
-			}
-			next = string(raw)
-		default: // Yahoo
-			if _, rest, ok := strings.Cut(u.EscapedPath(), "/RU="); ok {
-				rest, _, _ = strings.Cut(rest, "/")
-				next, _ = url.PathUnescape(rest)
-			}
+		if e.unwrap == nil {
+			return ""
 		}
-		if u, err = url.Parse(next); err != nil || e.isOwn(u) {
+		if u, err = url.Parse(e.unwrap(u)); err != nil || e.isOwn(u) {
 			return ""
 		}
 	}
@@ -331,4 +292,36 @@ func (e webEngine) target(href string) string {
 	return u.String()
 }
 
-func (e webEngine) isOwn(u *url.URL) bool { return onSite("https://"+u.Host, e.own) }
+func (e webEngine) isOwn(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	return slices.ContainsFunc(e.own, func(domain string) bool { return underDomain(host, domain) })
+}
+
+func googleTarget(u *url.URL) string {
+	if u.Path != "/url" {
+		return ""
+	}
+	q := u.Query()
+	return cmp.Or(q.Get("q"), q.Get("url"))
+}
+
+func bingTarget(u *url.URL) string {
+	encoded, ok := strings.CutPrefix(u.Query().Get("u"), "a1")
+	if !ok {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(encoded, "="))
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func duckduckgoTarget(u *url.URL) string { return u.Query().Get("uddg") }
+
+func yahooTarget(u *url.URL) string {
+	_, rest, _ := strings.Cut(u.EscapedPath(), "/RU=")
+	rest, _, _ = strings.Cut(rest, "/")
+	link, _ := url.PathUnescape(rest)
+	return link
+}

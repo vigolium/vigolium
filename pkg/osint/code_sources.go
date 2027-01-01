@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 
 	"github.com/vigolium/vigolium/pkg/httpmsg"
+	"github.com/vigolium/vigolium/pkg/utils/textutil"
 )
 
 // codeSource is a source of CodeSearch that needs no key. q.domain is the text
@@ -27,8 +27,12 @@ type codeSource struct {
 	name string
 	// every is the shortest time between two requests, across all texts.
 	every time.Duration
-	fetch func(ctx context.Context, q *sourceQuery, maxPages int, emit func(CodeMatch)) error
+	fetch codeFetch
+	// prepare, when set, makes the fetch of one search, for what its texts share.
+	prepare func() codeFetch
 }
+
+type codeFetch func(ctx context.Context, q *sourceQuery, maxPages int, emit func(CodeMatch)) error
 
 // textsAtOnce is how many texts one codeSource looks up at once.
 const textsAtOnce = 3
@@ -44,7 +48,7 @@ var openCodeSources = []codeSource{
 	{name: "codeberg", every: time.Second, fetch: searchCodeberg},
 	{name: "gitee", every: time.Second, fetch: searchGitee},
 	{name: "npm", fetch: searchNPM},
-	{name: "pypi", fetch: searchPyPI},
+	{name: "pypi", prepare: pypiSearch},
 	{name: "dockerhub", every: 200 * time.Millisecond, fetch: searchDockerHub},
 	{name: "huggingface", every: 500 * time.Millisecond, fetch: searchHuggingFace},
 	{name: "postman", every: 300 * time.Millisecond, fetch: searchPostman},
@@ -86,13 +90,14 @@ const (
 
 // linesWith returns the first lines of body that contain text, long ones cut
 // around it, or "" when there is none.
-func linesWith(body, text []byte) string {
-	if len(text) == 0 {
+func linesWith(body []byte, text string) string {
+	if text == "" {
 		return ""
 	}
+	want := []byte(text)
 	var out []string
 	for len(out) < snippetLines {
-		i := bytes.Index(body, text)
+		i := bytes.Index(body, want)
 		if i < 0 {
 			break
 		}
@@ -117,12 +122,10 @@ func linesWith(body, text []byte) string {
 
 // oneLine makes a description fit a snippet.
 func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 3*snippetSide {
-		s = string(r[:3*snippetSide])
-	}
-	return s
+	return textutil.TruncateRunes(strings.Join(strings.Fields(s), " "), 3*snippetSide)
 }
+
+func escapePath(path string) string { return (&url.URL{Path: path}).EscapedPath() }
 
 // askJSON waits for the source's turn and asks, again after a rate limit or a
 // server error that may pass.
@@ -176,7 +179,7 @@ func searchGists(ctx context.Context, q *sourceQuery, maxPages int, emit func(Co
 				return
 			}
 			gist := strings.Trim(href, "/")
-			if snippet := linesWith([]byte(text.String()), []byte(q.domain)); snippet != "" {
+			if snippet := linesWith([]byte(text.String()), q.domain); snippet != "" {
 				emit(CodeMatch{Repo: gist, Path: strings.TrimSpace(link.Text()), URL: site + href, Snippet: snippet})
 				return
 			}
@@ -296,13 +299,8 @@ func searchBitbucket(ctx context.Context, q *sourceQuery, maxPages int, emit fun
 	return nil
 }
 
+// searchCodeberg searches repository names and descriptions.
 func searchCodeberg(ctx context.Context, q *sourceQuery, maxPages int, emit func(CodeMatch)) error {
-	return searchGitea(ctx, q, "https://codeberg.org", maxPages, emit)
-}
-
-// searchGitea searches the repository names and descriptions of a Gitea or
-// Forgejo site.
-func searchGitea(ctx context.Context, q *sourceQuery, site string, maxPages int, emit func(CodeMatch)) error {
 	const perPage = 50
 	name := searchName(q.domain)
 	return eachPage(q, 1, maxPages, func(page int) (bool, error) {
@@ -313,7 +311,7 @@ func searchGitea(ctx context.Context, q *sourceQuery, site string, maxPages int,
 				Description string `json:"description"`
 			} `json:"data"`
 		}
-		if err := q.getJSON(ctx, site+"/api/v1/repos/search?"+url.Values{
+		if err := q.getJSON(ctx, "https://codeberg.org/api/v1/repos/search?"+url.Values{
 			"q": {name}, "includeDesc": {"true"}, "sort": {"updated"}, "order": {"desc"},
 			"limit": {strconv.Itoa(perPage)}, "page": {strconv.Itoa(page)},
 		}.Encode(), nil, &d); err != nil {
@@ -396,33 +394,57 @@ func searchNPM(ctx context.Context, q *sourceQuery, maxPages int, emit func(Code
 			file: func(path string) string {
 				// Everything is inside one folder, usually named "package".
 				_, path, _ = strings.Cut(path, "/")
-				return "https://unpkg.com/" + p.Name + "@" + p.Version + "/" + (&url.URL{Path: path}).EscapedPath()
+				return "https://unpkg.com/" + p.Name + "@" + p.Version + "/" + escapePath(path)
 			},
 		})
 	}
 	return searchArchives(ctx, q, in, emit)
 }
 
-// searchPyPI reads the latest release of the projects named after the text. PyPI
-// has no search for programs, so the names come from its full list.
-func searchPyPI(ctx context.Context, q *sourceQuery, maxPages int, emit func(CodeMatch)) error {
-	name := strings.ToLower(searchName(q.domain))
+// pypiSearch returns searchPyPI with the full list of projects, which is one request
+// for about 10 MB, asked for once.
+func pypiSearch() codeFetch {
+	var (
+		once     sync.Once
+		projects []string
+		err      error
+	)
+	return func(ctx context.Context, q *sourceQuery, maxPages int, emit func(CodeMatch)) error {
+		once.Do(func() { projects, err = pypiProjects(ctx, q) })
+		if err != nil {
+			return err
+		}
+		return searchPyPI(ctx, q, projects, maxPages, emit)
+	}
+}
+
+func pypiProjects(ctx context.Context, q *sourceQuery) ([]string, error) {
 	var index struct {
 		Projects []struct {
 			Name string `json:"name"`
 		} `json:"projects"`
 	}
-	// The list is one request for about 10 MB.
 	if err := askJSON(ctx, q, "https://pypi.org/simple/", map[string]string{"Accept": "application/vnd.pypi.simple.v1+json"}, &index); err != nil {
-		return err
+		return nil, err
 	}
 	if len(index.Projects) == 0 {
-		return errUnexpectedAnswer
+		return nil, errUnexpectedAnswer
 	}
+	names := make([]string, len(index.Projects))
+	for i, p := range index.Projects {
+		names[i] = p.Name
+	}
+	return names, nil
+}
+
+// searchPyPI reads the latest release of the projects named after the text. PyPI
+// has no search for programs, so the names come from its full list.
+func searchPyPI(ctx context.Context, q *sourceQuery, projects []string, maxPages int, emit func(CodeMatch)) error {
+	name := strings.ToLower(searchName(q.domain))
 	var names []string
-	for _, p := range index.Projects {
-		if containsFold(p.Name, name) {
-			names = append(names, p.Name)
+	for _, p := range projects {
+		if containsFold(p, name) {
+			names = append(names, p)
 		}
 	}
 	// The name itself, then names that start with it, then the shortest.
@@ -473,7 +495,7 @@ func searchPyPI(ctx context.Context, q *sourceQuery, maxPages int, emit func(Cod
 			}
 			if _, rest, ok := strings.Cut(a.url, "/packages/"); ok {
 				a.file = func(path string) string {
-					return "https://inspector.pypi.io/project/" + n + "/" + d.Info.Version + "/packages/" + rest + "/" + (&url.URL{Path: path}).EscapedPath()
+					return "https://inspector.pypi.io/project/" + n + "/" + d.Info.Version + "/packages/" + rest + "/" + escapePath(path)
 				}
 			}
 			return nil
@@ -546,9 +568,9 @@ func searchHuggingFace(ctx context.Context, q *sourceQuery, maxPages int, emit f
 				for _, part := range h.Formatted.Content {
 					text.WriteString(part.Text)
 				}
-				if snippet := linesWith([]byte(text.String()), []byte(q.domain)); snippet != "" {
+				if snippet := linesWith([]byte(text.String()), q.domain); snippet != "" {
 					emit(CodeMatch{Repo: h.Name, Path: h.FileName, Snippet: snippet,
-						URL: site + prefix[h.Type] + h.Name + "/blob/main/" + (&url.URL{Path: h.FileName}).EscapedPath()})
+						URL: site + prefix[h.Type] + h.Name + "/blob/main/" + escapePath(h.FileName)})
 				}
 			}
 			return len(d.Hits) < perPage, nil
@@ -569,18 +591,12 @@ func searchHuggingFace(ctx context.Context, q *sourceQuery, maxPages int, emit f
 		}
 		return nil
 	}
-	return together(fullText, func() error { return byName("model") }, func() error { return byName("dataset") }, func() error { return byName("space") })
-}
-
-// together runs fs at the same time and joins their errors.
-func together(fs ...func() error) error {
-	errs := make([]error, len(fs))
-	var wg sync.WaitGroup
-	for i, f := range fs {
-		wg.Go(func() { errs[i] = f() })
-	}
-	wg.Wait()
-	return errors.Join(errs...)
+	return eachOf(q, 4, []string{"", "model", "dataset", "space"}, noError, func(_ *sourceQuery, kind string) error {
+		if kind == "" {
+			return fullText()
+		}
+		return byName(kind)
+	})
 }
 
 // searchPostman searches public workspaces, collections and requests the way the
@@ -590,25 +606,6 @@ func searchPostman(ctx context.Context, q *sourceQuery, maxPages int, emit func(
 	name := searchName(q.domain)
 	search := func(index string) error {
 		return eachPage(q, 0, maxPages-1, func(page int) (bool, error) {
-			payload, err := json.Marshal(map[string]any{
-				"service": "search", "method": "POST", "path": "/search-all",
-				"body": map[string]any{
-					"queryIndices": []string{index}, "queryText": q.domain, "size": perPage, "from": page * perPage,
-					"mergeEntities": true, "nonNestedRequests": true, "domain": "public",
-				},
-			})
-			if err != nil {
-				return true, err
-			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.postman.com/_api/ws/proxy", bytes.NewReader(payload))
-			if err != nil {
-				return true, err
-			}
-			req.Header.Set("Content-Type", "application/json")
-			body, err := q.send(req)
-			if err != nil {
-				return true, err
-			}
 			type named struct {
 				Name string `json:"name"`
 				Slug string `json:"slug"`
@@ -630,7 +627,13 @@ func searchPostman(ctx context.Context, q *sourceQuery, maxPages int, emit func(
 					} `json:"document"`
 				} `json:"data"`
 			}
-			if err := json.Unmarshal(body, &d); err != nil {
+			if err := q.postJSON(ctx, "https://www.postman.com/_api/ws/proxy", nil, map[string]any{
+				"service": "search", "method": "POST", "path": "/search-all",
+				"body": map[string]any{
+					"queryIndices": []string{index}, "queryText": q.domain, "size": perPage, "from": page * perPage,
+					"mergeEntities": true, "nonNestedRequests": true, "domain": "public",
+				},
+			}, &d); err != nil {
 				return true, err
 			}
 			for _, hit := range d.Data {
@@ -651,8 +654,8 @@ func searchPostman(ctx context.Context, q *sourceQuery, maxPages int, emit func(
 			return len(d.Data) < perPage, nil
 		})
 	}
-	return together(func() error { return search("collaboration.workspace") }, func() error { return search("runtime.collection") },
-		func() error { return search("runtime.request") })
+	return eachOf(q, 3, []string{"collaboration.workspace", "runtime.collection", "runtime.request"}, noError,
+		func(_ *sourceQuery, index string) error { return search(index) })
 }
 
 var htmlTag = regexp.MustCompile(`<[^>]*>`)
@@ -681,7 +684,7 @@ func searchStackOverflow(ctx context.Context, q *sourceQuery, maxPages int, emit
 		for _, it := range d.Items {
 			text := html.UnescapeString(htmlTag.ReplaceAllString(it.Excerpt, "") + "\n" + it.Body + "\n" + it.Title)
 			// The search ignores punctuation, so not every post has the text.
-			snippet := linesWith([]byte(text), []byte(q.domain))
+			snippet := linesWith([]byte(text), q.domain)
 			if snippet == "" {
 				continue
 			}
@@ -737,7 +740,7 @@ func searchChromeWebStore(ctx context.Context, q *sourceQuery, _ int, emit func(
 						url: "https://clients2.google.com/service/update2/crx?" + url.Values{
 							"response": {"redirect"}, "prodversion": {"140.0"}, "acceptformat": {"crx2,crx3"}, "x": {"id=" + id + "&uc"},
 						}.Encode(),
-						file: func(path string) string { return page + "#" + (&url.URL{Path: path}).EscapedPath() },
+						file: func(path string) string { return page + "#" + escapePath(path) },
 					})
 				}
 				return
