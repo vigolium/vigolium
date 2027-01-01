@@ -37,6 +37,7 @@ func TestNormalizeURL(t *testing.T) {
 		{"video dropped", "https://example.com/intro.mp4", "", dropStatic},
 		{"archive kept for an existence check", "https://example.com/dl/release.tar.gz", "https://example.com/dl/release.tar.gz", dropNone},
 		{"zip kept for an existence check", "https://example.com/dl/release.zip", "https://example.com/dl/release.zip", dropNone},
+		{"stray percent escaped", "https://example.com/100%/a%zz%2Fb%a", "https://example.com/100%25/a%25zz%2Fb%25a", dropNone},
 		{"empty", "  ", "", dropInvalid},
 		{"relative", "/just/a/path", "", dropInvalid},
 		{"non-http scheme", "ftp://example.com/file", "", dropInvalid},
@@ -138,6 +139,20 @@ func TestShaperAdmit(t *testing.T) {
 	// The domain cap is per domain: another domain still has room.
 	if _, ok := s.admit("other.example", "https://other.example/x"); !ok {
 		t.Error("cap of one domain must not block another")
+	}
+}
+
+func TestShaperExhaustiveKeepsDocuments(t *testing.T) {
+	for _, exhaustive := range []bool{false, true} {
+		s := newShaper(Options{Exhaustive: exhaustive}.resolve())
+		for _, u := range []string{"https://example.com/report.pdf", "https://example.com/site.css"} {
+			if _, ok := s.admit("example.com", u); ok != exhaustive {
+				t.Errorf("exhaustive=%v: admit(%s) = %v", exhaustive, u, ok)
+			}
+		}
+		if _, ok := s.admit("example.com", "https://example.com/logo.png"); ok {
+			t.Errorf("exhaustive=%v: image kept", exhaustive)
+		}
 	}
 }
 

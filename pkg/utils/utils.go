@@ -201,7 +201,6 @@ func RandomUpper(s string) string {
 	return string(r)
 }
 
-var reGetExtName = regexp.MustCompile(`\.([0-9a-zA-Z]+)(\?|#|$)`)
 var mediaRegex = regexp.MustCompile(
 	`^(woff|woff2|ttf|eot|otf|svg|mp4|webm|ogg|mkv|flv|avi|mov|wmv|css|jpg|jpeg|png|gif|bmp|webp|js|ico|pdf|mp3|m3u8)$`,
 )
@@ -221,12 +220,30 @@ func IsMediaURL(url string) bool {
 	return mediaRegex.MatchString(ext)
 }
 
+// GetExtensionOfPath returns, in lower case, what follows the first dot that has
+// only letters and digits up to the end, a query or a fragment.
 func GetExtensionOfPath(url string) string {
-	matches := reGetExtName.FindStringSubmatch(url)
-	if len(matches) > 1 {
-		return strings.ToLower(strings.TrimSpace(matches[1]))
+	for i := strings.IndexByte(url, '.'); i >= 0; {
+		start := i + 1
+		end := start
+		for end < len(url) && IsAlnum(url[end]) {
+			end++
+		}
+		if end > start && (end == len(url) || url[end] == '?' || url[end] == '#') {
+			return strings.ToLower(url[start:end])
+		}
+		next := strings.IndexByte(url[end:], '.')
+		if next < 0 {
+			break
+		}
+		i = end + next
 	}
 	return ""
+}
+
+// IsAlnum reports an ASCII letter or digit.
+func IsAlnum(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
 
 func BasicEncodeParam(payload string) string {

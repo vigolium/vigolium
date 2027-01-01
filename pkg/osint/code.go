@@ -77,21 +77,24 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 		seen = map[string]bool{}
 		out  = []CodeMatch{}
 	)
+	keys := &sourceQuery{keys: c.tokens, http: c.http, pace: &pacer{every: c.pageWait}}
 	var tasks []task
 	for _, s := range selected {
-		fetch := c.grepapp
+		fetch, pace := c.grepapp, &pacer{every: c.pageWait}
 		switch s {
 		case "github":
-			fetch = c.github
+			fetch = func(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
+				return c.github(ctx, keys, query, maxPages, emit)
+			}
 		case "sourcegraph":
 			fetch = c.sourcegraph
 		}
 		// One task per source: both services rate limit tightly, so their queries
 		// run in turn.
 		tasks = append(tasks, task{source: s, run: func(ctx context.Context) error {
-			for i, q := range queries {
-				if i > 0 && !sleep(ctx, c.pageWait) {
-					return ctx.Err()
+			for _, q := range queries {
+				if err := pace.wait(ctx); err != nil {
+					return err
 				}
 				if err := fetch(ctx, q, maxPages, func(m CodeMatch) {
 					m.Source, m.Query = s, q
@@ -126,7 +129,7 @@ func (c *CodeClient) grepapp(ctx context.Context, query string, _ int, emit func
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	body, err := do(c.http, req, maxBody)
+	body, _, err := do(c.http, req, maxBody)
 	if err != nil {
 		return err
 	}
@@ -174,15 +177,13 @@ func grepappMatch(text string) (CodeMatch, bool) {
 	return m, m.Repo != "" && m.URL != ""
 }
 
-func (c *CodeClient) github(ctx context.Context, query string, maxPages int, emit func(CodeMatch)) error {
+// github shares keys, the tokens and the time of the last request, between queries.
+func (c *CodeClient) github(ctx context.Context, keys *sourceQuery, query string, maxPages int, emit func(CodeMatch)) error {
 	if len(c.tokens) == 0 {
 		return errNoGitHubToken
 	}
 	const perPage = 100
 	for page := 1; page <= maxPages; page++ {
-		if page > 1 && !sleep(ctx, c.pageWait) {
-			return ctx.Err()
-		}
 		var d struct {
 			Items []struct {
 				Path       string `json:"path"`
@@ -199,9 +200,11 @@ func (c *CodeClient) github(ctx context.Context, query string, maxPages int, emi
 			// Quoted, so a domain or key prefix is matched as one string.
 			"q": {`"` + strings.ReplaceAll(query, `"`, `\"`) + `"`}, "per_page": {fmt.Sprint(perPage)}, "page": {fmt.Sprint(page)},
 		}.Encode()
-		if err := getJSON(ctx, c.http, u, map[string]string{
-			"Accept": "application/vnd.github.text-match+json", "Authorization": "Bearer " + c.tokens[0],
-		}, &d); err != nil {
+		if err := keys.withKeys(func(token string) error {
+			return keys.getJSON(ctx, u, map[string]string{
+				"Accept": "application/vnd.github.text-match+json", "Authorization": "Bearer " + token,
+			}, &d)
+		}); err != nil {
 			return err
 		}
 		for _, it := range d.Items {
@@ -257,11 +260,11 @@ func (c *CodeClient) sourcegraph(ctx context.Context, query string, maxPages int
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), pageMaxBody)
 	for sc.Scan() {
-		if e, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
-			event = e
+		if e, ok := bytes.CutPrefix(sc.Bytes(), []byte("event: ")); ok {
+			event = string(e)
 			continue
 		}
-		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data: "))
 		if !ok {
 			continue
 		}
@@ -276,7 +279,7 @@ func (c *CodeClient) sourcegraph(ctx context.Context, query string, maxPages int
 					Line string `json:"line"`
 				} `json:"lineMatches"`
 			}
-			if err := json.Unmarshal([]byte(data), &matches); err != nil {
+			if err := json.Unmarshal(data, &matches); err != nil {
 				return fmt.Errorf("unexpected answer: %w", err)
 			}
 			for _, m := range matches {
@@ -305,7 +308,7 @@ func (c *CodeClient) sourcegraph(ctx context.Context, query string, maxPages int
 					Severity string `json:"severity"`
 				} `json:"skipped"`
 			}
-			if json.Unmarshal([]byte(data), &p) == nil && p.Done {
+			if json.Unmarshal(data, &p) == nil && p.Done {
 				for _, s := range p.Skipped {
 					if s.Severity == "warn" || s.Severity == "error" {
 						problems = append(problems, s.Title)
@@ -316,7 +319,7 @@ func (c *CodeClient) sourcegraph(ctx context.Context, query string, maxPages int
 			var e struct {
 				Message string `json:"message"`
 			}
-			_ = json.Unmarshal([]byte(data), &e)
+			_ = json.Unmarshal(data, &e)
 			problems = append(problems, e.Message)
 		}
 	}

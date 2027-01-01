@@ -710,7 +710,7 @@ func pagingClient(srvURL string, c *http.Client, pageSize, maxRows int) *wayback
 func collect(t *testing.T, client *waybackClient) (urls, limits []string, err error) {
 	t.Helper()
 	results := make(chan Result, 10000)
-	_, err = client.fetchIndex(context.Background(), "example.com", results, "wayback")
+	_, err = client.fetchIndex(context.Background(), "example.com", results, "wayback", func(cdxRow) {})
 	close(results)
 	for r := range results {
 		switch {
@@ -930,4 +930,54 @@ func TestWaybackSource_SetCDXBounds(t *testing.T) {
 	if _, max := s.client.cdxBounds(); max != 42 {
 		t.Errorf("max = %d, want 42", max)
 	}
+}
+
+// A 503, then a page cut off in the middle: neither may end the harvest.
+func TestWaybackClient_FetchIndex_RetriesBrokenPages(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		switch calls {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			_, _ = fmt.Fprintln(w, "https://example.com/a")
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		default:
+			_, _ = fmt.Fprintln(w, "https://example.com/a\nhttps://example.com/b")
+		}
+	}))
+	defer srv.Close()
+
+	client := pagingClient(srv.URL, srv.Client(), 10, 0)
+	client.maxRetries = 2
+	urls, _, err := collect(t, client)
+	if err != nil || calls != 3 || !slices.Contains(urls, "https://example.com/b") {
+		t.Errorf("calls = %d, urls = %v, err = %v", calls, urls, err)
+	}
+}
+
+func TestWaybackClient_IndexURL_ExhaustiveDropsFilters(t *testing.T) {
+	for _, tt := range []struct {
+		exhaustive bool
+		maxRows    int
+		filtered   bool
+	}{{false, 0, true}, {true, 100, true}, {true, 0, false}} {
+		s := NewWaybackSource()
+		s.setCDXBounds(10, tt.maxRows)
+		s.setExhaustive(tt.exhaustive)
+		if got := strings.Contains(s.client.indexURL("example.com", 10, "", true), "filter="); got != tt.filtered {
+			t.Errorf("%+v: filtered = %v", tt, got)
+		}
+	}
+}
+
+// fetch is fetchGroup for one domain, with the mining.
+func (c *waybackClient) fetch(ctx context.Context, domain string, results chan<- Result, sourceName string) error {
+	_, mine, err := c.fetchGroup(ctx, group{domain: domain}, results, sourceName)
+	if mine != nil {
+		mine()
+	}
+	return err
 }

@@ -66,6 +66,8 @@ func TestReconUsageErrors(t *testing.T) {
 	e := newB5Env(t)
 	for _, args := range [][]string{
 		{"recon", "subs", "example.test", "--sources", "nope"},
+		{"recon", "urls", "example.test", "--from", "2024-01"},
+		{"recon", "urls", "example.test", "--sources", "alienvault", "--match-status", "200"},
 		{"recon", "search", "x", "-e", "nope"},
 		{"recon", "urls", "example.test", "--sources", "nope"},
 		{"recon", "ports", "not-an-address"},

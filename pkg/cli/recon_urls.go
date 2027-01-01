@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"cmp"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/cli/internal/clicommon"
 	"github.com/vigolium/vigolium/pkg/harvester"
 	"github.com/vigolium/vigolium/pkg/osint"
+	"github.com/vigolium/vigolium/pkg/terminal"
 )
 
 // harvestRun is a configured URL harvest, shared by `recon urls` and
@@ -90,16 +93,24 @@ external_harvester in your config, else from subfinder's config files.
 
 By default near-identical URLs are thinned out (external_harvester.per_shape) and
 each domain is capped (max_urls), as in a scan. --full lifts every cap and reads
-all Common Crawl indexes; it can take long and return millions of lines.`,
+all Common Crawl indexes; it can take long and return millions of lines.
+
+--from, --to and the status and type filters look at the archived capture, not at
+the site today. Only Wayback, Common Crawl, Arquivo and urlscan can apply them, so
+the other sources are left out.`,
 	Example: "  vigolium recon urls example.com\n" +
 		"  vigolium recon urls example.com --full --timeout 1h > urls.txt\n" +
+		"  vigolium recon urls example.com --from 2024 --match-status 200,403\n" +
 		"  vigolium recon urls -T domains.txt --sources wayback,urlscan -j",
 	RunE: withInterruptContext(runReconURLs),
 }
 
 var reconURLsShaping = rowShaping{path: "recon urls", defaultTSV: []string{"url"}}
 
-var reconURLsFull bool
+var (
+	reconURLsFull   bool
+	reconURLsFilter harvester.CaptureFilter
+)
 
 // reconURL is one collected URL.
 type reconURL struct {
@@ -111,6 +122,9 @@ type reconURLsExtras struct {
 	reconExtras
 	Stats  kitHarvestStats `json:"stats"`
 	Limits []string        `json:"limits"`
+	// SkippedNoFilter are the sources left out because they cannot apply --from,
+	// --to, or a status or media type filter.
+	SkippedNoFilter []string `json:"skipped_no_filter"`
 }
 
 func runReconURLs(cmd *cobra.Command, args []string) error {
@@ -123,6 +137,9 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 			return usageErrorf("unknown source %q (want one of %s)", s, strings.Join(harvester.SourceNames(), ", "))
 		}
 	}
+	if err := reconURLsFilter.Validate(); err != nil {
+		return usageErrorf("%v", err)
+	}
 	domains, err := reconInput(args, hostOfNameOrURL)
 	if err != nil {
 		return err
@@ -131,7 +148,25 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	run.options.OnlyDomain = true
+	noFilter := []string{}
+	if reconURLsFilter.Active() {
+		run.sources = slices.DeleteFunc(run.sources, func(s harvester.Source) bool {
+			if harvester.CanFilter(s) {
+				return false
+			}
+			noFilter = append(noFilter, s.Name())
+			return true
+		})
+		if len(run.sources) == 0 {
+			return usageErrorf("none of the sources (%s) can filter by date, status or media type", strings.Join(noFilter, ", "))
+		}
+		run.names = slices.DeleteFunc(run.names, func(n string) bool { return slices.Contains(noFilter, n) })
+		run.options.Filter = reconURLsFilter
+		if len(noFilter) > 0 && !globalJSON && !globalSilent {
+			fmt.Fprintf(os.Stderr, "%s left out, cannot filter: %s\n", terminal.InfoSymbol(), strings.Join(noFilter, ", "))
+		}
+	}
+	run.options.OnlyDomain, run.options.Exhaustive = true, true
 	if reconURLsFull {
 		run.options.PerShape, run.options.MaxURLs = -1, -1
 		run.options.CDXMaxRows, run.options.CCCollections = -1, -1
@@ -140,15 +175,23 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 	stream := reconStreams(format)
 	items := []reconURL{}
 	n := 0
-	for u := range h.Harvest(cmdContext(cmd), domains) {
+	out := bufio.NewWriterSize(os.Stdout, 64<<10)
+	urls := h.Harvest(cmdContext(cmd), domains)
+	for u := range urls {
 		n++
-		if stream {
-			// A full harvest can be millions of lines: print, do not keep.
-			fmt.Println(u)
+		if !stream {
+			items = append(items, reconURL{URL: u})
 			continue
 		}
-		items = append(items, reconURL{URL: u})
+		// A full harvest can be millions of lines: print, do not keep, and hold
+		// lines back only while the next one is already there.
+		_, _ = out.WriteString(u)
+		_ = out.WriteByte('\n')
+		if len(urls) == 0 {
+			_ = out.Flush()
+		}
 	}
+	_ = out.Flush()
 	slices.SortFunc(items, func(a, b reconURL) int { return strings.Compare(a.URL, b.URL) })
 	st := h.Stats()
 	limits := st.Limits
@@ -158,7 +201,7 @@ func runReconURLs(cmd *cobra.Command, args []string) error {
 	return reconOutput[reconURL]{
 		shaping: reconURLsShaping, format: format, items: items, count: n,
 		extras:     reconExtras{Queries: domains, Sources: run.names, SkippedNoKey: run.noKey, SourceErrors: harvestErrors(st.SourceErrors)},
-		more:       []envOpt{withExtra("stats", newKitHarvestStats(st)), withExtra("limits", limits)},
+		more:       []envOpt{withExtra("stats", newKitHarvestStats(st)), withExtra("limits", limits), withExtra("skipped_no_filter", noFilter)},
 		limitsNote: limits,
 	}.emit(cmd)
 }
@@ -169,4 +212,10 @@ func init() {
 	registerReconSources(reconURLsCmd, harvester.SourceNames())
 	f := reconURLsCmd.Flags()
 	f.BoolVar(&reconURLsFull, "full", false, "Return everything: no shape thinning, no per-domain cap, all Common Crawl indexes")
+	f.StringVar(&reconURLsFilter.From, "from", "", "Only captures from this date on (YYYY, YYYYMM or YYYYMMDD)")
+	f.StringVar(&reconURLsFilter.To, "to", "", "Only captures up to this date (YYYY, YYYYMM or YYYYMMDD)")
+	f.StringSliceVar(&reconURLsFilter.MatchStatus, "match-status", nil, "Only captures with these HTTP status codes (comma-separated)")
+	f.StringSliceVar(&reconURLsFilter.DropStatus, "filter-status", nil, "Leave out captures with these HTTP status codes (comma-separated)")
+	f.StringSliceVar(&reconURLsFilter.MatchMIME, "match-type", nil, "Only captures of these media types, such as text/html or application/* (comma-separated)")
+	f.StringSliceVar(&reconURLsFilter.DropMIME, "filter-type", nil, "Leave out captures of these media types (comma-separated)")
 }

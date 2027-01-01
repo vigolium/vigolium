@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/sourcegraph/conc"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -27,7 +27,7 @@ const (
 	ghostArchiveMaxWARCs = 25
 	ghostArchiveMaxPage  = 4 << 20
 	ghostArchiveMaxWARC  = 64 << 20
-	ghostArchiveWorkers  = 3
+	ghostArchiveWorkers  = 6
 )
 
 // ghostArchiveLink matches a search result: the archive path and the URL that
@@ -45,6 +45,14 @@ var ghostArchiveLink = regexp.MustCompile(`<a href="(/archive/[^"]+)">([^<]+)</a
 type GhostArchiveSource struct {
 	client  *http.Client
 	baseURL string
+	// mining bounds the WARC downloads of all domains in an exhaustive harvest.
+	mining slots
+}
+
+func (s *GhostArchiveSource) setExhaustive(on bool) {
+	if s.mining = nil; on {
+		s.mining = make(slots, ghostArchiveWorkers)
+	}
 }
 
 // NewGhostArchiveSource creates a GhostArchive harvester source.
@@ -58,24 +66,40 @@ func (s *GhostArchiveSource) NeedsKey() bool { return false }
 
 // Run fetches URLs for the domain from GhostArchive.
 func (s *GhostArchiveSource) Run(ctx context.Context, domain string) <-chan Result {
-	results := make(chan Result)
-	go func() {
-		defer close(results)
-		paths, err := s.search(ctx, domain, results)
-		if err != nil {
-			emit(ctx, results, Result{Source: s.Name(), Error: err})
+	return runGroup(ctx, s, domain)
+}
+
+// index reads the search pages, and the WARCs they name while the next page is
+// asked for.
+func (s *GhostArchiveSource) index(ctx context.Context, g group, results chan<- Result) ([]string, func()) {
+	var (
+		wg      conc.WaitGroup
+		workers = s.mining.or(ghostArchiveWorkers)
+		read    = map[string]int{} // WARCs by domain
+	)
+	complete, err := s.search(ctx, g.domain, results, func(path, captured string) {
+		wanted := false
+		for _, d := range g.names() {
+			if read[d] < ghostArchiveMaxWARCs && minedURLInScope(captured, d) {
+				read[d]++
+				wanted = true
+			}
 		}
-		p := pool.New().WithMaxGoroutines(ghostArchiveWorkers)
-		for _, path := range paths {
-			p.Go(func() {
-				if err := s.mineWARC(ctx, domain, path, results); err != nil {
-					emit(ctx, results, Result{Source: s.Name(), Error: err})
-				}
+		if wanted {
+			wg.Go(func() {
+				workers.do(ctx, func() []byte {
+					if err := s.mineWARC(ctx, g.domain, path, results); err != nil {
+						emit(ctx, results, Result{Source: s.Name(), Error: err})
+					}
+					return nil
+				})
 			})
 		}
-		p.Wait()
-	}()
-	return results
+	})
+	if err != nil {
+		emit(ctx, results, Result{Source: s.Name(), Error: err})
+	}
+	return g.unless(complete), wg.Wait
 }
 
 func (s *GhostArchiveSource) get(ctx context.Context, rawURL string) (*http.Response, error) {
@@ -96,30 +120,29 @@ func (s *GhostArchiveSource) get(ctx context.Context, rawURL string) (*http.Resp
 	return resp, nil
 }
 
-// search walks the result pages, emitting each captured URL and returning the
-// archive paths whose WARCs are worth reading. An error keeps what earlier pages
-// gave.
-func (s *GhostArchiveSource) search(ctx context.Context, domain string, results chan<- Result) ([]string, error) {
+// search walks the result pages, emitting each captured URL and handing it to
+// found with its archive path. complete is whether it saw the last page; an error
+// keeps what earlier pages gave.
+func (s *GhostArchiveSource) search(ctx context.Context, domain string, results chan<- Result, found func(path, captured string)) (complete bool, err error) {
 	// A leading dot anchors a registrable domain on a label boundary.
 	term := domain
 	if apex, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil && apex == domain {
 		term = "." + domain
 	}
-	var paths []string
 	seen := map[string]bool{}
 	for page := range ghostArchiveMaxPages {
 		resp, err := s.get(ctx, fmt.Sprintf("%s/search?term=%s&page=%d", s.baseURL, url.QueryEscape(term), page))
 		if err != nil {
-			return paths, err
+			return false, err
 		}
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, ghostArchiveMaxPage))
 		_ = resp.Body.Close()
 		if err != nil {
-			return paths, err
+			return false, err
 		}
 		body := string(raw)
 		if strings.Contains(strings.ToLower(body), "under maintenance") {
-			return paths, errors.New("ghostarchive: under maintenance")
+			return false, errors.New("ghostarchive: under maintenance")
 		}
 		fresh := false
 		for _, m := range ghostArchiveLink.FindAllStringSubmatch(body, -1) {
@@ -132,15 +155,13 @@ func (s *GhostArchiveSource) search(ctx context.Context, domain string, results 
 				continue
 			}
 			emit(ctx, results, Result{Source: s.Name(), URL: captured})
-			if len(paths) < ghostArchiveMaxWARCs {
-				paths = append(paths, path)
-			}
+			found(path, captured)
 		}
 		if !fresh || !strings.Contains(body, "Next Page") {
-			return paths, nil
+			return true, nil
 		}
 	}
-	return paths, nil
+	return false, nil
 }
 
 // mineWARC emits the in-scope URLs a capture's browser requested.

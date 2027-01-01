@@ -9,9 +9,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/sourcegraph/conc"
 	"github.com/vigolium/vigolium/pkg/utils"
 )
 
@@ -54,16 +55,16 @@ const (
 
 // cdxRow is one index row, kept only long enough to choose mining candidates.
 type cdxRow struct {
-	URL       string
-	Timestamp string
-	MIME      string
-	Status    string
+	URL       string `json:"url"`
+	Timestamp string `json:"-"`
+	MIME      string `json:"mime"`
+	Status    string `json:"status"`
 
 	// Filename, Offset and Length locate the record inside a WARC file. Only
 	// Common Crawl reports them; the Wayback CDX replays by timestamp instead.
-	Filename string
-	Offset   string
-	Length   string
+	Filename string `json:"filename"`
+	Offset   string `json:"offset"`
+	Length   string `json:"length"`
 }
 
 // capture identifies one archived snapshot: what was captured, and when. It is
@@ -132,30 +133,65 @@ func emit(ctx context.Context, results chan<- Result, result Result) {
 	}
 }
 
-// mineExtracted reads a bounded selection of archived bodies through the
-// caller's fetcher and emits the in-scope URLs written inside them.
+// mineTarget is an archived body and the domains it was selected for.
+type mineTarget struct {
+	cdxRow
+	domains []string
+}
+
+// mineExtracted reads archived bodies through the caller's fetcher, all at once
+// (the fetcher bounds that), and emits the in-scope URLs written inside them.
 //
 // Wayback and Common Crawl differ only in how a body is retrieved — a replay by
 // timestamp versus a ranged read of a WARC record — so that difference is the
 // fetch parameter and everything around it is shared.
-func mineExtracted(domain string, targets []cdxRow, fetch func(cdxRow) []byte, e emitter) {
-	p := pool.New().WithMaxGoroutines(mineConcurrency)
-	for _, row := range targets {
-		p.Go(func() {
-			body := fetch(row)
+func mineExtracted(targets []mineTarget, fetch func(cdxRow) []byte, e emitter) {
+	var wg conc.WaitGroup
+	for _, t := range targets {
+		wg.Go(func() {
+			body := fetch(t.cdxRow)
 			if len(body) == 0 {
 				return
 			}
-			base, err := url.Parse(row.URL)
+			base, err := url.Parse(t.URL)
 			if err != nil {
 				return
 			}
-			for _, link := range extractLinks(body, base, domain) {
-				e.send(link)
+			// All are above the same host, so the shortest covers the others.
+			slices.SortFunc(t.domains, func(a, b string) int { return len(a) - len(b) })
+			for _, domain := range t.domains {
+				links := extractLinks(body, base, domain)
+				for _, link := range links {
+					e.send(link)
+				}
+				if len(links) < mineMaxLinksPerBody {
+					break // the domains below have nothing that was not sent
+				}
 			}
 		})
 	}
-	p.Wait()
+	wg.Wait()
+}
+
+// slots bounds the mining requests in flight.
+type slots chan struct{}
+
+// or is s, or n slots for one domain when the harvest shares none.
+func (s slots) or(n int) slots {
+	if s == nil {
+		return make(slots, n)
+	}
+	return s
+}
+
+func (s slots) do(ctx context.Context, fetch func() []byte) []byte {
+	select {
+	case <-ctx.Done():
+		return nil
+	case s <- struct{}{}:
+	}
+	defer func() { <-s }()
+	return fetch()
 }
 
 // absoluteURLPattern matches an absolute http(s) URL inside markup or script.
@@ -299,14 +335,7 @@ func looksLikeRelativePath(candidate string) bool {
 
 // isPathStartByte reports whether b can begin a URL path segment in practice.
 func isPathStartByte(b byte) bool {
-	switch {
-	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
-		return true
-	case b == '_', b == '-', b == '~':
-		return true
-	default:
-		return false
-	}
+	return utils.IsAlnum(b) || b == '_' || b == '-' || b == '~'
 }
 
 // resolveMinedURL cleans one extracted candidate and resolves it against the
@@ -475,6 +504,10 @@ func isSitemapURL(rawURL string) bool {
 
 // isRobotsURL reports whether a URL is a robots.txt.
 func isRobotsURL(rawURL string) bool {
+	// Parsing every row of an index is slow, and few have it.
+	if !strings.Contains(rawURL, "%") && !strings.Contains(strings.ToLower(rawURL), "/robots.txt") {
+		return false
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return false
@@ -534,91 +567,165 @@ func mineClass(row cdxRow) (minePrio, bool) {
 	return prioOther, false
 }
 
-// mineWorthy reports whether a row's body is worth reading, for callers that
-// only need to filter.
-func mineWorthy(row cdxRow) bool {
-	_, ok := mineClass(row)
-	return ok
+// selection picks what to mine for one domain, from index rows as they arrive:
+// the bodies to read, highest yield first and at most one per path so a page
+// captured under many query strings cannot fill the budget, and the hosts whose
+// robots.txt history is worth walking.
+//
+// Those hosts are the domain, the one most likely to have been archived for the
+// longest, then the first the index reports.
+type selection struct {
+	domain string
+	limit  int // bodies
+	// left is how many more mineable rows are looked at, looked how many were.
+	left, looked int
+	buckets      [prioCount][]cdxRow
+	seen         map[string]bool
+	hosts        []string
+	// dated is set once a row has a timestamp, without which nothing can be
+	// replayed.
+	dated bool
 }
 
-// selectMineTargets picks the rows to fetch, highest yield first and at most one
-// per path so a page captured under many query strings cannot fill the budget.
-func selectMineTargets(rows []cdxRow, limit int) []cdxRow {
-	if limit <= 0 {
-		return nil
+func newSelection(domain string, limit int) *selection {
+	return &selection{domain: domain, limit: limit, left: mineMaxRows, seen: map[string]bool{}, hosts: []string{cleanHost(domain)}}
+}
+
+// add looks at one index row. It reports whether the row is certain to be a
+// target, which it is only for scripts: nothing found later ranks above them.
+func (s *selection) add(row cdxRow) bool {
+	if s.left <= 0 {
+		return false
 	}
-
-	// Bucket by priority rather than sorting: the rows arrive in index order and
-	// a stable bucket walk keeps selection deterministic without a comparator.
-	// No bucket needs to hold more than the whole result, since a full
-	// higher-priority bucket already fills it.
-	buckets := make([][]cdxRow, prioCount)
-	seen := make(map[string]bool)
-
-	for _, row := range rows {
-		prio, ok := mineClass(row)
-		if !ok {
-			continue
-		}
-		key := minePathKey(row.URL)
-		if key == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-
-		if len(buckets[prio]) < limit {
-			buckets[prio] = append(buckets[prio], row)
-		}
-		// Once the top bucket is full nothing else can reach the result.
-		if len(buckets[prioScript]) >= limit {
-			break
-		}
+	prio, ok := mineClass(row)
+	if !ok {
+		return false
 	}
-
-	out := make([]cdxRow, 0, limit)
-	for _, bucket := range buckets {
-		for _, row := range bucket {
-			if len(out) >= limit {
-				return out
+	s.left--
+	s.looked++
+	s.dated = s.dated || row.Timestamp != ""
+	if len(s.hosts) < mineMaxRobotsHosts {
+		if parsed, err := url.Parse(row.URL); err == nil {
+			host := cleanHost(parsed.Hostname())
+			if host != "" && !slices.Contains(s.hosts, host) && hostInScope(host, s.domain) {
+				s.hosts = append(s.hosts, host)
 			}
-			out = append(out, row)
+		}
+	}
+	// A full bucket of scripts leaves room for nothing else.
+	if len(s.buckets[prioScript]) >= s.limit {
+		return false
+	}
+	key := minePathKey(row.URL)
+	if key == "" || s.seen[key] {
+		return false
+	}
+	s.seen[key] = true
+	if len(s.buckets[prio]) >= s.limit {
+		return false
+	}
+	s.buckets[prio] = append(s.buckets[prio], row)
+	return prio == prioScript
+}
+
+// nextCollection lets another index be looked at, unless the earlier ones gave
+// enough to choose from.
+func (s *selection) nextCollection() {
+	if s.left = 0; s.looked < mineMaxRows {
+		s.left = mineMaxRows
+	}
+}
+
+func (s *selection) targets() []cdxRow {
+	rows := slices.Concat(s.buckets[:]...)
+	return rows[:min(len(rows), s.limit)]
+}
+
+// selections has one selection for each domain of a group.
+type selections struct {
+	list     []*selection // in the order of the group
+	byDomain map[string]*selection
+	// host is that of the last row, and under the selections it is offered to:
+	// an index lists one host after the other.
+	host  string
+	under []*selection
+	// claimed are the captures that are read already.
+	claimed map[capture]bool
+}
+
+func selectFor(g group, limit int) *selections {
+	all := &selections{byDomain: map[string]*selection{}, claimed: map[capture]bool{}}
+	for _, d := range g.names() {
+		s := newSelection(d, limit)
+		all.list, all.byDomain[d] = append(all.list, s), s
+	}
+	return all
+}
+
+// add offers a row to the domains its host is under, and returns it with those
+// it is certain to be a target for.
+func (all *selections) add(row cdxRow) mineTarget {
+	t := mineTarget{cdxRow: row}
+	if len(all.list) > 1 {
+		host := rowHost(row.URL)
+		if host != all.host || all.under == nil {
+			// The first is the domain the index was asked about.
+			all.host, all.under = host, all.list[:1:1]
+			for d := host; d != ""; d = parentName(d) {
+				if s := all.byDomain[d]; s != nil && s != all.list[0] {
+					all.under = slices.Insert(all.under, 1, s)
+				}
+			}
+		}
+	} else {
+		all.under = all.list
+	}
+	for _, s := range all.under {
+		if s.add(row) {
+			t.domains = append(t.domains, s.domain)
+		}
+	}
+	return t
+}
+
+// drop leaves out the domains that are asked about on their own.
+func (all *selections) drop(domains []string) {
+	for _, d := range domains {
+		delete(all.byDomain, d)
+	}
+	all.list = slices.DeleteFunc(all.list, func(s *selection) bool { return all.byDomain[s.domain] == nil })
+}
+
+// claim reports whether t is sure to be selected and nobody claimed it before.
+func (all *selections) claim(t mineTarget) bool {
+	c := t.capture()
+	if len(t.domains) == 0 || all.claimed[c] {
+		return false
+	}
+	all.claimed[c] = true
+	return true
+}
+
+// targets joins the selected rows, each once, leaving out the claimed ones.
+func (all *selections) targets() []mineTarget {
+	var out []mineTarget
+	at := map[capture]int{}
+	for _, s := range all.list {
+		for _, row := range s.targets() {
+			c := row.capture()
+			if all.claimed[c] {
+				continue
+			}
+			i, ok := at[c]
+			if !ok {
+				i = len(out)
+				at[c] = i
+				out = append(out, mineTarget{cdxRow: row})
+			}
+			out[i].domains = append(out[i].domains, s.domain)
 		}
 	}
 	return out
-}
-
-// selectRobotsHosts picks the hosts whose robots.txt history is worth walking.
-//
-// The apex leads because it is the host most likely to have been archived for
-// the longest; the rest follow in the order the index reported them, which puts
-// the hosts with the most captures first.
-func selectRobotsHosts(rows []cdxRow, domain string) []string {
-	var (
-		hosts []string
-		seen  = make(map[string]bool)
-	)
-
-	add := func(host string) {
-		host = strings.ToLower(strings.TrimSuffix(host, "."))
-		if host == "" || seen[host] || !hostInScope(host, domain) {
-			return
-		}
-		seen[host] = true
-		hosts = append(hosts, host)
-	}
-
-	add(domain)
-	for _, row := range rows {
-		if len(hosts) >= mineMaxRobotsHosts {
-			break
-		}
-		parsed, err := url.Parse(row.URL)
-		if err != nil {
-			continue
-		}
-		add(parsed.Hostname())
-	}
-	return hosts
 }
 
 // minePathKey is the host+path identity used to spread selection across distinct
@@ -640,6 +747,18 @@ func minePathKey(rawURL string) string {
 		return ""
 	}
 	return strings.ToLower(host) + "/" + path
+}
+
+// rowHost is the lowercase host of an index row's URL, without a port.
+func rowHost(rawURL string) string {
+	_, rest, ok := strings.Cut(rawURL, "://")
+	if !ok {
+		rest = rawURL
+	}
+	if i := strings.IndexAny(rest, "/?#:"); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.ToLower(rest)
 }
 
 // readCappedBody reads an archived response, bounded by mineMaxBodyBytes and

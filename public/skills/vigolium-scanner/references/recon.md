@@ -77,6 +77,9 @@ vigolium recon asn AS64500 --sources ripestat | vigolium recon ptr - --max 20000
   nameservers). Strong: `registrant`, `owned-ns`, `owned-mx`, `shared-token`. The
   rest, such as `org-cert`, `shared-ns` and `tag:…`, also occur between unrelated
   customers of one agency or host.
+- **urls**: `--from`, `--to`, `--match-status`, `--filter-status`, `--match-type` and
+  `--filter-type` filter archived captures; sources that cannot are in `skipped_no_filter`.
+- **subs**: `--all` adds slow sources and ones billed per search. Ask before using it.
 - **asn**: a company name search matches loosely; check `org`.
 - **cdn**: `kind` is `cdn`, `waf`, `cloud` (hosting: can be the origin) or `none`,
   from the providers' published ranges. `none` means not in a known range.

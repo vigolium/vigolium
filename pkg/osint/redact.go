@@ -18,7 +18,7 @@ func newRedactor(providers map[string][]string) redactor {
 	var secrets []string
 	for _, keys := range providers {
 		for _, k := range keys {
-			for _, part := range append(strings.Split(k, ":"), k) {
+			for _, part := range append(strings.FieldsFunc(k, func(r rune) bool { return r == ':' || r == ',' }), k) {
 				if len(part) >= minSecretLen {
 					secrets = append(secrets, part, url.QueryEscape(part), url.PathEscape(part))
 				}
