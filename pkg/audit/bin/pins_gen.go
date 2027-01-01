@@ -6,10 +6,10 @@ import "github.com/vigolium/vigolium/internal/helperblob"
 
 func init() {
 	npmPins = map[string]npmPin{
-		"darwin_amd64":  {Pin: helperblob.Pin{SHA256: "75b161e6597e59bad7040478755e0036f704b11aab014f5a60aafbf7d7418343", Size: 103345632, Platform: "darwin/amd64"}, Version: "0.1.21-alpha-darwin-x64.g75b161e6597e"},
-		"darwin_arm64":  {Pin: helperblob.Pin{SHA256: "ad6503043ddebb738de401498fc8f9398b9670ffdc523879a4593661e997e54a", Size: 94377698, Platform: "darwin/arm64"}, Version: "0.1.21-alpha-darwin-arm64.gad6503043dde"},
-		"linux_amd64":   {Pin: helperblob.Pin{SHA256: "31bdead1138c8dde7cb4a9055709e6fc8ef1a45e8169b01e576fc257c4ce0037", Size: 114301104, Platform: "linux/amd64"}, Version: "0.1.21-alpha-linux-x64.g31bdead1138c"},
-		"linux_arm64":   {Pin: helperblob.Pin{SHA256: "994297c833be936c6a6bcd7a5411333b9b30ef1466d1d6dde8d880f4534940be", Size: 114412536, Platform: "linux/arm64"}, Version: "0.1.21-alpha-linux-arm64.g994297c833be"},
-		"windows_amd64": {Pin: helperblob.Pin{SHA256: "b8aa8597dcf3752f9893d08cbd5d158fe3719cc1aaa2ed5f90ba56cd7b9ead26", Size: 120448512, Platform: "windows/amd64"}, Version: "0.1.21-alpha-windows-x64.gb8aa8597dcf3"},
+		"darwin_amd64":  {Pin: helperblob.Pin{SHA256: "95edec6134649e54af7a24759c29a99cb906ad551aaaee8b2d08022c6f53686c", Size: 155894288, Platform: "darwin/amd64"}, Version: "0.1.21-alpha-darwin-x64.g95edec613464"},
+		"darwin_arm64":  {Pin: helperblob.Pin{SHA256: "688c2631dbedc088eddd41a21e42b011d121d5655971eb84ca49409c78018cbc", Size: 144714450, Platform: "darwin/arm64"}, Version: "0.1.21-alpha-darwin-arm64.g688c2631dbed"},
+		"linux_amd64":   {Pin: helperblob.Pin{SHA256: "40790e7996d5902979b0b45340991ab46e7bb18e0d8a383cf53ca96ee71dfad2", Size: 166328848, Platform: "linux/amd64"}, Version: "0.1.21-alpha-linux-x64.g40790e7996d5"},
+		"linux_arm64":   {Pin: helperblob.Pin{SHA256: "cbac203271ab61d13316b3705aec22ad5b373580f2af190cb50a352b351988c4", Size: 149802416, Platform: "linux/arm64"}, Version: "0.1.21-alpha-linux-arm64.gcbac203271ab"},
+		"windows_amd64": {Pin: helperblob.Pin{SHA256: "d282c8a28478f7908b1f4bc5aa08ade6a0c5eeead4fe4a65bd7e43f3932ffc5a", Size: 167731200, Platform: "windows/amd64"}, Version: "0.1.21-alpha-windows-x64.gd282c8a28478"},
 	}
 }

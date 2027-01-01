@@ -110,7 +110,7 @@ func TestJstangleReleaseGateWiring(t *testing.T) {
 	t.Run("bun version is pinned", func(t *testing.T) {
 		pin := readRepoFile(t, "platform", "jstangle", ".bun-version")
 		if !regexp.MustCompile(`^\d+\.\d+\.\d+\n?$`).MatchString(pin) {
-			t.Errorf("platform/jstangle/.bun-version must hold one exact version such as 1.4.5, has %q", pin)
+			t.Errorf("platform/jstangle/.bun-version must hold one exact version such as 1.5.0, has %q", pin)
 		}
 	})
 

@@ -55,6 +55,7 @@ All notable changes to this project will be documented in this file.
 - Workbench and HTML reports: tabs, menus, panels, tooltips, copy buttons and the theme switch animate, and follow `prefers-reduced-motion` (#79).
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each. `-h` prints at most 10 examples and points to `vigolium man` for the rest (#73).
 - `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR` (#73).
+- The embedded jstangle helper and the vigolium-audit helper are built with Bun 1.5.0. Its larger runtime adds about 15 to 20 MB to each release download and roughly doubles the vigolium-audit download.
 - `install.sh` falls back to the latest GitHub release when npm fails, and `vigolium update` reads GitHub releases. Neither uses `cdn.vigolium.com` any more.
 - Go modules, the workbench and the Docker base images are on their latest versions, except a few ProjectDiscovery modules (#75).
 
@@ -73,7 +74,7 @@ All notable changes to this project will be documented in this file.
 - HTML report's Full Report tab stays responsive (#42).
 - Workbench assets are cached and compressed, large JSON responses are gzipped, and search waits for a typing pause (#56, #60, #61).
 - Ingest proxy reuses upstream connections (#70).
-- Release binary is smaller: about 6.4 MB in #32 and another 6 MB in #82.
+- vigolium's own code in the release binary is about 12 MB smaller (#32, #82). The download still grows, because of Bun 1.5.0 (see Changed).
 
 ### Fixed
 

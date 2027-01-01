@@ -212,7 +212,7 @@ The output type for findings. Defined in `pkg/output/output.go`. Carries module 
 ### Prerequisites
 
 - **Go 1.27+** (the project compiles with `CGO_ENABLED=0`)
-- **Bun 1.3.11+** (compiles the embedded jstangle helper; needed by `make deps`, `make build` and `make test-unit`)
+- **Bun 1.5.0+** (compiles the embedded jstangle helper; needed by `make deps`, `make build` and `make test-unit`)
 - **git** and **make**
 - **Docker** (only for E2E/canary tests)
 - **golangci-lint** (only for linting)
