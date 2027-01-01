@@ -187,6 +187,7 @@ var commandReach = map[string]reachTrait{
 	"recon tenant":  reconReach(true),
 	"recon asn":     reconReach(false),
 	"recon code":    reconReach(false),
+	"recon web":     reconReach(false),
 	"recon ports":   reconReach(true),
 	"recon related": reconReach(true),
 	"recon search":  reconReach(false),
