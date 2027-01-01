@@ -15,11 +15,13 @@
 
 ***
 
-Vigolium provides two complementary scanning modes:
+Vigolium provides two complementary scanning modes, plus a full offensive toolkit:
 
 - **Native Scan** (`vigolium scan`): **Fast, powerful, and flexible.** Deterministic, multi-phase scanning with 337 modules across content discovery, browser/SPA spidering, and active/passive audit, covering injection, access control, file/path, API/protocol, framework-specific, cloud/infra, and out-of-band (OAST) vulnerability classes.
 
 - **Agentic Scan** (`vigolium agent`): **Thoroughly audits your codebase.** AI-driven scanning that autonomously plans attacks, selects modules, generates custom extensions, and triages results, combining [deep source-code audit](https://github.com/vigolium/vigolium-audit) with autonomous and targeted vulnerability scanning.
+
+- **Offensive Toolkit** (`vigolium recon`, `fuzz`, `replay`, `kit`, and more): **Everything your agents need for red teaming and DAST.** Passive recon, payload fuzzing, request replay, fingerprinting, DNS, OAST callbacks, parameter mining, JWT cracking, and secret scanning in one incredibly fast binary, with JSON output built for agents to drive.
 
 
 ## Installation
@@ -88,12 +90,6 @@ Requires **Go 1.27+** and **bun 1.3.11+**. See [HACKING.md](HACKING.md#build-and
   <a href="https://www.daytona.io"><img alt="Daytona" src="https://github.com/vigolium/docs/blob/main/images/sponsors/daytona.png?raw=true" height="" /></a>
   <br />
   <sub>Thank you to <a href="https://www.daytona.io">Daytona</a> for sponsoring the sandbox infrastructure</sub>
-</p>
-
-<p align="center">
-  <a href="https://www.infistar.cc/register?aff=VIGOLIUM&ref_source=link"><img alt="Vigolium × Infistar 无限星河AI" src="static/sponsor-infistar.png" /></a>
-  <br />
-  <sub>Vigolium × Infistar (无限星河AI)｜低至官方 0.1 折 · Claude, GPT, Gemini, Grok, DeepSeek & more - one key, up to 99% off</sub>
 </p>
 
 ## Key Features
