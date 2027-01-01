@@ -2,78 +2,66 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v0.6.2] - 2027-01-01
+
+### New: `vigolium recon`, passive recon from public sources
+
+`vigolium recon` asks third parties what they already know about a target. It sends nothing to the target and needs no database or project. Every lookup has a source that works without a key, and it reads the API keys subfinder and uncover already have. Output is one value per line, ready to pipe; `-j` adds every field and the source that said it (#74, #76, #77, #78, #81).
+
+| Command | Finds |
+| --- | --- |
+| `recon subs` | Subdomains, from about 80 passive sources and certificate logs |
+| `recon urls` | Known URLs, from Wayback, Common Crawl, AlienVault OTX, Arquivo, GhostArchive, urlscan, VirusTotal and IntelX |
+| `recon search` | Exposed hosts on Shodan, Censys, FOFA and 16 other engines |
+| `recon code` | Mentions in public code, gists, npm and PyPI packages, Chrome extensions, Docker Hub, Hugging Face, Postman and Stack Overflow |
+| `recon web` | Web pages, from ten search engines at once |
+| `recon related` | Other domains that may have the same owner, graded by evidence |
+| `recon ports` | Open ports Shodan's InternetDB has seen |
+| `recon asn`, `recon ptr` | Address ranges of an organization, and the hostnames addresses point back to |
+| `recon cdn`, `recon cluster` | Which addresses are a CDN or web firewall, and who announces the rest |
+| `recon dns`, `recon tenant` | Mail spoofing protection and SaaS vendors; Microsoft 365, Okta and Auth0 tenants |
+| `recon apps` | Android apps and sites a domain vouches for |
+| `recon keys` | Which subfinder and uncover keys were found |
+
+- `vigolium recon` on its own, and `vigolium man recon`, list every source and whether it can run.
+- `recon urls` filters archived captures by date, status and type (`--from`, `--to`, `--match-status`, `--filter-status`, `--match-type`, `--filter-type`). `--match-url` keeps URLs that contain a text, for sites too large to list such as notion.so.
+- A failed source is listed in `source_errors` instead of looking like an empty result, and `--max-time` bounds one source on one domain.
 
 ### Added
 
-- `surface_reasons` on every record says why it got its `surface_score`: in `traffic -j`, the JSONL and CSV exports, the tree, and a `WHY` column when sorting by `surface_score`.
-- `traffic --unique` lists one row per page, with `similar_count`, so 500 hosts serving one login page take one row of a ranked sweep.
-- `vigolium recon` looks a target up in public sources without touching it or storing anything: `subs`, `search`, `urls`, `ports`, `asn`, `ptr`, `cdn`, `cluster`, `related`, `tenant`, `dns`, `apps`, `code` and `keys`. It reads the API keys subfinder and uncover already have. On its own, and in `vigolium man recon`, it lists every source and whether it can run.
-- `recon subs` asks 27 more sources and gets fuller answers from 19 others.
-- `recon urls` filters archived captures with `--from`, `--to`, `--match-status`, `--filter-status`, `--match-type` and `--filter-type`.
-- `recon code` asks 13 more sources that need no key: gists, GitHub, GitLab, Bitbucket, Codeberg and Gitee repositories, the files inside npm and PyPI packages and Chrome extensions, Docker Hub, Hugging Face, Postman and Stack Overflow. Results print as they arrive.
-- `recon web` runs a query on ten web search engines at once, in the installed Chrome where a plain request is refused.
-- `recon urls --match-url` keeps URLs that contain a text, for sites too large to list such as notion.so.
-- Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key.
-- `kit harvest -j` lists which sources failed and why (`source_errors`).
-- `vigolium skills setup`, `status`, `remove` and `show` set up Claude Code and Codex with a skill that reads its guide from the CLI and a session-start hook that gives the agent the current database, project, scope and running scans. `skills install`, `uninstall`, `get` and `list` still work.
-- `run probe --ports 80,443,8000-8010,https:8443` (or `web`) asks each port with one connect and sweeps every open one.
-- `run probe` also asks https on a host whose http page does not lead there (`--both-schemes=false` turns it off).
-- `run probe --probe-names` probes the in-scope names found in certificates and Content-Security-Policies; `--deep-top N` runs the fingerprint reads on the N highest-scoring origins.
-- `run probe --http2` records whether each HTTPS endpoint speaks HTTP/2.
-- Host facts `cdn_name`, `cdn_type`, `http2` and `csp` in `hosts -j`, `traffic -j` and jsonl; `hosts --has cdn` and `--has csp`. `traffic --fields hash,response_lines` gives a body's hashes and line count.
-- `vigolium man [command]` prints a command's full page: every example, and each subcommand with its examples. `-j` prints it as data.
+- `vigolium skills setup`, `status`, `remove` and `show` set up Claude Code and Codex with a skill that reads its guide from the CLI and a session-start hook that gives the agent the current database, project, scope and running scans. `skills install`, `uninstall`, `get` and `list` still work (#73).
+- `vigolium man [command]` prints a command's full page: every example, and each subcommand with its examples. `-j` prints it as data (#73).
+- `run probe --ports 80,443,8000-8010,https:8443` (or `web`) asks each port with one connect and sweeps every open one (#80).
+- `run probe` also asks https on a host whose http page does not lead there (`--both-schemes=false` turns it off) (#80).
+- `run probe --probe-names` probes the in-scope names found in certificates and Content-Security-Policies; `--deep-top N` runs the fingerprint reads on the N highest-scoring origins (#80).
+- `run probe --http2` records whether each HTTPS endpoint speaks HTTP/2 (#80).
+- `surface_reasons` on every record says why it got its `surface_score`: in `traffic -j`, the JSONL and CSV exports, the tree, and a `WHY` column when sorting by `surface_score` (#80).
+- `traffic --unique` lists one row per page, with `similar_count`, so 500 hosts serving one login page take one row of a ranked sweep (#80).
+- Host facts `cdn_name`, `cdn_type`, `http2` and `csp` in `hosts -j`, `traffic -j` and jsonl; `hosts --has cdn` and `--has csp`. `traffic --fields hash,response_lines` gives a body's hashes and line count (#80).
+- Harvest sources GhostArchive and IntelX, off by default, and an optional AlienVault OTX key (#74).
+- `kit harvest -j` lists which sources failed and why (`source_errors`) (#74).
 
 ### Changed
 
-- Workbench: deleting selected findings, HTTP records or OAST rows, or a project, takes a two second hold instead of a click. Edits and single deletes show at once and roll back if the server refuses.
-- Workbench and HTML reports: tabs, menus, panels, tooltips, copy buttons and the theme switch animate, and follow `prefers-reduced-motion`.
-- `recon subs` asks every source about a list of domains independently, so a slow source no longer holds up the others. `--max-time` now bounds one source on one domain.
-- `recon urls` covers the listed names below another listed domain with that domain's archive query, starts reading archived files while the index is still arriving, and stops once `max_urls` are kept (reported in `limits`).
-- `surface_score` is weighted instead of a count of signals: exposed admin tools, debug pages, leaked files, API docs, VPN gateways and logins rank first; WAF blocks, parked domains, default pages, maintenance and empty pages rank last. Thresholds such as `--min-surface 50` need another look.
-- An existing database needs `vigolium db migrate` once: records and host facts have new columns.
-- `run probe` is faster: it starts requesting while names and schemes are still being resolved, uses 512 workers by default (100 behind a proxy; `-c`, a config or a profile still decide), asks failed hosts again at the end, and reads the certificate for `--tls-probe` off the request itself. At most 24 connects wait for an answer at once.
-- `run probe` keeps a host whose WAF refused the request, with the remark `blocked:<reason>`, and counts it as answered.
-- `run probe` exits 1 with `no_targets_reachable` when no target answers.
-- `run probe` reads at most 4 MiB of a response body.
-- `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.
-- `-h` prints at most 10 examples and points to `vigolium man` for the rest.
-- `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR`.
-- Release binary is about 6 MB smaller.
-
-### Fixed
-
-- URL harvesting reads every page of a urlscan search instead of the first, asks AlienVault OTX for subdomains under the right type, retries server errors, and stops asking Common Crawl after a refusal. `recon urls` also reads every page of a Common Crawl index and all of Arquivo's captures.
-- A scan of many hosts no longer queries the stored sessions once per host before it starts.
-- The Wayback Machine is no longer asked again after it refuses a domain with a 403.
-- AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result.
-- A page with certain non-ASCII text in its meta refresh tag no longer crashes discovery, and a panic on one page or target no longer ends the scan.
-- A request cookie with a control character in its name no longer hangs the parser.
-- A small GraphQL introspection reply or a large server-sent event stream can no longer stall a scan.
-- Hosts that time out behind a proxy are now quarantined like any other unresponsive host.
-- Discovery of single-page apps no longer runs out of its script limit on guessed names that return the index page, so it finds more real chunks.
-- A `/metrics` page is reported even when one of its numbers contains `404`.
-- `vigolium import` accepts archives made with `tar czf x.tgz .`.
-- `server` shuts down cleanly when it gets SIGTERM right after it reports ready.
-- The fallback browser download no longer prints progress into `-j` output.
-- `POST /api/db/tables/:table/records` with a `null` body answers 400 instead of 500.
-- `utils.multipart`, `extractToken` and `detectAnomaly` raise a JavaScript error for wrong argument types.
-
-### Performance
-
-- Scoring a page reads it once, and only the head and tail of a large one; the score update at the end of a scan rewrites only the records whose score changed.
-
-## [v0.6.2] - 2026-12-31
-
-### Changed
-
+- **Upgrading:** an existing database needs `vigolium db migrate` once, because records and host facts have new columns (#80).
+- **Upgrading:** `surface_score` is weighted instead of a count of signals: exposed admin tools, debug pages, leaked files, API docs, VPN gateways and logins rank first; WAF blocks, parked domains, default pages, maintenance and empty pages rank last. Thresholds such as `--min-surface 50` need another look (#80).
+- **Upgrading:** `run probe` exits 1 with `no_targets_reachable` when no target answers (#80).
+- `run probe` keeps a host whose WAF refused the request, with the remark `blocked:<reason>`, and counts it as answered. It reads at most 4 MiB of a response body (#80).
 - Default rate limit is 100 req/s per server, up to 500 in total; a configured rate, including `rate_limit: 100` in an existing config, still caps the whole scan (#64).
 - Known-issue scan of a single private host speeds up from its slow start while answers stay clean (#67).
 - Known-issue scan runs the WordPress wordlists only where WordPress may be, and skips directories only the fingerprint phase guessed (#62, #63).
 - Remote `ingest -s` is no longer rate limited by default when it contacts no target (#59).
+- Workbench: deleting selected findings, HTTP records or OAST rows, or a project, takes a two second hold instead of a click. Edits and single deletes show at once and roll back if the server refuses (#79).
+- Workbench and HTML reports: tabs, menus, panels, tooltips, copy buttons and the theme switch animate, and follow `prefers-reduced-motion` (#79).
+- `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each. `-h` prints at most 10 examples and points to `vigolium man` for the rest (#73).
+- `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR` (#73).
+- Go modules, the workbench and the Docker base images are on their latest versions, except a few ProjectDiscovery modules (#75).
 
 ### Performance
 
+- `run probe` starts requesting while names and schemes are still being resolved, uses 512 workers by default (100 behind a proxy; `-c`, a config or a profile still decide), asks failed hosts again at the end, and reads the certificate for `--tls-probe` off the request itself. At most 24 connects wait for an answer at once (#80).
+- Scoring a page reads it once, and only the head and tail of a large one; the score update at the end of a scan rewrites only the records whose score changed (#80).
+- A scan of many hosts no longer queries the stored sessions once per host before it starts (#80).
 - Unresponsive hosts in a target list no longer stall the scan (#44).
 - Backup and sensitive file probes run concurrently per host (#45).
 - Browser crawling stops waiting on pages known to be idle (#65).
@@ -84,7 +72,7 @@ All notable changes to this project will be documented in this file.
 - HTML report's Full Report tab stays responsive (#42).
 - Workbench assets are cached and compressed, large JSON responses are gzipped, and search waits for a typing pause (#56, #60, #61).
 - Ingest proxy reuses upstream connections (#70).
-- Release binary is about 6.4 MB smaller (#32).
+- Release binary is smaller: about 6.4 MB in #32 and another 6 MB in #82.
 
 ### Fixed
 
@@ -95,6 +83,20 @@ All notable changes to this project will be documented in this file.
 - Ingest proxy streams server-sent events over plain HTTP instead of holding them back (#70).
 - Autopilot knowledge base applies the `-t` target to API specs only; raw requests keep their captured host (#31, #49).
 - Browser version probe no longer writes to `HOME` (#37).
+- URL harvesting reads every page of a urlscan search instead of the first, asks AlienVault OTX for subdomains under the right type, retries server errors, and stops asking Common Crawl after a refusal. `recon urls` also reads every page of a Common Crawl index and all of Arquivo's captures (#77, #78).
+- The Wayback Machine is no longer asked again after it refuses a domain with a 403 (#77).
+- AlienVault OTX and urlscan refusals are reported as source errors instead of an empty result (#74).
+- A page with certain non-ASCII text in its meta refresh tag no longer crashes discovery, and a panic on one page or target no longer ends the scan (#82).
+- A request cookie with a control character in its name no longer hangs the parser (#82).
+- A small GraphQL introspection reply or a large server-sent event stream can no longer stall a scan (#82).
+- Hosts that time out behind a proxy are now quarantined like any other unresponsive host (#82).
+- Discovery of single-page apps no longer runs out of its script limit on guessed names that return the index page, so it finds more real chunks (#82).
+- A `/metrics` page is reported even when one of its numbers contains `404` (#82).
+- `vigolium import` accepts archives made with `tar czf x.tgz .` (#82).
+- `server` shuts down cleanly when it gets SIGTERM right after it reports ready (#82).
+- The fallback browser download no longer prints progress into `-j` output (#82).
+- `POST /api/db/tables/:table/records` with a `null` body answers 400 instead of 500 (#82).
+- `utils.multipart`, `extractToken` and `detectAnomaly` raise a JavaScript error for wrong argument types (#82).
 
 ## [v0.6.1] - 2026-12-05
 
