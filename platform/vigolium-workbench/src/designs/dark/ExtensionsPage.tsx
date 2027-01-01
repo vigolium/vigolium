@@ -11,6 +11,7 @@ import { registerAgGrid } from '@/lib/ag-grid-register';
 import { SEVERITY_COLORS, CONFIDENCE_COLORS, AG_GRID_THEME } from './theme';
 import PageShell from './PageShell';
 import ExtensionDetailPanel from './ExtensionDetailPanel';
+import { TabGroup } from '@/components/motion';
 
 registerAgGrid();
 
@@ -193,14 +194,14 @@ export default function ExtensionsPage() {
           <div className="px-3 py-1.5 border-b border-[#2e2b26] flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-1.5">
               {/* Tab bar */}
-              <div className="flex border border-[#2e2b26]">
-                <button onClick={() => { setTab('extensions'); setSelectedFileName(null); }} className={tabBtnClass(tab === 'extensions')}>
+              <TabGroup className="flex border border-[#2e2b26]">
+                <button onClick={() => { setTab('extensions'); setSelectedFileName(null); }} className={tabBtnClass(tab === 'extensions')} data-active={tab === 'extensions'}>
                   ENABLED EXTENSIONS
                 </button>
-                <button onClick={() => { setTab('docs'); setSelectedFileName(null); }} className={tabBtnClass(tab === 'docs')}>
+                <button onClick={() => { setTab('docs'); setSelectedFileName(null); }} className={tabBtnClass(tab === 'docs')} data-active={tab === 'docs'}>
                   API DOCS
                 </button>
-              </div>
+              </TabGroup>
               <button
                 onClick={() => tab === 'extensions' ? extRefetch() : docsRefetch()}
                 className="text-[#918175] hover:text-[#7fd962] transition-colors"
@@ -212,9 +213,10 @@ export default function ExtensionsPage() {
             <div className="flex items-center gap-2 text-xs">
               {tab === 'extensions' && (
                 <>
-                  <div className="flex border border-[#2e2b26]">
+                  <TabGroup className="flex border border-[#2e2b26]">
                     <button
                       onClick={() => setTypeFilter('')}
+                      data-active={typeFilter === ''}
                       className={`px-2 py-0.5 text-xs transition-colors ${
                         !typeFilter ? 'text-[#7fd962] bg-[#7fd962]/10' : 'text-[#918175] hover:text-[#fce8c3]'
                       }`}
@@ -223,6 +225,7 @@ export default function ExtensionsPage() {
                     </button>
                     <button
                       onClick={() => setTypeFilter('active')}
+                      data-active={typeFilter === 'active'}
                       className={`px-2 py-0.5 text-xs transition-colors flex items-center gap-1 ${
                         typeFilter === 'active' ? 'text-[#7fd962] bg-[#7fd962]/10' : 'text-[#918175] hover:text-[#fce8c3]'
                       }`}
@@ -231,13 +234,14 @@ export default function ExtensionsPage() {
                     </button>
                     <button
                       onClick={() => setTypeFilter('passive')}
+                      data-active={typeFilter === 'passive'}
                       className={`px-2 py-0.5 text-xs transition-colors flex items-center gap-1 ${
                         typeFilter === 'passive' ? 'text-[#7fd962] bg-[#7fd962]/10' : 'text-[#918175] hover:text-[#fce8c3]'
                       }`}
                     >
                       <Eye className="w-3 h-3" />passive
                     </button>
-                  </div>
+                  </TabGroup>
                   <span className="text-[#706560]">|</span>
                   <span className="text-[#918175]">{extData?.total ?? 0} extensions</span>
                   <div className="flex items-center border border-[#2e2b26] bg-[#1c1b19] focus-within:border-[#7fd962]/50">
@@ -302,7 +306,7 @@ export default function ExtensionsPage() {
 
         {/* Detail panel */}
         {selectedFileName !== null && (
-          <div className="w-1/2">
+          <div className="w-1/2 v-panel-enter">
             <ExtensionDetailPanel
               fileName={selectedFileName}
               onClose={() => setSelectedFileName(null)}

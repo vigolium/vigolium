@@ -19,16 +19,48 @@ import (
 )
 
 // CodeSources are the sources CodeSearch asks by default.
-var CodeSources = []string{"grepapp", "sourcegraph", "github"}
+var CodeSources = codeSourceNames()
 
-// CodeMatch is one file in a public repository that contains the query.
+// CodeMatch is one public file, page or package that contains the query. A row
+// without a path is a repository, package or image whose name or description
+// mentions it.
 type CodeMatch struct {
+	// Repo is the repository, or what the source has instead: a gist, a package
+	// with its version, an image, an extension.
 	Repo    string `json:"repo"`
 	Path    string `json:"path"`
 	URL     string `json:"url"`
 	Snippet string `json:"snippet"`
 	Source  string `json:"source"`
 	Query   string `json:"query"`
+}
+
+// collector keeps the first item of each key and shows it to on, when set, one at
+// a time.
+type collector[T any] struct {
+	mu    sync.Mutex
+	seen  map[string]bool
+	items []T
+	on    func(T)
+}
+
+func newCollector[T any](on func(T)) *collector[T] {
+	return &collector[T]{seen: map[string]bool{}, items: []T{}, on: on}
+}
+
+// add reports whether key was new.
+func (c *collector[T]) add(key string, item T) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen[key] {
+		return false
+	}
+	c.seen[key] = true
+	c.items = append(c.items, item)
+	if c.on != nil {
+		c.on(item)
+	}
+	return true
 }
 
 // GitHubTokens returns the tokens for GitHub's code search: GITHUB_TOKEN, else
@@ -60,9 +92,10 @@ func NewCodeClient(client *http.Client, githubTokens []string) *CodeClient {
 
 var errNoGitHubToken = errors.New("needs a token: set GITHUB_TOKEN, or `github` in subfinder's provider-config.yaml")
 
-// CodeSearch looks for each query in public repositories, reading up to maxPages
-// result pages per source. Without a token, GitHub is asked only when named.
-func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, maxPages int) (*Result[CodeMatch], error) {
+// CodeSearch looks for each query in public code, packages and pages, reading up
+// to maxPages result pages per source. Without a token, GitHub's code search is
+// asked only when named. onMatch, when set, gets each match as it arrives.
+func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, maxPages int, onMatch func(CodeMatch)) (*Result[CodeMatch], error) {
 	selected, err := pick(CodeSources, sources)
 	if err != nil {
 		return nil, err
@@ -72,14 +105,29 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 		noKey = []string{"github"}
 		selected = slices.DeleteFunc(slices.Clone(selected), func(s string) bool { return s == "github" })
 	}
-	var (
-		mu   sync.Mutex
-		seen = map[string]bool{}
-		out  = []CodeMatch{}
-	)
+	matches := newCollector(onMatch)
+	add := func(s, q string, m CodeMatch) {
+		m.Source, m.Query = s, q
+		matches.add(s+"\x00"+q+"\x00"+m.URL, m)
+	}
 	keys := &sourceQuery{keys: c.tokens, http: c.http, pace: &pacer{every: c.pageWait}}
 	var tasks []task
 	for _, s := range selected {
+		if i := slices.IndexFunc(openCodeSources, func(o codeSource) bool { return o.name == s }); i >= 0 {
+			own := openCodeSources[i]
+			tasks = append(tasks, task{source: s, run: func(ctx context.Context) error {
+				all := &sourceQuery{http: c.http, pace: &pacer{every: own.every}}
+				fetch := own.fetch
+				if own.prepare != nil {
+					fetch = own.prepare()
+				}
+				return eachOf(all, textsAtOnce, queries, rateLimited, func(q *sourceQuery, text string) error {
+					q.domain = text
+					return fetch(ctx, q, maxPages, func(m CodeMatch) { add(s, text, m) })
+				})
+			}})
+			continue
+		}
 		fetch, pace := c.grepapp, &pacer{every: c.pageWait}
 		switch s {
 		case "github":
@@ -96,26 +144,18 @@ func (c *CodeClient) CodeSearch(ctx context.Context, queries, sources []string, 
 				if err := pace.wait(ctx); err != nil {
 					return err
 				}
-				if err := fetch(ctx, q, maxPages, func(m CodeMatch) {
-					m.Source, m.Query = s, q
-					mu.Lock()
-					defer mu.Unlock()
-					if key := s + "\x00" + q + "\x00" + m.URL; !seen[key] {
-						seen[key] = true
-						out = append(out, m)
-					}
-				}); err != nil {
+				if err := fetch(ctx, q, maxPages, func(m CodeMatch) { add(s, q, m) }); err != nil {
 					return err
 				}
 			}
 			return nil
 		}})
 	}
-	errs := runTasks(ctx, taskLimit, tasks, newRedactor(map[string][]string{"github": c.tokens}))
-	slices.SortStableFunc(out, func(a, b CodeMatch) int {
+	errs := runTasks(ctx, max(1, len(tasks)), tasks, newRedactor(map[string][]string{"github": c.tokens}))
+	slices.SortStableFunc(matches.items, func(a, b CodeMatch) int {
 		return strings.Compare(a.Query+"\x00"+a.Repo+"\x00"+a.Path+a.Source, b.Query+"\x00"+b.Repo+"\x00"+b.Path+b.Source)
 	})
-	return &Result[CodeMatch]{Items: out, Sources: taskSources(tasks), Errors: errs, NoKey: noKey}, nil
+	return &Result[CodeMatch]{Items: matches.items, Sources: taskSources(tasks), Errors: errs, NoKey: noKey}, nil
 }
 
 // grepapp asks grep.app's public MCP endpoint, the service's interface for

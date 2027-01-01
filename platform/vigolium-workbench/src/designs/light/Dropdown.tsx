@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
+import { Pop, useDismiss } from '@/components/motion';
 
 interface DropdownProps {
   value: string;
@@ -13,16 +14,7 @@ export default function Dropdown({ value, options, onChange, icon }: DropdownPro
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
+  useDismiss(ref, open, () => setOpen(false));
 
   const activeLabel = options.find((o) => o.value === value)?.label || value;
   const isDefault = value === '' || value === options[0]?.value;
@@ -31,6 +23,7 @@ export default function Dropdown({ value, options, onChange, icon }: DropdownPro
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((p) => !p)}
+        aria-expanded={open}
         className={`border text-xs px-2 py-0.5 transition-colors flex items-center gap-1 ${
           isDefault
             ? 'border-[#bbc3c4] text-[#708e8e] hover:text-[#005661] bg-[#f6edda]'
@@ -39,10 +32,9 @@ export default function Dropdown({ value, options, onChange, icon }: DropdownPro
       >
         {icon}
         {activeLabel}
-        <span className="text-[8px]">{'\u25be'}</span>
+        <span className="v-caret text-[8px]">{'\u25be'}</span>
       </button>
-      {open && (
-        <div className="absolute top-full left-0 mt-0.5 bg-[#f6edda] border border-[#bbc3c4] z-50 min-w-full">
+      <Pop open={open} className="absolute top-full left-0 mt-0.5 bg-[#f6edda] border border-[#bbc3c4] z-50 min-w-full">
           {options.map((opt) => (
             <button
               key={opt.value}
@@ -56,8 +48,7 @@ export default function Dropdown({ value, options, onChange, icon }: DropdownPro
               {opt.label}
             </button>
           ))}
-        </div>
-      )}
+      </Pop>
     </div>
   );
 }

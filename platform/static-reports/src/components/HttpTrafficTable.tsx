@@ -7,13 +7,14 @@ import {
   type GridReadyEvent,
   type GridApi,
 } from "ag-grid-community";
-import { Download, Search, X, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Check, Terminal, type LucideIcon } from "lucide-react";
+import { Download, Search, X, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Terminal, type LucideIcon } from "lucide-react";
 import type { HttpRecord } from "../types";
 import { useTheme } from "../utils/theme";
 import { getMethodColors, getStatusColors, getSourceColor } from "../utils/chartTheme";
 import { curlNeedsPathAsIs, curlEncodeTarget } from "../utils/curl";
 import FilterDropdown from "./FilterDropdown";
 import HostSitemap from "./HostSitemap";
+import { CopyIcon, RollingNumber } from "../motion";
 import ColumnChooser, { type ColumnOption } from "./ColumnChooser";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -173,7 +174,7 @@ function CopyButton({ text, label = "Copy", icon: Icon = Copy }: { text: string;
       className="flex items-center gap-1 text-[10px] font-sans font-semibold text-text-muted hover:text-terracotta transition-colors px-1.5 py-0.5 border border-warm-border rounded hover:border-terracotta/30"
       aria-label={`Copy ${label === "Copy" ? "raw message" : label}`}
     >
-      {copied ? <Check size={11} /> : <Icon size={11} />}
+      <CopyIcon copied={copied} icon={Icon} className="w-[11px] h-[11px]" />
       {copied ? "Copied" : label}
     </button>
   );
@@ -614,7 +615,7 @@ export default function HttpTrafficTable({ data }: Props) {
         />
         <div className="flex-1" />
         <span className="text-xs text-text-muted font-sans">
-          {filteredData.length} of {data.length} records
+          <RollingNumber value={filteredData.length} /> of {data.length} records
         </span>
         {/* Pagination controls */}
         <div className="flex items-center gap-1.5">
@@ -623,19 +624,19 @@ export default function HttpTrafficTable({ data }: Props) {
             onChange={(v) => onPageSizeChange(Number(v))}
             options={pageSizeOptions.map((s) => ({ value: String(s), label: `${s} / page` }))}
           />
-          <button onClick={() => { gridApi?.paginationGoToFirstPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage === 0} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
+          <button title="First page" aria-label="First page" onClick={() => { gridApi?.paginationGoToFirstPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage === 0} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
             <ChevronsLeft size={14} />
           </button>
-          <button onClick={() => { gridApi?.paginationGoToPreviousPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage === 0} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
+          <button title="Previous page" aria-label="Previous page" onClick={() => { gridApi?.paginationGoToPreviousPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage === 0} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
             <ChevronLeft size={14} />
           </button>
           <span className="text-xs text-charcoal font-sans font-semibold px-1.5 tabular-nums">
-            {totalPages > 0 ? currentPage + 1 : 0} / {totalPages}
+            <RollingNumber value={totalPages > 0 ? currentPage + 1 : 0} /> / {totalPages}
           </span>
-          <button onClick={() => { gridApi?.paginationGoToNextPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage >= totalPages - 1} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
+          <button title="Next page" aria-label="Next page" onClick={() => { gridApi?.paginationGoToNextPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage >= totalPages - 1} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
             <ChevronRight size={14} />
           </button>
-          <button onClick={() => { gridApi?.paginationGoToLastPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage >= totalPages - 1} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
+          <button title="Last page" aria-label="Last page" onClick={() => { gridApi?.paginationGoToLastPage(); if (gridApi) syncPagination(gridApi); }} disabled={currentPage >= totalPages - 1} className="p-1.5 text-text-muted hover:text-charcoal disabled:opacity-30 disabled:cursor-not-allowed transition-colors rounded hover:bg-warm-border/30">
             <ChevronsRight size={14} />
           </button>
         </div>
@@ -650,7 +651,7 @@ export default function HttpTrafficTable({ data }: Props) {
           title="Copy the URLs of every row in the current table view (search + filters), one per line"
           className="flex items-center gap-1.5 text-xs font-sans font-semibold text-terracotta hover:text-charcoal transition-colors px-2.5 py-1.5 border border-warm-border rounded-md hover:border-terracotta/30"
         >
-          {copiedCount !== null ? <Check size={13} /> : <Copy size={13} />}
+          <CopyIcon copied={copiedCount !== null} className="w-[13px] h-[13px]" />
           {copiedCount !== null ? `Copied ${copiedCount}` : `Copy URLs of current table (${displayedCount})`}
         </button>
         <button
@@ -692,7 +693,7 @@ export default function HttpTrafficTable({ data }: Props) {
           />
         </div>
         {selectedRecord && (
-          <div className="w-1/2 flex flex-col min-h-0 border border-warm-border rounded-md">
+          <div className="v-panel-enter w-1/2 flex flex-col min-h-0 border border-warm-border rounded-md">
             <div className="flex items-center justify-between px-4 py-2 shrink-0 bg-cream-dark/90 backdrop-blur-sm">
               <span className="text-xs text-text-muted font-sans font-semibold uppercase tracking-wider">Record Detail</span>
               <button

@@ -8,6 +8,7 @@ import type { ScansQueryParams, Scan, AgentSession, AgentSessionsQueryParams } f
 import { agentStatusTone, type AgentStatusTone } from '@/api/types';
 import { formatDuration, truncate } from '@/lib/formatters';
 import { formatDate } from '@/lib/formatters';
+import { DecodeText, RollingNumber, RowList } from '@/components/motion';
 
 const HISTORY_PAGE_SIZE = 5;
 
@@ -20,7 +21,7 @@ function StatusBadge({ status }: { status: string }) {
     '#918175';
   return (
     <span className="text-xs font-bold uppercase" style={{ color }}>
-      {status}
+      <DecodeText text={status} />
     </span>
   );
 }
@@ -70,7 +71,7 @@ function ScanActions({ scan, onStop, onDelete, onPause, onResume }: { scan: Scan
           [del]
         </button>
       ) : (
-        <span className="flex items-center gap-1">
+        <span className="v-swap-in flex items-center gap-1">
           <button
             onClick={(e) => { e.stopPropagation(); onDelete(scan.uuid); setConfirmDel(false); }}
             className="text-[10px] text-[#ef2f27] hover:underline"
@@ -95,7 +96,7 @@ const STATUS_TONE_COLOR: Record<AgentStatusTone, string> = {
 
 function SessionStatusBadge({ status }: { status: string }) {
   const color = STATUS_TONE_COLOR[agentStatusTone(status)];
-  return <span className="text-xs font-bold" style={{ color }}>{status}</span>;
+  return <span className="text-xs font-bold" style={{ color }}><DecodeText text={status} /></span>;
 }
 
 export default function ScanHistoryTable() {
@@ -142,7 +143,7 @@ export default function ScanHistoryTable() {
                 <th className="text-left px-3 py-1.5 text-[#918175] text-[10px] uppercase font-normal">ACTIONS</th>
               </tr>
             </thead>
-            <tbody>
+            <RowList as="tbody">
               {scansLoading && (
                 Array.from({ length: HISTORY_PAGE_SIZE }).map((_, i) => (
                   <tr key={`sk-${i}`} className="border-b border-[#2e2b26]/50">
@@ -169,8 +170,8 @@ export default function ScanHistoryTable() {
                   <td className="px-3 py-1.5"><StatusBadge status={scan.status} /></td>
                   <td className="px-3 py-1.5 text-[#fce8c3]">{scan.name || scan.uuid.slice(0, 8)}</td>
                   <td className="px-3 py-1.5 text-[#918175]">{[scan.scan_mode, scan.scan_source].filter(Boolean).join(' / ') || '-'}</td>
-                  <td className="px-3 py-1.5 text-right text-[#fce8c3]">{scan.total_findings}</td>
-                  <td className="px-3 py-1.5 text-right text-[#fce8c3]">{scan.processed_count}</td>
+                  <td className="px-3 py-1.5 text-right text-[#fce8c3]"><RollingNumber value={scan.total_findings} /></td>
+                  <td className="px-3 py-1.5 text-right text-[#fce8c3]"><RollingNumber value={scan.processed_count} /></td>
                   <td className="px-3 py-1.5 text-[#918175]">{formatDate(scan.started_at)}</td>
                   <td className="px-3 py-1.5">
                     <ScanActions
@@ -183,7 +184,7 @@ export default function ScanHistoryTable() {
                   </td>
                 </tr>
               ))}
-            </tbody>
+            </RowList>
           </table>
         </div>
 

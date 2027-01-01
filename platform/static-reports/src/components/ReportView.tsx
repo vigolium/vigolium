@@ -1,11 +1,12 @@
 import { useMemo, useState, useEffect, useCallback } from "react";
 import { marked } from "marked";
-import { Code, Copy, Check, List } from "lucide-react";
+import { Code, List } from "lucide-react";
 import type { ExportData, Finding, ModuleRecord } from "../types";
 import { computeSummary, severityCounts } from "../utils/parse";
 import { sanitizeHtml } from "../utils/sanitize";
 import Hero from "./Hero";
 import SeverityDonut from "./SeverityDonut";
+import { Collapse, CopyIcon, prefersReducedMotion, usePresence } from "../motion";
 
 marked.setOptions({ breaks: false, gfm: true });
 
@@ -68,7 +69,7 @@ function findingTitle(f: Finding): string {
 function scrollToId(id: string) {
   return (e: React.MouseEvent) => {
     e.preventDefault();
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById(id)?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
   };
 }
 
@@ -196,6 +197,8 @@ function FindingCard({ finding }: { finding: Finding }) {
           <button
             className="finding-action-btn"
             onClick={() => setShowRaw(!showRaw)}
+            aria-pressed={showRaw}
+            style={showRaw ? { color: "var(--v-accent)" } : undefined}
             title={showRaw ? "Show rendered" : "Show raw markdown"}
           >
             <Code size={13} />
@@ -205,13 +208,13 @@ function FindingCard({ finding }: { finding: Finding }) {
             onClick={handleCopy}
             title="Copy as markdown"
           >
-            {copied ? <Check size={13} /> : <Copy size={13} />}
+            <CopyIcon copied={copied} className="w-[13px] h-[13px]" />
           </button>
         </span>
       </div>
 
       {showRaw ? (
-        <pre className="finding-raw">{rawHighlighted}</pre>
+        <pre className="finding-raw v-swap-in">{rawHighlighted}</pre>
       ) : (
         <>
           {finding.url && (
@@ -453,16 +456,17 @@ function FloatingToc({ groups, modules }: { groups: Record<SeverityKey, Finding[
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  if (!visible) return null;
+  const { mounted, closing } = usePresence(visible, 160);
+  if (!mounted) return null;
 
   let idx = 1;
   return (
-    <nav className={`floating-toc no-print${open ? "" : " collapsed"}`}>
-      <button className="floating-toc-toggle" onClick={() => setOpen(!open)}>
+    <nav className={`floating-toc no-print${open ? "" : " collapsed"}`} data-closing={closing || undefined} inert={closing}>
+      <button className="floating-toc-toggle" onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Table of contents">
         <List size={14} />
         {open ? "TOC" : ""}
       </button>
-      {open && (
+      <Collapse open={open}>
         <ol>
           <li>
             <a href="#statistics" onClick={scrollToId("statistics")}>{idx++}. Summary</a>
@@ -484,7 +488,7 @@ function FloatingToc({ groups, modules }: { groups: Record<SeverityKey, Finding[
             </li>
           )}
         </ol>
-      )}
+      </Collapse>
     </nav>
   );
 }

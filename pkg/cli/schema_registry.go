@@ -490,7 +490,9 @@ func init() {
 	registerCommandSchema(contract.Command{Name: "recon apps", Item: osint.LinkedApp{}, Extras: reconExtras{},
 		Description: "One row per Android app or site a host declares in its Digital Asset Links."})
 	registerCommandSchema(contract.Command{Name: "recon code", Item: osint.CodeMatch{}, Extras: reconExtras{},
-		Description: "One row per public file that contains the text."})
+		Description: "One row per public file, page or package that contains the text; a row without a path is a repository, image or package whose name or description mentions it."})
+	registerCommandSchema(contract.Command{Name: "recon web", Item: osint.WebHit{}, Extras: reconExtras{},
+		Description: "One row per page a web search engine found, per engine and query."})
 	registerCommandSchema(contract.Command{Name: "recon keys", Item: reconKey{}, Extras: reconKeysExtras{},
 		Description: "One row per provider with a key in subfinder's or uncover's config or environment; never the key itself. files lists the config files read."})
 	registerCommandSchema(contract.Command{Name: "hosts", Item: hostView{},

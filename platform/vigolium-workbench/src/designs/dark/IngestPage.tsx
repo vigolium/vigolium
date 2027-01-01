@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useIngestHttp } from '@/api/hooks';
 import type { IngestRequest } from '@/api/types';
 import PageShell from './PageShell';
+import { CheckDraw, RollingNumber, TabGroup } from '@/components/motion';
 
 const INPUT_MODES = [
   { value: 'url', label: 'URL' },
@@ -49,11 +50,12 @@ export default function IngestPage() {
         <div className="p-3 space-y-3">
           <div>
             <label className="text-[#918175] text-[10px] uppercase block mb-1">INPUT_MODE</label>
-            <div className="flex gap-1 flex-wrap">
+            <TabGroup className="flex gap-1 flex-wrap">
               {INPUT_MODES.map((mode) => (
                 <button
                   key={mode.value}
                   onClick={() => setInputMode(mode.value)}
+                  data-active={inputMode === mode.value}
                   className={`px-2 py-0.5 text-xs border transition-colors ${
                     inputMode === mode.value
                       ? 'border-[#7fd962]/50 text-[#7fd962] bg-[#7fd962]/10'
@@ -63,7 +65,7 @@ export default function IngestPage() {
                   {mode.label}
                 </button>
               ))}
-            </div>
+            </TabGroup>
           </div>
 
           {inputMode === 'url' && (
@@ -141,9 +143,9 @@ export default function IngestPage() {
           </button>
 
           {ingest.isSuccess && ingest.data && (
-            <div className="border border-[#2e2b26] p-2 text-xs space-y-0.5">
-              <div className="text-[#7fd962] font-bold">RESULT</div>
-              <div><span className="text-[#918175]">imported:</span> <span className="text-[#fce8c3]">{ingest.data.imported}</span></div>
+            <div className="v-fade-in border border-[#2e2b26] p-2 text-xs space-y-0.5">
+              <div className="text-[#7fd962] font-bold"><CheckDraw badge className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5" />RESULT</div>
+              <div><span className="text-[#918175]">imported:</span> <span className="text-[#fce8c3]"><RollingNumber value={ingest.data.imported} fromZero /></span></div>
               <div><span className="text-[#918175]">skipped:</span> <span className="text-[#fce8c3]">{ingest.data.skipped}</span></div>
               <div><span className="text-[#918175]">errors:</span> <span className={ingest.data.errors > 0 ? 'text-[#ef2f27]' : 'text-[#fce8c3]'}>{ingest.data.errors}</span></div>
               <div><span className="text-[#918175]">message:</span> <span className="text-[#fce8c3]">{ingest.data.message}</span></div>
@@ -151,7 +153,7 @@ export default function IngestPage() {
           )}
 
           {ingest.isError && (
-            <div className="text-xs text-[#ef2f27]">
+            <div key={ingest.submittedAt} className="v-shake text-xs text-[#ef2f27]">
               error: {(ingest.error as Error).message}
             </div>
           )}

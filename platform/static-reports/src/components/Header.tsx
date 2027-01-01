@@ -1,6 +1,7 @@
 import { BarChart3, Globe, Shield, FileText, BookOpen, Moon, Sun, Printer, Activity } from "lucide-react";
 import { useTheme } from "../utils/theme";
 import { LOGO_DATA_URL } from "../utils/logo";
+import { TabGroup } from "../motion";
 
 export type TabId = "statistics" | "traffic" | "findings" | "report";
 
@@ -69,6 +70,7 @@ export default function Header({
 
         {activeTab && onTabChange && (
           <nav>
+            <TabGroup>
             {tabs.map(({ id, label, icon: Icon }) => {
               const isActive = activeTab === id;
               const count = id === "findings" ? findingsCount : id === "traffic" ? trafficCount : 0;
@@ -78,6 +80,8 @@ export default function Header({
                   key={id}
                   onClick={() => onTabChange(id)}
                   className={isActive ? "active" : ""}
+                  data-active={isActive}
+                  aria-current={isActive ? "page" : undefined}
                 >
                   <Icon size={14} />
                   {label}
@@ -85,6 +89,7 @@ export default function Header({
                 </button>
               );
             })}
+            </TabGroup>
           </nav>
         )}
 
@@ -95,7 +100,7 @@ export default function Header({
             href="https://www.vigolium.com/"
             target="_blank"
             rel="noopener noreferrer"
-            data-tooltip="Website"
+            title="Website"
           >
             <Globe size={14} />
             <span className="hidden lg:inline">Website</span>
@@ -104,7 +109,7 @@ export default function Header({
             href="https://docs.vigolium.com/"
             target="_blank"
             rel="noopener noreferrer"
-            data-tooltip="Docs"
+            title="Docs"
           >
             <BookOpen size={14} />
             <span className="hidden lg:inline">Docs</span>
@@ -113,7 +118,7 @@ export default function Header({
             className="theme-btn"
             onClick={toggle}
             aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-            data-tooltip={isDark ? "Light mode" : "Dark mode"}
+            title={isDark ? "Light mode" : "Dark mode"}
           >
             {isDark ? <Sun size={14} /> : <Moon size={14} />}
             <span className="hidden lg:inline">{isDark ? "Light" : "Dark"}</span>

@@ -8,7 +8,7 @@ import {
   type GridApi,
 } from "ag-grid-community";
 import { marked } from "marked";
-import { Download, Search, ChevronDown, ChevronRight, X, Copy, Check, Terminal, Eye, FileCode, Link } from "lucide-react";
+import { Download, Search, ChevronDown, ChevronRight, X, Copy, Terminal, Eye, FileCode, Link } from "lucide-react";
 import type { Finding, HttpRecord } from "../types";
 
 marked.setOptions({ breaks: false, gfm: true });
@@ -16,6 +16,7 @@ import { useTheme } from "../utils/theme";
 import { getSeverityColors, getConfidenceColors, getChartColors } from "../utils/chartTheme";
 import { sanitizeHtml, escapeHtml } from "../utils/sanitize";
 import { curlNeedsPathAsIs, curlEncodeTarget } from "../utils/curl";
+import { CopyIcon, RollingNumber, TabGroup } from "../motion";
 import FilterDropdown from "./FilterDropdown";
 import HostSitemap from "./HostSitemap";
 import ColumnChooser, { type ColumnOption } from "./ColumnChooser";
@@ -242,7 +243,7 @@ function CopyButton({ text, label, icon: Icon }: { text: string; label: string; 
       className="flex items-center gap-1 text-[10px] font-sans font-semibold text-text-muted hover:text-terracotta transition-colors px-1.5 py-0.5 border border-warm-border rounded hover:border-terracotta/30"
       title={label}
     >
-      {copied ? <Check size={10} /> : <Icon size={10} />}
+      <CopyIcon copied={copied} icon={Icon} className="w-[10px] h-[10px]" />
       {copied ? "Copied" : label}
     </button>
   );
@@ -267,7 +268,7 @@ function CopyUrlsButton({ urls }: { urls: string[] }) {
       className="flex items-center gap-1.5 text-xs font-sans font-semibold text-terracotta hover:text-charcoal transition-colors px-2.5 py-1.5 border border-warm-border rounded-md hover:border-terracotta/30 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-terracotta disabled:hover:border-warm-border"
       title="Copy URLs of current table"
     >
-      {copied ? <Check size={13} /> : <Link size={13} />}
+      <CopyIcon copied={copied} icon={Link} className="w-[13px] h-[13px]" />
       {copied ? "Copied" : `Copy URLs (${urls.length})`}
     </button>
   );
@@ -289,11 +290,12 @@ function EvidenceTabs({ items }: { items: string[] }) {
       <div className="flex items-center gap-1.5 flex-wrap">
         <DetailLabel>additional_evidence:</DetailLabel>
         <span className="text-[10px] text-text-muted">({items.length})</span>
-        <div className="flex items-center gap-0.5">
+        <TabGroup className="flex items-center gap-0.5">
           {items.map((_, i) => (
             <button
               key={i}
               onClick={() => setActive(i)}
+              data-active={active === i}
               className={`text-[10px] font-mono px-1.5 py-0.5 rounded border transition-colors ${
                 active === i
                   ? "border-terracotta text-terracotta bg-terracotta/5"
@@ -303,7 +305,7 @@ function EvidenceTabs({ items }: { items: string[] }) {
               #{i + 1}
             </button>
           ))}
-        </div>
+        </TabGroup>
         <CopyButton text={items[active]} label="Copy" icon={Copy} />
       </div>
       <pre className="text-[11px] bg-cream border border-warm-border rounded p-3 overflow-x-auto whitespace-pre-wrap text-charcoal-light overflow-y-auto max-h-[300px]">
@@ -355,8 +357,10 @@ function FindingDetail({ finding }: { finding: Finding }) {
       {finding.description && (
         <div>
           <div className="flex items-center gap-1 mb-1.5">
+            <TabGroup className="flex items-center gap-1">
             <button
               onClick={() => setDescTab("rendered")}
+              data-active={descTab === "rendered"}
               className={`flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${
                 descTab === "rendered"
                   ? "border-terracotta text-terracotta bg-terracotta/5"
@@ -368,6 +372,7 @@ function FindingDetail({ finding }: { finding: Finding }) {
             </button>
             <button
               onClick={() => setDescTab("raw")}
+              data-active={descTab === "raw"}
               className={`flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${
                 descTab === "raw"
                   ? "border-terracotta text-terracotta bg-terracotta/5"
@@ -377,6 +382,7 @@ function FindingDetail({ finding }: { finding: Finding }) {
               <FileCode size={10} />
               Raw
             </button>
+            </TabGroup>
             <CopyButton text={finding.description} label="Copy" icon={Copy} />
           </div>
           {descTab === "rendered" ? (
@@ -956,7 +962,7 @@ export default function FindingsTable({ data, httpRecords }: Props) {
         )}
         <div className="flex-1" />
         <span className="text-xs text-text-muted font-sans">
-          {displayedCount} of {data.length} findings
+          <RollingNumber value={displayedCount} /> of {data.length} findings
         </span>
         <ColumnChooser
           allColumns={columnOptions}
@@ -1002,7 +1008,7 @@ export default function FindingsTable({ data, httpRecords }: Props) {
           />
         </div>
         {selectedFinding && (
-          <div className="w-1/2 overflow-y-auto border border-warm-border rounded-md">
+          <div className="v-panel-enter w-1/2 overflow-y-auto border border-warm-border rounded-md">
             <div className="flex items-center justify-between px-4 py-2 sticky top-0 bg-cream-dark/90 backdrop-blur-sm z-10">
               <span className="text-xs text-text-muted font-sans font-semibold uppercase tracking-wider">Finding Detail</span>
               <div className="flex items-center gap-2">
