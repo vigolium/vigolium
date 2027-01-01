@@ -401,7 +401,7 @@ you the wrong shortlist:
 
 So `--min-surface 40` in a scan is mostly records that carried input, plus the
 exposed tools and leaks - a stable shortlist for picking fuzz targets out of a big
-crawl. Scores written by v0.6.2 and older were a percentage of signals present and do
+crawl. Scores written by v0.6.1 and older were a percentage of signals present and do
 not compare with these; a rescan rewrites them.
 
 A bare host sweep (`run probe`) sends one GET with no session, so its scores come

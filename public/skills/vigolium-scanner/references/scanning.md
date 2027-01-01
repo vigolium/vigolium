@@ -1042,7 +1042,7 @@ vigolium traffic --source probe --sort surface_score --unique -j \
 ```
 
 `--unique` lists one row per page: 500 hosts serving one login page are one row with
-`similar_count: 500`. Hostnames, tokens, nonces and dates do not split a group; a different status, title or markup does. Records stored by v0.6.2 and older never group.
+`similar_count: 500`. Hostnames, tokens, nonces and dates do not split a group; a different status, title or markup does. Records stored by v0.6.1 and older never group.
 
 ### curl -I / favicon hashing / OPTIONS / Host-header curls -> `fingerprint`
 
