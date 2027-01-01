@@ -99,8 +99,8 @@ func TestProbeSweepSkipsSchemelessTargetWithoutPort(t *testing.T) {
 	if _, err := sweep.Next(t.Context()); !errors.Is(err, io.EOF) {
 		t.Fatalf("Next = %v, want EOF", err)
 	}
-	if sweep.skipped != 1 || len(sweep.dead) != 1 || sweep.schemes[sweepClosed] != 1 {
-		t.Errorf("skipped=%d dead=%v schemes=%v", sweep.skipped, sweep.dead, sweep.schemes)
+	if sweep.skipped() != 1 || len(sweep.dead) != 1 || sweep.schemes[sweepClosed] != 1 {
+		t.Errorf("skipped=%d dead=%v schemes=%v", sweep.skipped(), sweep.dead, sweep.schemes)
 	}
 }
 

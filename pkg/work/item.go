@@ -1,6 +1,20 @@
 package work
 
-import "github.com/vigolium/vigolium/pkg/httpmsg"
+import (
+	"slices"
+	"strings"
+
+	"github.com/vigolium/vigolium/pkg/httpmsg"
+)
+
+// BlockedRemark starts the remark on the record of a WAF or CDN block page; the
+// reason follows it.
+const BlockedRemark = "blocked:"
+
+// IsBlocked reports whether a record's remarks say that it is a block page.
+func IsBlocked(remarks []string) bool {
+	return slices.ContainsFunc(remarks, func(m string) bool { return strings.HasPrefix(m, BlockedRemark) })
+}
 
 // WorkItem represents a unit of work with lifecycle management.
 // It wraps an HTTP request/response pair with an optional completion callback.
@@ -36,7 +50,7 @@ type WorkItem struct {
 
 	// Remarks are stamped on the record the executor stores for this item, on
 	// a new row only (a dedup hit keeps its own). The executor appends them
-	// itself — a block page kept under KeepBlocked carries "blocked:<reason>" so
+	// itself — a block page kept under KeepBlocked carries BlockedRemark so
 	// a later read can tell it from the application's own answer.
 	Remarks []string
 

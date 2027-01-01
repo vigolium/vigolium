@@ -16,7 +16,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/edgenet"
-	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/portsweep"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"github.com/vigolium/vigolium/pkg/tlsprobe"
@@ -82,11 +81,6 @@ type portHost struct {
 	addr string // "" when it did not resolve or scope refuses it
 }
 
-type addrPort struct {
-	addr string
-	port int
-}
-
 // expandProbePorts returns one target per open port of every host in the target
 // list. A target typed with a scheme or a port is kept as typed beside them.
 func (r *Runner) expandProbePorts(ctx context.Context, infra *phaseInfra, concurrency int, specs []portsweep.PortSpec, extras *probeExtras) probeTargets {
@@ -109,17 +103,14 @@ func (r *Runner) expandProbePorts(ctx context.Context, infra *phaseInfra, concur
 			refused.Add(1)
 			return
 		}
-		a, aaaa, _ := sweepLookup(ctx, h.name)
-		addrs := append(slices.Clone(a), aaaa...)
-		if len(addrs) == 0 {
+		addr, resolved := probeAddr(ctx, scope, h.name)
+		switch {
+		case !resolved:
 			unresolved.Add(1)
-			return
-		}
-		if !scopeAdmitsAddr(scope, h.name, addrs[0]) {
+		case addr == "":
 			refused.Add(1)
-			return
 		}
-		h.addr = addrs[0]
+		h.addr = addr
 	})
 
 	// Half of what a request limit leaves goes to finding ports, the rest is for
@@ -146,7 +137,7 @@ func (r *Runner) expandProbePorts(ctx context.Context, infra *phaseInfra, concur
 	var endpoints []*endpoint
 	for _, spec := range specs {
 		for _, h := range hosts {
-			if h.addr != "" && open[addrPort{h.addr, spec.Port}] {
+			if h.addr != "" && open[hostPort{h.addr, spec.Port}] {
 				endpoints = append(endpoints, &endpoint{h, spec.Port, spec.Scheme})
 			}
 		}
@@ -178,12 +169,12 @@ func (r *Runner) expandProbePorts(ctx context.Context, infra *phaseInfra, concur
 	plainHTTP := map[*portHost]string{}
 	for _, e := range endpoints {
 		if e.scheme == "http" && e.port == 80 {
-			plainHTTP[e.host] = endpointURL("http", e.host.name, 80, e.host.rest)
+			plainHTTP[e.host] = database.EndpointOrigin("http", e.host.name, 80) + e.host.rest
 		}
 	}
 	for _, e := range endpoints {
 		reached[e.host] = true
-		target := endpointURL(e.scheme, e.host.name, e.port, e.host.rest)
+		target := database.EndpointOrigin(e.scheme, e.host.name, e.port) + e.host.rest
 		// Both default ports are open: ask 443 only if 80 does not lead there.
 		if first := plainHTTP[e.host]; first != "" && e.scheme == "https" && e.port == 443 && !known(target) {
 			extras.pair(first, target, true)
@@ -272,7 +263,7 @@ func (r *Runner) resolveTypedTargets(ctx context.Context, typed []string) []stri
 
 // portConnects lists every connect --ports needs: each address once per port,
 // all addresses for one port before the next.
-func portConnects(hosts []*portHost, specs []portsweep.PortSpec) []addrPort {
+func portConnects(hosts []*portHost, specs []portsweep.PortSpec) []hostPort {
 	var addrs []string
 	seen := map[string]bool{}
 	for _, h := range hosts {
@@ -281,10 +272,10 @@ func portConnects(hosts []*portHost, specs []portsweep.PortSpec) []addrPort {
 			addrs = append(addrs, h.addr)
 		}
 	}
-	out := make([]addrPort, 0, len(addrs)*len(specs))
+	out := make([]hostPort, 0, len(addrs)*len(specs))
 	for _, spec := range specs {
 		for _, a := range addrs {
-			out = append(out, addrPort{a, spec.Port})
+			out = append(out, hostPort{a, spec.Port})
 		}
 	}
 	return out
@@ -299,19 +290,19 @@ func portConnects(hosts []*portHost, specs []portsweep.PortSpec) []addrPort {
 //
 // Once an address has answered anything its round trip is known, and its later
 // connects wait for one retransmit rather than the full bound.
-func connectPorts(ctx context.Context, gate *egress.Gate, ask []addrPort) (open map[addrPort]bool, silent, notAsked int) {
+func connectPorts(ctx context.Context, gate *egress.Gate, ask []hostPort) (open map[hostPort]bool, silent, notAsked int) {
 	var mu sync.Mutex
-	open = make(map[addrPort]bool)
+	open = make(map[hostPort]bool)
 	asked := 0
 	rtt := map[string]time.Duration{}
-	sweepFanOutWorkers(ctx, probeSchemeConnectWorkers, ask, func(ep addrPort) {
-		release, err := gate.AcquireHost(ctx, ep.addr, ep.port, egress.LaneNormal)
+	sweepFanOutWorkers(ctx, probeSchemeConnectWorkers, ask, func(ep hostPort) {
+		release, err := gate.AcquireHost(ctx, ep.host, ep.port, egress.LaneNormal)
 		if err != nil {
 			return
 		}
 		defer release(egress.Outcome{Neutral: true})
 		mu.Lock()
-		timeout := connectTimeout(rtt[ep.addr])
+		timeout := connectTimeout(rtt[ep.host])
 		mu.Unlock()
 		// The process-wide bound on unanswered connects, shared with the sweep.
 		slot, err := network.SweepConnects.Acquire(ctx, 1)
@@ -320,7 +311,7 @@ func connectPorts(ctx context.Context, gate *egress.Gate, ask []addrPort) (open 
 		}
 		defer slot.Release()
 		started := time.Now()
-		accepted, unanswered := portsweep.Connect(ctx, ep.addr, ep.port, timeout)
+		accepted, unanswered := portsweep.Connect(ctx, ep.host, ep.port, timeout)
 		took := time.Since(started)
 		mu.Lock()
 		defer mu.Unlock()
@@ -332,7 +323,7 @@ func connectPorts(ctx context.Context, gate *egress.Gate, ask []addrPort) (open 
 		case accepted:
 			open[ep] = true
 		}
-		rtt[ep.addr] = max(rtt[ep.addr], took)
+		rtt[ep.host] = max(rtt[ep.host], took)
 	})
 	return open, silent, len(ask) - asked
 }
@@ -371,7 +362,7 @@ func portScheme(ctx context.Context, gate *egress.Gate, host string, port int) s
 // when neither is open), so the host itself stays in the sweep. An address in
 // front of a CDN or web firewall is not asked: one answer on each of its ports
 // is how an edge works.
-func (r *Runner) dropTarpits(ctx context.Context, gate *egress.Gate, concurrency int, hosts []*portHost, specs []portsweep.PortSpec, open map[addrPort]bool) (dropped int) {
+func (r *Runner) dropTarpits(ctx context.Context, gate *egress.Gate, concurrency int, hosts []*portHost, specs []portsweep.PortSpec, open map[hostPort]bool) (dropped int) {
 	type suspect struct {
 		host  *portHost
 		ports []int
@@ -385,7 +376,7 @@ func (r *Runner) dropTarpits(ctx context.Context, gate *egress.Gate, concurrency
 		seen[h.addr] = true
 		var ports []int
 		for _, s := range specs {
-			if open[addrPort{h.addr, s.Port}] {
+			if open[hostPort{h.addr, s.Port}] {
 				ports = append(ports, s.Port)
 			}
 		}
@@ -425,20 +416,8 @@ func (r *Runner) dropTarpits(ctx context.Context, gate *egress.Gate, concurrency
 			if p == 80 || p == 443 || (!hasDefault && p == lowest) {
 				continue
 			}
-			delete(open, addrPort{s.host.addr, p})
+			delete(open, hostPort{s.host.addr, p})
 		}
 	})
 	return dropped
-}
-
-// endpointURL renders one endpoint as a target, leaving a default port off so
-// that it reads as the operator would type it.
-func endpointURL(scheme, host string, port int, rest string) string {
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	if port != httpmsg.GetDefaultPort(scheme) {
-		host += ":" + strconv.Itoa(port)
-	}
-	return scheme + "://" + host + rest
 }

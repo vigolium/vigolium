@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"github.com/vigolium/vigolium/pkg/core"
 	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/database"
-	"github.com/vigolium/vigolium/pkg/edgenet"
 	"github.com/vigolium/vigolium/pkg/http"
 	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
@@ -80,7 +78,6 @@ type probeSweep struct {
 	schemes              map[sweepOutcome]int
 	guessed, https       int
 	dead                 []database.TargetIssue // not requested, or requested and silent
-	skipped              int                    // of dead, never requested
 	endpoints            map[hostPort]*probeEndpoint
 	looked, resolved     int // endpoints
 	stored, tlsCompleted int
@@ -180,7 +177,6 @@ func (s *probeSweep) prepare(target string) {
 	}
 	if outcome != sweepOpen {
 		s.schemes[outcome]++
-		s.skipped++
 		s.dead = append(s.dead, outcome.issue(target))
 	}
 	s.mu.Unlock()
@@ -258,7 +254,9 @@ func (s *probeSweep) Next(ctx context.Context) (*work.WorkItem, error) {
 				zap.L().Warn("Probe: could not build request", zap.String("target", target), zap.Error(err))
 				continue
 			}
-			return s.item(rr, target, 0), nil
+			item := s.item(rr, target, 0)
+			item.PortAnswers = true // Also asked
+			return item, nil
 		case len(s.retry) > 0:
 			next := s.retry[0]
 			wait := time.Until(next.at)
@@ -336,7 +334,7 @@ func (s *probeSweep) requested() []string {
 			if known.https {
 				scheme = "https"
 			}
-			out = append(out, endpointURL(scheme, ep.host, ep.port, ""))
+			out = append(out, database.EndpointOrigin(scheme, ep.host, ep.port))
 		}
 	}
 	slices.Sort(out)
@@ -381,28 +379,22 @@ func (s *probeSweep) Unanswered(item *work.WorkItem, reason string, err error) {
 	defer s.mu.Unlock()
 	class := http.ClassifyTransportError(err)
 	s.dead = append(s.dead, database.TargetIssue{Target: item.Target, Code: class, Detail: err.Error()})
-	if ep, ok := endpointOf(item.Target); ok {
-		if known := s.endpoints[ep]; known != nil {
+	if ep, ok := sweepEndpointOf(item.Target); ok {
+		if known := s.endpoints[ep.key()]; known != nil {
 			known.failure = class
 		}
 	}
-}
-
-func endpointOf(target string) (hostPort, bool) {
-	host, port, _ := hostPortScheme(target)
-	n, err := strconv.Atoi(port)
-	return hostPort{host, n}, err == nil && host != "" && n > 0
 }
 
 // observeDNS keeps the DNS answer of an endpoint, and why it is not going to be
 // requested, if it is not. Complete means the lookup ran to an answer, not that
 // the answer was positive.
 func (s *probeSweep) observeDNS(target string, a, aaaa, cname []string, failure string) {
-	ep, ok := endpointOf(target)
+	endpoint, ok := sweepEndpointOf(target)
 	if !ok {
 		return
 	}
-	_, _, https := hostPortScheme(target)
+	ep := endpoint.key()
 	s.mu.Lock()
 	known := s.endpoints[ep]
 	if known == nil {
@@ -416,12 +408,9 @@ func (s *probeSweep) observeDNS(target string, a, aaaa, cname []string, failure 
 			s.resolved++
 		}
 		obs := s.observation(ep)
-		obs.A, obs.AAAA, obs.CNAME = a, aaaa, cname
-		if edge := edgenet.OfHost(a, aaaa, cname); edge.Name != "" {
-			obs.CDNName, obs.CDNType = edge.Name, edge.Kind
-		}
+		setDNSFacts(obs, a, aaaa, cname)
 	}
-	known.https = known.https || https
+	known.https = known.https || endpoint.https
 	full := len(s.unsaved) >= probeObservationBatch
 	s.mu.Unlock()
 	if full {
@@ -559,6 +548,17 @@ func (s *probeSweep) completeHTTP2(concurrency int) {
 	})
 }
 
+// skipped is how many targets were never requested. Call after finish.
+func (s *probeSweep) skipped() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, of := range s.schemes {
+		n += of
+	}
+	return n
+}
+
 // printDetails prints what the preparation found. Call after finish.
 func (s *probeSweep) printDetails() {
 	s.mu.Lock()
@@ -572,18 +572,11 @@ func (s *probeSweep) printDetails() {
 	if s.looked == 0 {
 		return
 	}
-	detail := fmt.Sprintf("DNS: resolved %s of %s hostname(s)",
-		terminal.Orange(fmt.Sprintf("%d", s.resolved)),
-		terminal.HiTeal(fmt.Sprintf("%d", s.looked)))
+	early := ""
 	if s.ctx.Err() != nil {
-		detail += terminal.Gray(" (stopped early)")
+		early = " (stopped early)"
 	}
-	if s.tlsProbe {
-		detail += fmt.Sprintf(" | TLS: %s handshake(s) completed", terminal.Orange(fmt.Sprintf("%d", s.tlsCompleted)))
-	}
-	if s.stored > 0 {
-		detail += fmt.Sprintf(" | stored %s endpoint observation(s)", terminal.Orange(fmt.Sprintf("%d", s.stored)))
-	}
+	detail := hostFactsDetail(s.resolved, s.looked, early, s.tlsProbe, s.tlsCompleted, s.stored)
 	s.r.printPhaseDetail(detail + took)
 }
 

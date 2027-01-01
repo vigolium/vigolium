@@ -15,8 +15,7 @@ const (
 )
 
 // PageShape returns a short stable key that two responses share when they are
-// the same page served by different hosts or at different times, and "" when the
-// response is absent. It is what `traffic --unique` groups by.
+// the same page served by different hosts or at different times. It is what `traffic --unique` groups by.
 //
 // NormalizedBodyHash is not that key: it strips the request URL and long digit
 // and hex runs, but still hashes attribute values, scripts and the host's bare

@@ -211,6 +211,9 @@ type Requester struct {
 	tlsObserver *tlsObserver
 	// maxBody caps how much of a response body is read.
 	maxBody int64
+	// truncateBody ends a longer body at the cap instead of draining it. Set on
+	// the sweep profile, whose connections are not reused.
+	truncateBody bool
 	// sent counts requests that actually reached the network on this requester
 	// (and every WithContext clone of it — pointer field, one instance per scan).
 	// It is the numerator of the machine event stream's phase.progress: a
@@ -1067,6 +1070,7 @@ func NewRequester(options *types.Options, services *services.Services) (*Request
 		poolStats:     poolStats,
 		connects:      connects,
 		maxBody:       maxBody,
+		truncateBody:  sweep,
 		tlsObserver:   tlsSink,
 		sent:          sent,
 		gate:          gate,
@@ -2230,7 +2234,7 @@ func (r *Requester) doRequest(ctx context.Context, input *httpmsg.HttpRequestRes
 	if maxBody <= 0 {
 		maxBody = MaxBodyRead
 	}
-	if r.connects != nil && resp.Body != nil {
+	if r.truncateBody && resp.Body != nil {
 		// Nothing past the cap is wanted, and there is no connection to drain
 		// for reuse.
 		resp.Body = &cappedBody{Reader: io.LimitReader(resp.Body, maxBody+1), Closer: resp.Body}

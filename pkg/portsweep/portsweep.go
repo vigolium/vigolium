@@ -245,9 +245,7 @@ func finalize(res Result, open []PortResult, tcpOpen int, honeypotRatio float64)
 }
 
 // TCPReachable reports whether a TCP connection to host:port succeeds within
-// the dialer's timeout. Exported because the probe phase asks the same question
-// to decide which scheme a schemeless target speaks, and two independently
-// tuned connect probes would be two answers to "is this port open".
+// the dialer's timeout.
 func TCPReachable(ctx context.Context, dialer *net.Dialer, host string, port int) bool {
 	return dialTCP(ctx, dialer.DialContext, host, port) == dialOpen
 }

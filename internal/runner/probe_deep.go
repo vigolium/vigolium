@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/terminal"
+	"github.com/vigolium/vigolium/pkg/work"
 )
 
 // runProbeDeepTop is --deep-top N: the fingerprint phase's reads, sent to the N
@@ -58,35 +58,21 @@ func topOrigins(pages []*database.HTTPRecord, n int) (origins []fingerprintOrigi
 		if p.StatusCode >= 300 && p.StatusCode < 400 {
 			continue
 		}
-		base := endpointURL(p.Scheme, p.Hostname, p.Port, "")
+		base := database.EndpointOrigin(p.Scheme, p.Hostname, p.Port)
 		if seenOrigin[base] {
 			continue
 		}
 		seenOrigin[base] = true
-		if isBlockedRecord(p) {
+		if work.IsBlocked(p.Remarks) {
 			blocked++
 			continue
 		}
-		page := p.ResponseShape
-		if page == "" {
-			page = strconv.Itoa(p.StatusCode) + "\x00" + p.ResponseTitle + "\x00" + p.ResponseNormHash
-		}
-		if seenPage[page] {
+		if seenPage[p.ResponseShape] {
 			repeated++
 			continue
 		}
-		seenPage[page] = true
+		seenPage[p.ResponseShape] = true
 		origins = append(origins, fingerprintOrigin{baseURL: base, host: p.Hostname, port: p.Port})
 	}
 	return origins, blocked, repeated
-}
-
-// isBlockedRecord reports a stored block page (executor's KeepBlocked remark).
-func isBlockedRecord(p *database.HTTPRecord) bool {
-	for _, remark := range p.Remarks {
-		if strings.HasPrefix(remark, "blocked:") {
-			return true
-		}
-	}
-	return false
 }

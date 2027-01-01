@@ -292,6 +292,13 @@ var spaShellMarkers = []string{
 // for a caller that finds them in one pass with its own literals.
 func SPAShellMarkers() []string { return slices.Clone(spaShellMarkers) }
 
+// spaDocumentMarkers are what an HTML document holds at least one of.
+var spaDocumentMarkers = []string{"<html", "<!doctype html", "<div"}
+
+// SPADocumentMarkers returns the lowercase markers LooksLikeSPAShellLower wants
+// one of beside a shell marker.
+func SPADocumentMarkers() []string { return slices.Clone(spaDocumentMarkers) }
+
 // LooksLikeSPAShell reports whether body is a single-page-app HTML shell. The
 // active prober uses it to skip hosts that client-side-route every path to the
 // same shell, where path probing almost never yields a real endpoint.
@@ -308,7 +315,7 @@ func LooksLikeSPAShell(body string) bool {
 // on a body with invalid UTF-8 (any binary response) strings.ToLower falls into
 // strings.Map and copies the whole thing.
 func LooksLikeSPAShellLower(ls string) bool {
-	if !strings.Contains(ls, "<html") && !strings.Contains(ls, "<!doctype html") && !strings.Contains(ls, "<div") {
+	if !slices.ContainsFunc(spaDocumentMarkers, func(m string) bool { return strings.Contains(ls, m) }) {
 		return false // not an HTML document
 	}
 	for _, m := range spaShellMarkers {
@@ -327,6 +334,9 @@ var articleLDMarkers = []string{
 	`"@type":"newsarticle"`, `"@type": "newsarticle"`,
 	`"@type":"techarticle"`, `"@type": "techarticle"`,
 }
+
+// ArticleMarkers returns the lowercase JSON-LD markers of a published article.
+func ArticleMarkers() []string { return slices.Clone(articleLDMarkers) }
 
 // looksLikeArticlePage reports whether bodyLower (already lowercased) is a
 // published article / blog post rather than a product UI. It keys on the

@@ -40,7 +40,7 @@ func policyHosts(resp *httpmsg.HttpResponse) []string {
 	head = head[:min(len(head), cspBodyHead)]
 	// The plain search first: the expression is only worth running on a page
 	// that has the words, which few do.
-	if bytes.Contains(head, []byte("ontent-")) && bytes.Contains(bytes.ToLower(head), []byte("content-security-policy")) {
+	if bytes.Contains(head, []byte("ecurity-")) && bytes.Contains(bytes.ToLower(head), []byte("content-security-policy")) {
 		for _, tag := range metaPolicyRe.FindAll(head, 4) {
 			if m := metaContentRe.FindSubmatch(tag); m != nil {
 				out = appendPolicyHosts(out, html.UnescapeString(string(append(m[1], m[2]...))))

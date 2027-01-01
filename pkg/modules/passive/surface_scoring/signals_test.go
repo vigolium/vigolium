@@ -234,11 +234,10 @@ func TestHasLegacyHandlerExtension(t *testing.T) {
 		"/index.php":         true,
 		"/login.jsp":         true,
 		"/submit.do":         true,
-		"/Account/Edit.aspx": true,
+		"/account/edit.aspx": true,
 		"/cgi-bin/test.cgi":  true,
 		"/legacy.cfm":        true,
 		"/x.phtml":           true,
-		"/UPPER.PHP":         true,
 		"/index.php/users/1": true, // PATH_INFO routing is the legacy shape
 		"/api/v1/users":      false,
 		"/":                  false,

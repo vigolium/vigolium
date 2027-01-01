@@ -11,7 +11,7 @@ import (
 func (r *Repository) SweepPagesByScore(ctx context.Context, projectUUID, scanUUID string) ([]*HTTPRecord, error) {
 	var rows []*HTTPRecord
 	err := r.db.NewSelect().Model(&rows).
-		Column("uuid", "scheme", "hostname", "port", "status_code", "response_title", "response_norm_hash", "response_shape", "remarks", "surface_score").
+		Column("uuid", "scheme", "hostname", "port", "status_code", "response_shape", "remarks", "surface_score").
 		Where("project_uuid = ?", defaultProjectUUID(projectUUID)).
 		Where("scan_uuid = ?", scanUUID).
 		Where("source = ?", RecordSourceProbe).

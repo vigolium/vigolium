@@ -184,11 +184,10 @@ var stackTraceNeedles = []string{
 
 // proseMarkers are what a published article or a CMS page declares about itself
 // and a product's own UI does not. Such a page is never recognized by its title
-// or by product markers.
+// or by product markers. dashboardsig.ArticleMarkers are more of them.
 var proseMarkers = []string{
 	`property="og:`, `property='og:`, `name="generator"`, "name=generator", "name='generator'",
-	"wp-content/", "<article", `"@type":"article"`, `"@type":"blogposting"`, `"@type":"newsarticle"`,
-	`"@type":"techarticle"`, `"@type": "article"`, `"@type": "blogposting"`, `"@type": "techarticle"`,
+	"wp-content/", "<article",
 }
 
 // loginMarkers show that a product page is its login screen, beside a password
@@ -271,7 +270,7 @@ func buildPageIndex() *pageIndex {
 	var finish []func(words int)
 	mask := func(dst *needleset.Hits, ls ...string) {
 		ids := internAll(ls)
-		finish = append(finish, func(words int) { *dst = hitsOf(words, ids) })
+		finish = append(finish, func(words int) { *dst = needleset.NewHits(words, ids) })
 	}
 
 	x.title, x.form, x.sourceMap = intern(needleTitle), intern(needleForm), intern(needleSourceMap)
@@ -280,7 +279,7 @@ func buildPageIndex() *pageIndex {
 	mask(&x.file, fileNeedles...)
 	mask(&x.password, passwordInputMarkers...)
 	mask(&x.apiDoc, apiDocMarkers...)
-	mask(&x.prose, proseMarkers...)
+	mask(&x.prose, append(dashboardsig.ArticleMarkers(), proseMarkers...)...)
 	mask(&x.login, loginMarkers...)
 	mask(&x.listing, dirListingHints...)
 	mask(&x.bucket, bucketNeedles...)
@@ -288,7 +287,7 @@ func buildPageIndex() *pageIndex {
 	mask(&x.stack, stackTraceNeedles...)
 	mask(&x.manager, managerNeedles...)
 	mask(&x.spa, dashboardsig.SPAShellMarkers()...)
-	mask(&x.spaDocument, "<html", "<!doctype html", "<div")
+	mask(&x.spaDocument, dashboardsig.SPADocumentMarkers()...)
 
 	add := func(signal Signal, w when, groups [][]string) {
 		ids := make([][]int, len(groups))
@@ -298,7 +297,7 @@ func buildPageIndex() *pageIndex {
 		finish = append(finish, func(words int) {
 			r := compiledRule{signal: signal, when: w}
 			for _, g := range ids {
-				r.groups = append(r.groups, hitsOf(words, g))
+				r.groups = append(r.groups, needleset.NewHits(words, g))
 			}
 			// The first group gates the rule, so it gates the whole table too.
 			for _, id := range ids[0] {
@@ -361,22 +360,15 @@ func buildPageIndex() *pageIndex {
 
 	for _, r := range titleRules {
 		for _, p := range r.phrases {
+			phrase := titlePhrase{text: p, match: r.match, signal: r.signal}
 			if r.match == partIsProduct {
-				x.products = append(x.products, titlePhrase{text: p, match: r.match, signal: r.signal})
-				continue
+				x.products = append(x.products, phrase)
+			} else {
+				x.titles[p[0]] = append(x.titles[p[0]], phrase)
 			}
-			x.titles[p[0]] = append(x.titles[p[0]], titlePhrase{text: p, match: r.match, signal: r.signal})
 		}
 	}
 	return x
-}
-
-func hitsOf(words int, ids []int) needleset.Hits {
-	h := make(needleset.Hits, words)
-	for _, id := range ids {
-		h.Add(id)
-	}
-	return h
 }
 
 func coversSuccess(statuses []int) bool {
@@ -423,12 +415,7 @@ func (r *compiledRule) matches(v *pageView) bool {
 			return false
 		}
 	}
-	for _, g := range r.groups {
-		if !v.hits.Any(g) {
-			return false
-		}
-	}
-	return true
+	return v.hits.All(r.groups)
 }
 
 // recognize returns the page-kind signals of v: what the page is, as opposed to

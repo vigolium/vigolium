@@ -24,12 +24,21 @@ type Set struct {
 	// for a match with one compare. out is indexed by state-accept.
 	accept uint16
 	out    [][]uint16
-	index  map[string]int
 	words  int
 }
 
 // Hits is the set of literal numbers a scan found.
 type Hits []uint64
+
+// NewHits returns the set of the given literal numbers, for a Set of that many
+// Words.
+func NewHits(words int, ids []int) Hits {
+	h := make(Hits, words)
+	for _, id := range ids {
+		h.Add(id)
+	}
+	return h
+}
 
 // Has reports whether literal i was found.
 func (h Hits) Has(i int) bool { return h[i>>6]&(1<<(i&63)) != 0 }
@@ -44,6 +53,16 @@ func (h Hits) Any(mask Hits) bool {
 	return false
 }
 
+// All reports whether h shares a literal with every one of groups.
+func (h Hits) All(groups []Hits) bool {
+	for _, g := range groups {
+		if !h.Any(g) {
+			return false
+		}
+	}
+	return true
+}
+
 // Add marks literal i.
 func (h Hits) Add(i int) { h[i>>6] |= 1 << (i & 63) }
 
@@ -51,16 +70,17 @@ func (h Hits) Add(i int) { h[i>>6] |= 1 << (i & 63) }
 // on an empty, uppercase or repeated literal, or on more states than the table
 // can number: the literals are program constants.
 func MustCompile(literals []string) *Set {
-	s := &Set{index: make(map[string]int, len(literals)), words: (len(literals) + 63) / 64}
+	s := &Set{words: (len(literals) + 63) / 64}
+	listed := make(map[string]bool, len(literals))
 	columns := 1 // column 0 is every byte no literal uses
-	for i, l := range literals {
+	for _, l := range literals {
 		if l == "" {
 			panic("needleset: empty literal")
 		}
-		if _, dup := s.index[l]; dup {
+		if listed[l] {
 			panic(fmt.Sprintf("needleset: literal %q is listed twice", l))
 		}
-		s.index[l] = i
+		listed[l] = true
 		for _, c := range []byte(l) {
 			if c >= 'A' && c <= 'Z' {
 				panic(fmt.Sprintf("needleset: literal %q is not lowercase", l))
@@ -153,12 +173,6 @@ func boolInt(b bool) int {
 
 // Words is the length a Hits for this set must have.
 func (s *Set) Words() int { return s.words }
-
-// Index returns the number of a literal the set was compiled from.
-func (s *Set) Index(literal string) (int, bool) {
-	i, ok := s.index[literal]
-	return i, ok
-}
 
 // Scan adds every literal found in body to hits, whose length must be Words(),
 // and returns how many times literal 0 occurs: the one the caller wants counted

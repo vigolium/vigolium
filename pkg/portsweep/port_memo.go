@@ -1,6 +1,7 @@
 package portsweep
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,4 +79,27 @@ func (m *PortMemo) note(host string, addrs []string, port int, outcome dialOutco
 	}
 	f.seen++
 	f.at = time.Now()
+}
+
+// Accepts reports whether addr is known to accept a connect on port.
+func (m *PortMemo) Accepts(addr string, port int) (open, known bool) {
+	outcome, known := m.lookup(addr, nil, port)
+	return known && outcome == dialOpen, known
+}
+
+// Connect is the package's Connect, remembered. A cancelled one is not: it says
+// nothing about the port.
+func (m *PortMemo) Connect(ctx context.Context, addr string, port int, timeout time.Duration) (open bool) {
+	open, unanswered := Connect(ctx, addr, port, timeout)
+	outcome := dialClosed
+	switch {
+	case open:
+		outcome = dialOpen
+	case unanswered:
+		outcome = dialTimedOut
+	}
+	if open || ctx.Err() == nil {
+		m.note(addr, nil, port, outcome)
+	}
+	return open
 }

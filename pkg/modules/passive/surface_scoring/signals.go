@@ -699,17 +699,12 @@ func isStateChanging(method string) bool {
 // hasLegacyHandlerExtension reports whether the path names a server-executed
 // handler of an older generation.
 //
-// Path() returns the request target from the request line, which INCLUDES any
-// query string, so that is trimmed first - otherwise /x.php?next=/a.jsp would be
-// judged on the query. The second check catches PATH_INFO routing
+// lowerPath must be lowercased and hold no query string, or /x.php?next=/a.jsp
+// would be judged on the query. The second check catches PATH_INFO routing
 // (/index.php/users/1), which is itself a legacy shape worth the point.
-func hasLegacyHandlerExtension(path string) bool {
-	p := strings.ToLower(path)
-	if i := strings.IndexByte(p, '?'); i >= 0 {
-		p = p[:i]
-	}
+func hasLegacyHandlerExtension(lowerPath string) bool {
 	for i, ext := range legacyHandlerExtensions {
-		if strings.HasSuffix(p, ext) || strings.Contains(p, legacyHandlerPathInfoPrefixes[i]) {
+		if strings.HasSuffix(lowerPath, ext) || strings.Contains(lowerPath, legacyHandlerPathInfoPrefixes[i]) {
 			return true
 		}
 	}
@@ -756,8 +751,7 @@ func equalsAnyFold(s string, names []string) bool {
 }
 
 // hasAPIPath reports whether the request path names an API route. lowerPath must
-// already be lowercased. It includes any query string, which is harmless here:
-// the markers are path shapes that a query cannot plausibly fake.
+// already be lowercased and hold no query string.
 func hasAPIPath(lowerPath string) bool {
 	return containsAny(lowerPath, apiPathMarkers) || strings.HasSuffix(lowerPath, "/api")
 }

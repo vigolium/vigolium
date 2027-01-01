@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,10 +186,10 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		OnAuthWall: authWalls.Observe,
 		// A host behind a WAF that refused the request is alive, and that it
 		// refused is what a sweep wants to know about it. The record carries the
-		// remark "blocked:<reason>".
+		// remark work.BlockedRemark.
 		KeepBlocked: true,
 		OnResponse: func(item *work.WorkItem, rr *httpmsg.HttpRequestResponse) {
-			if slices.ContainsFunc(item.Remarks, func(m string) bool { return strings.HasPrefix(m, "blocked:") }) {
+			if work.IsBlocked(item.Remarks) {
 				blocked.Add(1)
 				return // a block page links no icon worth a second request
 			}
@@ -468,16 +467,23 @@ type sweepEndpoint struct {
 	https bool
 }
 
-// prefetchProbeTargets resolves DNS for every target hostname — and, under
-// --tls-probe, completes a TLS handshake against every HTTPS endpoint — before
-// the sweep sends its first request.
+func (e sweepEndpoint) key() hostPort { return hostPort{e.host, e.port} }
+
+// sweepEndpointOf is the endpoint a target names; ok is false for one without a
+// host or a usable port.
+func sweepEndpointOf(target string) (ep sweepEndpoint, ok bool) {
+	host, port, https := hostPortScheme(target)
+	n, err := strconv.Atoi(port)
+	return sweepEndpoint{host, n, https}, err == nil && host != "" && n > 0
+}
+
+// prefetchProbeTargets resolves DNS for every target hostname and, with
+// tlsProbe, completes a TLS handshake against every HTTPS endpoint. It returns
+// when all of them have an answer.
 //
-// This stage is a barrier: nothing is fetched until it finishes, so its duration
-// is the sweep's time to first result. That makes its concurrency load-bearing,
-// and it used to be a fiction — the worker pool below scales to 128, but every
-// lookup was charged against a 16-slot semaphore shared with the background
-// write-path resolver, so the stage ran at an eighth of its stated width. It now
-// charges dnsSweepSem, which is sized for exactly this caller.
+// The fingerprint phase runs it ahead of its requests. The probe phase gets the
+// same facts from probeSweep while it sends, and calls this only for origins
+// that redirects led to.
 //
 // One pass over the target list rather than a stage each, because both are
 // per-host facts keyed the same way and both feed the same serialization-time
@@ -516,12 +522,10 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 	complete := sweepFanOut(ctx, requestConcurrency, targets, func(t sweepEndpoint) {
 		attempted.Add(1)
 		obs := database.HostObservationInput{Hostname: t.host, Port: t.port}
-		obs.A, obs.AAAA, obs.CNAME = database.ResolveHostnameNow(ctx, t.host)
+		a, aaaa, cname := database.ResolveHostnameNow(ctx, t.host)
+		setDNSFacts(&obs, a, aaaa, cname)
 		if len(obs.A)+len(obs.AAAA) > 0 {
 			resolved.Add(1)
-		}
-		if edge := edgenet.OfHost(obs.A, obs.AAAA, obs.CNAME); edge.Name != "" {
-			obs.CDNName, obs.CDNType = edge.Name, edge.Kind
 		}
 		// Complete means the lookup ran to an answer, not that the answer was
 		// positive: a host that genuinely resolves to nothing is a complete
@@ -561,30 +565,43 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 		stored = len(observations)
 	}
 
-	detail := fmt.Sprintf("DNS: resolved %s of %s hostname(s)",
-		terminal.Orange(fmt.Sprintf("%d", resolved.Load())),
-		terminal.HiTeal(fmt.Sprintf("%d", len(targets))))
 	// A cut-short prefetch is stated rather than left to be inferred from a
 	// low resolved count: the records for the endpoints never reached carry no
 	// DNS at all, and "the stage ran out of budget" is a different fact about
 	// the output than "those hosts do not resolve".
+	early := ""
 	if cancelled {
-		detail += terminal.Gray(fmt.Sprintf(" (stopped early — %d of %d endpoints reached)",
-			attempted.Load(), len(targets)))
+		early = fmt.Sprintf(" (stopped early — %d of %d endpoints reached)", attempted.Load(), len(targets))
+	}
+	detail := hostFactsDetail(int(resolved.Load()), len(targets), early, tlsProbe, int(tlsOK.Load()), stored)
+	r.printPhaseDetail(detail + " in " + terminal.HiPurple(fmtDuration(time.Since(start))))
+}
+
+// setDNSFacts records a name's DNS answer and the provider it points at.
+func setDNSFacts(obs *database.HostObservationInput, a, aaaa, cname []string) {
+	obs.A, obs.AAAA, obs.CNAME = a, aaaa, cname
+	if edge := edgenet.OfHost(a, aaaa, cname); edge.Name != "" {
+		obs.CDNName, obs.CDNType = edge.Name, edge.Kind
+	}
+}
+
+// hostFactsDetail is the line that says what a stage learned about its hosts;
+// early says that it was cut short. The stored count is there because the
+// process caches hold 8192 entries, so a bigger sweep's facts survive only as
+// stored rows.
+func hostFactsDetail(resolved, looked int, early string, tlsProbe bool, tlsOK, stored int) string {
+	detail := fmt.Sprintf("DNS: resolved %s of %s hostname(s)",
+		terminal.Orange(strconv.Itoa(resolved)), terminal.HiTeal(strconv.Itoa(looked)))
+	if early != "" {
+		detail += terminal.Gray(early)
 	}
 	if tlsProbe {
-		detail += fmt.Sprintf(" | TLS: %s handshake(s) completed",
-			terminal.Orange(fmt.Sprintf("%d", tlsOK.Load())))
+		detail += fmt.Sprintf(" | TLS: %s handshake(s) completed", terminal.Orange(strconv.Itoa(tlsOK)))
 	}
-	// Stated because it is what makes the sweep's DNS/TLS output survive: the
-	// process caches these were read from hold 8192 entries, so without the
-	// stored rows a bigger sweep would emit facts for its last hosts and nothing
-	// for its first.
 	if stored > 0 {
-		detail += fmt.Sprintf(" | stored %s endpoint observation(s)",
-			terminal.Orange(fmt.Sprintf("%d", stored)))
+		detail += fmt.Sprintf(" | stored %s endpoint observation(s)", terminal.Orange(strconv.Itoa(stored)))
 	}
-	r.printPhaseDetail(detail + " in " + terminal.HiPurple(fmtDuration(time.Since(start))))
+	return detail
 }
 
 // probeSchemeConnectWorkers caps the pool of a stage whose every item is a
@@ -652,8 +669,8 @@ func sweepFanOutWorkers[T any](ctx context.Context, workers int, items []T, fn f
 	return complete
 }
 
-// resolveProbeSchemes decides, for every schemeless target, which scheme the
-// sweep contacts it over — and which are not worth contacting at all.
+// resolveProbeSchemes decides, for every schemeless target, which scheme a
+// phase contacts it over — and which are not worth contacting at all.
 //
 // A schemeless line used to mean http and nothing else, so every https-only
 // host in a target list was reported dead. See resolveSweepScheme for the
@@ -663,13 +680,10 @@ func sweepFanOutWorkers[T any](ctx context.Context, workers int, items []T, fn f
 // would be harder to trust than one that got it wrong consistently, so the
 // counts go in the phase header next to DNS.
 //
-// The resolution is PROBE-LOCAL: it produces the phase's own target list and
-// deliberately does not rewrite Options.Targets, so a probe riding along inside
-// a full scan does not re-point the scope matcher (already built) or the phases
-// after it, which keep the http guess. Hoisting it to a runner-level stage
-// ahead of scope construction would let every phase benefit and is the right
-// eventual shape; it is a larger move than this change, which is why the
-// narrower version lives here.
+// It is the fingerprint phase's stage; the probe phase settles each scheme in
+// probeSweep as it goes. Either way the result is the phase's own target list:
+// Options.Targets is not rewritten, so the scope matcher (already built) and
+// the phases after it keep the http guess.
 func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int) map[string]sweepScheme {
 	if len(r.options.TargetsSchemeAssumed) == 0 {
 		return nil
@@ -776,15 +790,10 @@ func distinctSweepEndpoints(targets []string) []sweepEndpoint {
 	out := make([]sweepEndpoint, 0, len(targets))
 	seen := make(map[sweepEndpoint]struct{}, len(targets))
 	for _, raw := range targets {
-		host, portStr, https := hostPortScheme(raw)
-		if host == "" {
+		ep, ok := sweepEndpointOf(raw)
+		if !ok {
 			continue
 		}
-		port, err := strconv.Atoi(portStr)
-		if err != nil || port <= 0 {
-			continue
-		}
-		ep := sweepEndpoint{host: host, port: port, https: https}
 		if _, dup := seen[ep]; dup {
 			continue
 		}

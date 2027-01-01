@@ -14,9 +14,11 @@ import (
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/core"
 	"github.com/vigolium/vigolium/pkg/core/egress"
+	"github.com/vigolium/vigolium/pkg/core/network"
 	"github.com/vigolium/vigolium/pkg/database"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules"
+	"github.com/vigolium/vigolium/pkg/portsweep"
 	"github.com/vigolium/vigolium/pkg/reconsig"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"github.com/vigolium/vigolium/pkg/work"
@@ -98,7 +100,7 @@ func (x *probeExtras) pairTargets(targets []string, guessed map[string]struct{})
 		if _, assumed := guessed[t]; !assumed || !ok || port != "" {
 			continue
 		}
-		https := endpointURL("https", host, 443, rest)
+		https := database.EndpointOrigin("https", host, 443) + rest
 		if !listed[strings.TrimSuffix(strings.ToLower(https), "/")] {
 			x.pair(t, https, false)
 		}
@@ -128,7 +130,7 @@ func (x *probeExtras) Observe(item *work.WorkItem, rr *httpmsg.HttpRequestRespon
 	}
 	if target := item.Request.Service(); target != nil &&
 		(final.Port() != target.Port() || !strings.EqualFold(host, target.Host())) {
-		if origin := endpointURL(final.Protocol(), host, final.Port(), ""); !x.known[origin] {
+		if origin := database.EndpointOrigin(final.Protocol(), host, final.Port()); !x.known[origin] {
 			x.known[origin] = true
 			x.landed = append(x.landed, origin)
 		}
@@ -221,11 +223,9 @@ func (r *Runner) runProbeFollowUps(ctx context.Context, round probeRound, swept 
 	noted := map[sweepEndpoint]bool{}
 	note := func(targets []string) (fresh []string) {
 		for _, t := range targets {
-			for _, ep := range distinctSweepEndpoints([]string{t}) {
-				if !noted[ep] {
-					noted[ep] = true
-					fresh = append(fresh, t)
-				}
+			if ep, ok := sweepEndpointOf(t); ok && !noted[ep] {
+				noted[ep] = true
+				fresh = append(fresh, t)
 			}
 		}
 		return fresh
@@ -270,7 +270,7 @@ func (r *Runner) runProbeRound(ctx context.Context, round probeRound, list probe
 	otherScheme := func(target string) {
 		if pair, ok := extras.takePair(target); ok {
 			sweep.Also(pair.https, func(ctx context.Context) bool {
-				return pair.open || len(r.listeningTargets(ctx, round.infra, gate(), []string{pair.https})) > 0
+				return pair.open || r.listening(ctx, round.infra, gate(), sweep.ports, pair.https)
 			})
 		}
 	}
@@ -310,54 +310,56 @@ func (r *Runner) runProbeRound(ctx context.Context, round probeRound, list probe
 	}
 	tally.targets = sweep.requested()
 	tally.answered = executor.Responded()
-	tally.attempted += processed + int64(sweep.skipped)
+	tally.attempted += processed + int64(sweep.skipped())
 	tally.total += sweep.also
 	tally.dead = append(tally.dead[:len(tally.dead):len(tally.dead)], sweep.dead...)
 	return tally, nil
 }
 
-// listeningTargets keeps the targets whose port accepts a connect, under the
-// bounds connectPorts keeps.
-func (r *Runner) listeningTargets(ctx context.Context, infra *phaseInfra, gate *egress.Gate, targets []string) []string {
-	at := make([]addrPort, len(targets))
-	var ask []addrPort
-	seen := map[addrPort]bool{}
-	for i, t := range targets {
-		host, port, _ := hostPortScheme(t)
-		n, _ := strconv.Atoi(port)
-		addr := probeAddr(ctx, infra.scopeMatcher, host)
-		if addr == "" || !infra.scopeMatcher.PortInScope(n) {
-			continue
-		}
-		at[i] = addrPort{addr, n}
-		if !seen[at[i]] {
-			seen[at[i]] = true
-			ask = append(ask, at[i])
-		}
+// listening reports whether target's port accepts a connect, under the bounds
+// connectPorts keeps. ports is asked first, and again once it is this connect's
+// turn: many names share an address, and the first of them settle it.
+func (r *Runner) listening(ctx context.Context, infra *phaseInfra, gate *egress.Gate, ports *portsweep.PortMemo, target string) bool {
+	ep, ok := sweepEndpointOf(target)
+	if !ok || !infra.scopeMatcher.PortInScope(ep.port) {
+		return false
 	}
-	open, _, _ := connectPorts(ctx, gate, ask)
-	var out []string
-	for i, t := range targets {
-		if open[at[i]] {
-			out = append(out, t)
-		}
+	addr, _ := probeAddr(ctx, infra.scopeMatcher, ep.host)
+	if addr == "" {
+		return false
 	}
-	return out
+	if open, known := ports.Accepts(addr, ep.port); known {
+		return open
+	}
+	release, err := gate.AcquireHost(ctx, addr, ep.port, egress.LaneNormal)
+	if err != nil {
+		return false
+	}
+	defer release(egress.Outcome{Neutral: true})
+	slot, err := network.SweepConnects.Acquire(ctx, 1)
+	if err != nil {
+		return false
+	}
+	defer slot.Release()
+	if open, known := ports.Accepts(addr, ep.port); known {
+		return open
+	}
+	return ports.Connect(ctx, addr, ep.port, probePortConnectTimeout)
 }
 
-// probeAddr is the address a connect to host goes to, or "" when it has none
-// that scope admits.
-func probeAddr(ctx context.Context, scope *config.ScopeMatcher, host string) string {
+// probeAddr is the address a connect to host goes to: "" when it has none
+// (resolved is false) or when scope refuses it.
+func probeAddr(ctx context.Context, scope *config.ScopeMatcher, host string) (addr string, resolved bool) {
 	a, aaaa, _ := sweepLookup(ctx, host)
 	for _, list := range [][]string{a, aaaa} {
 		if len(list) > 0 {
 			if scopeAdmitsAddr(scope, host, list[0]) {
-				return list[0]
+				return list[0], true
 			}
-			return ""
+			return "", true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // scopeAdmitsAddr applies the send-time address rules (private and metadata
@@ -457,20 +459,20 @@ func (r *Runner) resolveNames(ctx context.Context, infra *phaseInfra, names []st
 		idx[i] = i
 	}
 	sweepFanOut(ctx, probeSchemeConnectWorkers, idx, func(i int) {
-		addrs[i] = probeAddr(ctx, infra.scopeMatcher, names[i])
+		addrs[i], _ = probeAddr(ctx, infra.scopeMatcher, names[i])
 	})
 	gate := r.probeConnectGate(infra)
-	open := map[addrPort]bool{}
+	open := map[hostPort]bool{}
 	for _, port := range []int{443, 80} {
 		if !infra.scopeMatcher.PortInScope(port) {
 			continue
 		}
-		var ask []addrPort
+		var ask []hostPort
 		seen := map[string]bool{}
 		for _, a := range addrs {
-			if a != "" && !seen[a] && !open[addrPort{a, 443}] {
+			if a != "" && !seen[a] && !open[hostPort{a, 443}] {
 				seen[a] = true
-				ask = append(ask, addrPort{a, port})
+				ask = append(ask, hostPort{a, port})
 			}
 		}
 		found, _, _ := connectPorts(ctx, gate, ask)
@@ -482,9 +484,9 @@ func (r *Runner) resolveNames(ctx context.Context, infra *phaseInfra, names []st
 	for i, name := range names {
 		switch {
 		case addrs[i] == "":
-		case open[addrPort{addrs[i], 443}]:
+		case open[hostPort{addrs[i], 443}]:
 			out = append(out, "https://"+name)
-		case open[addrPort{addrs[i], 80}]:
+		case open[hostPort{addrs[i], 80}]:
 			out = append(out, "http://"+name)
 		}
 	}

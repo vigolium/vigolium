@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,8 +130,7 @@ func TestAdmitNames(t *testing.T) {
 
 func TestTopOrigins(t *testing.T) {
 	page := func(host string, status int, title string, remarks ...string) *database.HTTPRecord {
-		return &database.HTTPRecord{Scheme: "https", Hostname: host, Port: 443, StatusCode: status, ResponseTitle: title,
-			ResponseNormHash: title, Remarks: remarks}
+		return &database.HTTPRecord{Scheme: "https", Hostname: host, Port: 443, StatusCode: status, ResponseShape: title, Remarks: remarks}
 	}
 	pages := []*database.HTTPRecord{
 		page("waf.test", 403, "Denied", "blocked:cloudflare"),
@@ -224,7 +224,7 @@ func TestExpandProbePortsScope(t *testing.T) {
 func TestConnectPorts(t *testing.T) {
 	hosts := []*portHost{{name: "a", addr: "127.0.0.1"}, {name: "b", addr: "127.0.0.1"}, {name: "c", addr: "127.0.0.2"}, {name: "gone"}}
 	ask := portConnects(hosts, []portsweep.PortSpec{{Port: 1}, {Port: 2}})
-	if want := []addrPort{{"127.0.0.1", 1}, {"127.0.0.2", 1}, {"127.0.0.1", 2}, {"127.0.0.2", 2}}; !slices.Equal(ask, want) {
+	if want := []hostPort{{"127.0.0.1", 1}, {"127.0.0.2", 1}, {"127.0.0.1", 2}, {"127.0.0.2", 2}}; !slices.Equal(ask, want) {
 		t.Errorf("ask = %v, want %v", ask, want)
 	}
 	gate := egress.New(egress.Config{}).WithBudget(egress.NewBudget(3, 0))
@@ -263,18 +263,43 @@ func TestProbeOnlyDefaultsBothSchemes(t *testing.T) {
 	}
 }
 
-func TestEndpointURL(t *testing.T) {
-	for want, got := range map[string]string{
-		"http://a/x":            endpointURL("http", "a", 80, "/x"),
-		"https://a":             endpointURL("https", "a", 443, ""),
-		"https://a:80":          endpointURL("https", "a", 80, ""),
-		"http://[::1]:8080":     endpointURL("http", "::1", 8080, ""),
-		"https://[2001:db8::1]": endpointURL("https", "2001:db8::1", 443, ""),
-	} {
-		if got != want {
-			t.Errorf("got %s, want %s", got, want)
+// TestListeningSharedAddress: names on one address settle its port once.
+func TestListeningSharedAddress(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var accepted atomic.Int64
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			_ = c.Close()
+		}
+	}()
+	old := sweepLookup
+	sweepLookup = func(context.Context, string) (a, aaaa, cname []string) { return []string{"127.0.0.1"}, nil, nil }
+	defer func() { sweepLookup = old }()
+
+	r, infra := portTestRunner("", []string{"http://a.test", "http://b.test", "http://c.test"}, nil)
+	ports := portsweep.NewPortMemo()
+	gate := r.probeConnectGate(infra)
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	for _, name := range []string{"a", "b", "c"} {
+		if !r.listening(t.Context(), infra, gate, ports, "https://"+name+".test:"+port) {
+			t.Errorf("%s.test: port reported closed", name)
 		}
 	}
+	if n := accepted.Load(); n != 1 {
+		t.Errorf("%d connects for one address and port, want 1", n)
+	}
+}
+
+func TestPairKey(t *testing.T) {
 	if !strings.HasPrefix(pairKey("http://A:80"), "a ") || pairKey("http://a:81") != "" || pairKey("https://a") != "" {
 		t.Error("pairKey")
 	}

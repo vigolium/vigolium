@@ -27,13 +27,17 @@ const maxHeaderName = 48
 
 type consoleProduct struct {
 	names  []string // lowercase spellings a title uses
-	groups [][]int
-	strong []int // markers that are proof on their own page
+	groups []needleset.Hits
+	strong needleset.Hits // markers that are proof on their own page
+
+	// The same as literal numbers, until Seal knows the width of a Hits.
+	groupIDs  [][]int
+	strongIDs []int
 }
 
 // NewConsoleMatcher compiles the catalog. intern maps a lowercase marker to the
-// number the caller's needleset gives it; words is that set's Words(), known
-// only once every literal is interned, so the mask is sized lazily by Seal.
+// number the caller's needleset gives it. Seal finishes the matcher once every
+// literal is interned.
 func NewConsoleMatcher(intern func(marker string) int) *ConsoleMatcher {
 	m := &ConsoleMatcher{}
 	for i := range Catalog {
@@ -53,25 +57,29 @@ func NewConsoleMatcher(intern func(marker string) int) *ConsoleMatcher {
 				id := intern(marker)
 				ids = append(ids, id)
 				if isStrongMarker(p, marker) {
-					cp.strong = append(cp.strong, id)
+					cp.strongIDs = append(cp.strongIDs, id)
 				}
 			}
-			cp.groups = append(cp.groups, ids)
+			cp.groupIDs = append(cp.groupIDs, ids)
 		}
 		m.products = append(m.products, cp)
 	}
 	return m
 }
 
-// Seal sizes the matcher for the finished needleset.
+// Seal builds the masks; words is the finished needleset's Words().
 func (m *ConsoleMatcher) Seal(words int) {
 	m.markers = make(needleset.Hits, words)
-	for _, p := range m.products {
-		for _, g := range p.groups {
-			for _, id := range g {
+	for i := range m.products {
+		p := &m.products[i]
+		for _, ids := range p.groupIDs {
+			p.groups = append(p.groups, needleset.NewHits(words, ids))
+			for _, id := range ids {
 				m.markers.Add(id)
 			}
 		}
+		p.strong = needleset.NewHits(words, p.strongIDs)
+		p.groupIDs, p.strongIDs = nil, nil
 	}
 }
 
@@ -109,32 +117,14 @@ func (m *ConsoleMatcher) MatchBody(pg ConsolePage) bool {
 	}
 	for i := range m.products {
 		p := &m.products[i]
-		if !allGroups(pg.Hits, p.groups) {
+		if !pg.Hits.All(p.groups) {
 			continue
 		}
-		if pg.Banner || anyOf(pg.Hits, p.strong) || TitleIsProduct(pg.Title, p.names) {
+		if pg.Banner || pg.Hits.Any(p.strong) || TitleIsProduct(pg.Title, p.names) {
 			return true
 		}
 	}
 	return false
-}
-
-func anyOf(h needleset.Hits, ids []int) bool {
-	for _, id := range ids {
-		if h.Has(id) {
-			return true
-		}
-	}
-	return false
-}
-
-func allGroups(h needleset.Hits, groups [][]int) bool {
-	for _, g := range groups {
-		if !anyOf(h, g) {
-			return false
-		}
-	}
-	return true
 }
 
 // isStrongMarker reports whether marker is one that only the product's own
