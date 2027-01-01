@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef } from "react";
 import { ChevronDown, RotateCcw } from "lucide-react";
-import { Collapse, Pop, RollingNumber } from "../motion";
+import { Collapse, Pop, RollingNumber, useDismiss } from "../motion";
 
 export interface ColumnOption {
   field: string;
@@ -18,18 +18,7 @@ export default function ColumnChooser({ allColumns, visible, onChange, defaults 
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  const handleOutsideClick = useCallback((e: MouseEvent) => {
-    if (ref.current && !ref.current.contains(e.target as Node)) {
-      setOpen(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (open) {
-      document.addEventListener("mousedown", handleOutsideClick);
-      return () => document.removeEventListener("mousedown", handleOutsideClick);
-    }
-  }, [open, handleOutsideClick]);
+  useDismiss(ref, open, () => setOpen(false));
 
   const toggle = (field: string) => {
     const next = new Set(visible);
@@ -52,7 +41,7 @@ export default function ColumnChooser({ allColumns, visible, onChange, defaults 
         className="flex items-center gap-2 bg-cream border border-warm-border text-charcoal text-sm font-sans px-3 py-2 rounded-md hover:border-terracotta/40 transition-colors min-w-[120px] text-left"
       >
         <span className="flex-1 truncate">Columns (<RollingNumber value={visible.size} />)</span>
-        <ChevronDown size={14} className={`text-text-muted shrink-0 v-caret`} />
+        <ChevronDown size={14} className="text-text-muted shrink-0 v-caret" />
       </button>
       <Pop open={open} origin="top right" className="absolute right-0 z-50 mt-1 w-56 bg-cream border border-warm-border rounded-md shadow-lg overflow-hidden">
           <Collapse open={!isDefault}>

@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import {
   apiGet, apiPost, apiPut, apiPatch, apiDelete, apiUpload, getProjectUUID, setDemoMode, assertNotDemo, withDemoKey, apiGetJSONOrText } from './client';
 import { isStaticBuild } from '@/lib/buildMode';
-import { removeRow, patchRow } from '@/lib/optimistic';
+import { patchRow, primaryKeyValue, removeRow } from '@/lib/optimistic';
 import { isTerminalAgentStatus } from './types';
 import type {
   Project,
@@ -73,20 +73,22 @@ function projectKey(...parts: unknown[]): unknown[] {
 function useOptimisticDelete<TVars, TResult>(opts: {
   name: string;
   request: (vars: TVars) => Promise<TResult>;
-  list: () => unknown[];
+  /** Narrows the lists under `name` that can hold the row. */
+  scope?: (vars: TVars) => unknown[];
   matches: (vars: TVars) => (row: Record<string, unknown>) => boolean;
-  invalidate: () => unknown[][];
+  /** Other queries that count or summarise these rows. */
+  also?: () => unknown[][];
 }) {
   const qc = useQueryClient();
   const mutationKey = ['delete', opts.name];
   return useMutation({
     mutationKey,
     mutationFn: opts.request,
-    onMutate: (vars: TVars) => removeRow(qc, opts.list(), opts.matches(vars)),
+    onMutate: (vars: TVars) => removeRow(qc, projectKey(opts.name, ...(opts.scope?.(vars) ?? [])), opts.matches(vars)),
     onError: (_err, _vars, undo) => undo?.(),
     onSettled: () => {
       if (qc.isMutating({ mutationKey }) > 1) return;
-      for (const queryKey of opts.invalidate()) qc.invalidateQueries({ queryKey });
+      for (const queryKey of [projectKey(opts.name), ...(opts.also?.() ?? [])]) qc.invalidateQueries({ queryKey });
     },
   });
 }
@@ -294,9 +296,8 @@ export function useDeleteOASTInteraction() {
   return useOptimisticDelete({
     name: 'oast-interactions',
     request: (id: number) => apiDelete<DeleteOASTInteractionResponse>(`/api/oast-interactions/${id}`),
-    list: () => projectKey('oast-interactions'),
     matches: (id) => (row) => row.id === id,
-    invalidate: () => [projectKey('oast-interactions'), projectKey('stats')],
+    also: () => [projectKey('stats')],
   });
 }
 
@@ -304,9 +305,8 @@ export function useDeleteFinding() {
   return useOptimisticDelete({
     name: 'findings',
     request: (id: number) => apiDelete<DeleteFindingResponse>(`/api/findings/${id}`),
-    list: () => projectKey('findings'),
     matches: (id) => (row) => row.id === id,
-    invalidate: () => [projectKey('findings'), projectKey('stats')],
+    also: () => [projectKey('stats')],
   });
 }
 
@@ -336,9 +336,8 @@ export function useDeleteHttpRecord() {
   return useOptimisticDelete({
     name: 'http-records',
     request: (uuid: string) => apiDelete<DeleteHttpRecordResponse>(`/api/http-records/${uuid}`),
-    list: () => projectKey('http-records'),
     matches: (uuid) => (row) => row.uuid === uuid,
-    invalidate: () => [projectKey('http-records'), projectKey('stats')],
+    also: () => [projectKey('stats')],
   });
 }
 
@@ -414,9 +413,8 @@ export function useDeleteScan() {
   return useOptimisticDelete({
     name: 'scans',
     request: (uuid: string) => apiDelete<DeleteScanResponse>(`/api/scans/${uuid}`),
-    list: () => projectKey('scans'),
     matches: (uuid) => (row) => row.uuid === uuid,
-    invalidate: () => [projectKey('scans'), projectKey('scan-status'), projectKey('stats')],
+    also: () => [projectKey('scan-status'), projectKey('stats')],
   });
 }
 
@@ -673,11 +671,11 @@ export function useDbUpdateRecord() {
 export function useDbDeleteRecord() {
   return useOptimisticDelete({
     name: 'db-records',
-    request: ({ table, id }: { table: string; id: string; matches: (row: Record<string, unknown>) => boolean }) =>
+    request: ({ table, id }: { table: string; id: string; primaryKey: string[] }) =>
       apiDelete<DbMutationResponse>(`/api/db/tables/${table}/records/${id}`),
-    list: () => projectKey('db-records'),
-    matches: (vars) => vars.matches,
-    invalidate: () => [projectKey('db-records'), ['db-tables']],
+    scope: ({ table }) => [table],
+    matches: ({ id, primaryKey }) => (row) => primaryKeyValue(row, primaryKey) === id,
+    also: () => [['db-tables']],
   });
 }
 

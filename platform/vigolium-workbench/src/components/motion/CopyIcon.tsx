@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import { Copy, type LucideIcon } from 'lucide-react';
 
 /** A check mark whose stroke draws itself. */
@@ -26,5 +29,22 @@ export function CopyIcon({ copied, icon: Icon = Copy, className = 'w-3 h-3' }: {
       <Icon />
       <span className="v-icon-swap-next">{copied && <CheckDraw className="w-full h-full" />}</span>
     </span>
+  );
+}
+
+/** Small text button that copies `text` and says so for a moment. */
+export function CopyButton({ text, label = 'copy', icon, className }: {
+  text: string | (() => string); label?: string; icon?: LucideIcon; className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard.writeText(typeof text === 'function' ? text() : text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <button onClick={copy} className={className}>
+      <CopyIcon copied={copied} icon={icon} className="w-2.5 h-2.5 mr-0.5" />{copied ? 'copied!' : label}
+    </button>
   );
 }

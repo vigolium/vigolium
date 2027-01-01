@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { Columns } from 'lucide-react';
-import { Pop } from '@/components/motion';
+import { Pop, useDismiss } from '@/components/motion';
 
 interface ColumnOption {
   field: string;
@@ -19,25 +19,7 @@ export default function ColumnChooser({ columns, hiddenColumns, onChange }: Colu
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('mousedown', handler);
-      document.removeEventListener('keydown', onKey, true);
-    };
-  }, [open]);
+  useDismiss(ref, open, () => setOpen(false));
 
   const hasHidden = hiddenColumns.size > 0;
 

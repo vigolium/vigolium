@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 export const HOLD_MS = 2000;
 
@@ -8,7 +8,6 @@ interface HoldButtonProps {
   onHold: () => void;
   disabled?: boolean;
   className?: string;
-  style?: CSSProperties;
   title?: string;
   children: ReactNode;
 }
@@ -18,7 +17,7 @@ interface HoldButtonProps {
  * early drains the fill. Assistive tech sends bare clicks that cannot be held,
  * so those ask for a second click instead.
  */
-export function HoldButton({ onHold, disabled, className = '', style, title = 'Hold for 2 seconds', children }: HoldButtonProps) {
+export function HoldButton({ onHold, disabled, className = '', title = `Hold for ${HOLD_MS / 1000} seconds`, children }: HoldButtonProps) {
   const [holding, setHolding] = useState(false);
   const [hint, setHint] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -52,7 +51,7 @@ export function HoldButton({ onHold, disabled, className = '', style, title = 'H
       disabled={disabled}
       title={title}
       className={`v-hold ${className}`}
-      style={style}
+      style={{ ['--hold-ms' as string]: `${HOLD_MS}ms` }}
       data-holding={holding || undefined}
       onPointerDown={(e) => { if (e.button === 0) start(); }}
       onPointerUp={stop}

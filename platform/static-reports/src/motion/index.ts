@@ -1,5 +1,5 @@
 export { prefersReducedMotion } from './env';
-export { Pop, Collapse, usePresence } from './Pop';
+export { Pop, Collapse, useDismiss, usePresence } from './Pop';
 export { TabGroup } from './TabGroup';
 export { CopyIcon } from './CopyIcon';
 export { RollingNumber, Pulse } from './Text';

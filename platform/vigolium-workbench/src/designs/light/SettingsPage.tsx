@@ -10,7 +10,7 @@ import 'prismjs/components/prism-bash';
 import 'prismjs/components/prism-javascript';
 import 'prismjs/components/prism-json';
 import 'prismjs/components/prism-yaml';
-import { Info, Search, Settings, Palette, FolderKanban, Plus, Trash2, Check, User, Users, Mail, Monitor, Copy } from 'lucide-react';
+import { Info, Search, Settings, Palette, FolderKanban, Plus, Trash2, Check, User, Users, Mail, Monitor } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import { COLOR_SCHEMES, type ColorScheme } from '@/lib/colorSchemes';
 import { isStaticBuild } from '@/lib/buildMode';
@@ -371,14 +371,15 @@ export default function SettingsPage({ initialTab }: { initialTab?: string }) {
                   <div key={prefix}>
                     <button
                       onClick={() => toggleSection(prefix)}
+                      aria-expanded={!collapsed}
                       className="w-full px-3 py-1 text-[10px] font-bold uppercase border-b flex items-center gap-1 transition-colors"
                       style={{ backgroundColor: 'var(--v-surface)', color: 'var(--v-accent)', borderColor: 'var(--v-border)' }}
                     >
-                      <span className={`inline-block transition-transform ${collapsed ? '-rotate-90' : ''}`}>{'\u25be'}</span> [{prefix}]
+                      <span className="v-caret-side">{'\u25be'}</span> [{prefix}]
                       <span className="ml-auto font-normal" style={{ color: 'var(--v-text-muted)' }}>{items.length}</span>
                     </button>
                     <Collapse open={!collapsed} className="divide-y">
-                      {items.map((entry) => (
+                      {() => items.map((entry) => (
                         <div key={entry.key} className="px-3 py-1 transition-colors text-xs flex items-center justify-between gap-2" style={{ borderColor: 'var(--v-surface)' }}>
                           <span className="shrink-0 w-[280px] truncate" style={{ color: 'var(--v-text-muted)' }}>{entry.key}</span>
                           {editingKey === entry.key ? (

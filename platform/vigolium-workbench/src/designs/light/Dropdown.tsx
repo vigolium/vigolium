@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { Pop } from '@/components/motion';
+import { useState, useRef } from 'react';
+import { Pop, useDismiss } from '@/components/motion';
 
 interface DropdownProps {
   value: string;
@@ -14,25 +14,7 @@ export default function Dropdown({ value, options, onChange, icon }: DropdownPro
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('mousedown', handler);
-      document.removeEventListener('keydown', onKey, true);
-    };
-  }, [open]);
+  useDismiss(ref, open, () => setOpen(false));
 
   const activeLabel = options.find((o) => o.value === value)?.label || value;
   const isDefault = value === '' || value === options[0]?.value;

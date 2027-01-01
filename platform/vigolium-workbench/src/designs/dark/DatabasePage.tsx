@@ -5,8 +5,9 @@ import { Database, Search, RefreshCw, Trash2, Pencil, ChevronLeft, ChevronRight,
 import { useDbTables, useDbColumns, useDbRecords, useDbRecord, useDbUpdateRecord, useDbDeleteRecord, useDbCreateRecord } from '@/api/hooks';
 import type { DbRecordsQueryParams } from '@/api/types';
 import { useToast } from '@/contexts/ToastContext';
+import { primaryKeyValue } from '@/lib/optimistic';
 import PageShell from './PageShell';
-import { CopyIcon, Pop, RowList, StagedModal, TabGroup } from '@/components/motion';
+import { CopyIcon, Pop, RowList, StagedModal, TabGroup, useDismiss } from '@/components/motion';
 
 const PAGE_SIZES = [25, 50, 100, 250, 500];
 
@@ -59,23 +60,7 @@ function PageSizeDropdown({ value, onChange }: { value: number; onChange: (v: nu
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('mousedown', handler);
-      document.removeEventListener('keydown', onKey, true);
-    };
-  }, [open]);
+  useDismiss(ref, open, () => setOpen(false));
 
   return (
     <div ref={ref} className="relative">
@@ -224,14 +209,7 @@ export default function DatabasePage() {
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(new Set());
   const [showColumnChooser, setShowColumnChooser] = useState(false);
   const columnsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!showColumnChooser) return;
-    const handler = (e: MouseEvent) => {
-      if (!columnsRef.current?.contains(e.target as Node)) setShowColumnChooser(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [showColumnChooser]);
+  useDismiss(columnsRef, showColumnChooser, () => setShowColumnChooser(false));
 
   // Query params
   const [limit, setLimit] = useState(100);
@@ -275,13 +253,7 @@ export default function DatabasePage() {
   // Detail panel
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
 
-  const getPrimaryKeyValue = useCallback((record: Record<string, unknown>): string => {
-    if (primaryKey.length === 1) return String(record[primaryKey[0]] ?? '');
-    for (const col of ['id', 'uuid', 'name']) {
-      if (record[col] !== undefined) return String(record[col]);
-    }
-    return '';
-  }, [primaryKey]);
+  const getPrimaryKeyValue = useCallback((record: Record<string, unknown>) => primaryKeyValue(record, primaryKey), [primaryKey]);
 
   const selectTable = (table: string) => {
     setSelectedTable(table);
@@ -344,7 +316,7 @@ export default function DatabasePage() {
     if (!selectedTable) return;
     setDeleteConfirm(null);
     if (selectedRecordId === id) setSelectedRecordId(null);
-    deleteRecord.mutate({ table: selectedTable, id, matches: (row) => getPrimaryKeyValue(row) === id }, {
+    deleteRecord.mutate({ table: selectedTable, id, primaryKey }, {
       onSuccess: () => toast('record deleted', 'success'),
       onError: (e) => toast(`error: ${e.message}`, 'error'),
     });

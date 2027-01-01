@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 
 /** Keeps something mounted for `ms` after it closes so it can animate out. */
 export function usePresence(open: boolean, ms = 120): { mounted: boolean; closing: boolean } {
@@ -16,6 +16,29 @@ export function usePresence(open: boolean, ms = 120): { mounted: boolean; closin
     return () => clearTimeout(t);
   }, [lingering, ms]);
   return { mounted: open || lingering, closing: !open && lingering };
+}
+
+/** Closes an open menu on a press outside `ref` or on Escape, before the page sees that Escape. */
+export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, onDismiss: () => void) {
+  const dismiss = useRef(onDismiss);
+  useEffect(() => { dismiss.current = onDismiss; });
+  useEffect(() => {
+    if (!open) return;
+    const press = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) dismiss.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      dismiss.current();
+    };
+    document.addEventListener('mousedown', press);
+    document.addEventListener('keydown', key, true);
+    return () => {
+      document.removeEventListener('mousedown', press);
+      document.removeEventListener('keydown', key, true);
+    };
+  }, [open, ref]);
 }
 
 interface PopProps {
@@ -43,8 +66,13 @@ export function Pop({ open, origin = 'top left', className = '', style, children
   );
 }
 
-/** Opens and closes by animating height; contents unmount once closed. */
-export function Collapse({ open, className = '', children }: { open: boolean; className?: string; children: ReactNode }) {
+/**
+ * Opens and closes by animating height; contents unmount once closed. Pass a
+ * function in long lists so closed sections build nothing.
+ */
+export function Collapse({ open, className = '', children }: {
+  open: boolean; className?: string; children: ReactNode | (() => ReactNode);
+}) {
   const { mounted, closing } = usePresence(open, 180);
   // Sections that start open are just there; only a toggle animates.
   const [startedOpen, setStartedOpen] = useState(open);
@@ -52,7 +80,7 @@ export function Collapse({ open, className = '', children }: { open: boolean; cl
   if (!mounted) return null;
   return (
     <div className="v-collapse" data-still={startedOpen || undefined} data-closing={closing || undefined} inert={closing}>
-      <div className={className}>{children}</div>
+      <div className={className}>{typeof children === 'function' ? children() : children}</div>
     </div>
   );
 }

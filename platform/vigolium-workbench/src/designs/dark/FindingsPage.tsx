@@ -80,14 +80,15 @@ function GroupedByHostView({
         <div key={host}>
           <button
             onClick={() => toggle(host)}
+            aria-expanded={!collapsed.has(host)}
             className="w-full flex items-center gap-1.5 px-3 py-1.5 border-b border-[#2e2b26] hover:bg-[#272520] text-left"
           >
-            <ChevronDown className={`w-3 h-3 text-[#918175] shrink-0 transition-transform ${collapsed.has(host) ? '-rotate-90' : ''}`} />
+            <ChevronDown className="v-caret-side w-3 h-3 text-[#918175] shrink-0" />
             <span className="text-[#68a8e4] text-xs font-bold truncate">{host}</span>
             <span className="text-[#918175] text-xs ml-auto shrink-0">{items.length}</span>
           </button>
           <Collapse open={!collapsed.has(host)}>
-              {items.map((f) => (
+              {() => items.map((f) => (
                 <button
                   key={f.id}
                   onClick={() => onSelectFinding(f.id)}

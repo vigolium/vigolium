@@ -1,17 +1,13 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { prefersReducedMotion } from './env';
 
 /**
  * Rolls each digit from its old value to its new one, then goes back to plain
  * text so the number stays selectable and readable by assistive tech.
  */
-export function RollingNumber({ value, className = '', fromZero = false }: {
-  value: string | number; className?: string;
-  /** Also roll up from zero the first time it appears. */
-  fromZero?: boolean;
-}) {
+export function RollingNumber({ value, className = '' }: { value: string | number; className?: string }) {
   const text = String(value);
-  const [shown, setShown] = useState(fromZero ? text.replace(/\d/g, '0') : text);
+  const [shown, setShown] = useState(text);
 
   useEffect(() => {
     if (shown === text) return;
@@ -52,12 +48,12 @@ export function RollingNumber({ value, className = '', fromZero = false }: {
 }
 
 /** Plays one pulse and ring each time `value` changes after the first render. */
-export function Pulse({ value, className = '', children, style }: {
-  value: string | number; className?: string; children: ReactNode; style?: CSSProperties;
+export function Pulse({ value, className = '', children }: {
+  value: string | number; className?: string; children: ReactNode;
 }) {
   const [seen, setSeen] = useState({ value, n: 0 });
   if (seen.value !== value) setSeen({ value, n: seen.n + 1 });
   return (
-    <span key={seen.n} className={`${seen.n > 0 ? 'v-pulse' : ''} ${className}`} style={style}>{children}</span>
+    <span key={seen.n} className={`${seen.n > 0 ? 'v-pulse' : ''} ${className}`}>{children}</span>
   );
 }

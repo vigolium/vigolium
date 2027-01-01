@@ -3,6 +3,13 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 type Row = Record<string, unknown>;
 type Page = Row & { total?: number };
 
+/** The id the database API uses for a row: its primary key, or the usual columns when that is composite. */
+export function primaryKeyValue(row: Row, primaryKey: string[]): string {
+  const columns = primaryKey.length === 1 ? primaryKey : ['id', 'uuid', 'name'];
+  const column = columns.find((c) => row[c] !== undefined);
+  return column ? String(row[column] ?? '') : '';
+}
+
 /** Rows live in a bare array, or under `data` / `records` on a page body. */
 function rowsOf(cached: unknown): { field: 'data' | 'records' | null; rows: Row[] } | null {
   if (Array.isArray(cached)) return { field: null, rows: cached };
@@ -64,7 +71,7 @@ export async function patchRow(
   };
   const old: { key: QueryKey; values: Row }[] = [];
   for (const [key, cached] of qc.getQueriesData({ queryKey: prefix })) {
-    const row = rowsOf(cached)?.rows.find(matches) ?? (cached && !rowsOf(cached) && matches(cached as Row) ? cached as Row : undefined);
+    const row = (rowsOf(cached)?.rows ?? (cached ? [cached as Row] : [])).find(matches);
     if (!row) continue;
     old.push({ key, values: Object.fromEntries(Object.keys(patch).map((k) => [k, row[k]])) });
     swap(key, (r) => ({ ...r, ...patch }));

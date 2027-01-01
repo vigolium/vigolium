@@ -205,6 +205,7 @@ export default function ModulesPage() {
                     </div>
                   </div>
                   <Collapse open={expanded === mod.id} className="px-3 pb-3 pl-12 text-xs space-y-2">
+                    {() => (<>
                       {/* Metadata row */}
                       <div className="flex items-center gap-4 text-[#918175]">
                         <span>type: <span className="text-[#baa67f]">{mod.type}</span></span>
@@ -238,6 +239,7 @@ export default function ModulesPage() {
                           <ReactMarkdown>{mod.description}</ReactMarkdown>
                         </div>
                       )}
+                    </>)}
                   </Collapse>
                 </div>
               ))}

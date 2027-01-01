@@ -7,7 +7,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       style={{
         backgroundColor: 'var(--v-bg, #f6edda)',
         color: 'var(--v-text, #005661)',
-        fontFamily: '"IBM Plex Mono", "JetBrains Mono", monospace',
+        fontFamily: 'var(--v-font)',
       }}
     >
       {children}

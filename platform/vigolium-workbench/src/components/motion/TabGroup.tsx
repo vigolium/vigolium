@@ -43,7 +43,7 @@ export function TabGroup({ memoryKey, className = '', children, ...rest }: TabGr
     const r = el.getBoundingClientRect();
     const o = root.current.getBoundingClientRect();
     const to: Box = {
-      id: el.dataset.tab ?? el.textContent ?? '',
+      id: el.textContent ?? '',
       x: r.left - o.left - root.current.clientLeft + root.current.scrollLeft,
       y: r.top - o.top - root.current.clientTop + root.current.scrollTop,
       w: r.width,

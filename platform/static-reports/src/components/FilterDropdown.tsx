@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef } from "react";
 import { ChevronDown } from "lucide-react";
-import { Pop } from "../motion";
+import { Pop, useDismiss } from "../motion";
 
 interface Option {
   value: string;
@@ -19,18 +19,7 @@ export default function FilterDropdown({ value, onChange, options, placeholder, 
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  const handleOutsideClick = useCallback((e: MouseEvent) => {
-    if (ref.current && !ref.current.contains(e.target as Node)) {
-      setOpen(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (open) {
-      document.addEventListener("mousedown", handleOutsideClick);
-      return () => document.removeEventListener("mousedown", handleOutsideClick);
-    }
-  }, [open, handleOutsideClick]);
+  useDismiss(ref, open, () => setOpen(false));
 
   const selectedLabel = options.find((o) => o.value === value)?.label ?? placeholder ?? value;
   const isDefault = value === "all" || value === options[0]?.value;
@@ -51,7 +40,7 @@ export default function FilterDropdown({ value, onChange, options, placeholder, 
         ) : (
           <span className="flex-1 truncate">{selectedLabel}</span>
         )}
-        <ChevronDown size={12} className={`text-text-muted shrink-0 v-caret`} />
+        <ChevronDown size={12} className="text-text-muted shrink-0 v-caret" />
       </button>
       <Pop open={open} className="absolute z-50 mt-1 w-full min-w-[160px] bg-cream border border-warm-border rounded-md shadow-lg overflow-hidden">
           {options.map((opt) => (

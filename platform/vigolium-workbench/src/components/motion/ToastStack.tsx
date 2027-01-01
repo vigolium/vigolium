@@ -28,8 +28,7 @@ export function ToastStack() {
   const leave = () => { setOpen(false); release(); };
   const expanded = open && toasts.length > 0;
   const offsets: number[] = [];
-  newestFirst.reduce((sum, t) => { offsets.push(sum); return sum + (heights[t.id] ?? 30) + GAP; }, 0);
-  const total = newestFirst.reduce((sum, t) => sum + (heights[t.id] ?? 30) + GAP, 0);
+  const total = newestFirst.reduce((sum, t) => { offsets.push(sum); return sum + (heights[t.id] ?? 30) + GAP; }, 0);
 
   return createPortal(
     <div

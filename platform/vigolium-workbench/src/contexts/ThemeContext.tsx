@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, useCallback, useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useState, useCallback, useMemo, type ReactNode } from 'react';
 import {
   type ColorScheme,
   COLOR_SCHEMES,
@@ -9,7 +9,8 @@ import {
   getScheme,
   applySchemeVars,
 } from '@/lib/colorSchemes';
-import { themeWipe } from '@/lib/themeWipe';
+import { useIsoLayoutEffect } from '@/components/motion/env';
+import { themeWipe } from '@/components/motion/themeWipe';
 
 export type ThemeId = 'dark' | 'light';
 
@@ -28,9 +29,16 @@ const LAST_DARK_KEY = 'vigolium_last_dark';
 const LAST_LIGHT_KEY = 'vigolium_last_light';
 const OLD_THEME_KEY = 'vigolium_theme';
 
-// useLayoutEffect on the client (so scheme vars apply before first paint),
-// useEffect on the server (no-op — avoids the SSR warning).
-const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+// On the root, so tooltips, toasts and dialogs outside the page layout match it.
+const FONTS: Record<ThemeId, string> = {
+  dark: '"JetBrains Mono", "Fira Code", monospace',
+  light: '"IBM Plex Mono", "JetBrains Mono", monospace',
+};
+
+function applyScheme(s: ColorScheme) {
+  applySchemeVars(s.colors);
+  document.documentElement.style.setProperty('--v-font', FONTS[s.base]);
+}
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [schemeId, setSchemeId] = useState(DEFAULT_DARK_SCHEME);
@@ -39,7 +47,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const stored = localStorage.getItem(SCHEME_KEY);
     if (stored && COLOR_SCHEMES.some(s => s.id === stored)) {
       if (stored !== schemeId) setSchemeId(stored);
-      applySchemeVars(getScheme(stored).colors);
+      applyScheme(getScheme(stored));
     } else {
       // Migrate from old theme key
       const old = localStorage.getItem(OLD_THEME_KEY);
@@ -47,7 +55,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       if (migrated !== schemeId) setSchemeId(migrated);
       localStorage.setItem(SCHEME_KEY, migrated);
       const s = getScheme(migrated);
-      applySchemeVars(s.colors);
+      applyScheme(s);
       localStorage.setItem(s.base === 'dark' ? LAST_DARK_KEY : LAST_LIGHT_KEY, migrated);
     }
     // Run once on mount; setScheme handles updates afterward.
@@ -62,7 +70,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(s.base === 'dark' ? LAST_DARK_KEY : LAST_LIGHT_KEY, s.id);
     themeWipe(() => {
       setSchemeId(s.id);
-      applySchemeVars(s.colors);
+      applyScheme(s);
     });
   }, []);
 

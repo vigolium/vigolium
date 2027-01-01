@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider, useToast } from '@/contexts/ToastContext';
-import { Collapse, HoldButton, HOLD_MS, RollingNumber, ToastStack, TooltipLayer } from '..';
+import { Collapse, HoldButton, HOLD_MS, RollingNumber, ToastStack, TooltipLayer, useDismiss } from '..';
 
 const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
@@ -117,5 +118,30 @@ describe('TooltipLayer', () => {
     wait(1);
     expect(a.getAttribute('title')).toBe('Refresh list');
     expect(document.querySelector('.v-tooltip')?.textContent).toBe('Collapse');
+  });
+});
+
+describe('useDismiss', () => {
+  it('closes on Escape or an outside press, and keeps that Escape from the page', () => {
+    const onClose = vi.fn();
+    const pageKey = vi.fn();
+    function Menu({ open }: { open: boolean }) {
+      const ref = useRef<HTMLDivElement>(null);
+      useDismiss(ref, open, onClose);
+      return <div ref={ref}>menu</div>;
+    }
+    window.addEventListener('keydown', pageKey);
+    const { rerender } = render(<Menu open />);
+    fireEvent.mouseDown(screen.getByText('menu'));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.mouseDown(document.body);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(pageKey).not.toHaveBeenCalled();
+    rerender(<Menu open={false} />);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(pageKey).toHaveBeenCalledTimes(1);
+    window.removeEventListener('keydown', pageKey);
   });
 });

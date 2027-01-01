@@ -1,5 +1,5 @@
 import { Moon, ShieldCheck, Coins, Loader2, Menu } from 'lucide-react';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef } from 'react';
 import Link from 'next/link';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useProjectContext } from '@/contexts/ProjectContext';
@@ -7,7 +7,7 @@ import { isStaticBuild } from '@/lib/buildMode';
 import type { ServerInfoResponse } from '@/api/types';
 import { getUserInfo } from '@/api/client';
 import { useCurrentUser, useCredits } from '@/api/hooks';
-import { Pop, Pulse, ToastStack } from '@/components/motion';
+import { Pop, Pulse, ToastStack, useDismiss } from '@/components/motion';
 
 interface HeaderProps {
   serverInfo?: ServerInfoResponse;
@@ -33,16 +33,7 @@ export default function Header({ serverInfo, isConnected }: HeaderProps) {
   const fallbackLabel = isStaticBuild ? 'ALL PROJECTS' : 'no project selected';
   const displayName = currentProject?.name ?? fallbackLabel;
 
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
-        setCreating(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
+  useDismiss(dropdownRef, dropdownOpen, () => { setDropdownOpen(false); setCreating(false); });
 
   const handleCreate = async () => {
     if (!newName.trim()) return;

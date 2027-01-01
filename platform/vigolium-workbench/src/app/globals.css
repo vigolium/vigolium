@@ -361,15 +361,6 @@ body {
 .prose-v-settings td { padding: 6px 10px; border: 1px solid var(--v-border); font-size: 12px; }
 .prose-v-settings img { max-width: 100%; border-radius: 4px; margin: 8px 0; border: 1px solid var(--v-border); }
 
-/* ── Toast animation ── */
-@keyframes toast-in {
-  from { opacity: 0; transform: translateX(16px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-.animate-toast-in {
-  animation: toast-in 0.2s ease-out;
-}
-
 /* ── Header user info fade-in ── */
 @keyframes header-fade-in {
   from { opacity: 0; transform: translateY(-2px); }

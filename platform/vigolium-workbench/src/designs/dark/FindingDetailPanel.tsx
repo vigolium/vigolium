@@ -13,7 +13,7 @@ import Dropdown from './Dropdown';
 import { SEVERITY_COLORS, CONFIDENCE_COLORS } from './theme';
 import { FINDING_STATUSES } from '@/api/types';
 import { useToast } from '@/contexts/ToastContext';
-import { CopyIcon, TabGroup } from '@/components/motion';
+import { CopyButton, CopyIcon, TabGroup } from '@/components/motion';
 
 const mdTokenStyles: Record<string, React.CSSProperties> = {
   title: { color: '#ff9e64', fontWeight: 'bold' },
@@ -71,14 +71,8 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
   const updateStatus = useUpdateFindingStatus();
   const { toast } = useToast();
   const [descTab, setDescTab] = useState<'rendered' | 'raw'>('raw');
-  const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
-  const [copiedExtracted, setCopiedExtracted] = useState(false);
-  const [copiedRequest, setCopiedRequest] = useState(false);
-  const [copiedCurl, setCopiedCurl] = useState(false);
-  const [copiedResponse, setCopiedResponse] = useState(false);
   const [evidenceTab, setEvidenceTab] = useState(0);
-  const [copiedEvidence, setCopiedEvidence] = useState(false);
   const [matchedAtExpanded, setMatchedAtExpanded] = useState(false);
   const [evidenceExpanded, setEvidenceExpanded] = useState(false);
 
@@ -235,12 +229,10 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
                   >
                     <Code size={10} className="inline-block mr-0.5 -mt-px" />raw
                   </button>
-                  <button
-                    onClick={() => { navigator.clipboard.writeText(finding.description!); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+                  <CopyButton
+                    text={finding.description!}
                     className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
-                  >
-                    <CopyIcon copied={copied} className="w-2.5 h-2.5 mr-0.5" />{copied ? 'copied!' : 'copy'}
-                  </button>
+                  />
                 </TabGroup>
               </div>
               {descTab === 'rendered' ? (
@@ -261,12 +253,10 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
             <div>
               <div className="flex items-center gap-2 mb-0.5">
                 <span className="text-[#918175]">extracted_results:</span>
-                <button
-                  onClick={() => { navigator.clipboard.writeText(finding.extracted_results!.join('\n')); setCopiedExtracted(true); setTimeout(() => setCopiedExtracted(false), 1500); }}
+                <CopyButton
+                  text={() => finding.extracted_results!.join('\n')}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
-                >
-                  <CopyIcon copied={copiedExtracted} className="w-2.5 h-2.5 mr-0.5" />{copiedExtracted ? 'copied!' : 'copy'}
-                </button>
+                />
               </div>
               <pre className="bg-[#141310] border border-[#2e2b26] p-2 overflow-x-auto text-[#fce8c3] whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
                 {finding.extracted_results.join('\n')}
@@ -291,18 +281,16 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
             <div>
               <div className="flex items-center gap-2 mb-0.5">
                 <span className="text-[#918175]">request:</span>
-                <button
-                  onClick={() => { navigator.clipboard.writeText(finding.request!); setCopiedRequest(true); setTimeout(() => setCopiedRequest(false), 1500); }}
+                <CopyButton
+                  text={finding.request!}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
-                >
-                  <CopyIcon copied={copiedRequest} className="w-2.5 h-2.5 mr-0.5" />{copiedRequest ? 'copied!' : 'copy'}
-                </button>
-                <button
-                  onClick={() => { navigator.clipboard.writeText(rawRequestToCurl(finding.request!, finding.matched_at)); setCopiedCurl(true); setTimeout(() => setCopiedCurl(false), 1500); }}
+                />
+                <CopyButton
+                  text={() => rawRequestToCurl(finding.request!, finding.matched_at)}
+                  label="curl"
+                  icon={Terminal}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
-                >
-                  <CopyIcon copied={copiedCurl} icon={Terminal} className="w-2.5 h-2.5 mr-0.5" />{copiedCurl ? 'copied!' : 'curl'}
-                </button>
+                />
               </div>
               <pre className="bg-[#141310] border border-[#2e2b26] p-2 overflow-x-auto text-[#fce8c3] whitespace-pre-wrap break-all max-h-64 overflow-y-auto">
                 {finding.request}
@@ -315,12 +303,10 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
             <div>
               <div className="flex items-center gap-2 mb-0.5">
                 <span className="text-[#918175]">response:</span>
-                <button
-                  onClick={() => { navigator.clipboard.writeText(finding.response!); setCopiedResponse(true); setTimeout(() => setCopiedResponse(false), 1500); }}
+                <CopyButton
+                  text={finding.response!}
                   className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
-                >
-                  <CopyIcon copied={copiedResponse} className="w-2.5 h-2.5 mr-0.5" />{copiedResponse ? 'copied!' : 'copy'}
-                </button>
+                />
               </div>
               <pre className="bg-[#141310] border border-[#2e2b26] p-2 overflow-x-auto text-[#fce8c3] whitespace-pre-wrap break-all max-h-64 overflow-y-auto">
                 {finding.response}
@@ -369,12 +355,10 @@ export default function FindingDetailPanel({ findingId, onClose }: Props) {
                         {evidenceExpanded ? `[collapse to ${EVIDENCE_LIMIT}]` : `[show all ${allItems.length}]`}
                       </button>
                     )}
-                    <button
-                      onClick={() => { navigator.clipboard.writeText(evidence); setCopiedEvidence(true); setTimeout(() => setCopiedEvidence(false), 1500); }}
+                    <CopyButton
+                      text={evidence}
                       className="px-1.5 py-0.5 text-[10px] border border-[#2e2b26] text-[#918175] hover:text-[#fce8c3]"
-                    >
-                      <CopyIcon copied={copiedEvidence} className="w-2.5 h-2.5 mr-0.5" />{copiedEvidence ? 'copied!' : 'copy'}
-                    </button>
+                    />
                   </TabGroup>
                 </div>
                 <div className="border border-[#2e2b26] bg-[#141310] overflow-hidden min-h-80">

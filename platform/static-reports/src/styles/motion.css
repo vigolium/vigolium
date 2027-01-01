@@ -38,9 +38,7 @@ body { font-variant-numeric: tabular-nums; }
 .v-icon-swap[data-swapped] > .v-icon-swap-next { opacity: 1; filter: none; transform: none; color: var(--v-success); }
 .v-check-draw { overflow: visible; }
 .v-check-draw path { stroke-dasharray: 1; animation: v-draw 220ms 70ms ease-out backwards; }
-.v-check-badge { transform-origin: center; animation: v-badge 200ms var(--v-ease) backwards; }
 @keyframes v-draw { from { stroke-dashoffset: 1; } }
-@keyframes v-badge { from { transform: scale(0); } }
 
 /* ── Numbers ── */
 .v-roll { white-space: pre; }
@@ -76,7 +74,8 @@ body { font-variant-numeric: tabular-nums; }
 @keyframes v-fade-in-up { from { opacity: 0; transform: translateY(6px); } }
 .v-panel-enter { animation: v-panel 200ms var(--v-ease); }
 @keyframes v-panel { from { opacity: 0; transform: translateX(-10px); } }
-.v-stagger > * { animation: v-fade-in-up 200ms ease-out backwards; }
+/* Later rows are off screen in long lists, so they skip it. */
+.v-stagger > :nth-child(-n + 12) { animation: v-fade-in-up 200ms ease-out backwards; }
 .v-stagger > :nth-child(2) { animation-delay: 15ms; } .v-stagger > :nth-child(3) { animation-delay: 30ms; }
 .v-stagger > :nth-child(4) { animation-delay: 45ms; } .v-stagger > :nth-child(5) { animation-delay: 60ms; }
 .v-stagger > :nth-child(6) { animation-delay: 75ms; } .v-stagger > :nth-child(7) { animation-delay: 90ms; }
@@ -93,7 +92,7 @@ body { font-variant-numeric: tabular-nums; }
 .v-theme-wipe::view-transition-old(root), .v-theme-wipe::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 @media (prefers-reduced-motion: reduce) {
-  .v-pop, .v-tooltip, .v-panel-enter, .v-stagger > *, .v-swap-in, .v-collapse, .v-check-badge, .floating-toc, .backtop {
+  .v-pop, .v-tooltip, .v-panel-enter, .v-stagger > :nth-child(-n + 12), .v-swap-in, .v-collapse, .floating-toc, .backtop {
     animation: v-fade 120ms ease-out;
     animation-delay: 0ms !important;
   }

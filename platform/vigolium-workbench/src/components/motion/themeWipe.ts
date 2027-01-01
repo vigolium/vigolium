@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { prefersReducedMotion } from '@/components/motion/env';
+import { prefersReducedMotion } from './env';
 
 let lastPress: { x: number; y: number; at: number } | null = null;
 if (typeof document !== 'undefined') {
