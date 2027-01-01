@@ -10,6 +10,7 @@ import (
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/infra"
 	"github.com/vigolium/vigolium/pkg/storagesig"
+	"github.com/vigolium/vigolium/pkg/work"
 	"go.uber.org/zap"
 )
 
@@ -138,6 +139,7 @@ func (e *Executor) fetchBaseline(ctx context.Context, req *httpmsg.HttpRequestRe
 		// per target, so there are no duplicates for the cache to collapse.
 		NoClustering: e.cfg.RecordRedirectChain,
 		NoRedirects:  e.cfg.NoRedirects,
+		DeferRetry:   e.cfg.RetryLater != nil,
 	}
 	respChain, elapsed, err := e.httpClient.WithContext(ctx).Execute(req, opts)
 	if err != nil {
@@ -179,7 +181,7 @@ func (e *Executor) fetchBaseline(ctx context.Context, req *httpmsg.HttpRequestRe
 		}
 		// Kept: the page is stored as what the target answered, marked so a
 		// later read does not mistake it for the application.
-		blockedRemark = "blocked:" + blockErr.Error()
+		blockedRemark = work.BlockedRemark + blockErr.Error()
 	}
 
 	// Compose headers+body directly into one pooled buffer. Using

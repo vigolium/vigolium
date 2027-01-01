@@ -20,6 +20,7 @@ import (
 
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
+	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"go.uber.org/zap"
 )
 
@@ -328,6 +329,7 @@ func (r *Repository) UpsertCapturedRecord(ctx context.Context, httpRR *httpmsg.H
 		Set("response_decoded_from = NULLIF(?, '')", record.ResponseDecodedFrom).
 		Set("response_hash = ?", record.ResponseHash).
 		Set("response_norm_hash = ?", record.ResponseNormHash).
+		Set("response_shape = ?", record.ResponseShape).
 		Set("response_words = ?", record.ResponseWords).
 		Set("response_title = ?", record.ResponseTitle).
 		Set("response_location = ?", record.ResponseLocation).
@@ -1842,32 +1844,9 @@ func (r *Repository) AppendRemarks(ctx context.Context, annotations map[string][
 	return firstErr
 }
 
-// Score columns on http_records that updateScoreColumn may write. They are
-// package constants rather than caller-supplied strings because the column name
-// is interpolated straight into the UPDATE statement: a name that could reach
-// here from outside the package would be an injection point.
-const (
-	scoreColumnRisk    = "risk_score"
-	scoreColumnSurface = "surface_score"
-)
-
 // UpdateRiskScores batch-updates risk_score on HTTPRecords identified by UUID.
 // Uses CASE/WHEN SQL to update up to 500 records per statement, minimizing roundtrips.
 func (r *Repository) UpdateRiskScores(ctx context.Context, scores map[string]int) error {
-	return r.updateScoreColumn(ctx, scoreColumnRisk, scores)
-}
-
-// UpdateSurfaceScores batch-updates surface_score on HTTPRecords identified by
-// UUID. Written by the surface_scoring passive module; see HTTPRecord.SurfaceScore
-// for why this is a separate column from risk_score rather than a second writer
-// of the same one.
-func (r *Repository) UpdateSurfaceScores(ctx context.Context, scores map[string]int) error {
-	return r.updateScoreColumn(ctx, scoreColumnSurface, scores)
-}
-
-// updateScoreColumn batch-updates one integer score column on HTTPRecords
-// identified by UUID. column must be one of the scoreColumn* constants.
-func (r *Repository) updateScoreColumn(ctx context.Context, column string, scores map[string]int) error {
 	if len(scores) == 0 {
 		return nil
 	}
@@ -1885,7 +1864,7 @@ func (r *Repository) updateScoreColumn(ctx context.Context, column string, score
 			if end > len(uuids) {
 				end = len(uuids)
 			}
-			if err := updateScoreBatch(ctx, tx, column, scores, uuids[i:end]); err != nil {
+			if err := updateRiskScoreBatch(ctx, tx, scores, uuids[i:end]); err != nil {
 				return err
 			}
 		}
@@ -1893,9 +1872,9 @@ func (r *Repository) updateScoreColumn(ctx context.Context, column string, score
 	})
 }
 
-// updateScoreBatch executes a single CASE/WHEN UPDATE for a batch of UUIDs.
-func updateScoreBatch(ctx context.Context, tx bun.Tx, column string, scores map[string]int, uuids []string) error {
-	// Build: UPDATE http_records SET <column> = CASE uuid WHEN ? THEN ? ... END WHERE uuid IN (?,...)
+// updateRiskScoreBatch executes a single CASE/WHEN UPDATE for a batch of UUIDs.
+func updateRiskScoreBatch(ctx context.Context, tx bun.Tx, scores map[string]int, uuids []string) error {
+	// Build: UPDATE http_records SET risk_score = CASE uuid WHEN ? THEN ? ... END WHERE uuid IN (?,...)
 	// Each UUID contributes 2 args to CASE + 1 arg to IN = 3 args per UUID.
 	// Batch of 500 = 1500 args, well within SQLITE_MAX_VARIABLE_NUMBER (999 default raised in modern builds).
 	args := make([]interface{}, 0, len(uuids)*3)
@@ -1904,9 +1883,7 @@ func updateScoreBatch(ctx context.Context, tx bun.Tx, column string, scores map[
 	// 500-uuid batch builds ~8 KB, which from a zero-length Builder costs ~13
 	// doubling reallocations and ~16 KB copied.
 	caseSQL.Grow(len(uuids)*16 + 64)
-	caseSQL.WriteString("UPDATE http_records SET ")
-	caseSQL.WriteString(column)
-	caseSQL.WriteString(" = CASE uuid ")
+	caseSQL.WriteString("UPDATE http_records SET risk_score = CASE uuid ")
 	for _, uuid := range uuids {
 		caseSQL.WriteString("WHEN ? THEN ? ")
 		args = append(args, uuid, scores[uuid])
@@ -1923,7 +1900,45 @@ func updateScoreBatch(ctx context.Context, tx bun.Tx, column string, scores map[
 
 	_, err := tx.ExecContext(ctx, caseSQL.String(), args...)
 	if err != nil {
-		return fmt.Errorf("failed to batch update %s: %w", column, err)
+		return fmt.Errorf("failed to batch update risk_score: %w", err)
 	}
 	return nil
+}
+
+// UpdateSurface writes surface_score and surface_reasons, one statement per
+// group and chunk of records. Written by the surface_scoring passive module; see
+// HTTPRecord.SurfaceScore for why the score is a separate column from risk_score.
+//
+// A row that already holds both values is left alone. The record writer stamps
+// them at ingest, so at the end of a scan most rows do, and rewriting them would
+// touch two indexes for nothing.
+func (r *Repository) UpdateSurface(ctx context.Context, groups []modkit.SurfaceGroup) error {
+	if len(groups) == 0 {
+		return nil
+	}
+	const batchSize = 500
+	return r.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		for _, g := range groups {
+			var reasons any // NULL when there are none
+			if len(g.Reasons) > 0 {
+				encoded, err := json.Marshal(g.Reasons)
+				if err != nil {
+					return fmt.Errorf("failed to encode surface reasons: %w", err)
+				}
+				reasons = string(encoded)
+			}
+			for chunk := range slices.Chunk(g.UUIDs, batchSize) {
+				if _, err := tx.NewUpdate().
+					Model((*HTTPRecord)(nil)).
+					Set("surface_score = ?", g.Score).
+					Set("surface_reasons = ?", reasons).
+					Where("uuid IN (?)", bun.List(chunk)).
+					Where("(surface_score IS DISTINCT FROM ? OR surface_reasons IS DISTINCT FROM ?)", g.Score, reasons).
+					Exec(ctx); err != nil {
+					return fmt.Errorf("failed to update surface scores: %w", err)
+				}
+			}
+		}
+		return nil
+	})
 }

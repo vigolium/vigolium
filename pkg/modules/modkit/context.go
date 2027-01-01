@@ -100,7 +100,16 @@ type RiskScoreUpdater interface {
 // database. Separate from RiskScoreUpdater because the two write different
 // columns on different scales — see database.HTTPRecord.SurfaceScore.
 type SurfaceScoreUpdater interface {
-	UpdateSurfaceScores(ctx context.Context, scores map[string]int) error
+	UpdateSurface(ctx context.Context, groups []SurfaceGroup) error
+}
+
+// SurfaceGroup is the records that share one attack-surface score for the same
+// reasons. A scan has a few hundred distinct outcomes whatever its size, so
+// writing by group costs that many statements rather than one per record.
+type SurfaceGroup struct {
+	Score   int
+	Reasons []string
+	UUIDs   []string
 }
 
 // TechnologyAnnotator persists detected technology stacks onto HTTP records.

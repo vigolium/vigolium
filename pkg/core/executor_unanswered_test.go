@@ -111,3 +111,46 @@ func TestOnUnansweredFetchError(t *testing.T) {
 		t.Errorf("answered item reported unanswered: %v", answered.reasons)
 	}
 }
+
+// TestRetryLaterTakesTheFailure: a retryable failure the hook accepts is neither
+// a drop nor an unanswered target; one it declines is.
+func TestRetryLaterTakesTheFailure(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() { // accepts and hangs up
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	for _, accept := range []bool{true, false} {
+		var log unansweredLog
+		asked := 0
+		e, _ := newTestExecutor(ExecutorConfig{Workers: 1, OnUnanswered: log.note,
+			RetryLater: func(*work.WorkItem, error) bool { asked++; return accept }}, nil)
+		e.cfg.SkipBaseline = false
+		e.httpClient = newAbandonTestRequester(t)
+		e.pool.feedbackCh = make(chan *work.WorkItem, 16)
+		e.scanCtx = &modules.ScanContext{}
+		raw := []byte(fmt.Sprintf("GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n", port))
+		req := httpmsg.NewHttpRequestWithService(httpmsg.NewServiceSecure("127.0.0.1", port, false), raw)
+		e.source = &sliceSource{items: []*work.WorkItem{work.NewWithModules(httpmsg.NewHttpRequestResponse(req, nil), nil)}}
+		if _, err := e.Execute(context.Background()); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if asked != 1 {
+			t.Errorf("accept=%v: asked %d times, want 1", accept, asked)
+		}
+		if got := len(log.reasons) == 0; got != accept {
+			t.Errorf("accept=%v: unanswered = %v", accept, log.reasons)
+		}
+	}
+}

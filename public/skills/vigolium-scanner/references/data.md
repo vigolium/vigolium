@@ -359,7 +359,7 @@ List database records with filtering, sorting, and display options. The target t
 | `--scan-uuid` | string | — | Filter by scan session ID |
 | `--severity` | string | — | Filter findings by severity |
 | `--min-risk` | int | `0` | Show only records with risk score at or above this value |
-| `--min-surface` | int | `0` | Show only records with **attack-surface** score at or above this value (0-100, percent of the attack-surface signals present) |
+| `--min-surface` | int | `0` | Show only records with **attack-surface** score at or above this value (0-100, weighted: about 25 and up is a page worth opening) |
 | `--remark` | string | — | Filter records containing this text in remarks |
 | `--module-type` | string | — | Filter findings by module type (active, passive, nuclei, agent, source-tools, oast, extension) |
 | `--finding-source` | string | — | Filter findings by source (dynamic-assessment, spa, agent, oast, source-tools, extension) |
@@ -395,24 +395,20 @@ you the wrong shortlist:
 | | `--min-surface` (`surface_score`) | `--min-risk` (`risk_score`) |
 |---|---|---|
 | Asks | "is this record *worth attacking*?" | "is this record *unusual*?" |
-| Computed from | the record itself - the percentage of the surface signals present: input carried or advertised, method, uploads, the host's tech stack, legacy handlers, a session, a login boundary, a non-standard port, response shape, and origin posture (dynamic, permissive CORS, leaked internals, API) | rank-within-batch percentile against whichever records were flushed alongside it |
+| Computed from | the record itself - a weighted sum of what it is (admin tool, debug page, leaked file, API docs, login, upload...) and what input it carried, capped when there is nothing to look at (WAF block, parked, default page, 404...). `surface_reasons` names what counted | rank-within-batch percentile against whichever records were flushed alongside it |
 | Reproducible | **yes** - same record, same score, every scan | no - depends on the batch |
-| Reads back as | percent of surface signals present | a relative percentile |
+| Reads back as | 50+ open first, 25+ worth opening, under 10 nothing there | a relative percentile |
 
-So `--min-surface 50` means "at least half the signals fired" - a stable
-shortlist for picking fuzz targets out of a big crawl. Treat the number as a
-percentage, not a signal count: the signal set grows between releases and the
-scale rescales with it, so a threshold ports across versions but "N of M
-signals" does not.
+So `--min-surface 40` in a scan is mostly records that carried input, plus the
+exposed tools and leaks - a stable shortlist for picking fuzz targets out of a big
+crawl. Scores written by v0.6.2 and older were a percentage of signals present and do
+not compare with these; a rescan rewrites them.
 
-A bare host sweep (`run probe`) only ever observes a GET with no session, so the
-signals that need a request *you* shaped - input carried, a mutating method, an
-upload, a session in hand - cannot fire there. Probe scores therefore top out
-well under 100; compare them against each other, not against scores from a full
-scan. Pair it with the matching sort:
+A bare host sweep (`run probe`) sends one GET with no session, so its scores come
+from what the page is. Pair the filter with the matching sort:
 
 ```bash
-vigolium db ls --min-surface 50 --sort surface_score -n 20
+vigolium db ls --min-surface 25 --sort surface_score -n 20
 ```
 
 ### Examples
@@ -931,7 +927,8 @@ probe if you need them. `surface_score`, `response_time_ms` and `parent_uuid`
 **are** stored and queryable.
 
 **`--source probe`** selects a sweep's records; `--sort surface_score` ranks them
-by attackable surface (0-100, percent of the surface signals present). `parent_uuid` chains a followed
+by what to open first (0-100; `surface_reasons` says why, and the table shows the
+top three in `WHY`), and `--unique` folds copies of one page. `parent_uuid` chains a followed
 redirect: `a.example` (301) → `www.a.example` (302) → the 200 that answered.
 
 ### Filter flags (persistent, inherited by replay)
@@ -960,6 +957,7 @@ redirect: `a.example` (301) → `www.a.example` (302) → the 200 that answered.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
+| `--unique` | bool | `false` | One row per page: copies of a page (same status, markup and wording, on any host or path) become the first of them in the `--sort` order, with `similar_count` saying how many there are. Totals, `--offset` and `--cursor` count pages. Not with `--group-by` or `--burp-bridge-url` |
 | `--tree` | bool | `false` | Display as host/path hierarchy tree |
 | `--raw` | bool | `false` | Full raw HTTP request and response |
 | `--burp` | bool | `false` | Burp Suite-style colored format |
@@ -1289,16 +1287,16 @@ fingerprint report and the not-found baseline. Never sends a request.
 |---|---|
 | `--host <pattern>` | Hostname or `*` wildcard (same as the positional) |
 | `--scan-uuid <uuid>` | Only one run's observations |
-| `--has dns\|tls\|favicon\|fingerprint\|not-found` | Only hosts carrying that fact (`favicon`: the probe's `--favicon` read) |
+| `--has dns\|tls\|cdn\|csp\|favicon\|fingerprint\|not-found` | Only hosts carrying that fact (`favicon`: the probe's `--favicon` read) |
 | `--soft-404` | Only origins answering 2xx/3xx to a missing path |
 | `--sans` | Distinct certificate DNS names, one per line (wildcards dropped) |
 | `--fields`, `--compact`, `--format tsv`, `-n`, `--offset` | Shaping and paging |
 
 Rows lift the survey facts to the top — `title`, `server`, `status_code`,
-`technology`, `favicon_mmh3`, `soft_not_found`, `tls_version`, `cert_not_after`,
-`sans` — beside `a`/`aaaa`/`cname`/`mx`/`ns`/`txt`/`soa`/`caa`, `favicon`
+`technology`, `favicon_mmh3`, `soft_not_found`, `tls_version`, `http2`, `cert_not_after`,
+`sans`, `cdn_name`, `cdn_type` — beside `a`/`aaaa`/`cname`/`mx`/`ns`/`txt`/`soa`/`caa`, `favicon`
 (`url`, `mmh3`, `md5`, `sha256`, `size`; the probe's read, else the fingerprint
-report's) and the nested `tls`, `fingerprint` and `not_found` documents
+report's), `csp` and the nested `tls`, `fingerprint` and `not_found` documents
 (`--compact` drops the nested ones).
 
 ```bash

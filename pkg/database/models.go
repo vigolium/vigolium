@@ -403,6 +403,19 @@ type HTTPRecord struct {
 	// flushed last silently overwrote the other.
 	SurfaceScore int `bun:"surface_score,default:0" json:"surface_score"`
 
+	// SurfaceReasons names the signals behind SurfaceScore, whatever lowered it
+	// first, then what earned the most points. Empty on a record scored before
+	// the column existed.
+	SurfaceReasons []string `bun:"surface_reasons,type:jsonb,nullzero" json:"surface_reasons,omitempty"`
+
+	// ResponseShape is equal on responses that are the same page, whichever host
+	// or moment served them (modkit.PageShape). `traffic --unique` groups by it.
+	ResponseShape string `bun:"response_shape,nullzero" json:"response_shape,omitempty"`
+
+	// SimilarCount is how many records a QueryFilters.UniquePages row stands
+	// for, itself included. Computed by that query, never stored.
+	SimilarCount int `bun:"similar_count,scanonly" json:"similar_count,omitempty"`
+
 	// BodyCompaction is set when `vigolium db compact` replaced a stored body
 	// with its head, and records what the original was. Nil means RawRequest
 	// and RawResponse hold the bodies exactly as captured. See BodyCompaction.
@@ -483,6 +496,12 @@ type HostObservation struct {
 	// hashed it. Absent when the probe did not ask, or the origin serves no
 	// icon. (The fingerprint phase keeps its own copy inside Fingerprint.)
 	Favicon *recon.FaviconInfo `bun:"favicon,type:jsonb,nullzero" json:"favicon,omitempty"`
+
+	// CDNName and CDNType are the network in front of (or hosting) the host,
+	// and CSP the hosts its Content-Security-Policy names. See HostFacts.
+	CDNName string    `bun:"cdn_name,nullzero" json:"cdn_name,omitempty"`
+	CDNType string    `bun:"cdn_type,nullzero" json:"cdn_type,omitempty"`
+	CSP     *CSPHosts `bun:"csp,type:jsonb,nullzero" json:"csp,omitempty"`
 
 	// Complete reports that the lookup actually ran to an answer. False marks an
 	// observation the run never finished - a cancelled or budget-limited

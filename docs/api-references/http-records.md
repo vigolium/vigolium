@@ -26,7 +26,7 @@ is required.
 | `search`       | string |         | Search metadata plus raw request/response headers and bodies |
 | `source`       | string |         | Filter by source (e.g. `burp`, `caido`, `ingest-server`, `ingest-cli`, `scanner`) |
 | `min_risk`     | int    |         | Filter by minimum risk score                 |
-| `min_surface`  | int    |         | Filter by minimum attack-surface score (0-100, written by the `surface_scoring` passive module). Live Burp/Caido bridge rows carry no surface score, so they are left out while this filter is set. (`POST /api/scan-all-records` names the same filter `min_surface_score` in its body; this endpoint reads only `min_surface`.) |
+| `min_surface`  | int    |         | Filter by minimum attack-surface score (0-100, weighted; written at ingest and by the `surface_scoring` passive module, which names what counted in `surface_reasons`). Live Burp/Caido bridge rows carry no surface score, so they are left out while this filter is set. (`POST /api/scan-all-records` names the same filter `min_surface_score` in its body; this endpoint reads only `min_surface`.) |
 | `remark`       | string |         | Filter by remark                             |
 | `sort`         | string | `created_at` | Sort field: `created_at`, `sent_at`, `method`, `path`, `status_code`, `response_time` |
 | `order`        | string | `desc`  | Sort order: `asc` or `desc`                  |

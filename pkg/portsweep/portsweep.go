@@ -149,21 +149,7 @@ func Sweep(ctx context.Context, host string, opts Options) Result {
 	}
 
 	dialer := &net.Dialer{Timeout: opts.DialTimeout}
-	var transport http.RoundTripper = &http.Transport{
-		Proxy:               proxyFunc(opts.ProxyURL),
-		DialContext:         dialer.DialContext,
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true, ClientSessionCache: network.TLSSessionCache()}, //nolint:gosec // sweep confirmation only; we never trust these endpoints
-		TLSHandshakeTimeout: opts.HTTPTimeout,
-		DisableKeepAlives:   true,
-	}
-	if opts.WrapTransport != nil {
-		transport = opts.WrapTransport(transport)
-	}
-	client := &http.Client{
-		Timeout:       opts.HTTPTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     transport,
-	}
+	client := newConfirmClient(opts)
 
 	var (
 		mu      sync.Mutex
@@ -214,6 +200,18 @@ func Sweep(ctx context.Context, host string, opts Options) Result {
 	return finalize(res, open, tcpOpen, opts.HoneypotRatio)
 }
 
+// confirmTransport is the confirm step's own transport, before the scan's
+// egress gate wraps it.
+func confirmTransport(opts Options) *http.Transport {
+	return &http.Transport{
+		Proxy:               proxyFunc(opts.ProxyURL),
+		DialContext:         (&net.Dialer{Timeout: opts.DialTimeout}).DialContext,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true, ClientSessionCache: network.TLSSessionCache()}, //nolint:gosec // sweep confirmation only; we never trust these endpoints
+		TLSHandshakeTimeout: opts.HTTPTimeout,
+		DisableKeepAlives:   true,
+	}
+}
+
 // proxyFunc returns the transport Proxy func for the confirm step: raw
 // (--proxy) for every request when set, else the environment's proxy by
 // scheme with NO_PROXY honoured (proxyenv), nil (direct) when neither. Never
@@ -247,9 +245,7 @@ func finalize(res Result, open []PortResult, tcpOpen int, honeypotRatio float64)
 }
 
 // TCPReachable reports whether a TCP connection to host:port succeeds within
-// the dialer's timeout. Exported because the probe phase asks the same question
-// to decide which scheme a schemeless target speaks, and two independently
-// tuned connect probes would be two answers to "is this port open".
+// the dialer's timeout.
 func TCPReachable(ctx context.Context, dialer *net.Dialer, host string, port int) bool {
 	return dialTCP(ctx, dialer.DialContext, host, port) == dialOpen
 }
@@ -270,15 +266,24 @@ const (
 // timeout is told apart from a refusal because only a refusal proves the port
 // closed - see SchemeResolution.TimedOut.
 func dialTCP(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), host string, port int) dialOutcome {
-	conn, err := dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err == nil {
+	conn, outcome := dialTCPConn(ctx, dial, host, port)
+	if conn != nil {
 		_ = conn.Close()
-		return dialOpen
 	}
-	if isDialTimeout(err) {
-		return dialTimedOut
+	return outcome
+}
+
+// dialTCPConn is dialTCP for a caller that goes on to use the connection, which
+// is nil unless the port accepted.
+func dialTCPConn(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), host string, port int) (net.Conn, dialOutcome) {
+	conn, err := dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	switch {
+	case err == nil:
+		return conn, dialOpen
+	case isDialTimeout(err):
+		return nil, dialTimedOut
 	}
-	return dialClosed
+	return nil, dialClosed
 }
 
 // isDialTimeout reports a connect that ran out of time. A net.Error and

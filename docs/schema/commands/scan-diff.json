@@ -1,6 +1,22 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "cli.bodyHashes": {
+      "properties": {
+        "body_md5": {
+          "type": "string"
+        },
+        "body_sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "body_md5",
+        "body_sha256"
+      ]
+    },
     "cli.bodyViewSchema": {
       "properties": {
         "raw_headers": {
@@ -87,6 +103,15 @@
         "surface_score": {
           "type": "integer"
         },
+        "surface_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "similar_count": {
+          "type": "integer"
+        },
         "is_authenticated": {
           "type": "boolean"
         },
@@ -108,8 +133,20 @@
           },
           "type": "array"
         },
+        "cdn_name": {
+          "type": "string"
+        },
+        "cdn_type": {
+          "type": "string"
+        },
         "tls": {
           "$ref": "#/$defs/tlsprobe.Info"
+        },
+        "http2": {
+          "type": "boolean"
+        },
+        "csp": {
+          "$ref": "#/$defs/database.CSPHosts"
         },
         "favicon": {
           "$ref": "#/$defs/recon.FaviconInfo"
@@ -146,6 +183,12 @@
         },
         "matches_not_found": {
           "type": "boolean"
+        },
+        "hash": {
+          "$ref": "#/$defs/cli.bodyHashes"
+        },
+        "response_lines": {
+          "type": "integer"
         },
         "tags": {
           "additionalProperties": {
@@ -612,6 +655,24 @@
         "keep_head"
       ]
     },
+    "database.CSPHosts": {
+      "properties": {
+        "domains": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fqdns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "database.CompactedBody": {
       "properties": {
         "original_length": {
@@ -1005,6 +1066,9 @@
           "type": "string"
         },
         "cipher": {
+          "type": "string"
+        },
+        "alpn": {
           "type": "string"
         },
         "not_before": {

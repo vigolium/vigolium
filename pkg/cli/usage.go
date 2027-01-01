@@ -227,7 +227,7 @@ var scanFlagGroups = []flagGroup{
 	{"Advanced presets (prefer --intensity)", []string{"strategy", "scanning-profile"}},
 	{"Discovery", []string{"discover", "discover-max-time", "discovery-wordlist", "discovery-extensions", "discovery-max-depth", "no-discovery-fuzz", "no-prefix-breaker", "follow-subdomains", "port-sweep-ports", "param-mining"}},
 	{"Spidering", []string{"spider", "spider-max-time", "browser-engine", "browsers", "headless", "headed", "no-cdp", "no-forms", "browser-insecure", "require-auth", "no-carry-browser-session", "browser-session-file"}},
-	{"Probe (host sweep)", []string{"probe", "tls-probe", "favicon", "redirect-mode", "record-redirect-chain", "depth", "fingerprint-depth"}},
+	{"Probe (host sweep)", []string{"probe", "ports", "both-schemes", "tls-probe", "favicon", "http2", "probe-names", "deep-top", "redirect-mode", "record-redirect-chain", "depth", "fingerprint-depth"}},
 	{"Harvest", []string{"external-harvest"}},
 	{"KnownIssueScan", []string{"known-issue-scan", "known-issue-scan-tags", "known-issue-scan-exclude-tags", "known-issue-scan-severities", "known-issue-scan-templates-dir", "known-issue-scan-templates"}},
 	{"Request", []string{"method", "body", "header", "advanced-options", "retries", "stream"}},
@@ -332,7 +332,7 @@ var agentSessionFlagGroups = []flagGroup{
 var listQueryFlagGroups = []flagGroup{
 	{"Filter", []string{"uuid", "url", "host", "method", "status", "path", "source", "scan-uuid", "tag", "module-type", "finding-source", "record-kind", "severity", "min-severity", "confidence", "agentic-scan", "id", "min-risk", "min-surface", "remark"}},
 	{"Lifecycle", []string{"verdict", "new-since", "include-dismissed"}},
-	{"Search", []string{"search", "header", "body", "exclude-search", "exclude-header", "exclude-body", "exclude-not-found"}},
+	{"Search", []string{"search", "header", "body", "exclude-search", "exclude-header", "exclude-body", "exclude-not-found", "unique"}},
 	{"Date Range", []string{"from", "to"}},
 	{"Display", []string{"tree", "raw", "burp", "markdown", "group-by", "group-limit", "columns", "exclude-columns", "tui", "no-tui"}},
 	{"Output", []string{"fields", "compact", "full-body", "max-output-bytes", "output", "with-records", "record-fields", "record-limit", "no-header", "watch"}},

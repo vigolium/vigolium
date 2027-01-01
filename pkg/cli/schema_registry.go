@@ -79,7 +79,7 @@ type findingViewSchema struct {
 }
 
 // recordViewSchema mirrors compactRecordView (`traffic -j`, a finding's
-// --with-records rows). The host facts (a, aaaa, cname, tls) are merged in at
+// --with-records rows). The host facts (database.HostFacts) are merged in at
 // the top level, as database.HostFacts marshals them.
 type recordViewSchema struct {
 	UUID                  string `json:"uuid"`
@@ -98,7 +98,11 @@ type recordViewSchema struct {
 	IP                    string `json:"ip,omitempty"`
 	RiskScore             int    `json:"risk_score,omitempty"`
 	SurfaceScore          int    `json:"surface_score,omitempty"`
-	IsAuthenticated       bool   `json:"is_authenticated,omitempty"`
+	// SurfaceReasons names the signals behind SurfaceScore, strongest first.
+	SurfaceReasons []string `json:"surface_reasons,omitempty"`
+	// SimilarCount is how many records a --unique row stands for.
+	SimilarCount    int  `json:"similar_count,omitempty"`
+	IsAuthenticated bool `json:"is_authenticated,omitempty"`
 	database.HostFacts
 	Technology     []string                 `json:"technology,omitempty"`
 	Remarks        []string                 `json:"remarks,omitempty"`
@@ -114,6 +118,9 @@ type recordViewSchema struct {
 	// MatchesNotFound appears when --fields names it and the record's origin
 	// has a not-found baseline (or the record is a 404/410).
 	MatchesNotFound *bool `json:"matches_not_found,omitempty"`
+	// Hash and ResponseLines appear only when --fields names them.
+	Hash          *bodyHashes `json:"hash,omitempty"`
+	ResponseLines *int        `json:"response_lines,omitempty"`
 	// Tags are the record's caller labels (record_tags, `import --tag`),
 	// present only on a labelled record.
 	Tags map[string]string `json:"tags,omitempty"`

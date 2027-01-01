@@ -14,7 +14,7 @@ truth is `BuildNativeScanPlan` in `internal/runner/native_plan.go`):
 3. **External Harvest** (`external-harvest`) - gather URLs about the target from third-party archives (Wayback Machine, CT logs); never contacts the target
 4. **Harvest probe** (`harvest-probe`) - check the harvested URLs against the live target so later phases scan only the ones that still answer (see [External Harvest](#external-harvest)). Runs only when external-harvest ran AND a later enabled phase reaches the target anyway; `vigolium run external-harvest` alone never schedules it
 5. **Spidering** (`spidering`) - browser-based crawling to discover dynamic content
-6. **Probe** (`probe`) - one request per target, passive modules only, no content discovery (an httpx-style host sweep). Opt-in: runs only with `--only probe` / `vigolium run probe`
+6. **Probe** (`probe`) - one request per target, passive modules only, no content discovery (an httpx-style host sweep). Each target is resolved and requested as soon as it is ready, failed ones once more at the end, and a WAF-blocked host is kept with the remark `blocked:<reason>`. Opt-in: runs only with `--only probe` / `vigolium run probe`. `--ports` asks a port list on every host, `--both-schemes` (on by default under `run probe`) also asks https where the http page does not lead there, `--probe-names` probes in-scope names from certificates and CSPs, and `--deep-top N` runs the fingerprint reads on the N highest-scoring origins
 7. **Fingerprint** (`fingerprint`) - per origin, a bounded set of reads (well-known paths, favicon, CORS preflight, OPTIONS, Host-header variants, a not-found baseline) whose conclusions are stored as host facts (see [Fingerprint](#fingerprint)). Opt-in: `vigolium fingerprint` / `vigolium run fingerprint` / `--only fingerprint`
 8. **Discovery / Ingestion** (`discovery`) - parse inputs and perform content discovery
 9. **Targeted re-spider** (`targeted-respider`) - re-crawl the rich/SPA routes discovery surfaced after the first browser crawl, including client routes found only in the JavaScript (`spidering.route_seeds`). Needs spidering and discovery (and `discovery.respider` allowing it); a full scan runs it when dynamic assessment is enabled too. `--only discovery,spidering,targeted-respider` runs it without an assessment, storing the re-crawled records for a later `--only dynamic-assessment` run; `--only` naming it without spidering and discovery (or ingestion) is a usage error
@@ -38,7 +38,8 @@ all in the plan and marks the scan `partial` (`targets_unreachable`). Up to 128 
 (20 when the open-file limit is under 4096), 20 per server address or proxy, within `--rate-limit`; when discovery is skipped, `seed` checks the
 unreachable ones again and fetches those that have come back. The heuristics check reuses the
 root page preflight fetched, so with heuristics on the GET costs nothing extra for a root target.
-`--skip preflight` turns the GET off (scope admission still applies). It is skipped for `run probe`,
+`--skip preflight` turns the GET off (scope admission still applies). It is skipped for `run probe`
+(where the sweep itself ends with `no_targets_reachable` if no target answers),
 plans that never reach the target (`run external-harvest`), scan-on-receive and `-i`/`--all-records`
 input. See [Reachability](../coding-agent.md#reachability).
 
@@ -440,7 +441,7 @@ semantics are unified (planned: phase wall clock plus an explicit
 | `spidering` | each **target** (`--spider-max-time`) | Phase ceiling = per-target budget × min(targets, 8); targets past it are skipped (`targets_skipped`). A factor-derived budget gets a floor (below). The crawler stops scheduling new states `min(10s, 10%)` before a target's deadline so in-flight pages and capture drain inside the budget. |
 | `known-issue-scan` | each **leg**: nuclei and the secret scan each get the full value | The two legs run one after the other, so the phase can take twice the value. |
 | `dynamic-assessment` | the **whole phase**, every feedback round included | |
-| `probe` | the **whole phase**, prefetch included | |
+| `probe` | the **whole phase**, DNS and scheme lookups included | |
 | `external-harvest` | each archive **query** (per-call timeout) | |
 | `heuristics-check`, `port-sweep`, `harvest-probe`, `targeted-respider`, `param-mining` | not governed by `scanning_pace` | `targeted-respider` and `param-mining` have their own budgets in config. |
 

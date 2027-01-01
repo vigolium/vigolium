@@ -230,6 +230,10 @@ is rate-limited, metered, or behind a WAF you do not want to trip.
 | `--probe` | bool | `false` | Enable the host-sweep phase (same as `vigolium run probe`) |
 | `--tls-probe` | bool | `false` | Handshake each HTTPS target; record negotiated version/cipher and the leaf certificate per host:port (read back with `vigolium hosts -j`, and as `tls` on `traffic -j` rows) |
 | `--favicon` | bool | `false` | After the sweep, one icon read per answering origin (the page's `<link rel="icon">`, else `/favicon.ico`; not followed, not stored as a record), hashed like `fingerprint` does. Stored per host:port: `favicon_mmh3` and `favicon` in `vigolium hosts -j`, and `favicon` `{url, mmh3, md5, sha256, size}` on every `traffic -j` row and jsonl `http_record` line of the host. A redirecting target stores the icon of the origin it lands on |
+| `--ports` | string | — | Ports to ask on every target host: a list of ports and ranges, each with an optional scheme (`80,443,8000-8010,https:8443`), or `web` for 80, 443 and 13 common alternate web ports. One TCP connect per address and port, at most 24 pending; one request per open port. A target typed with a scheme or port is kept as typed beside them. A host that serves one page on every port keeps only 80/443 |
+| `--both-schemes` | bool | `false` (`true` under `run probe`) | A target typed without a scheme is asked over http first; this also asks https on the hosts whose http page did not lead there. Costs one connect per such host and one request where 443 listens |
+| `--probe-names` | bool | `false` | After the sweep, probe once the in-scope hostnames its certificates (SANs) and Content-Security-Policies name: at most 500, wildcards skipped, https first. Names scope refuses are counted, never contacted. Implies `--tls-probe` |
+| `--deep-top` | int | `0` | After the sweep, run the `fingerprint` reads on the N origins with the highest `surface_score`, skipping block pages and pages already chosen. Depth from `--fingerprint-depth` |
 | `--depth` | string | auto | `fingerprint` only: `light` (~9 reads/origin), `standard` (~60), `full` (adds sensitive paths, OPTIONS on answered paths, source maps). Default standard, light past 50 targets |
 | `--redirect-mode` | string | `in-scope` | `off` \| `same-host` \| `same-apex` \| `in-scope` \| `any`. `in-scope` follows only to hosts the scan scope admits; a hop to another host never carries session or credential headers. A non-credential `-H` header (a program's `X-Bug-Bounty` identification) follows a hop the scope admits; `-H` credentials (`Authorization`, `Cookie`, `X-API-Key`, `*-token`) stay with their origin. `same-apex` follows within the registrable domain (`www.example.com` → `example.com` yes, `example.com` → `tracker.example.net` no). Applies to **every** phase, not just probe |
 | `--record-redirect-chain` | bool | `false` | Each followed hop becomes its own `http_records` row, chained by `parent_uuid`. Read by the probe phase |
@@ -238,8 +242,8 @@ is rate-limited, metered, or behind a WAF you do not want to trip.
 A **probe-only** run (`run probe`, `scan --only probe`) flips its own defaults:
 `--record-redirect-chain` on, `--redirect-mode same-apex`, the many-hosts
 connection profile, and proactive WAF-edge pacing **off**. Each yields to an
-explicit flag. `--tls-probe` / `--record-redirect-chain` on a run without the
-probe phase warn that they are inert rather than doing nothing silently.
+explicit flag. `--both-schemes` is on too. Any of the probe-phase flags on a run
+without the probe phase warn that they are inert rather than doing nothing silently.
 
 ### Browser Spidering flags (scan & run)
 
@@ -535,7 +539,7 @@ The `run` command accepts the same flag groups as `scan` (Spidering, Discovery, 
 
 ```bash
 vigolium run probe -T hosts.txt --format jsonl --no-response        # host sweep, httpx-style
-vigolium run probe -T hosts.txt --format jsonl --tls-probe -c 50    # + TLS certificates
+vigolium run probe -T hosts.txt --ports web --tls-probe --deep-top 20    # + alternate ports, certificates, a closer look at the best 20
 vigolium run discover -t https://example.com
 vigolium run spidering -t https://example.com
 vigolium run dast -t https://example.com
@@ -983,7 +987,7 @@ scan document instead, without the per-record DNS/TLS fields.) Each line is
  "ip":"104.16.123.96","a":["104.16.123.96","104.16.124.96"],
  "aaaa":["2606:4700::6810:7b60"],"cname":["origin.example.net"],
  "response_title":"Example","response_content_type":"text/html",
- "response_words":118,"surface_score":43,"technology":["cloudflare","nextjs"],
+ "response_words":118,"surface_score":61,"surface_reasons":["admin-console","login","answers"],"technology":["cloudflare","nextjs"],
  "source":"probe",
  "tls":{"tls_version":"tls13","cipher":"TLS_AES_128_GCM_SHA256",
         "subject_cn":"www.example.com","subject_an":["www.example.com"],
@@ -991,22 +995,22 @@ scan document instead, without the per-record DNS/TLS fields.) Each line is
         "fingerprint_hash":{"sha256":"cf80…"},"self_signed":false}}
 ```
 
-Field names match httpx's (`a`/`aaaa`/`cname`/`tls`), so a consumer written
-against that output reads these unmodified.
+Field names match httpx's (`a`/`aaaa`/`cname`/`cdn_name`/`cdn_type`/`tls`/`http2`/`csp`). `cdn_name`/`cdn_type` (`cdn`, `waf`, or `cloud` for plain hosting) come from the addresses and CNAMEs, `csp` from the policy, `http2` from the `--tls-probe` handshake; none costs a request. `traffic -j --fields url,hash,response_lines` adds httpx's `hash` (`body_md5`, `body_sha256`) and the line count; `response_hash` covers the headers too, `Date` included.
 
 | Flag | Effect |
 |---|---|
 | `--format jsonl` | JSONL on stdout (human progress stays on stderr) |
 | `--no-response` | Drop raw request/response bytes; keep every derived field (alias of `--omit-response`) |
-| `--tls-probe` | Handshake each HTTPS target; record version/cipher + leaf certificate per host:port |
+| `--tls-probe` | Record TLS version/cipher + leaf certificate per HTTPS host:port, redirect hops included, read off the request's own handshake |
+| `--ports`, `--both-schemes`, `--http2`, `--probe-names`, `--deep-top N` | httpx `-p`, `-no-fallback`, `-http2`, `-tls-probe -csp-probe`, and fingerprint reads on the best N; see [the flag table](#probe--host-sweep-flags-scan--run) |
 | `--redirect-mode` | `off` \| `same-host` \| `same-apex` \| `in-scope` \| `any` — default `in-scope`; probe defaults to `same-apex` |
 | `--record-redirect-chain` | Each followed hop becomes its own record, chained by `parent_uuid` (on by default here) |
-| `-c/--concurrency` | Request workers; DNS prefetch runs at `min(c*4, 128)` |
+| `-c/--concurrency` | Request workers. Default here 512 (100 behind a proxy), unless `-c`, a config or a profile sets another number |
 | `-S/--stateless` | Throwaway DB; combine with `--format sqlite -o <base>` to keep it |
 | `--export-only` | Record types in the JSONL envelope (`http`, `findings`, …); probe-only runs default to `http` |
 
 **Probe-only defaults.** A standalone probe run (`run probe`, `scan --only
-probe`, REST `{"only":"probe"}`) turns on: `--record-redirect-chain`,
+probe`, REST `{"only":"probe"}`) turns on: `--record-redirect-chain`, `--both-schemes`,
 `--redirect-mode same-apex`, the many-hosts connection profile (keep-alives off,
 short header timeout), and **proactive WAF-edge pacing off** — one request per
 host has no burst to pre-empt, and the pacing notice is noise across thousands of
@@ -1018,27 +1022,27 @@ explicit flag (`--no-waf-pacing=false` re-enables pacing, `--export-only
 http,findings` restores the findings). These defaults do NOT apply when the probe
 rides along inside a wider scan.
 
-**Two columns, no findings.** A sweep's output is record metadata, not findings,
-so a "0 findings" summary is expected. `surface_score` is 0-100: the percentage
-of the attack-surface signals present on that exchange (input surface,
-method, session and login surface, non-standard port, response shape, and origin
-posture — dynamic vs edge-cached, permissive CORS, leaked internals, API
-markers). `technology` carries the host's detected stack, written once every
-fingerprint module has settled.
+**Dead, slow and blocked hosts.** A TCP connect gets 3s and at most 24 wait for an answer at once, whatever `-c` says: more exhausts a NAT and makes live hosts look dead. A host whose connect timed out or whose connection failed is asked again after all the others, with the full connect timeout. A response has the whole `--timeout`, so lower that (`--timeout 5s`) to finish sooner on a list of silent hosts, at the cost of slower ones. A host whose WAF refused the request counts as answered: its record carries the remark `blocked:<reason>` and the summary says how many there were. When no target answers at all, the run exits 1 with `error.code: no_targets_reachable`. Bodies are read up to 4 MiB.
 
-**Stored per host, not per record.** `a`/`aaaa`/`cname`/`tls` describe the host,
-so they are kept once per host:port and run (`host_observations`), not copied onto
-every record; the record keeps a single `ip` column. `traffic -j` merges them back
-onto each row, and `vigolium hosts -j` reads them without a record (`--sans` prints
-the certificate names, a ready `-T` list). `surface_score`, `technology`,
-`response_time_ms` and `parent_uuid` are record columns.
+**Two columns, no findings.** A sweep's output is record metadata, not findings,
+so a "0 findings" summary is expected. `surface_score` is 0-100, a weighted sum of what
+the exchange shows; `surface_reasons` names what earned it. 50 and up: an open admin tool,
+debug page, leaked file, diagnostics, API docs, a VPN or admin login. 25-49: a login, upload
+form, 401, device panel. Under 10: a WAF block, parked domain, default page, maintenance, 404.
+Request input adds 30. `technology` carries the host's detected stack.
+
+**Stored per host, not per record.** The DNS, CDN, TLS and CSP fields describe the host, so they are kept once per host:port and run (`host_observations`), not copied onto every record; the record keeps a single `ip` column. `traffic -j` merges them back onto each row, and `vigolium hosts -j` reads them without a record (`--sans` prints the certificate names, a ready `-T` list). `surface_score`, `surface_reasons`, `technology`, `response_time_ms` and `parent_uuid` are record columns.
 
 Rank a finished sweep:
 
 ```bash
-vigolium traffic --source probe --sort surface_score -n 50
-vigolium traffic --source probe -j --fields url,status_code,surface_score,ip
+vigolium traffic --source probe --sort surface_score --unique -n 50
+vigolium traffic --source probe --sort surface_score --unique -j \
+  --fields url,status_code,surface_score,surface_reasons,similar_count
 ```
+
+`--unique` lists one row per page: 500 hosts serving one login page are one row with
+`similar_count: 500`. Hostnames, tokens, nonces and dates do not split a group; a different status, title or markup does. Records stored by v0.6.2 and older never group.
 
 ### curl -I / favicon hashing / OPTIONS / Host-header curls -> `fingerprint`
 

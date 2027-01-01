@@ -10,6 +10,9 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"testing"
 	"time"
@@ -173,3 +176,40 @@ func selfSignedCert(t *testing.T) tls.Certificate {
 
 func rsaKey() (*rsa.PrivateKey, error) { return rsa.GenerateKey(cryptoRand(), 2048) }
 func cryptoRand() io.Reader            { return rand.Reader }
+
+// The handshake offers h2, so its answer says whether the endpoint speaks
+// HTTP/2; a server that refuses both offers still gives its certificate.
+func TestProbeLearnsHTTP2(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		protos []string
+		alpn   string
+		http2  *bool
+	}{
+		{"h2", []string{"h2", "http/1.1"}, "h2", ptr(true)},
+		{"http/1.1", []string{"http/1.1"}, "http/1.1", ptr(false)},
+		{"no ALPN", nil, "", nil},
+		{"refuses", []string{"mqtt"}, "", nil},
+	} {
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.TLS = &tls.Config{NextProtos: tc.protos}
+		srv.StartTLS()
+		srv.TLS.NextProtos = tc.protos
+		u, _ := url.Parse(srv.URL)
+		port, _ := strconv.Atoi(u.Port())
+		info := handshake(context.Background(), u.Hostname(), port, time.Second)
+		srv.Close()
+		if !info.ProbeStatus || info.SubjectAN == nil {
+			t.Errorf("%s: %+v", tc.name, info)
+		}
+		if tc.name == "no ALPN" {
+			continue // net/http adds http/1.1 by itself
+		}
+		got := info.HTTP2()
+		if info.ALPN != tc.alpn || (got == nil) != (tc.http2 == nil) || (got != nil && *got != *tc.http2) {
+			t.Errorf("%s: alpn %q", tc.name, info.ALPN)
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

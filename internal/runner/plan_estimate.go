@@ -293,7 +293,7 @@ func estimatePhase(p *scanplan.Plan, ph scanplan.Phase, in planEstimateInput, T 
 		}, true
 
 	case PhaseProbe:
-		return scanplan.PhaseEstimate{Low: T, High: 2 * T, Basis: "one request per target plus redirects"}, true
+		return estimateProbe(in.opts, T), true
 
 	case PhaseFingerprint:
 		depth := fingerprintDepthFor(in.opts, int(T))
@@ -428,4 +428,31 @@ func phasePaceCeiling(p *scanplan.Plan, ph scanplan.Phase, in planEstimateInput,
 func planRuns(p *scanplan.Plan, phase NativePhase) bool {
 	ph := p.Phase(string(phase))
 	return ph != nil && ph.Enabled
+}
+
+// estimateProbe is the sweep's own request count plus what its options add.
+func estimateProbe(opts *types.Options, T int64) scanplan.PhaseEstimate {
+	pe := scanplan.PhaseEstimate{Low: T, High: 2 * T, Basis: "one request per target plus redirects"}
+	if opts == nil {
+		return pe
+	}
+	if specs, err := portsweep.ParsePorts(opts.ProbePorts); err == nil {
+		n := int64(len(specs))
+		pe.Low, pe.High = T*n, T*n*3 // a connect, then a request and a redirect where it is open
+		pe.Basis = fmt.Sprintf("%d port connects per target plus one request per open port and its redirects", n)
+	} else if opts.ProbeBothSchemes {
+		pe.High += T
+		pe.Basis += ", and https where http does not lead there"
+	}
+	if opts.ProbeNames {
+		pe.High += probeNamesMax * 2
+		pe.Basis += fmt.Sprintf(", up to %d names from certificates and policies", probeNamesMax)
+	}
+	if top := int64(opts.ProbeDeepTop); top > 0 {
+		depth := fingerprintDepthFor(opts, int(top))
+		low, high := fingerprintRequestsPerOrigin(depth)
+		pe.Low, pe.High = pe.Low+low, pe.High+top*high
+		pe.Basis += fmt.Sprintf(", %s reads on the top %d", depth, top)
+	}
+	return pe
 }

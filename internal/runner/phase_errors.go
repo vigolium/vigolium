@@ -83,6 +83,10 @@ func isFatalPhaseError(err error) bool {
 	if errors.As(err, &lost) {
 		return true
 	}
+	// Only a standalone sweep ends in this one (probeUnreachable).
+	if errors.Is(err, ErrNoTargetsReachable) {
+		return true
+	}
 	if core.IsLevelDBClosed(err) ||
 		errors.Is(err, database.ErrRecordWriterClosed) ||
 		errors.Is(err, os.ErrClosed) ||

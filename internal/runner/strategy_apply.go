@@ -293,6 +293,7 @@ func ApplyScanPace(settings *config.Settings, opts *types.Options, explicit Expl
 	if !explicit.Concurrency && pace.Concurrency > 0 {
 		opts.Concurrency = pace.Concurrency
 	}
+	applyProbeOnlyPace(pace, opts)
 	if !explicit.MaxPerHost && pace.MaxPerHost > 0 {
 		opts.MaxPerHost = pace.MaxPerHost
 	}

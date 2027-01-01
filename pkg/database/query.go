@@ -69,7 +69,7 @@ type QueryFilters struct {
 
 	// Risk filtering
 	MinRiskScore    int      // Minimum risk score filter (anomaly_ranking's batch percentile)
-	MinSurfaceScore int      // Minimum attack-surface score filter (surface_scoring's 0-100 signal score)
+	MinSurfaceScore int      // Minimum attack-surface score filter (surface_scoring's 0-100 weighted score)
 	Remark          string   // Filter by remark substring (single)
 	Remarks         []string // Filter by multiple remarks (AND: record must have all)
 
@@ -98,6 +98,10 @@ type QueryFilters struct {
 	// CreatedAfter keeps findings first stored after this instant
 	// (`finding --new-since <duration>`).
 	CreatedAfter *time.Time
+
+	// UniquePages keeps one record per page (response_shape): the first in the
+	// sort order, with SimilarCount set. See query_unique.go. Records only.
+	UniquePages bool
 
 	// Date range filtering
 	DateFrom *time.Time
@@ -390,10 +394,7 @@ func (qb *QueryBuilder) OmitBodies() *QueryBuilder {
 
 // BuildRecordsQuery builds a query for http_records table
 func (qb *QueryBuilder) BuildRecordsQuery() *bun.SelectQuery {
-	query := qb.db.NewSelect().Model((*HTTPRecord)(nil))
-	if qb.omitBodies {
-		query = query.ExcludeColumn(recordBodyColumns...)
-	}
+	query := qb.selectRecords(qb.db.NewSelect().Model((*HTTPRecord)(nil)))
 
 	qb.applyFilters(query)
 	qb.applySorting(query)
@@ -437,6 +438,13 @@ func (qb *QueryBuilder) BuildRecordUUIDsQuery() *bun.SelectQuery {
 // Count returns total number of matching records
 func (qb *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	query := qb.db.NewSelect().Model((*HTTPRecord)(nil))
+	if qb.filters.UniquePages {
+		// One pass, no ranking.
+		var n int64
+		qb.applyRowFilters(query)
+		err := query.ColumnExpr("COUNT(DISTINCT "+recordPageKey+")").Scan(ctx, &n)
+		return n, err
+	}
 	qb.applyFilters(query)
 	count, err := query.Count(ctx)
 	return int64(count), err
@@ -502,6 +510,15 @@ func (qb *QueryBuilder) ExecuteWithCount(ctx context.Context) ([]*HTTPRecord, in
 
 // applyFilters applies all filter conditions to the query
 func (qb *QueryBuilder) applyFilters(query *bun.SelectQuery) {
+	if qb.filters.UniquePages {
+		qb.joinPageLeaders(query) // applies the row filters itself
+		return
+	}
+	qb.applyRowFilters(query)
+}
+
+// applyRowFilters applies the conditions that look at one record at a time.
+func (qb *QueryBuilder) applyRowFilters(query *bun.SelectQuery) {
 	// Project scoping (always applied when set)
 	if qb.filters.ProjectUUID != "" {
 		query.Where("r.project_uuid = ?", qb.filters.ProjectUUID)

@@ -29,8 +29,8 @@ type repoSurfaceScoreUpdater struct {
 	repo *database.Repository
 }
 
-func (u *repoSurfaceScoreUpdater) UpdateSurfaceScores(ctx context.Context, scores map[string]int) error {
-	return u.repo.UpdateSurfaceScores(ctx, scores)
+func (u *repoSurfaceScoreUpdater) UpdateSurface(ctx context.Context, groups []modkit.SurfaceGroup) error {
+	return u.repo.UpdateSurface(ctx, groups)
 }
 
 // defaultFeedbackOverflowCap bounds the feeder's overflow list. Discovered

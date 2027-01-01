@@ -80,6 +80,12 @@ type ExecutorConfig struct {
 	// caller can see its own context. Lets a phase that sends a fixed plan say
 	// why each missing answer is missing (the fingerprint phase's errors[]).
 	OnUnanswered func(item *work.WorkItem, reason string, err error)
+	// RetryLater, when set, takes the place of the requester's inline retry: a
+	// baseline fetch it would have sent again (http.RetryLaterError) is offered
+	// here instead, and a true answer means the caller will hand the item to
+	// the source again with Attempt raised. The executor then forgets this
+	// attempt: it is neither a drop nor unanswered. Processed() still counts it.
+	RetryLater func(item *work.WorkItem, err error) bool
 	// OnRecordStored is called once per input item whose primary record is in
 	// the store when the executor is done with it — newly written, or a dedup
 	// hit on an existing row — with that record's UUID. Lets a caller report
