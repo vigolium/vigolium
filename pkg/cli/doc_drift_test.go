@@ -67,7 +67,8 @@ var loadDriftDocs = sync.OnceValues(func() (map[string]string, error) {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() && (d.Name() == "testdata" || d.Name() == "node_modules") {
+			// docs/planning is git-ignored: local notes, not documentation.
+			if d.IsDir() && (d.Name() == "testdata" || d.Name() == "node_modules" || d.Name() == "planning") {
 				return filepath.SkipDir
 			}
 			if d.IsDir() || !strings.HasSuffix(p, ".md") || (dir == "pkg" && d.Name() != "README.md") {

@@ -61,7 +61,8 @@ func docPages(t *testing.T) map[string]string {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() && (d.Name() == ".git" || d.Name() == "gimorra") {
+			// docs/planning is git-ignored: local notes, not documentation.
+			if d.IsDir() && (d.Name() == ".git" || d.Name() == "gimorra" || d.Name() == "planning") {
 				return filepath.SkipDir
 			}
 			if ext := filepath.Ext(p); d.IsDir() || (ext != ".md" && ext != ".mdx") || d.Name() == "changelog.mdx" {

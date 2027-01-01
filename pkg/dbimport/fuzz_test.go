@@ -46,7 +46,9 @@ func TestExtractTarGzOfCurrentDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := filepath.Join(t.TempDir(), "x.tar.gz")
-	if out, err := exec.Command("tar", "-C", src, "-czf", archive, ".").CombinedOutput(); err != nil {
+	cmd := exec.Command("tar", "-C", src, "-czf", archive, ".")
+	cmd.Env = append(os.Environ(), "COPYFILE_DISABLE=1") // no ._* entries from macOS tar
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("tar: %v %s", err, out)
 	}
 	if n, err := ExtractTarGz(archive, dst, false); err != nil || n != 1 {

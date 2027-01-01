@@ -76,6 +76,9 @@ func repoMarkdownDocs(t *testing.T) map[string]string {
 		out["README.md"] = string(data)
 	}
 	_ = filepath.WalkDir("../../docs", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == "planning" {
+			return filepath.SkipDir // git-ignored local notes
+		}
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
 			return nil
 		}

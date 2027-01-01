@@ -147,6 +147,7 @@ func checkDocFlagSpans(t *testing.T, docs map[string]string) (checked int) {
 // read, and what does.
 var docOtherEnvVars = map[string]string{
 	"VIGOLIUM_HOME":            "the install scripts",
+	"VIGOLIUM_INSTALL_MODE":    "install.sh",
 	"VIGOLIUM_PG_DSN":          "pkg/database's Postgres tests",
 	"VIGOLIUM_E2E_PI_PROVIDER": "the piolium e2e test",
 	"VIGOLIUM_E2E_PI_MODEL":    "the piolium e2e test",

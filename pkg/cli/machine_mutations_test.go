@@ -61,7 +61,9 @@ func (e *b5Env) run(t *testing.T, extraEnv []string, args ...string) (code int, 
 		switch {
 		case name == "HOME", strings.HasPrefix(name, "VIGOLIUM_"),
 			strings.EqualFold(name, "http_proxy"), strings.EqualFold(name, "https_proxy"),
-			strings.EqualFold(name, "all_proxy"):
+			strings.EqualFold(name, "all_proxy"),
+			// The developer's own API keys would change what recon reports.
+			strings.HasSuffix(name, "_KEY"), strings.HasSuffix(name, "_TOKEN"), strings.HasSuffix(name, "_EMAIL"):
 			continue
 		}
 		env = append(env, kv)

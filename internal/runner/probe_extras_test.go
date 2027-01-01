@@ -220,10 +220,11 @@ func TestExpandProbePortsScope(t *testing.T) {
 
 // Connects stay within the pool, go round the addresses port by port, are asked
 // once per address and stop at the request budget.
+// localhost, not 127.0.0.2: macOS has no such address, so connects to it hang.
 func TestConnectPorts(t *testing.T) {
-	hosts := []*portHost{{name: "a", addr: "127.0.0.1"}, {name: "b", addr: "127.0.0.1"}, {name: "c", addr: "127.0.0.2"}, {name: "gone"}}
+	hosts := []*portHost{{name: "a", addr: "127.0.0.1"}, {name: "b", addr: "127.0.0.1"}, {name: "c", addr: "localhost"}, {name: "gone"}}
 	ask := portConnects(hosts, []portsweep.PortSpec{{Port: 1}, {Port: 2}})
-	if want := []hostPort{{"127.0.0.1", 1}, {"127.0.0.2", 1}, {"127.0.0.1", 2}, {"127.0.0.2", 2}}; !slices.Equal(ask, want) {
+	if want := []hostPort{{"127.0.0.1", 1}, {"localhost", 1}, {"127.0.0.1", 2}, {"localhost", 2}}; !slices.Equal(ask, want) {
 		t.Errorf("ask = %v, want %v", ask, want)
 	}
 	gate := egress.New(egress.Config{}).WithBudget(egress.NewBudget(3, 0))

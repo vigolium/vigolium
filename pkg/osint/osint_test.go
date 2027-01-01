@@ -33,8 +33,15 @@ func isolateConfig(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "native"))
-	for _, k := range []string{"SUBFINDER_CONFIG", "SUBFINDER_PROVIDER_CONFIG", "SHODAN_API_KEY", "GITHUB_API_KEY", "VIRUSTOTAL_API_KEY", "FOFA_EMAIL", "FOFA_KEY"} {
-		t.Setenv(k, "")
+	t.Setenv("SUBFINDER_CONFIG", "")
+	t.Setenv("SUBFINDER_PROVIDER_CONFIG", "")
+	// Drop every provider key of the developer's shell, whatever the provider.
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.HasSuffix(k, "_KEY") || strings.HasSuffix(k, "_TOKEN") || strings.HasSuffix(k, "_EMAIL") || strings.HasSuffix(k, "_ID") {
+			t.Setenv(k, "") // restores the value after the test
+			_ = os.Unsetenv(k)
+		}
 	}
 	return home
 }
