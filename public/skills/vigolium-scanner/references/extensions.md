@@ -301,7 +301,6 @@ pipeline. Both export `type: "pre_hook"` or `type: "post_hook"` plus a single
 `execute` function (no `scanPerRequest`/`scanPerHost`), and load the same way as
 modules (`--ext`, `--ext-dir`, or the configured extensions dir).
 `vigolium ext example pre_hook` / `ext example post_hook` prints a starter.
-Runtime contract: `pkg/jsext/hooks.go`.
 
 **`pre_hook`** runs once on every input item **before any module sees it**.
 `execute(request)` receives `{raw, method, url, headers}` (`url` is the full

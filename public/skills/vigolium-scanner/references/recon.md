@@ -57,8 +57,9 @@ to test, then scan only those:
 ```bash
 vigolium recon subs target.example > hosts.txt
 # drop what is out of scope from hosts.txt
-vigolium run probe -T hosts.txt --format jsonl     # which ones answer (sends traffic)
-vigolium scan -T hosts.txt --dry-run -j            # plan before scanning
+vigolium run probe -T hosts.txt --format jsonl --no-response 2>/dev/null > sweep.jsonl   # sends traffic
+jq -r 'select(.type=="http_record") | .data.url' sweep.jsonl > live.txt                  # which ones answer
+vigolium scan -T live.txt --dry-run -j             # plan before scanning
 ```
 
 Lookups chain, still without touching the target:

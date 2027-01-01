@@ -151,10 +151,10 @@ Shows it: `vigolium scan wait <scan-uuid> -j | jq '{status, completeness, stop_r
 
 - `--fail-on <sev>` writes every output first, then sets exit `4`. `4` is
   not a failure: the run finished and found something.
-- Findings marked `false_positive` or `accepted_risk` (`finding mark`) do not
-  count toward `--fail-on`, `scan diff --fail-on-new` or `finding --new-since`.
+- Findings marked `false_positive` or `accepted_risk` ([`finding mark`](loop-confirm.md#recording-a-verdict))
+  do not count toward `--fail-on`, `scan diff --fail-on-new` or `finding --new-since`.
 - Under `-P`, the gate is evaluated per child; `4` fires when **any** child
-  trips it.
+  trips it, `1` only when every target failed.
 - `--soft-fail` (global) forces exit `0` everywhere, errors included.
 - A requested artifact that was not written is exit `1` `export_failed`, even
   when the gate would have tripped: retry the export, not the scan.
@@ -241,11 +241,9 @@ Shows it: `vigolium scan -t https://target.example -m xss --module-tag spring --
   and `vigolium fingerprint` send (DNS to the resolver; reads to the origin).
 - A UUID as the positional term of `traffic` searches text, not identity.
   `--url` is exact equality; the positional term is a substring search.
-- The `query` / `query_argv` hint in a `-j` envelope is always a read that
-  sends nothing and repeats the source's `--db`. A follow-up that sends (fuzz's
-  confirmation scan, a scan's next step) is in `next[]` with
-  `sends_traffic: true`; a sending command's own document says
-  `sends_traffic: true` too.
+- The `query` / `query_argv` hint never sends; follow-ups that send are in
+  `next[]` ([The `query` hint](#the-query-hint)). A sending command's own
+  document says `sends_traffic: true`.
 - `finding --id` takes the findings table's integer. A UUID there is a usage
   error naming the flag that reads it (`traffic --uuid` for a record,
   `--scan-uuid` / `--agentic-scan` for a run). A UUID from another tool is not
@@ -451,7 +449,7 @@ Those four are distinct on a read. **A pure read command
 `$VIGOLIUM_DB_PATH` never creates a store**: a path that is not there fails
 `source_missing`, and one that is there but is not a vigolium database fails
 `source_incompatible`. Neither needs `--read-only`; that flag is about leaving
-the file byte-identical (below).
+the file byte-identical ([Opening a database](#opening-a-database)).
 
 The built-in default database is still created on first use, because a fresh
 install's first `vigolium traffic` legitimately has nothing to read yet. It is
@@ -495,7 +493,7 @@ captured (`body_unavailable`).
 | Field | Why it is there |
 |---|---|
 | `schema_version` | Gate on it. Bumped on any breaking field change; `2` since v0.5.3 (scan document, every `-j` an envelope; `--json-legacy-keys` renders old row names for one release). |
-| `ok` | `true` exactly when the exit code is `0`, `3` (`--fail-on-match`) or `4` (a gate tripped: the run finished). On `1`, `2` and `5` it is `false` and `error` is present, on the result document too. `.ok` and the exit code never disagree. |
+| `ok` | `true` exactly when the exit code is `0`, `3` (a match gate) or `4` (a gate tripped: the run finished). On `1`, `2` and `5` it is `false` and `error` is present, on the result document too. `.ok` and the exit code never disagree. |
 | `kind` | The document's shape: `read` (rows, or one object as `items: [obj]`), `mutation` (adds `changed`, `action`, and `dry_run` on a dry run) or `scan`. `changed` is always present on a mutation and is `false` on a dry run. |
 | `finding_hash` | (on finding rows) The finding's stable identity — the dedup key and what SARIF fingerprints use. Selectable with `--fields`. |
 | `items` | **The** row array, and the only one — always an array, `[]` when empty. The pre-envelope names (`records`, `findings`, `scans`, `rows`, `stats`) are not emitted by default: they duplicated every row on the wire. `--json-legacy-keys` (or `VIGOLIUM_JSON_LEGACY_KEYS=1`) brings the alias back for a caller still migrating, at that cost; for a one-object result the alias renders the object itself (`stats: {…}`). |
@@ -512,8 +510,8 @@ captured (`body_unavailable`).
 
 ### The `query` hint
 
-Every hint is a valid read that sends nothing and repeats the source's `--db`
-(a test enforces it). `traffic`/`db ls` hand back `traffic --uuid <uuid> --json
+Every hint is a valid read that sends nothing and repeats the source's `--db`.
+`traffic`/`db ls` hand back `traffic --uuid <uuid> --json
 --full-body` (inspect the record), `finding` hands back `finding --id <int>
 --json --with-records` (the evidence bundle), `ingest` hands back a plain
 recency listing.
@@ -536,9 +534,9 @@ vigolium version --json   # envelope: schema_version (the -j contract); items[0]
 | `0` | success (or `--soft-fail` forced it) |
 | `1` | error — the command failed to do its job |
 | `2` | usage error — bad flag, bad value, rejected combination |
-| `3` | `fuzz --fail-on-match` matched |
+| `3` | a match gate fired: `--fail-on-match` (`fuzz`, `kit secret-scan`) or `--fail-on-crack` (`kit jwt-crack`, `kit viewstate-crack`); on `kit cookies`, nothing matched |
 | `4` | `--fail-on <sev>` / `scan diff --fail-on-new <sev>` gate tripped |
-| `5` | incomplete — ran but did not finish; `error.code` is `interrupted` (SIGINT/SIGTERM, `scan stop`), `timed_out`, `budget_exhausted` or `partial` (native scans only under `--fail-on`/`--fail-on-partial`) |
+| `5` | incomplete — ran but did not finish; `error.code` is `interrupted` (SIGINT/SIGTERM, `scan stop`), `timed_out`, `budget_exhausted` or `partial` (native scans only under `--fail-on`/`--fail-on-partial`; `recon` when nothing was found and a lookup failed) |
 
 **`4` is not a failure.** The scan ran to completion, wrote its output, and found
 something at or above the threshold — the opposite outcome from `1`, where it
@@ -579,25 +577,8 @@ The last two rows are still one answer each way, so to tell "no such finding"
 from "`--search` legitimately matched nothing", assert the envelope's `db_path`
 and check `total` against a second query you know matches.
 
-`--read-only` is a *different* guarantee: the source file survives the
-read **byte-identical**, with no journal-mode flip, no WAL checkpoint, and no
-`-wal`/`-shm` siblings left beside it. Use it when the store is evidence or under
-chain of custody. It costs nothing on a current store, but it cannot migrate an
-old one — a store on an earlier schema fails with a schema error instead of
-being upgraded in place, which is the point.
-
-Always check the exit code before parsing — and never `2>&1` into a JSON parser:
-the machine object is on stdout, the human line on stderr, and merging them
-corrupts the stream.
-
-`--fail-on <info\|suspect\|low\|medium\|high\|critical>` on `scan`/`run`/
-`scan-url`/`scan-request` exits `4` when a finding at or above that severity is
-present. Findings marked `false_positive` or `accepted_risk` ([`finding mark`](loop-confirm.md#recording-a-verdict))
-do not count. **Output is always written first** — the gate only changes the exit
-code. `--soft-fail` (global) forces exit 0 even on error and overrides
-`--fail-on`. Under `-P/--parallel` the gate is evaluated **per child**: the
-batch exits `4` when any child tripped it, and `1` only when every target
-failed.
+Check the exit code before parsing. Related rules: [Gates](#gates),
+[`--read-only`](#opening-a-database).
 
 ## History
 

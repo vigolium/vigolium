@@ -210,6 +210,5 @@ vigolium server --mirror-fs ./mirror        # config: server.mirror_fs_path
 Every ingested record and finding is written to `./mirror/traffic/<host>/…` and
 `./mirror/findings/<host>/…` as it is saved to the DB. Same layout as
 `--format fs`, except the indexes are append-only **`index.jsonl`** (one object
-per line — tail/grep it live) and per-host ids resume across restarts. It runs on
-a background goroutine that never blocks the DB save, and is
+per line — tail/grep it live) and per-host ids resume across restarts. It is
 server-ingestion-only — CLI scans are unaffected.

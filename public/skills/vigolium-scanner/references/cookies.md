@@ -136,12 +136,9 @@ storage they cannot carry was dropped.
 
 ## Profile clone (IndexedDB, and the session that lives there)
 
-IndexedDB is **not** parsed. Its values are Blink structured-clone blobs — a
-versioned, engine-internal format with no specification outside Chromium's
-source — and a partial parser would return values a caller cannot distinguish
-from what the app actually stored. Firebase Auth and several SPA auth libraries
-keep the session there, which produces a storageState that restores every cookie
-and still lands on a login page.
+IndexedDB is **not** exported. Firebase Auth and several SPA auth libraries keep
+the session there, so a storageState can restore every cookie and still land on
+a login page.
 
 `--clone-profile` answers it by handing the browser its own files:
 
@@ -166,12 +163,9 @@ there. Service Worker and Cache Storage are skipped as caches.
 
 Two rewrites make the clone usable, both reported:
 
-- **Cookie values are written as plaintext**, clearing `encrypted_value`. The
-  copied values are sealed with the browser brand's OS keyring key, and an
-  automation launch does not have it — Playwright starts browsers with
-  `--use-mock-keychain`, so Chrome derives a different key, fails on every row
-  and **deletes** them. An unrewritten clone opened once went from 16 cookies to
-  2. This also makes the clone brand-independent.
+- **Cookie values are written as plaintext**: an automation launch does not
+  have the browser's OS keyring key and **deletes** cookies it cannot decrypt.
+  The clone therefore opens in any Chromium brand.
 - **Session cookies are given a 12h expiry**, because a browser discards
   cookies with no expiry at startup — and that is where most apps keep the
   actual session.
@@ -185,8 +179,9 @@ access: it asks for the key deliberately, discards it, and reports only whether
 the read was permitted. Answer the prompt with **"Allow"**, never **"Always
 Allow"**: the latter adds `/usr/bin/security` to the key's access list, after
 which any process on the machine reads the browser's key — every cookie of
-every site — without asking. `--skip-keyring-probe` checks everything else without
-raising a prompt. Exit `1` when something blocking was found.
+every site — without asking. Every read prompts, by design; an unattended run
+uses `--no-prompt`, which fails `keyring_denied` instead of waiting.
+`--skip-keyring-probe` checks everything else without raising a prompt. Exit `1` when something blocking was found.
 
 `profiles` enumerates the stores with the label the human sees next to the
 directory name on disk — nobody knows which of their profiles is `Profile 3`.
@@ -208,11 +203,6 @@ It reads no cookie and requests no secret, so it never prompts.
   `Cookies-wal` sidecar this reader ignores, so a cookie set in the last few
   minutes can be legitimately missing. The result warns when a sidecar holds
   data; quit the browser for a complete read.
-- **IndexedDB is reported, never exported.** `-j` lists it under `unreadable`
-  with its size. If a storageState restores the cookies and the app still asks
-  to log in, that is the first thing to suspect — and `--clone-profile` is the
-  answer. Service-worker registrations and Cache Storage are neither read nor
-  cloned.
 - **A clone must be opened by a browser, not read as data.** Its cookie values
   are plaintext and its session cookies have been given an artificial expiry, so
   it is not a faithful copy of the profile — it is a profile built to be
@@ -224,11 +214,5 @@ It reads no cookie and requests no secret, so it never prompts.
   before decryption, so querying a domain the browser has never seen raises no
   approval prompt at all — which is also why a no-match run proves nothing about
   whether access would have been granted.
-- **Every read prompts, by design.** Answer "Allow" (this read only). "Always
-  Allow" would make the prompt go away by granting every local process the
-  browser's key: released binaries ask through `/usr/bin/security`, so the
-  standing grant is that binary's, usable by anything that runs it. For an
-  unattended run use `--no-prompt`, which fails `keyring_denied` instead of
-  waiting on a dialog nobody sees.
 - **`cookies --require-match` exits 3 on a miss**, and so does an `-o` run that
   kept an existing file because nothing matched (`output_kept`).

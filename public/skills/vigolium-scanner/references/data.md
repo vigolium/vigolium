@@ -29,6 +29,7 @@ Complete reference for `init`, `import`, `log`, `doctor`, `db`, `finding`, `traf
 - [endpoints](#endpoints)
 - [params](#params)
 - [hosts](#hosts)
+- [match-not-found](#match-not-found)
 - [export (top-level)](#export)
 - [module](#module)
 - [extensions](#extensions)

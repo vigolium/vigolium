@@ -58,7 +58,7 @@ these notes: trust `-h` and run `vigolium skills setup`.
 - **Three output channels, never mixed on stdout:** the `-j` document;
   `--events ndjson`, live while a scan runs; `--format jsonl -o <file>` or
   `export`, the bulk archival stream. `--events` with `-j` is exit 2.
-- **Exit codes:** `0` ok · `1` error · `2` usage · `3` `fuzz --fail-on-match` ·
+- **Exit codes:** `0` ok · `1` error · `2` usage · `3` match gate (`--fail-on-match`) ·
   `4` gate tripped (`--fail-on`, `--fail-on-new`, `--fail-if`; not a failure) ·
   `5` ran but incomplete (`interrupted`, `partial` under `--fail-on`, agent
   budgets). `--soft-fail` forces `0`.
@@ -164,8 +164,6 @@ gone. Event table: **`references/loop-watch.md`**.
 | Push to Burp | `vigolium finding --id 42 --push-to-burp -B http://127.0.0.1:9009` |
 | HTML report | `vigolium export --format html -o report.html` |
 | Borrow the local browser's login for **your own Playwright** | `vigolium kit cookies app.target.example --with-storage --as playwright -o state.json` |
-| …and the sessionStorage a storageState cannot hold | `vigolium kit cookies app.target.example --with-storage --as playwright-init -o session-init.js` |
-| …when the session is in IndexedDB instead | `vigolium kit cookies app.target.example --clone-profile ./agent-profile` |
 
 **Agents and management**
 
@@ -179,16 +177,16 @@ gone. Event table: **`references/loop-watch.md`**.
 | Test a login session | `vigolium auth check sessions.yaml` |
 | Merge result databases | `vigolium import --db combined.sqlite --glob-db 'run-*.sqlite'` |
 | API server, scan on receive | `vigolium server --scan-on-receive` |
-| Stateless helpers (cookies, JS, secrets, OAST, JWT) | `vigolium kit -h`, then **`references/kit.md`** |
+| Stateless helpers (JS, secrets, OAST, JWT) | `vigolium kit -h`, then **`references/kit.md`** |
 
 ## Don't script a login you already have
 
 Before writing a Playwright login flow, check whether the operator's browser is
 already signed in: `vigolium kit cookies app.target.example --with-storage --as
 playwright -o state.json` writes a `storageState` for **your own tooling** (also
-a curl jar, a `Cookie:` header, or a profile clone when the session is in
-IndexedDB). Load the file; never print the values. Start with `kit cookies
-doctor`. Recipe: **`references/recipes.md`**; caveats: **`references/cookies.md`**.
+a curl jar, a `Cookie:` header, an init script for sessionStorage, or a profile
+clone when the session is in IndexedDB). Load the file; never print the values.
+Start with `kit cookies doctor`. Recipe: **`references/recipes.md`**; caveats: **`references/cookies.md`**.
 
 ## Don't shell out to recon tools
 
