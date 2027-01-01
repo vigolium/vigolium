@@ -13,12 +13,14 @@ import (
 	"github.com/vigolium/vigolium/pkg/core"
 	hostlimit "github.com/vigolium/vigolium/pkg/core/ratelimit"
 	"github.com/vigolium/vigolium/pkg/database"
+	"github.com/vigolium/vigolium/pkg/edgenet"
 	vighttp "github.com/vigolium/vigolium/pkg/http"
-	"github.com/vigolium/vigolium/pkg/input/source"
+	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules"
 	"github.com/vigolium/vigolium/pkg/output"
 	"github.com/vigolium/vigolium/pkg/terminal"
 	"github.com/vigolium/vigolium/pkg/tlsprobe"
+	"github.com/vigolium/vigolium/pkg/work"
 	"go.uber.org/zap"
 )
 
@@ -76,12 +78,10 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	// The phase budget has to start HERE, not inside the executor.
 	//
 	// MaxDuration reaches the executor as ExecutorConfig.MaxDuration, whose clock
-	// starts in Execute - which runs after the DNS prefetch barrier below. A
-	// sweep of a large list of dead hostnames could therefore spend an unbounded
-	// stretch resolving before the budget that was supposed to cap the phase had
-	// begun counting. Wrapping the phase context makes the number mean what it
-	// says: every stage of the probe, prefetch included. phaseDeadline keeps the
-	// earlier deadline, so an outer scan-wide cap still wins.
+	// starts in Execute and stops before the TLS answers are completed. Wrapping
+	// the phase context makes the number mean what it says: every stage of the
+	// probe. phaseDeadline keeps the earlier deadline, so an outer scan-wide cap
+	// still wins.
 	if pace.MaxDuration > 0 {
 		var phaseCancel context.CancelFunc
 		ctx, phaseCancel = r.trackedPhaseDeadline(ctx, pace.MaxDuration)
@@ -133,7 +133,8 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	r.printTargetDetail(r.formatTargetCounts(ctx, len(r.options.Targets)))
 	r.printVerboseTargets(r.options.Targets)
 
-	// DNS prefetch, as its own bounded stage ahead of the HTTP sweep.
+	// Each target is prepared (DNS, then the scheme of a schemeless one) and sent
+	// as soon as it is ready; see probeSweep.
 	//
 	// On a sweep DNS is part of the ANSWER, not incidental metadata: "where does
 	// this name point, and does it share infrastructure with the others" is half
@@ -141,25 +142,12 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	// background/best-effort — correct there, because a blocking lookup would
 	// stall the record writer for a full DNS timeout per dead host — but it means
 	// the first record for each host is written before its answer arrives, which
-	// on a one-request-per-host sweep is EVERY record. Resolving up front is what
-	// makes the columns populated rather than empty.
-	//
-	// It is a separate stage rather than work folded into the request because
-	// resolution and fetching have different natural concurrencies and different
-	// failure modes: a host that does not resolve never needs a socket.
-	// Scheme resolution runs FIRST so every stage below operates on the endpoint
-	// the sweep will actually contact. Resolving it afterwards would prefetch
-	// DNS and TLS for :80 and then send the request to :443.
-	sweepTargets, unreachable := applyResolvedSchemes(r.options.Targets,
-		r.resolveProbeSchemes(ctx, pace.Concurrency))
-	r.prefetchProbeTargets(ctx, pace.Concurrency, infra.scanUUID, sweepTargets, r.options.TLSProbe)
-
-	// A dedicated writer so the phase's rows are flushed and counted on its own
-	// boundary, mirroring the discovery phase. Closed before the processed-count
-	// update so that count reflects rows that actually landed.
-	var probeRecordWriter *database.RecordWriter
-	if r.repository != nil {
-		probeRecordWriter = r.newScanRecordWriter()
+	// on a one-request-per-host sweep is EVERY record. Resolving a target before
+	// it is sent is what makes the columns populated rather than empty.
+	extras := newProbeExtras()
+	list, err := r.probeSweepTargets(ctx, infra, pace.Concurrency, extras)
+	if err != nil {
+		return err
 	}
 
 	authWalls := newAuthWallCollector()
@@ -168,6 +156,7 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		favicons = newProbeFaviconCollector()
 	}
 
+	var blocked atomic.Int64
 	executorCfg := core.ExecutorConfig{
 		OnModuleError: r.noteModuleError,
 		Phase:         string(PhaseProbe),
@@ -175,7 +164,6 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		Services:      infra.svc,
 		HTTPRequester: infra.httpRequester,
 		Repository:    r.repository,
-		RecordWriter:  probeRecordWriter,
 		ScanUUID:      infra.scanUUID,
 		ProjectUUID:   r.options.ProjectUUID,
 		ScopeMatcher:  infra.scopeMatcher,
@@ -196,8 +184,17 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 		// behind one IdP, so a sweep bounces off the same wall hundreds of times.
 		// Collected and reported once per wall below.
 		OnAuthWall: authWalls.Observe,
-		// A nil collector (no --favicon) keeps nothing; Observe is nil-receiver safe.
-		OnResponse: favicons.Observe,
+		// A host behind a WAF that refused the request is alive, and that it
+		// refused is what a sweep wants to know about it. The record carries the
+		// remark work.BlockedRemark.
+		KeepBlocked: true,
+		OnResponse: func(item *work.WorkItem, rr *httpmsg.HttpRequestResponse) {
+			if work.IsBlocked(item.Remarks) {
+				blocked.Add(1)
+				return // a block page links no icon worth a second request
+			}
+			favicons.Observe(item, rr) // keeps nothing without --favicon
+		},
 		OnResult: func(result *output.ResultEvent) {
 			if err := r.output.Write(result); err != nil {
 				zap.L().Error("Failed to write result", zap.Error(err))
@@ -206,23 +203,15 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	}
 
 	// The CLI target list directly — no deparos source, which is the whole
-	// difference from the discovery phase. Schemeless entries carry the scheme
-	// the prefetch stage resolved, and endpoints nothing answered on are absent
-	// (counted back into "attempted" below).
-	src := source.NewTargetSource(sweepTargets, nil)
-
-	executor := core.NewExecutor(executorCfg, src, nil, passive)
-	_, err := executor.Execute(ctx)
-	r.currentPhase.Load().noteExecution(executor.Report())
-	r.shutdownWriters("probe", probeRecordWriter)
+	// difference from the discovery phase.
+	round := probeRound{infra, executorCfg, passive, pace.Concurrency}
+	swept, err := r.runProbeRound(ctx, round, list, extras)
 	if err != nil {
 		return err
 	}
-
-	if r.repository != nil && executor.Processed() > 0 {
-		if err := r.repository.IncrementProcessedCount(ctx, infra.scanUUID, executor.Processed()); err != nil {
-			zap.L().Warn("Probe: failed to increment processed count", zap.Error(err))
-		}
+	more, err := r.runProbeFollowUps(ctx, round, swept.targets, extras)
+	if err != nil {
+		return err
 	}
 
 	elapsed := time.Since(phaseStart)
@@ -231,17 +220,20 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 	// on a sweep of a stale host list it would report every dead host as a target
 	// that answered. Both are printed when they disagree, because "700 attempted,
 	// 300 answered" is itself the result of a liveness sweep.
-	answered := executor.Responded()
-	// Endpoints the prefetch stage found closed on every candidate port never
+	answered := swept.answered + more.answered
+	// Targets the sweep found nothing to request on (no open port, no address) never
 	// reached the executor, so its counter cannot see them. They were still
 	// attempted — a TCP connect is an attempt, and a shorter one than the
 	// request would have been — and they did not respond, which is exactly the
 	// bucket the summary's second number names.
-	attempted := executor.Processed() + int64(unreachable)
+	attempted := swept.attempted + more.attempted
 	summary := fmt.Sprintf("completed — %s of %s targets answered in %s",
 		terminal.Orange(fmt.Sprintf("%d", answered)),
-		terminal.HiTeal(fmt.Sprintf("%d", len(r.options.Targets))),
+		terminal.HiTeal(fmt.Sprintf("%d", swept.total+more.total)),
 		terminal.HiPurple(fmtDuration(elapsed)))
+	if n := blocked.Load(); n > 0 {
+		summary += fmt.Sprintf(" (%s blocked by a WAF/CDN)", terminal.Orange(fmt.Sprintf("%d", n)))
+	}
 	if attempted > answered {
 		summary += terminal.Gray(fmt.Sprintf(" (%d attempted, %d did not respond)",
 			attempted, attempted-answered))
@@ -254,18 +246,34 @@ func (r *Runner) runProbePhase(ctx context.Context, infra *phaseInfra) error {
 			r.printPhaseDetail(probeFaviconSummary(asked, found))
 		}
 	}
+	if err := r.runProbeDeepTop(ctx, infra, pace.Concurrency); err != nil {
+		return err
+	}
 	r.printPhaseComplete("Probe", summary)
 	r.reportAuthWalls("Probe", authWalls)
 	zap.L().Info("Probe: completed",
 		zap.Int64("answered", answered),
+		zap.Int64("blocked", blocked.Load()),
 		zap.Int64("processed", attempted),
 		zap.Int("targets", len(r.options.Targets)))
 
 	if !r.options.Silent {
 		r.printPhaseFeedback("Probe", fmt.Sprintf("rank the sweep with %s",
-			terminal.HiCyan("vigolium traffic --source probe --sort surface_score")))
+			terminal.HiCyan("vigolium traffic --source probe --sort surface_score --unique")))
 	}
-	return nil
+	return r.probeUnreachable(ctx, answered, swept)
+}
+
+// probeUnreachable ends a standalone sweep that no target answered the way the
+// preflight ends any other run (a sweep has no preflight): failed, with
+// no_targets_reachable. Only when every target was asked and none answered; a
+// sweep cut short, or one whose requests a budget refused, says less than that.
+func (r *Runner) probeUnreachable(ctx context.Context, answered int64, swept probeTally) error {
+	if answered > 0 || ctx.Err() != nil || !IsProbeOnlyRun(r.options) || len(swept.dead) < swept.total {
+		return nil
+	}
+	r.scanOutcome.setStopReason(database.ReasonNoTargetsReachable)
+	return &TargetsUnreachableError{Unreachable: swept.dead, Hint: ProxyUnreachableHint(r.options.ProxyURL, swept.dead)}
 }
 
 // probePace resolves the phase's speed dials.
@@ -459,16 +467,23 @@ type sweepEndpoint struct {
 	https bool
 }
 
-// prefetchProbeTargets resolves DNS for every target hostname — and, under
-// --tls-probe, completes a TLS handshake against every HTTPS endpoint — before
-// the sweep sends its first request.
+func (e sweepEndpoint) key() hostPort { return hostPort{e.host, e.port} }
+
+// sweepEndpointOf is the endpoint a target names; ok is false for one without a
+// host or a usable port.
+func sweepEndpointOf(target string) (ep sweepEndpoint, ok bool) {
+	host, port, https := hostPortScheme(target)
+	n, err := strconv.Atoi(port)
+	return sweepEndpoint{host, n, https}, err == nil && host != "" && n > 0
+}
+
+// prefetchProbeTargets resolves DNS for every target hostname and, with
+// tlsProbe, completes a TLS handshake against every HTTPS endpoint. It returns
+// when all of them have an answer.
 //
-// This stage is a barrier: nothing is fetched until it finishes, so its duration
-// is the sweep's time to first result. That makes its concurrency load-bearing,
-// and it used to be a fiction — the worker pool below scales to 128, but every
-// lookup was charged against a 16-slot semaphore shared with the background
-// write-path resolver, so the stage ran at an eighth of its stated width. It now
-// charges dnsSweepSem, which is sized for exactly this caller.
+// The fingerprint phase runs it ahead of its requests. The probe phase gets the
+// same facts from probeSweep while it sends, and calls this only for origins
+// that redirects led to.
 //
 // One pass over the target list rather than a stage each, because both are
 // per-host facts keyed the same way and both feed the same serialization-time
@@ -507,7 +522,8 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 	complete := sweepFanOut(ctx, requestConcurrency, targets, func(t sweepEndpoint) {
 		attempted.Add(1)
 		obs := database.HostObservationInput{Hostname: t.host, Port: t.port}
-		obs.A, obs.AAAA, obs.CNAME = database.ResolveHostnameNow(ctx, t.host)
+		a, aaaa, cname := database.ResolveHostnameNow(ctx, t.host)
+		setDNSFacts(&obs, a, aaaa, cname)
 		if len(obs.A)+len(obs.AAAA) > 0 {
 			resolved.Add(1)
 		}
@@ -549,53 +565,54 @@ func (r *Runner) prefetchProbeTargets(ctx context.Context, requestConcurrency in
 		stored = len(observations)
 	}
 
-	detail := fmt.Sprintf("DNS: resolved %s of %s hostname(s)",
-		terminal.Orange(fmt.Sprintf("%d", resolved.Load())),
-		terminal.HiTeal(fmt.Sprintf("%d", len(targets))))
 	// A cut-short prefetch is stated rather than left to be inferred from a
 	// low resolved count: the records for the endpoints never reached carry no
 	// DNS at all, and "the stage ran out of budget" is a different fact about
 	// the output than "those hosts do not resolve".
+	early := ""
 	if cancelled {
-		detail += terminal.Gray(fmt.Sprintf(" (stopped early — %d of %d endpoints reached)",
-			attempted.Load(), len(targets)))
+		early = fmt.Sprintf(" (stopped early — %d of %d endpoints reached)", attempted.Load(), len(targets))
 	}
-	if tlsProbe {
-		detail += fmt.Sprintf(" | TLS: %s handshake(s) completed",
-			terminal.Orange(fmt.Sprintf("%d", tlsOK.Load())))
-	}
-	// Stated because it is what makes the sweep's DNS/TLS output survive: the
-	// process caches these were read from hold 8192 entries, so without the
-	// stored rows a bigger sweep would emit facts for its last hosts and nothing
-	// for its first.
-	if stored > 0 {
-		detail += fmt.Sprintf(" | stored %s endpoint observation(s)",
-			terminal.Orange(fmt.Sprintf("%d", stored)))
-	}
+	detail := hostFactsDetail(int(resolved.Load()), len(targets), early, tlsProbe, int(tlsOK.Load()), stored)
 	r.printPhaseDetail(detail + " in " + terminal.HiPurple(fmtDuration(time.Since(start))))
 }
 
-// probeSchemeConnectWorkers caps the scheme stage's pool, below the barrier
-// stages' policy, because each worker holds a connect that may never be
-// answered, and unanswered connects are what a NAT runs out of.
-//
-// Measured from a cloud sandbox on 2026-12-02. Connects to live addresses all
-// succeeded at 1,000 starts a second on their own. Held beside a steady stream
-// of connects to filtered addresses, they kept succeeding (77 of 80) with 8, 16
-// or 32 such connects pending, and all failed (0 of 50) with 64; after the
-// filtered connects were given up the egress came back within ten seconds. A
-// sweep of a zone that drops SYNs is mostly such connects: four probes holding
-// 100 each answered 28 of 120 live names, one holding 20 answered 44 of 47.
-// The budget is the whole machine's, so this leaves headroom under 32 for one
-// probe beside other traffic; a caller running several probes at once shares
-// it (gimorra runs its probe batches one at a time). A fully filtered 200-name
-// list takes about 50s at this width.
+// setDNSFacts records a name's DNS answer and the provider it points at.
+func setDNSFacts(obs *database.HostObservationInput, a, aaaa, cname []string) {
+	obs.A, obs.AAAA, obs.CNAME = a, aaaa, cname
+	if edge := edgenet.OfHost(a, aaaa, cname); edge.Name != "" {
+		obs.CDNName, obs.CDNType = edge.Name, edge.Kind
+	}
+}
+
+// hostFactsDetail is the line that says what a stage learned about its hosts;
+// early says that it was cut short. The stored count is there because the
+// process caches hold 8192 entries, so a bigger sweep's facts survive only as
+// stored rows.
+func hostFactsDetail(resolved, looked int, early string, tlsProbe bool, tlsOK, stored int) string {
+	detail := fmt.Sprintf("DNS: resolved %s of %s hostname(s)",
+		terminal.Orange(strconv.Itoa(resolved)), terminal.HiTeal(strconv.Itoa(looked)))
+	if early != "" {
+		detail += terminal.Gray(early)
+	}
+	if tlsProbe {
+		detail += fmt.Sprintf(" | TLS: %s handshake(s) completed", terminal.Orange(strconv.Itoa(tlsOK)))
+	}
+	if stored > 0 {
+		detail += fmt.Sprintf(" | stored %s endpoint observation(s)", terminal.Orange(strconv.Itoa(stored)))
+	}
+	return detail
+}
+
+// probeSchemeConnectWorkers caps the pool of a stage whose every item is a
+// connect. The connects themselves wait at network.SweepConnects, which says why
+// they are bounded; a wider pool would only queue there.
 const probeSchemeConnectWorkers = 24
 
 // sweepFanOut runs fn over items on a bounded worker pool, stopping early if
 // ctx is cancelled. Reports whether every item was dispatched.
 //
-// One helper because the probe has two barrier stages with identical shapes —
+// One helper because the host phases have stages with identical shapes —
 // resolve a scheme per target, then resolve DNS/TLS per endpoint — and the
 // concurrency policy (probeDNSConcurrencyFactor/Max) is meant to be decided in
 // one place. Two hand-rolled copies of the same pool is how the two stages come
@@ -652,8 +669,8 @@ func sweepFanOutWorkers[T any](ctx context.Context, workers int, items []T, fn f
 	return complete
 }
 
-// resolveProbeSchemes decides, for every schemeless target, which scheme the
-// sweep contacts it over — and which are not worth contacting at all.
+// resolveProbeSchemes decides, for every schemeless target, which scheme a
+// phase contacts it over — and which are not worth contacting at all.
 //
 // A schemeless line used to mean http and nothing else, so every https-only
 // host in a target list was reported dead. See resolveSweepScheme for the
@@ -663,13 +680,10 @@ func sweepFanOutWorkers[T any](ctx context.Context, workers int, items []T, fn f
 // would be harder to trust than one that got it wrong consistently, so the
 // counts go in the phase header next to DNS.
 //
-// The resolution is PROBE-LOCAL: it produces the phase's own target list and
-// deliberately does not rewrite Options.Targets, so a probe riding along inside
-// a full scan does not re-point the scope matcher (already built) or the phases
-// after it, which keep the http guess. Hoisting it to a runner-level stage
-// ahead of scope construction would let every phase benefit and is the right
-// eventual shape; it is a larger move than this change, which is why the
-// narrower version lives here.
+// It is the fingerprint phase's stage; the probe phase settles each scheme in
+// probeSweep as it goes. Either way the result is the phase's own target list:
+// Options.Targets is not rewritten, so the scope matcher (already built) and
+// the phases after it keep the http guess.
 func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int) map[string]sweepScheme {
 	if len(r.options.TargetsSchemeAssumed) == 0 {
 		return nil
@@ -710,28 +724,27 @@ func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int
 		mu.Unlock()
 	})
 
-	var https, dead, filtered, unresolved int
+	https := 0
+	outcomes := make(map[sweepOutcome]int)
 	for _, res := range out {
-		switch res.outcome {
-		case sweepUnresolved:
-			unresolved++
-		case sweepFiltered:
-			filtered++
-		case sweepClosed:
-			dead++
-		case sweepOpen:
-			if strings.HasPrefix(res.url, "https://") {
-				https++
-			}
+		outcomes[res.outcome]++
+		if res.outcome == sweepOpen && strings.HasPrefix(res.url, "https://") {
+			https++
 		}
 	}
-	// Only worth a line when it changed something. On a list of explicit URLs
-	// this stage does nothing and should say nothing.
-	if https == 0 && dead == 0 && filtered == 0 && unresolved == 0 {
-		return out
+	r.printSchemeDetail(len(out), https, outcomes, " in "+terminal.HiPurple(fmtDuration(time.Since(start))))
+	return out
+}
+
+// printSchemeDetail says what resolving the schemeless targets came to, when it
+// changed something: on a list of explicit URLs there is nothing to say.
+func (r *Runner) printSchemeDetail(resolved, https int, outcomes map[sweepOutcome]int, took string) {
+	dead, filtered, unresolved := outcomes[sweepClosed], outcomes[sweepFiltered], outcomes[sweepUnresolved]
+	if https+dead+filtered+unresolved == 0 {
+		return
 	}
 	detail := fmt.Sprintf("Scheme: resolved %s schemeless target(s)",
-		terminal.HiTeal(fmt.Sprintf("%d", len(out))))
+		terminal.HiTeal(fmt.Sprintf("%d", resolved)))
 	if https > 0 {
 		detail += fmt.Sprintf(" | %s over https", terminal.Orange(fmt.Sprintf("%d", https)))
 	}
@@ -749,8 +762,7 @@ func (r *Runner) resolveProbeSchemes(ctx context.Context, requestConcurrency int
 	if dead+filtered+unresolved > 0 {
 		detail += terminal.Gray(" (skipped, not requested)")
 	}
-	r.printPhaseDetail(detail + " in " + terminal.HiPurple(fmtDuration(time.Since(start))))
-	return out
+	r.printPhaseDetail(detail + took)
 }
 
 // distinctSweepEndpoints reduces the CLI target list to one entry per
@@ -778,15 +790,10 @@ func distinctSweepEndpoints(targets []string) []sweepEndpoint {
 	out := make([]sweepEndpoint, 0, len(targets))
 	seen := make(map[sweepEndpoint]struct{}, len(targets))
 	for _, raw := range targets {
-		host, portStr, https := hostPortScheme(raw)
-		if host == "" {
+		ep, ok := sweepEndpointOf(raw)
+		if !ok {
 			continue
 		}
-		port, err := strconv.Atoi(portStr)
-		if err != nil || port <= 0 {
-			continue
-		}
-		ep := sweepEndpoint{host: host, port: port, https: https}
 		if _, dup := seen[ep]; dup {
 			continue
 		}

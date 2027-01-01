@@ -4,6 +4,8 @@ package e2eexpect
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,9 +125,8 @@ func TestProbe_BinaryMixedFleet(t *testing.T) {
 	assert.Containsf(t, r.stderr, "6 of 11 targets answered", "stderr should report the answered count\n%s", r)
 }
 
-// Every target dead: the sweep still ends promptly. Today a probe-only run
-// skips preflight, so this exits 0 with ok:true and nothing in the document
-// says no target answered — only stderr does (tracked in knownDefects).
+// Every target dead: the sweep ends promptly and fails like any other scan
+// whose targets are all unreachable.
 func TestProbe_BinaryAllDead(t *testing.T) {
 	l := newLab(t)
 	c := newCLI(t)
@@ -133,7 +134,45 @@ func TestProbe_BinaryAllDead(t *testing.T) {
 	r := c.run(t, time.Minute, "run", "probe", "-T", writeLines(t, targets), "--timeout", "3s", "-j")
 	assert.Less(t, r.elapsed, 30*time.Second)
 	assert.Contains(t, r.stderr, "0 of 3 targets answered")
+	require.Equalf(t, apicontract.ExitError, r.code, "%s", r)
 	doc := r.doc(t)
-	expectKnown(t, "probe/all-dead-is-ok", r.code == apicontract.ExitSuccess && doc["ok"] == true,
-		"an all-dead probe exited %d ok=%v", r.code, doc["ok"])
+	assert.Equal(t, false, doc["ok"])
+	failure, _ := doc["error"].(map[string]any)
+	assert.Equalf(t, "no_targets_reachable", str(failure, "code"), "%s", r)
+}
+
+// A WAF that refuses the sweep's request is an answer: the host is kept, marked
+// and counted. And --tls-probe reads the certificate off the request's own
+// connection, so a TLS host still sees one connection's worth of requests.
+func TestProbe_BlockedHostAndCertificate(t *testing.T) {
+	l := newLab(t)
+	waf := l.Serve("waf", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Server", "cloudflare")
+		w.Header().Set("CF-RAY", "7d1abc-SIN")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("<title>Attention Required! | Cloudflare</title>Sorry, you have been blocked"))
+	}))
+	tlsSrv := l.ServeTLS("tls", lab.SafeEcho())
+	opts := scanOptions(waf.URL+"/", tlsSrv.URL+"/")
+	opts.OnlyPhase = "probe"
+	opts.TLSProbe = true
+	require.NoError(t, runner.ApplyNativePhaseSelection(opts, nil))
+	sr := runScan(t, opts, time.Minute)
+	require.NoError(t, sr.err)
+
+	recs, err := database.NewQueryBuilder(sr.db, database.QueryFilters{Source: database.RecordSourceProbe, Limit: 10}).Execute(context.Background())
+	require.NoError(t, err)
+	require.Len(t, recs, 2)
+	for _, r := range recs {
+		if r.Target == waf.URL+"/" {
+			assert.Equal(t, http.StatusForbidden, r.StatusCode)
+			assert.Contains(t, strings.Join(r.Remarks, ","), "blocked:")
+		}
+	}
+	assert.Equal(t, 1, l.Ledger.Count("tls"))
+
+	var certs int
+	require.NoError(t, sr.db.NewSelect().Table("host_observations").ColumnExpr("count(*)").
+		Where("tls LIKE ?", `%"probe_status":true%`).Scan(context.Background(), &certs))
+	assert.Equal(t, 1, certs)
 }

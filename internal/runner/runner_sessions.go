@@ -333,16 +333,25 @@ func (r *Runner) loadSessionsFromDB(ctx context.Context) ([]*authentication.Sess
 		return sessions, hostnameMap, true
 	}
 
-	// Query authentication_hostnames for each target hostname, deduplicate by session name+hostname
+	// The project's rows once, not a query per hostname: a host sweep asks for
+	// tens of thousands of them, of which hardly any has a session.
+	stored, err := r.repository.GetAuthenticationHostnamesByProject(ctx, r.options.ProjectUUID)
+	if err != nil || len(stored) == 0 {
+		return nil, nil, false
+	}
+	byHostname := make(map[string][]*database.AuthenticationHostname)
+	for _, row := range stored {
+		byHostname[row.Hostname] = append(byHostname[row.Hostname], row)
+	}
+
+	// Deduplicate by session name+hostname
 	seen := make(map[string]bool)
 	hostnameMap := make(map[string]string)
 	var sessions []*authentication.Session
 	for _, hostname := range hostnames {
 		var rows []*database.AuthenticationHostname
 		for _, key := range database.AuthHostLookupKeys(hostname) {
-			got, err := r.repository.GetAuthenticationHostnamesByHostname(ctx, r.options.ProjectUUID, key)
-			if err == nil && len(got) > 0 {
-				rows = got
+			if rows = byHostname[key]; len(rows) > 0 {
 				break
 			}
 		}

@@ -47,6 +47,9 @@ type Info struct {
 
 	TLSVersion string `json:"tls_version,omitempty"`
 	Cipher     string `json:"cipher,omitempty"`
+	// ALPN is the application protocol the server chose from h2 and http/1.1,
+	// empty when it negotiated none. Not part of httpx's object; see HTTP2.
+	ALPN string `json:"alpn,omitempty"`
 
 	NotBefore time.Time `json:"not_before,omitempty"`
 	NotAfter  time.Time `json:"not_after,omitempty"`
@@ -74,6 +77,17 @@ type Info struct {
 	// of httpx's object; cheap to derive here and the single most useful bit
 	// when triaging a sweep's certificates.
 	SelfSigned bool `json:"self_signed,omitempty"`
+}
+
+// HTTP2 is httpx's http2: whether the endpoint chose h2 in the handshake. Nil
+// when it chose no protocol at all, which is also what a result stored by a
+// version that did not ask reads as.
+func (i *Info) HTTP2() *bool {
+	if i == nil || i.ALPN == "" {
+		return nil
+	}
+	h2 := i.ALPN == "h2"
+	return &h2
 }
 
 // Fingerprints holds the leaf certificate's DER digests. MD5 and SHA-1 are
@@ -134,21 +148,92 @@ func Probe(ctx context.Context, host string, port int, timeout time.Duration) *I
 	if port <= 0 {
 		port = 443
 	}
-	key := cacheKey(host, port)
-
-	if existing, ok := cache.Get(key); ok {
+	if existing, ok := cache.Get(cacheKey(host, port)); ok {
 		return existing
 	}
+	return remember(handshake(ctx, host, port, timeout))
+}
 
-	info := handshake(ctx, host, port, timeout)
+// ProbeConn is Probe over a TCP connection the caller already opened to
+// host:port, which it takes over and closes.
+func ProbeConn(ctx context.Context, conn net.Conn, host string, port int, timeout time.Duration) *Info {
+	defer func() { _ = conn.Close() }()
+	host = strings.ToLower(strings.TrimSpace(host))
+	if existing, ok := cache.Get(cacheKey(host, port)); ok {
+		return existing
+	}
+	info := newInfo(host, port)
+	dctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tconn := tls.Client(conn, probeConfig(info.SNI))
+	if err := tconn.HandshakeContext(dctx); err != nil {
+		info.Error = err.Error()
+	} else {
+		fillState(info, tconn.ConnectionState())
+	}
+	return remember(info)
+}
 
-	// Another goroutine may have probed the same endpoint meanwhile; keep the
-	// first result so every record for the host reports the same certificate.
-	if won, loaded, _ := cache.PeekOrAdd(key, info); loaded {
+// ProbeALPN asks host:port which protocol it picks from h2 and http/1.1, in a
+// handshake of its own, and returns info with the answer. For an endpoint whose
+// certificate was read off a connection that offered neither (Observe).
+func ProbeALPN(ctx context.Context, info *Info, host string, port int, timeout time.Duration) *Info {
+	if info == nil || info.ALPN != "" {
+		return info
+	}
+	asked := handshake(ctx, host, port, timeout)
+	if asked.ALPN == "" {
+		return info
+	}
+	with := *info // the cached one is shared
+	with.ALPN = asked.ALPN
+	cache.Add(cacheKey(host, port), &with)
+	return &with
+}
+
+// remember caches info under its endpoint and returns the entry that stands.
+// Another goroutine may have probed the same endpoint meanwhile; the first
+// result is kept so every record for the host reports the same certificate.
+func remember(info *Info) *Info {
+	port, _ := strconv.Atoi(info.Port)
+	if won, loaded, _ := cache.PeekOrAdd(cacheKey(info.Host, port), info); loaded {
 		return won
 	}
 	probed.Store(true)
 	return info
+}
+
+// Observe records the TLS state of a connection the caller opened to host:port
+// for its own request, and returns the result Probe would have cached for it, so
+// a sweep that is about to send a request need not handshake twice.
+func Observe(host string, port int, state tls.ConnectionState) *Info {
+	info := newInfo(strings.ToLower(strings.TrimSpace(host)), port)
+	fillState(info, state)
+	return remember(info)
+}
+
+// ObserveFailure records that no TLS connection to host:port could be opened.
+func ObserveFailure(host string, port int, reason string) *Info {
+	info := newInfo(strings.ToLower(strings.TrimSpace(host)), port)
+	info.Error = reason
+	return remember(info)
+}
+
+func newInfo(host string, port int) *Info {
+	return &Info{
+		Host:          host,
+		Port:          strconv.Itoa(port),
+		TLSConnection: "ctls",
+		SNI:           SNIName(host),
+	}
+}
+
+func probeConfig(sni string) *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // intentional: we inspect untrusted certs
+		MinVersion:         tls.VersionTLS10,
+		ServerName:         sni,
+	}
 }
 
 // handshake dials and reads the connection state. Certificate validation is
@@ -159,26 +244,27 @@ func handshake(ctx context.Context, host string, port int, timeout time.Duration
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	info := &Info{
-		Host:          host,
-		Port:          strconv.Itoa(port),
-		TLSConnection: "ctls",
-		SNI:           SNIName(host),
-	}
+	info := newInfo(host, port)
 
+	config := probeConfig(info.SNI)
+	config.NextProtos = []string{"h2", "http/1.1"}
 	dialer := &tls.Dialer{
 		NetDialer: &net.Dialer{Timeout: timeout},
-		Config: &tls.Config{
-			InsecureSkipVerify: true, //nolint:gosec // intentional: we inspect untrusted certs
-			MinVersion:         tls.VersionTLS10,
-			ServerName:         info.SNI,
-		},
+		Config:    config,
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	conn, err := dialer.DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	conn, err := dialer.DialContext(dctx, "tcp", addr)
+	// A server that speaks neither protocol may refuse the offer instead of
+	// ignoring it. Its certificate is still the answer wanted, so ask again
+	// without one.
+	if err != nil && strings.Contains(err.Error(), "no application protocol") {
+		dialer.Config.NextProtos = nil
+		conn, err = dialer.DialContext(dctx, "tcp", addr)
+	}
 	if err != nil {
 		info.Error = err.Error()
 		return info
@@ -190,16 +276,21 @@ func handshake(ctx context.Context, host string, port int, timeout time.Duration
 		info.Error = "not a TLS connection"
 		return info
 	}
-	state := tconn.ConnectionState()
+	fillState(info, tconn.ConnectionState())
+	return info
+}
+
+// fillState copies a completed handshake's outcome into info.
+func fillState(info *Info, state tls.ConnectionState) {
 	info.TLSVersion = versionName(state.Version)
 	info.Cipher = tls.CipherSuiteName(state.CipherSuite)
+	info.ALPN = state.NegotiatedProtocol
 	if len(state.PeerCertificates) == 0 {
 		info.Error = "server presented no certificate"
-		return info
+		return
 	}
 	info.ProbeStatus = true
 	fillCert(info, state.PeerCertificates[0])
-	return info
 }
 
 // fillCert copies the leaf certificate's identity into info.

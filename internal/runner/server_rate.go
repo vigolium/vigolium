@@ -2,19 +2,17 @@ package runner
 
 import (
 	"context"
-	"net"
 	"net/netip"
 	"strings"
-	"sync"
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
-	"github.com/projectdiscovery/cdncheck"
 	"golang.org/x/time/rate"
 
 	"github.com/vigolium/vigolium/internal/config"
 	"github.com/vigolium/vigolium/pkg/core/egress"
 	"github.com/vigolium/vigolium/pkg/core/network"
+	"github.com/vigolium/vigolium/pkg/edgenet"
 	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 	"github.com/vigolium/vigolium/pkg/types"
 )
@@ -120,32 +118,8 @@ func serverOfIP(ip netip.Addr) string {
 		}
 		return "::1"
 	}
-	if ip.IsGlobalUnicast() && !ip.IsPrivate() && onCDN(ip) {
+	if edgenet.OfAddr(ip).Fronted() {
 		return cdnServer
 	}
 	return ip.String()
-}
-
-// cdnRanges holds the published address ranges of CDNs and web firewalls. They
-// are part of the binary; building the tables takes about 50 ms, so it waits
-// for the first public address.
-var cdnRanges = sync.OnceValue(func() *cdncheck.Client {
-	c, err := cdncheck.NewWithOpts(1, nil)
-	if err != nil {
-		return nil
-	}
-	return c
-})
-
-func onCDN(ip netip.Addr) bool {
-	c := cdnRanges()
-	if c == nil {
-		return false
-	}
-	addr := net.IP(ip.AsSlice())
-	if ok, _, err := c.CheckCDN(addr); err == nil && ok {
-		return true
-	}
-	ok, _, err := c.CheckWAF(addr)
-	return err == nil && ok
 }

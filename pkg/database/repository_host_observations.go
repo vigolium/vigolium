@@ -100,6 +100,9 @@ func (r *Repository) SaveHostObservations(ctx context.Context, projectUUID, scan
 			Fingerprint: o.Fingerprint,
 			NotFound:    o.NotFound,
 			Favicon:     o.Favicon,
+			CDNName:     o.CDNName,
+			CDNType:     o.CDNType,
+			CSP:         o.CSP,
 			Complete:    o.Complete,
 		})
 	}
@@ -123,6 +126,9 @@ func (r *Repository) SaveHostObservations(ctx context.Context, projectUUID, scan
 			Set("fingerprint = COALESCE(EXCLUDED.fingerprint, ho.fingerprint)").
 			Set("not_found = COALESCE(EXCLUDED.not_found, ho.not_found)").
 			Set("favicon = COALESCE(EXCLUDED.favicon, ho.favicon)").
+			Set("cdn_name = COALESCE(EXCLUDED.cdn_name, ho.cdn_name)").
+			Set("cdn_type = COALESCE(EXCLUDED.cdn_type, ho.cdn_type)").
+			Set("csp = COALESCE(EXCLUDED.csp, ho.csp)").
 			Set("complete = EXCLUDED.complete").
 			Exec(ctx); err != nil {
 			return fmt.Errorf("save host observations: %w", err)
@@ -176,7 +182,7 @@ func (r *Repository) LookupHostObservation(ctx context.Context, projectUUID, sca
 	// Only the columns HostFacts carries: the fingerprint report and the
 	// not-found baseline are the bulk of a row, and this runs per endpoint
 	// emitted.
-	q := r.db.NewSelect().Model(row).Column("dns_a", "dns_aaaa", "dns_cname", "tls", "favicon").
+	q := r.db.NewSelect().Model(row).Column("dns_a", "dns_aaaa", "dns_cname", "tls", "favicon", "cdn_name", "cdn_type", "csp").
 		Where("project_uuid = ?", defaultProjectUUID(projectUUID)).
 		Where("hostname = ?", dnsKey(hostname)).
 		Where("port = ?", port)
@@ -203,7 +209,8 @@ func (r *Repository) LookupHostObservation(ctx context.Context, projectUUID, sca
 // Facts renders a stored observation back into the output shape. The columns are
 // bun jsonb fields, so this is a field copy rather than a decode.
 func (o *HostObservation) Facts() HostFacts {
-	return HostFacts{A: o.DNSA, AAAA: o.DNSAAAA, CNAME: o.DNSCNAME, TLS: o.TLS, Favicon: o.Favicon}
+	return HostFacts{A: o.DNSA, AAAA: o.DNSAAAA, CNAME: o.DNSCNAME, CDNName: o.CDNName, CDNType: o.CDNType,
+		TLS: o.TLS, HTTP2: o.TLS.HTTP2(), CSP: o.CSP, Favicon: o.Favicon}
 }
 
 // HostObservationQuery selects host observations for `vigolium hosts`.
@@ -217,7 +224,7 @@ type HostObservationQuery struct {
 	// History returns every observation; otherwise the latest per endpoint.
 	History bool
 	// Has keeps rows carrying a fact: "tls", "fingerprint", "not-found",
-	// "favicon" or "dns".
+	// "favicon", "cdn", "csp" or "dns".
 	Has string
 	// SoftNotFound keeps origins that answer 2xx/3xx to a missing path.
 	SoftNotFound bool
@@ -263,6 +270,8 @@ var hostObservationHas = map[string]string{
 	"fingerprint": "ho.fingerprint IS NOT NULL",
 	"not-found":   "ho.not_found IS NOT NULL",
 	"favicon":     "ho.favicon IS NOT NULL",
+	"cdn":         "ho.cdn_name IS NOT NULL",
+	"csp":         "ho.csp IS NOT NULL",
 	"dns": "(ho.dns_a IS NOT NULL OR ho.dns_aaaa IS NOT NULL OR ho.dns_cname IS NOT NULL OR ho.dns_mx IS NOT NULL " +
 		"OR ho.dns_ns IS NOT NULL OR ho.dns_txt IS NOT NULL OR ho.dns_soa IS NOT NULL OR ho.dns_caa IS NOT NULL)",
 }

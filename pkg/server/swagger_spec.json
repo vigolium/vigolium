@@ -2740,6 +2740,9 @@
           "response_norm_hash": {
             "type": "string"
           },
+          "response_shape": {
+            "type": "string"
+          },
           "response_time_ms": {
             "example": 150,
             "format": "int64",
@@ -2769,6 +2772,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "similar_count": {
+            "type": "integer"
+          },
           "source": {
             "type": "string"
           },
@@ -2779,6 +2785,12 @@
           "status_phrase": {
             "example": "OK",
             "type": "string"
+          },
+          "surface_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "surface_score": {
             "type": "integer"

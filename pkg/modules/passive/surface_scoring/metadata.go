@@ -9,9 +9,9 @@ const (
 )
 
 var (
-	ModuleDesc = `**What it means:** A prioritization signal, not a vulnerability. Each record scores 0-100 as the percentage of the surface signals present, spanning input carried or advertised, method, the host's stack, legacy handlers, session and login surface, non-standard ports, response shape (rich HTML, SPA, JSON, answered), and origin posture (dynamic, permissive CORS, leaked internals, API).
+	ModuleDesc = `**What it means:** A prioritization signal, not a vulnerability. Each record scores 0-100 as a weighted sum: what the page is (admin tool, debug page, leaked file, API docs, login), what input the request carried, and hints from its headers. A page with nothing to look at (WAF block, parked domain, default page) is capped near zero.
 
-**How it's exploited:** No direct exploit. The score lands in ` + "`http_records.surface_score`" + ` so an analyst or agent can rank the corpus by attackable surface, absolute and comparable across hosts and scans. The same pass writes the host's detected stack to ` + "`http_records.technology`" + `.
+**How it's exploited:** No direct exploit. The score lands in ` + "`http_records.surface_score`" + `, with what earned it in ` + "`surface_reasons`" + `, so an analyst or agent can rank records across hosts and scans. The same pass writes the host's detected stack to ` + "`http_records.technology`" + `.
 
 **Fix:** No remediation required.`
 

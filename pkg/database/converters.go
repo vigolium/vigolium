@@ -207,6 +207,19 @@ func ResolveHostnameNow(ctx context.Context, hostname string) (ipv4, ipv6, cname
 	return entry.a, entry.aaaa, entry.cname
 }
 
+// WithSweepLookup runs a lookup made by another resolver (the scan's dialer) on
+// one of the sweep's lookup slots, so the two together stay within dnsSweepSem.
+// It does not run once ctx is done.
+func WithSweepLookup(ctx context.Context, lookup func()) {
+	select {
+	case dnsSweepSem <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-dnsSweepSem }()
+	lookup()
+}
+
 // resolveAndCache performs one resolution per hostname at a time and gives every
 // concurrent caller the SAME answer.
 //
@@ -589,6 +602,7 @@ func (r *HTTPRecord) EnrichFromHttpRequestResponse(ctx *httpmsg.HttpRequestRespo
 		r.ResponseHash = cols.Hash
 		r.ResponseNormHash = cols.NormHash
 		r.ResponseContentLength = cols.ContentLength
+		r.ResponseShape = modkit.PageShape(r.StatusCode, r.ResponseContentType, r.ResponseLocation, r.Hostname, resp.Body())
 
 		// Zero stays zero and means "not measured"; see httpmsg.MeasuredMillis,
 		// which owns that rule for every column that stores it.

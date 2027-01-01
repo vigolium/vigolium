@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"github.com/vigolium/vigolium/pkg/modules/modkit"
 	"testing"
 )
 
@@ -90,8 +91,8 @@ func TestSurfaceScoreMigratesExistingDatabase(t *testing.T) {
 
 	// The new column is writable and readable through the model.
 	repo := NewRepository(db)
-	if err := repo.UpdateSurfaceScores(ctx, map[string]int{"legacy-1": 80}); err != nil {
-		t.Fatalf("UpdateSurfaceScores on migrated database: %v", err)
+	if err := repo.UpdateSurface(ctx, []modkit.SurfaceGroup{{Score: 80, Reasons: []string{"input"}, UUIDs: []string{"legacy-1"}}}); err != nil {
+		t.Fatalf("UpdateSurface on migrated database: %v", err)
 	}
 	rec, err := repo.GetRecordByUUID(ctx, "legacy-1")
 	if err != nil {
@@ -120,9 +121,9 @@ func TestCreateSchemaIsRepeatable(t *testing.T) {
 	}
 }
 
-// TestUpdateSurfaceScoresIsIndependentOfRiskScore guards the whole reason the
+// TestUpdateSurfaceIsIndependentOfRiskScore guards the whole reason the
 // two live in separate columns: neither writer may disturb the other's value.
-func TestUpdateSurfaceScoresIsIndependentOfRiskScore(t *testing.T) {
+func TestUpdateSurfaceIsIndependentOfRiskScore(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
 	repo := NewRepository(db)
@@ -139,8 +140,8 @@ func TestUpdateSurfaceScoresIsIndependentOfRiskScore(t *testing.T) {
 	if err := repo.UpdateRiskScores(ctx, map[string]int{"rec-1": 77}); err != nil {
 		t.Fatalf("UpdateRiskScores: %v", err)
 	}
-	if err := repo.UpdateSurfaceScores(ctx, map[string]int{"rec-1": 60}); err != nil {
-		t.Fatalf("UpdateSurfaceScores: %v", err)
+	if err := repo.UpdateSurface(ctx, []modkit.SurfaceGroup{{Score: 60, UUIDs: []string{"rec-1"}}}); err != nil {
+		t.Fatalf("UpdateSurface: %v", err)
 	}
 
 	got, err := repo.GetRecordByUUID(ctx, "rec-1")
@@ -185,8 +186,12 @@ func TestMinSurfaceScoreFilter(t *testing.T) {
 			t.Fatalf("insert %s: %v", uuid, err)
 		}
 	}
-	if err := repo.UpdateSurfaceScores(ctx, scores); err != nil {
-		t.Fatalf("UpdateSurfaceScores: %v", err)
+	var groups []modkit.SurfaceGroup
+	for uuid, score := range scores {
+		groups = append(groups, modkit.SurfaceGroup{Score: score, UUIDs: []string{uuid}})
+	}
+	if err := repo.UpdateSurface(ctx, groups); err != nil {
+		t.Fatalf("UpdateSurface: %v", err)
 	}
 
 	tests := []struct {

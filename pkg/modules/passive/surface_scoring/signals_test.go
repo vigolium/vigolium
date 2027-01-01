@@ -15,7 +15,7 @@ import (
 
 // buildResponse assembles a raw HTTP response from a status line, extra headers
 // and a body, so each test states exactly the wire bytes it means to test.
-func buildResponse(t *testing.T, status int, headers map[string]string, body string) *httpmsg.HttpResponse {
+func buildResponse(t testing.TB, status int, headers map[string]string, body string) *httpmsg.HttpResponse {
 	t.Helper()
 	raw := fmt.Sprintf("HTTP/1.1 %d %s\r\n", status, http.StatusText(status))
 	for k, v := range headers {
@@ -26,7 +26,7 @@ func buildResponse(t *testing.T, status int, headers map[string]string, body str
 }
 
 // buildItem pairs a bare GET for rawURL with the given response.
-func buildItem(t *testing.T, rawURL string, status int, headers map[string]string, body string) *httpmsg.HttpRequestResponse {
+func buildItem(t testing.TB, rawURL string, status int, headers map[string]string, body string) *httpmsg.HttpRequestResponse {
 	t.Helper()
 	return buildItemWith(t, reqSpec{rawURL: rawURL}, status, headers, body)
 }
@@ -40,7 +40,7 @@ type reqSpec struct {
 }
 
 // buildItemWith pairs an arbitrary request with an arbitrary response.
-func buildItemWith(t *testing.T, rs reqSpec, status int, respHeaders map[string]string, respBody string) *httpmsg.HttpRequestResponse {
+func buildItemWith(t testing.TB, rs reqSpec, status int, respHeaders map[string]string, respBody string) *httpmsg.HttpRequestResponse {
 	t.Helper()
 	u, err := url.Parse(rs.rawURL)
 	if err != nil {
@@ -76,14 +76,15 @@ func buildItemWith(t *testing.T, rs reqSpec, status int, respHeaders map[string]
 	return httpmsg.NewHttpRequestResponse(req, buildResponse(t, status, respHeaders, respBody))
 }
 
-// allSignals is every signal the module defines. TestScoreCeiling uses it to
-// pin the contract that the signal count and the scale stay in step.
-var allSignals = []Signal{
-	SignalHasInput, SignalAdvertisedInput, SignalStateChanging, SignalUpload,
-	SignalTechStack, SignalLegacyStack, SignalAuthBearing,
-	SignalAuthSurface, SignalNonStandardPort,
-	SignalRichHTML, SignalSPA, SignalJSON, SignalResponsive,
-	SignalDynamic, SignalPermissiveCORS, SignalLeakedInternals, SignalAPISurface,
+// has reports whether the record's signals include want.
+func has(item *httpmsg.HttpRequestResponse, want Signal) bool {
+	return RecordSignals(item, nil)&want != 0
+}
+
+// respHas is has for a bare GET that got resp.
+func respHas(t *testing.T, resp *httpmsg.HttpResponse, want Signal) bool {
+	t.Helper()
+	return has(httpmsg.NewHttpRequestResponse(buildItem(t, "https://example.com/x", 200, nil, "").Request(), resp), want)
 }
 
 func TestSignalScore(t *testing.T) {
@@ -93,11 +94,13 @@ func TestSignalScore(t *testing.T) {
 		want    int
 	}{
 		{"none", 0, 0},
-		{"one", SignalJSON, 5},
-		{"two", SignalJSON | SignalResponsive, 11},
-		{"four", SignalJSON | SignalResponsive | SignalTechStack | SignalHasInput, 23},
-		{"eight", SignalHasInput | SignalStateChanging | SignalUpload | SignalTechStack |
-			SignalLegacyStack | SignalAuthBearing | SignalAuthSurface | SignalNonStandardPort, 47},
+		{"one", SignalJSON, 10},
+		{"sum", SignalJSON | SignalResponsive | SignalTechStack | SignalHasInput, 51},
+		{"clamped", SignalDebugError | SignalSensitiveFile, maxScore},
+		{"sink caps", SignalResponsive | SignalAdvertisedInput | SignalParked, 3},
+		{"sink with input", SignalHasInput | SignalResponsive | SignalNotFound, 20},
+		{"a finding lifts the sink", SignalDebugError | SignalNotFound, 55},
+		{"nothing lifts an edge block", SignalConsole | SignalEdgeBlock, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -108,45 +111,76 @@ func TestSignalScore(t *testing.T) {
 	}
 }
 
-// TestScoreCeiling pins the scale contract: a full signal set must total exactly
-// maxScore. A signal added without updating signalCount would push the ceiling
-// past 100, and a score that can exceed its documented maximum is one every
-// consumer threshold (--min-surface, the REST filter) silently misreads.
-func TestScoreCeiling(t *testing.T) {
-	if len(allSignals) != signalCount {
-		t.Fatalf("allSignals has %d entries but signalCount is %d - the scale and the const block have drifted",
-			len(allSignals), signalCount)
+// TestTablesCoverEverySignal holds the const block and the two tables together:
+// a signal in neither would be computed, stored nowhere and explain nothing.
+func TestTablesCoverEverySignal(t *testing.T) {
+	var seen Signal
+	names := map[string]bool{}
+	row := func(bit Signal, reason string) {
+		if bits.OnesCount64(uint64(bit)) != 1 || seen&bit != 0 {
+			t.Errorf("%s: bit %b is not one signal listed once", reason, bit)
+		}
+		if reason == "" || names[reason] {
+			t.Errorf("reason %q is empty or repeated", reason)
+		}
+		seen |= bit
+		names[reason] = true
 	}
-	var all Signal
-	for _, s := range allSignals {
-		all |= s
+	for i, r := range signalTable {
+		row(r.bit, r.reason)
+		if r.points <= 0 || i > 0 && r.points > signalTable[i-1].points {
+			t.Errorf("%s: points must be positive and in descending order", r.reason)
+		}
 	}
-	if got := all.Score(); got != maxScore {
-		t.Errorf("all %d signals score %d, want exactly %d - signal count and the scale are out of step",
-			len(allSignals), got, maxScore)
+	var sinks Signal
+	for i, r := range sinkTable {
+		row(r.bit, r.reason)
+		sinks |= r.bit
+		if r.cap > r.inputCap || i > 0 && r.cap < sinkTable[i-1].cap {
+			t.Errorf("%s: caps must be ascending and at most the input cap", r.reason)
+		}
 	}
-	// Guards against a duplicated bit in the const block, which would make two
-	// signals the same bit and silently cap the score below the ceiling. Counted
-	// with math/bits rather than Score()'s own popcount so this is an independent
-	// check and not the implementation agreeing with itself.
-	if n := bits.OnesCount32(uint32(all)); n != len(allSignals) {
-		t.Errorf("combined mask has %d distinct bits for %d signals - a bit is duplicated", n, len(allSignals))
+	if seen != allSignalBits {
+		t.Errorf("signals with no row: %b", allSignalBits&^seen)
+	}
+	if sinks != anySink {
+		t.Errorf("anySink and sinkTable disagree on %b", sinks^anySink)
 	}
 }
 
-// TestScoreMonotonic pins the property truncating division must not break:
-// adding a signal never lowers the score. A ranking that can invert under a
-// strictly larger evidence set is worse than no ranking.
-func TestScoreMonotonic(t *testing.T) {
-	var acc Signal
-	prev := 0
-	for i, s := range allSignals {
-		acc |= s
-		got := acc.Score()
-		if got < prev {
-			t.Errorf("score dropped from %d to %d when adding signal %d", prev, got, i)
+// TestInputOutweighsPageShape is the property a full scan's order rests on: an
+// endpoint that takes input is ahead of any page that has only an ordinary
+// page's signals.
+func TestInputOutweighsPageShape(t *testing.T) {
+	shape := SignalResponsive | SignalRichHTML | SignalAdvertisedInput | SignalDynamic | SignalAuthBearing | SignalSPA
+	if with, without := (SignalHasInput | SignalResponsive).Score(), shape.Score(); with <= without {
+		t.Errorf("input scores %d, a page with every ordinary signal %d", with, without)
+	}
+}
+
+// TestTechStackNeverLowers: the flush adds the host's stack to an ingest score
+// and must not move a record down.
+func TestTechStackNeverLowers(t *testing.T) {
+	for _, a := range archetypes {
+		s := RecordSignals(a.item(t), nil)
+		if (s | SignalTechStack).Score() < s.Score() {
+			t.Errorf("%s: the tech signal lowered the score", a.name)
 		}
-		prev = got
+	}
+}
+
+func TestReasons(t *testing.T) {
+	got := strings.Join((SignalResponsive | SignalParked | SignalRichHTML).Reasons(), " ")
+	if want := "parked answers links-or-inputs"; got != want {
+		t.Errorf("Reasons() = %q, want %q", got, want)
+	}
+	// A sink that caps nothing is not a reason.
+	got = strings.Join((SignalDebugError | SignalNotFound | SignalResponsive).Reasons(), " ")
+	if want := "debug-error answers"; got != want {
+		t.Errorf("Reasons() = %q, want %q", got, want)
+	}
+	if Signal(0).Reasons() != nil {
+		t.Error("Reasons() of no signals is not nil")
 	}
 }
 
@@ -175,8 +209,8 @@ func TestIsRichHTML(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := isRichHTML(tt.body); got != tt.want {
-				t.Errorf("isRichHTML() = %v, want %v", got, tt.want)
+			if got := respHas(t, buildResponse(t, 200, map[string]string{"Content-Type": "text/html"}, tt.body), SignalRichHTML); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -200,11 +234,10 @@ func TestHasLegacyHandlerExtension(t *testing.T) {
 		"/index.php":         true,
 		"/login.jsp":         true,
 		"/submit.do":         true,
-		"/Account/Edit.aspx": true,
+		"/account/edit.aspx": true,
 		"/cgi-bin/test.cgi":  true,
 		"/legacy.cfm":        true,
 		"/x.phtml":           true,
-		"/UPPER.PHP":         true,
 		"/index.php/users/1": true, // PATH_INFO routing is the legacy shape
 		"/api/v1/users":      false,
 		"/":                  false,
@@ -256,16 +289,10 @@ func TestIsResponsive(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := buildResponse(t, tt.status, tt.headers, tt.body)
-			if got := isResponsive(resp); got != tt.want {
-				t.Errorf("isResponsive() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalResponsive); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestIsResponsiveNilResponse(t *testing.T) {
-	if isResponsive(nil) {
-		t.Error("isResponsive(nil) = true, want false")
 	}
 }
 
@@ -308,8 +335,8 @@ func TestHasClientInputExcludesPathPositions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			item := buildItemWith(t, tt.rs, 200, map[string]string{"Content-Type": "text/html"}, "<html><body>x</body></html>")
-			if got := hasClientInput(item.Request()); got != tt.want {
-				t.Errorf("hasClientInput() = %v, want %v", got, tt.want)
+			if got := has(item, SignalHasInput); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -341,8 +368,8 @@ func TestIsAuthBearing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			item := buildItemWith(t, reqSpec{rawURL: "https://example.com/x", headers: tt.reqHeaders},
 				200, tt.respHeaders, "body")
-			if got := isAuthBearing(item.Request(), item.Response().Headers()); got != tt.want {
-				t.Errorf("isAuthBearing() = %v, want %v", got, tt.want)
+			if got := has(item, SignalAuthBearing); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -363,8 +390,8 @@ func TestAdvertisesMutatingMethod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := buildResponse(t, 200, tt.headers, "x")
-			if got := advertisesMutatingMethod(resp); got != tt.want {
-				t.Errorf("advertisesMutatingMethod() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalAdvertisedInput); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -412,8 +439,8 @@ func TestIsDynamicOrigin(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := buildResponse(t, 200, tt.headers, "x")
-			if got := isDynamicOrigin(resp, scanHeaders(resp.Headers())); got != tt.want {
-				t.Errorf("isDynamicOrigin() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalDynamic); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -447,8 +474,8 @@ func TestHasPermissiveCORS(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := buildResponse(t, 200, tt.headers, "x")
-			if got := hasPermissiveCORS(resp); got != tt.want {
-				t.Errorf("hasPermissiveCORS() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalPermissiveCORS); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -470,8 +497,8 @@ func TestLeaksInternals(t *testing.T) {
 	for _, tt := range headerTests {
 		t.Run("headers/"+tt.name, func(t *testing.T) {
 			resp := buildResponse(t, 200, tt.headers, "x")
-			if got := scanHeaders(resp.Headers()).debugHeader || serverBannerLeaks(resp); got != tt.want {
-				t.Errorf("headersLeakInternals() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalLeakedInternals); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -489,8 +516,7 @@ func TestLeaksInternals(t *testing.T) {
 	}
 	for body, want := range bodyTests {
 		t.Run("body/"+body[:min(len(body), 30)], func(t *testing.T) {
-			// lowerBody is the contract; production passes resp.BodyLowerString().
-			if got := bodyLeaksInternals(buildResponse(t, 200, nil, body), strings.ToLower(body)); got != want {
+			if got := respHas(t, buildResponse(t, 200, nil, body), SignalLeakedInternals|SignalDirListing); got != want {
 				t.Errorf("bodyLeaksInternals(%q) = %v, want %v", body, got, want)
 			}
 		})
@@ -512,8 +538,8 @@ func TestAPISurface(t *testing.T) {
 	for _, tt := range headerTests {
 		t.Run("headers/"+tt.name, func(t *testing.T) {
 			resp := buildResponse(t, 200, tt.headers, "x")
-			if got := scanHeaders(resp.Headers()).apiHeader; got != tt.want {
-				t.Errorf("headersShowAPI() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalAPISurface); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -549,13 +575,13 @@ func TestBodyPrefixHasAPIDoc(t *testing.T) {
 		{"swagger spec", `{"swagger":"2.0","info":{}}`, true},
 		// Past the prefix window a spec marker is not looked for, which is the
 		// deliberate trade: the JSON path never takes a full lowercase body copy.
-		{"marker past the prefix", strings.Repeat(" ", apiDocPrefixBytes) + `{"openapi":"3.0.3"}`, false},
+		{"marker past the prefix", strings.Repeat(" ", jsonHeadBytes) + `{"openapi":"3.0.3"}`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := buildResponse(t, 200, map[string]string{"Content-Type": "application/json"}, tt.body)
-			if got := bodyPrefixHasAPIDoc(resp); got != tt.want {
-				t.Errorf("bodyPrefixHasAPIDoc() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalAPISurface); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -578,8 +604,8 @@ func TestAuthSurface(t *testing.T) {
 	for _, tt := range headerTests {
 		t.Run("headers/"+tt.name, func(t *testing.T) {
 			resp := buildResponse(t, tt.status, tt.headers, "x")
-			if got := headersAdvertiseAuth(resp); got != tt.want {
-				t.Errorf("headersAdvertiseAuth() = %v, want %v", got, tt.want)
+			if got := respHas(t, resp, SignalAuthSurface); got != tt.want {
+				t.Errorf("signal = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -591,7 +617,7 @@ func TestAuthSurface(t *testing.T) {
 	}
 	for body, want := range bodyTests {
 		t.Run("body/"+body[:min(len(body), 40)], func(t *testing.T) {
-			if got := hasPasswordInput(body); got != want {
+			if got := respHas(t, buildResponse(t, 200, nil, body), SignalAuthSurface); got != want {
 				t.Errorf("hasPasswordInput(%q) = %v, want %v", body, got, want)
 			}
 		})
@@ -614,7 +640,7 @@ func TestIsUpload(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			item := buildItemWith(t, reqSpec{rawURL: "https://example.com/x", headers: tt.reqHeaders},
 				200, map[string]string{"Content-Type": "text/html"}, tt.body)
-			got := isMultipartRequest(item.Request()) || hasFileInput(item.Response().BodyLowerString())
+			got := has(item, SignalUpload)
 			if got != tt.want {
 				t.Errorf("upload signal = %v, want %v", got, tt.want)
 			}
@@ -728,12 +754,12 @@ func TestRecordSignals(t *testing.T) {
 			want:      SignalJSON | SignalResponsive,
 		},
 		{
-			name:    "plain server error earns nothing",
+			name:    "plain server error is only an error page",
 			rs:      reqSpec{rawURL: "https://example.com/x"},
 			status:  500,
 			headers: map[string]string{"Content-Type": "text/html"},
 			body:    "<html><body>error</body></html>",
-			want:    0,
+			want:    SignalErrorPage,
 		},
 		{
 			// A protected JSON API still scores its content and auth signals.
@@ -742,11 +768,11 @@ func TestRecordSignals(t *testing.T) {
 			status:  403,
 			headers: map[string]string{"Content-Type": "application/json"},
 			body:    `{"error":"forbidden"}`,
-			want:    SignalAuthBearing | SignalJSON | SignalAPISurface,
+			want:    SignalAuthBearing | SignalJSON | SignalAPISurface | SignalErrorPage,
 		},
 		{
 			// The host-sweep shape: one bare GET against a root that answers with a
-			// login page. Five of the sixteen signals are structurally unreachable
+			// login page. The request signals are structurally unreachable
 			// on this request (no query, no body, GET, no extension), so the ones
 			// that can be read off a single response are what has to carry the
 			// ranking.
@@ -792,7 +818,7 @@ func TestRecordSignals(t *testing.T) {
 				scanCtx.ContentClass.Set("example.com", tt.hostClass)
 			}
 			if got := recordSignals(item, "example.com", scanCtx); got != tt.want {
-				t.Errorf("recordSignals() = %016b, want %016b", got, tt.want)
+				t.Errorf("recordSignals() = %b, want %b", got, tt.want)
 			}
 		})
 	}

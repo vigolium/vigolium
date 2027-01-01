@@ -907,7 +907,7 @@ List database records (default: http_records)
 | `--max-output-bytes` | - | int | `0` | With --json, cap the result document at N bytes by dropping whole trailing items (0 = unlimited). The document stays valid JSON and gains an output_budget object naming how many items were returned, how many were omitted, and the next --offset |
 | `--method` | - | stringSlice | - | Filter records by HTTP method (can be specified multiple times) |
 | `--min-risk` | - | int | `0` | Show only records with risk score at or above this value |
-| `--min-surface` | - | int | `0` | Show only records with attack-surface score at or above this value (0-100, percent of the attack-surface signals present) |
+| `--min-surface` | - | int | `0` | Show only records with attack-surface score at or above this value (0-100, weighted: about 25 and up is a page worth opening) |
 | `--module-type` | - | string | - | Filter findings by module type (active, passive, nuclei, agent, source-tools, oast, extension) |
 | `--no-header` | - | bool | `false` | With --format tsv, omit the header line |
 | `--offset` | - | int | `0` | Number of records to skip before displaying |
@@ -1394,6 +1394,7 @@ Fingerprint origins with a bounded set of reads and store the result as host fac
 | `--auth` | - | stringArray | - | Inline session in 'name:Header:value' format. Repeatable; commas are literal (header values may contain commas). |
 | `--auth-file` | - | stringArray | - | Path to auth file (YAML/JSON, single session or sessions: bundle), or bare name resolved against scanning_strategy.session.session_dir. Repeatable; commas are literal. |
 | `--baseline` | - | string | - | Previous run's findings (.jsonl export or .sqlite store): --fail-on counts only findings not in it; -j adds baseline{new,unchanged,fixed,ignored} |
+| `--both-schemes` | - | bool | `false` | Ask https too on a target typed without a scheme whose http page did not lead to https. Read by the probe phase; on by default under 'run probe' (--both-schemes=false turns it off) |
 | `--browser-engine` | `-E` | string | `chromium` | Browser engine: 'chromium', 'ungoogled', or 'fingerprint' |
 | `--browser-insecure` | - | bool | `false` | Spider with every browser security exception on: no sandbox, TLS errors ignored, mixed content allowed, same-origin policy off. For local test apps only |
 | `--browser-session-file` | - | string | - | Read the browser clearance (cookies and User-Agent, never an Authorization token) an earlier run's spider saved here before the scan, and write this run's clearance back after spidering (JSON, mode 0600). Every phase sends the loaded cookies the way it sends a fresh spider harvest. Not written when the run speaks as a session (auth files, a typed Cookie or Authorization header) |
@@ -1401,6 +1402,7 @@ Fingerprint origins with a bounded set of reads and store the result as host fac
 | `--compact` | - | bool | `false` | With --json, emit metadata only: omit request/response bodies and each finding's description, remediation and additional_evidence (name one in --fields to keep it). --markdown already compacts response bodies by default; use --full-body to render them whole |
 | `--concurrency` | `-c` | int|phase=int | `25` | Number of concurrent scan workers. Accepts a phase qualifier, repeatable: --concurrency discovery=10 |
 | `--db-isolate` | - | bool | `false` | Scan into a private temporary database, then merge results into --db (or the default DB) at the end — lets many parallel scans share one --db without write contention (SQLite only; ignored under --stateless, which keeps nothing to merge; combine with -P -T to fan out targets and export one unified output from the merged DB) |
+| `--deep-top` | - | int | `0` | After the sweep, run the fingerprint phase's reads on the N origins with the highest surface_score, skipping blocked and repeated pages (0 = off; depth from --fingerprint-depth). Read by the probe phase |
 | `--depth` | - | string | - | Reads per origin: light, standard or full (default standard, light past 50 targets) |
 | `--discover` | - | bool | `false` | Force the content discovery phase on (balanced and deep already run it; --skip discovery turns it off) |
 | `--discover-max-time` | - | duration | `1h0m0s` | Max time for content discovery per target |
@@ -1421,6 +1423,7 @@ Fingerprint origins with a bounded set of reads and store the result as host fac
 | `--header-fuzz` | - | string | - | Header insertion points: gated (default: noise headers skipped, logged/negotiation/routing headers once per host and only for the vuln classes they can sink) or all (every header, every module, per path). Overrides config dynamic-assessment.header_points |
 | `--headless` | - | bool | `true` | Run browser in headless mode |
 | `--heuristics-check` | - | string | - | Pre-scan heuristics level: none, basic, advanced (default: basic) |
+| `--http2` | - | bool | `false` | Record whether each HTTPS endpoint speaks HTTP/2 (one more TLS handshake per endpoint). Implies --tls-probe. Read by the probe phase |
 | `--ignore-file` | - | string | - | YAML list of finding hashes to ignore ({hash, reason, expires}); default .vigolium-ignore.yaml when present |
 | `--include-response` | - | bool | `false` | Include full HTTP response body in output |
 | `--input` | `-i` | string | `-` | Input file path or spec (use - for stdin) |
@@ -1464,10 +1467,12 @@ Fingerprint origins with a bounded set of reads and store the result as host fac
 | `--param-mining` | - | bool | `false` | Mine hidden parameters (Arjun-style) on this scan's dynamic endpoints before the assessment, so injection modules test them too. Default: on at --intensity deep, off below; --param-mining=false turns it off at deep. Budget: dynamic-assessment.param_mining in config |
 | `--pdf-timeout` | - | duration | `0s` | Bound the headless-Chrome PDF render (0 = $VIGOLIUM_PDF_TIMEOUT, else 1m30s) |
 | `--port-sweep-ports` | - | string | - | Override the alternate HTTP(S) ports swept on CLI target hosts (comma-separated; sweep runs at --intensity deep or --follow-subdomains) |
+| `--ports` | - | string | - | Probe these ports on every target host: a list of ports and ranges, each with an optional scheme (80,443,8000-8010,https:8443), or 'web' for 80, 443 and the common alternate web ports. One TCP connect per port, and one request per open port. Read by the probe phase |
 | `--print-finding` | - | bool | `false` | After the scan, print each finding to stdout as Markdown (description + matched evidence + request/response), like 'vigolium finding --markdown'. Pairs well with -S and --silent for a quick scan. |
 | `--print-traffic` | - | bool | `false` | After the scan, print the run's raw HTTP request/response pairs to stdout, like 'vigolium traffic --raw'. Pairs well with -S and --silent. |
 | `--print-traffic-tree` | - | bool | `false` | After the scan, print the run's HTTP traffic to stdout as a host/path hierarchy tree, like 'vigolium traffic --tree'. Pairs well with -S and --silent. |
 | `--probe` | - | bool | `false` | Enable the host-sweep phase: one request per target, passive tech fingerprinting + surface scoring, no content discovery or fuzzing (same as 'vigolium run probe') |
+| `--probe-names` | - | bool | `false` | Also probe, once, the in-scope hostnames named by the sweep's TLS certificates and Content-Security-Policy headers (at most 500; wildcards skipped). Implies --tls-probe. Read by the probe phase |
 | `--rate-limit` | `-r` | int|phase=int | `100` | Global requests/second cap, applied to native scanning AND known-issue-scan. Unset, the native scan gets 100/s per server address and 500/s in all; pass 0 for no cap. Accepts a phase qualifier, repeatable: --rate-limit known-issue-scan=20 |
 | `--record-redirect-chain` | - | bool | `false` | Store a followed redirect's hops as their own http_records rows, chained by parent_uuid, instead of keeping only the final response. Canonical hops (scheme upgrade, trailing slash, www.) collapse into their destination row, and a chain stores at most 4 rows, keeping the first and the last. Read by the probe phase; on by default under 'run probe'. |
 | `--redirect-mode` | - | string | - | Which redirects to follow: off \| same-host \| same-apex \| in-scope \| any (default in-scope; 'run probe' defaults to same-apex). 'in-scope' follows a hop only to a host the scan scope admits (same-apex when no scope is set). 'same-apex' follows within the registrable domain, so www.example.com -> example.com follows but example.com -> tracker.example.net does not. A hop to another host never carries session or -H headers. Every mode also stops at a login/SSO wall, whatever its host, and records the 3xx instead. |
@@ -1631,7 +1636,7 @@ Read stored host facts: DNS, TLS certificate, fingerprint and not-found baseline
 | `--compact` | - | bool | `false` | With --json, drop each row's bulky keys (sample lists, excerpts, headers) and keep its metadata |
 | `--fields` | - | stringSlice | - | Restrict --json rows to these keys (comma-separated). Aliases such as status/length/title are accepted and emitted under the name you pass. An unknown name is an error, not a silent drop |
 | `--from` | - | string | - | Only observations made at or after this time — 2d, 12h, 30m, today, yesterday, 2026-08-05, "2026-08-05 14:30", or RFC3339; a time without a zone is local, results print in UTC (alias: --since) |
-| `--has` | - | string | - | Only hosts carrying this fact: dns, favicon, fingerprint, not-found, tls |
+| `--has` | - | string | - | Only hosts carrying this fact: cdn, csp, dns, favicon, fingerprint, not-found, tls |
 | `--history` | - | bool | `false` | Every observation, not just the latest per host:port |
 | `--host` | - | string | - | Only this hostname, or a pattern with * wildcards (same as the positional) |
 | `--limit` | `-n` | int | `100` | Maximum hosts to list (0 = all) |
@@ -2682,6 +2687,7 @@ Run a single native scan phase (alias for scan --only <phase>)
 | `--auth` | - | stringArray | - | Inline session in 'name:Header:value' format. Repeatable; commas are literal (header values may contain commas). |
 | `--auth-file` | - | stringArray | - | Path to auth file (YAML/JSON, single session or sessions: bundle), or bare name resolved against scanning_strategy.session.session_dir. Repeatable; commas are literal. |
 | `--baseline` | - | string | - | Previous run's findings (.jsonl export or .sqlite store): --fail-on counts only findings not in it; -j adds baseline{new,unchanged,fixed,ignored} |
+| `--both-schemes` | - | bool | `false` | Ask https too on a target typed without a scheme whose http page did not lead to https. Read by the probe phase; on by default under 'run probe' (--both-schemes=false turns it off) |
 | `--browser-engine` | `-E` | string | `chromium` | Browser engine: 'chromium', 'ungoogled', or 'fingerprint' |
 | `--browser-insecure` | - | bool | `false` | Spider with every browser security exception on: no sandbox, TLS errors ignored, mixed content allowed, same-origin policy off. For local test apps only |
 | `--browser-session-file` | - | string | - | Read the browser clearance (cookies and User-Agent, never an Authorization token) an earlier run's spider saved here before the scan, and write this run's clearance back after spidering (JSON, mode 0600). Every phase sends the loaded cookies the way it sends a fresh spider harvest. Not written when the run speaks as a session (auth files, a typed Cookie or Authorization header) |
@@ -2689,6 +2695,7 @@ Run a single native scan phase (alias for scan --only <phase>)
 | `--compact` | - | bool | `false` | With --json, emit metadata only: omit request/response bodies and each finding's description, remediation and additional_evidence (name one in --fields to keep it). --markdown already compacts response bodies by default; use --full-body to render them whole |
 | `--concurrency` | `-c` | int|phase=int | `25` | Number of concurrent scan workers. Accepts a phase qualifier, repeatable: --concurrency discovery=10 |
 | `--db-isolate` | - | bool | `false` | Scan into a private temporary database, then merge results into --db (or the default DB) at the end — lets many parallel scans share one --db without write contention (SQLite only; ignored under --stateless, which keeps nothing to merge; combine with -P -T to fan out targets and export one unified output from the merged DB) |
+| `--deep-top` | - | int | `0` | After the sweep, run the fingerprint phase's reads on the N origins with the highest surface_score, skipping blocked and repeated pages (0 = off; depth from --fingerprint-depth). Read by the probe phase |
 | `--discover` | - | bool | `false` | Force the content discovery phase on (balanced and deep already run it; --skip discovery turns it off) |
 | `--discover-max-time` | - | duration | `1h0m0s` | Max time for content discovery per target |
 | `--discovery-extensions` | - | stringSlice | - | Extensions discovery also tries on every wordlist name, e.g. php,bak (ffuf's -e; leading dots optional). Swept directly, without the confirm-before-fuzzing gate that otherwise guards server-side extensions. Overrides discovery.extensions.custom_list |
@@ -2710,6 +2717,7 @@ Run a single native scan phase (alias for scan --only <phase>)
 | `--header-fuzz` | - | string | - | Header insertion points: gated (default: noise headers skipped, logged/negotiation/routing headers once per host and only for the vuln classes they can sink) or all (every header, every module, per path). Overrides config dynamic-assessment.header_points |
 | `--headless` | - | bool | `true` | Run browser in headless mode |
 | `--heuristics-check` | - | string | - | Pre-scan heuristics level: none, basic, advanced (default: basic) |
+| `--http2` | - | bool | `false` | Record whether each HTTPS endpoint speaks HTTP/2 (one more TLS handshake per endpoint). Implies --tls-probe. Read by the probe phase |
 | `--ignore-file` | - | string | - | YAML list of finding hashes to ignore ({hash, reason, expires}); default .vigolium-ignore.yaml when present |
 | `--include-response` | - | bool | `false` | Include full HTTP response body in output |
 | `--include-stored` | - | bool | `false` | Also test the records already stored for the target's hosts (by default only the input and what this run finds from it are tested) |
@@ -2753,10 +2761,12 @@ Run a single native scan phase (alias for scan --only <phase>)
 | `--param-mining` | - | bool | `false` | Mine hidden parameters (Arjun-style) on this scan's dynamic endpoints before the assessment, so injection modules test them too. Default: on at --intensity deep, off below; --param-mining=false turns it off at deep. Budget: dynamic-assessment.param_mining in config |
 | `--pdf-timeout` | - | duration | `0s` | Bound the headless-Chrome PDF render (0 = $VIGOLIUM_PDF_TIMEOUT, else 1m30s) |
 | `--port-sweep-ports` | - | string | - | Override the alternate HTTP(S) ports swept on CLI target hosts (comma-separated; sweep runs at --intensity deep or --follow-subdomains) |
+| `--ports` | - | string | - | Probe these ports on every target host: a list of ports and ranges, each with an optional scheme (80,443,8000-8010,https:8443), or 'web' for 80, 443 and the common alternate web ports. One TCP connect per port, and one request per open port. Read by the probe phase |
 | `--print-finding` | - | bool | `false` | After the scan, print each finding to stdout as Markdown (description + matched evidence + request/response), like 'vigolium finding --markdown'. Pairs well with -S and --silent for a quick scan. |
 | `--print-traffic` | - | bool | `false` | After the scan, print the run's raw HTTP request/response pairs to stdout, like 'vigolium traffic --raw'. Pairs well with -S and --silent. |
 | `--print-traffic-tree` | - | bool | `false` | After the scan, print the run's HTTP traffic to stdout as a host/path hierarchy tree, like 'vigolium traffic --tree'. Pairs well with -S and --silent. |
 | `--probe` | - | bool | `false` | Enable the host-sweep phase: one request per target, passive tech fingerprinting + surface scoring, no content discovery or fuzzing (same as 'vigolium run probe') |
+| `--probe-names` | - | bool | `false` | Also probe, once, the in-scope hostnames named by the sweep's TLS certificates and Content-Security-Policy headers (at most 500; wildcards skipped). Implies --tls-probe. Read by the probe phase |
 | `--rate-limit` | `-r` | int|phase=int | `100` | Global requests/second cap, applied to native scanning AND known-issue-scan. Unset, the native scan gets 100/s per server address and 500/s in all; pass 0 for no cap. Accepts a phase qualifier, repeatable: --rate-limit known-issue-scan=20 |
 | `--record-redirect-chain` | - | bool | `false` | Store a followed redirect's hops as their own http_records rows, chained by parent_uuid, instead of keeping only the final response. Canonical hops (scheme upgrade, trailing slash, www.) collapse into their destination row, and a chain stores at most 4 rows, keeping the first and the last. Read by the probe phase; on by default under 'run probe'. |
 | `--redirect-mode` | - | string | - | Which redirects to follow: off \| same-host \| same-apex \| in-scope \| any (default in-scope; 'run probe' defaults to same-apex). 'in-scope' follows a hop only to a host the scan scope admits (same-apex when no scope is set). 'same-apex' follows within the registrable domain, so www.example.com -> example.com follows but example.com -> tracker.example.net does not. A hop to another host never carries session or -H headers. Every mode also stops at a login/SSO wall, whatever its host, and records the 3xx instead. |
@@ -2802,6 +2812,7 @@ Run a native scan — deterministic multi-phase vulnerability scanning
 | `--auth` | - | stringArray | - | Inline session in 'name:Header:value' format. Repeatable; commas are literal (header values may contain commas). |
 | `--auth-file` | - | stringArray | - | Path to auth file (YAML/JSON, single session or sessions: bundle), or bare name resolved against scanning_strategy.session.session_dir. Repeatable; commas are literal. |
 | `--baseline` | - | string | - | Previous run's findings (.jsonl export or .sqlite store): --fail-on counts only findings not in it; -j adds baseline{new,unchanged,fixed,ignored} |
+| `--both-schemes` | - | bool | `false` | Ask https too on a target typed without a scheme whose http page did not lead to https. Read by the probe phase; on by default under 'run probe' (--both-schemes=false turns it off) |
 | `--browser-engine` | `-E` | string | `chromium` | Browser engine: 'chromium', 'ungoogled', or 'fingerprint' |
 | `--browser-insecure` | - | bool | `false` | Spider with every browser security exception on: no sandbox, TLS errors ignored, mixed content allowed, same-origin policy off. For local test apps only |
 | `--browser-session-file` | - | string | - | Read the browser clearance (cookies and User-Agent, never an Authorization token) an earlier run's spider saved here before the scan, and write this run's clearance back after spidering (JSON, mode 0600). Every phase sends the loaded cookies the way it sends a fresh spider harvest. Not written when the run speaks as a session (auth files, a typed Cookie or Authorization header) |
@@ -2809,6 +2820,7 @@ Run a native scan — deterministic multi-phase vulnerability scanning
 | `--compact` | - | bool | `false` | With --json, emit metadata only: omit request/response bodies and each finding's description, remediation and additional_evidence (name one in --fields to keep it). --markdown already compacts response bodies by default; use --full-body to render them whole |
 | `--concurrency` | `-c` | int|phase=int | `25` | Number of concurrent scan workers. Accepts a phase qualifier, repeatable: --concurrency discovery=10 |
 | `--db-isolate` | - | bool | `false` | Scan into a private temporary database, then merge results into --db (or the default DB) at the end — lets many parallel scans share one --db without write contention (SQLite only; ignored under --stateless, which keeps nothing to merge; combine with -P -T to fan out targets and export one unified output from the merged DB) |
+| `--deep-top` | - | int | `0` | After the sweep, run the fingerprint phase's reads on the N origins with the highest surface_score, skipping blocked and repeated pages (0 = off; depth from --fingerprint-depth). Read by the probe phase |
 | `--discover` | - | bool | `false` | Force the content discovery phase on (balanced and deep already run it; --skip discovery turns it off) |
 | `--discover-max-time` | - | duration | `1h0m0s` | Max time for content discovery per target |
 | `--discovery-extensions` | - | stringSlice | - | Extensions discovery also tries on every wordlist name, e.g. php,bak (ffuf's -e; leading dots optional). Swept directly, without the confirm-before-fuzzing gate that otherwise guards server-side extensions. Overrides discovery.extensions.custom_list |
@@ -2830,6 +2842,7 @@ Run a native scan — deterministic multi-phase vulnerability scanning
 | `--header-fuzz` | - | string | - | Header insertion points: gated (default: noise headers skipped, logged/negotiation/routing headers once per host and only for the vuln classes they can sink) or all (every header, every module, per path). Overrides config dynamic-assessment.header_points |
 | `--headless` | - | bool | `true` | Run browser in headless mode |
 | `--heuristics-check` | - | string | - | Pre-scan heuristics level: none, basic, advanced (default: basic) |
+| `--http2` | - | bool | `false` | Record whether each HTTPS endpoint speaks HTTP/2 (one more TLS handshake per endpoint). Implies --tls-probe. Read by the probe phase |
 | `--ignore-file` | - | string | - | YAML list of finding hashes to ignore ({hash, reason, expires}); default .vigolium-ignore.yaml when present |
 | `--include-response` | - | bool | `false` | Include full HTTP response body in output |
 | `--input` | `-i` | string | `-` | Input file path or spec (use - for stdin) |
@@ -2877,10 +2890,12 @@ Run a native scan — deterministic multi-phase vulnerability scanning
 | `--passive-only` | - | bool | `false` | Run only passive modules (no active scanning). Combine with --module-id to narrow to specific passive modules. |
 | `--pdf-timeout` | - | duration | `0s` | Bound the headless-Chrome PDF render (0 = $VIGOLIUM_PDF_TIMEOUT, else 1m30s) |
 | `--port-sweep-ports` | - | string | - | Override the alternate HTTP(S) ports swept on CLI target hosts (comma-separated; sweep runs at --intensity deep or --follow-subdomains) |
+| `--ports` | - | string | - | Probe these ports on every target host: a list of ports and ranges, each with an optional scheme (80,443,8000-8010,https:8443), or 'web' for 80, 443 and the common alternate web ports. One TCP connect per port, and one request per open port. Read by the probe phase |
 | `--print-finding` | - | bool | `false` | After the scan, print each finding to stdout as Markdown (description + matched evidence + request/response), like 'vigolium finding --markdown'. Pairs well with -S and --silent for a quick scan. |
 | `--print-traffic` | - | bool | `false` | After the scan, print the run's raw HTTP request/response pairs to stdout, like 'vigolium traffic --raw'. Pairs well with -S and --silent. |
 | `--print-traffic-tree` | - | bool | `false` | After the scan, print the run's HTTP traffic to stdout as a host/path hierarchy tree, like 'vigolium traffic --tree'. Pairs well with -S and --silent. |
 | `--probe` | - | bool | `false` | Enable the host-sweep phase: one request per target, passive tech fingerprinting + surface scoring, no content discovery or fuzzing (same as 'vigolium run probe') |
+| `--probe-names` | - | bool | `false` | Also probe, once, the in-scope hostnames named by the sweep's TLS certificates and Content-Security-Policy headers (at most 500; wildcards skipped). Implies --tls-probe. Read by the probe phase |
 | `--rate-limit` | `-r` | int|phase=int | `100` | Global requests/second cap, applied to native scanning AND known-issue-scan. Unset, the native scan gets 100/s per server address and 500/s in all; pass 0 for no cap. Accepts a phase qualifier, repeatable: --rate-limit known-issue-scan=20 |
 | `--record-redirect-chain` | - | bool | `false` | Store a followed redirect's hops as their own http_records rows, chained by parent_uuid, instead of keeping only the final response. Canonical hops (scheme upgrade, trailing slash, www.) collapse into their destination row, and a chain stores at most 4 rows, keeping the first and the last. Read by the probe phase; on by default under 'run probe'. |
 | `--record-uuid` | - | stringArray | - | Scan only this stored HTTP record (UUID or unique 8+ char prefix); repeatable. Runs the dynamic assessment over exactly these records unless --only/--skip pick phases. Cannot be combined with -t/-T/-i, --all-records, -S or --db-isolate |
@@ -3726,7 +3741,7 @@ Browse or replay HTTP traffic (alias: db ls --table http_records)
 | `--save-to-vigolium-db` | - | bool | `false` | Persist the live Burp records selected by the active filters into the database |
 | `--scan-uuid` | - | string | - | **(overrides the global `--scan-uuid`)** Only records first stored by this scan (http_records.scan_uuid; a record deduplicated against an earlier scan keeps that scan's uuid) |
 | `--search` | - | stringArray | - | Search across URL, path, and the raw request/response (headers + body); repeatable, AND-combined (each term further narrows) |
-| `--sort` | - | string | `created_at` | Sort by: uuid, created_at, sent_at, method, status, time |
+| `--sort` | - | string | `created_at` | Sort by: uuid, created_at, sent_at, method, status, time, risk_score, surface_score (what to look at first; the table then says why) |
 | `--source` | - | string | - | Filter by record source (e.g. burp, caido, scanner, probe, ingest-cli, ingest-server, ingest-proxy, seed) |
 | `--stateless` | `-S` | bool | `false` | Read from --db (a .jsonl export or standalone .sqlite) with project scoping off; never writes to your project DB |
 | `--status` | - | intSlice | - | Filter by HTTP status code (repeatable, e.g. --status 200 --status 404) |
@@ -3735,6 +3750,7 @@ Browse or replay HTTP traffic (alias: db ls --table http_records)
 | `--to` | - | string | - | Show records at or before this time — 2d, 12h, 30m, today, yesterday, 2026-08-05, "2026-08-05 14:30", or RFC3339; a time without a zone is local, results print in UTC; a bare date covers the whole day (alias: --until) |
 | `--tree` | - | bool | `false` | Display as host/path hierarchy tree |
 | `--tui` | - | bool | `false` | Open interactive TUI (arrow keys to navigate, enter to view details, c to copy id) |
+| `--unique` | - | bool | `false` | List one record per page: copies of a page (same status, markup and wording on any host or path) become one row, the first in the --sort order, with similar_count saying how many there are |
 | `--url` | - | stringArray | - | Select records whose URL matches EXACTLY (repeatable; OR-ed). Compared against the stored URL with no normalization — use --path or --search for substring matching |
 | `--uuid` | - | stringSlice | - | Select exact stored record(s) by UUID or unique 8+ char prefix (repeatable/comma-separated). Applied before pagination, so a match is never missed because it fell outside -n (alias: --record-uuid) |
 | `--with-browser` | - | bool | `false` | Replay each URL through a real browser routed via --proxy (--replay), so Burp captures browser-driven traffic |

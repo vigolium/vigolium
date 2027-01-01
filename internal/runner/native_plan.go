@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vigolium/vigolium/internal/config"
+	"github.com/vigolium/vigolium/pkg/diagnostics"
 	"github.com/vigolium/vigolium/pkg/http"
+	"github.com/vigolium/vigolium/pkg/http/proxyenv"
 	"github.com/vigolium/vigolium/pkg/types"
 )
 
@@ -519,6 +522,9 @@ func ApplyNativePhaseSelection(opts *types.Options, setExtensions func(enabled b
 	}
 
 	applyProbeOnlyDefaults(opts)
+	if opts.ProbeEnabled && (opts.ProbeNames || opts.ProbeHTTP2) {
+		opts.TLSProbe = true // the certificates are where half the names come from
+	}
 
 	if len(opts.SkipPhases) > 0 {
 		for _, phase := range opts.SkipPhases {
@@ -654,6 +660,12 @@ func applyProbeOnlyDefaults(opts *types.Options) {
 	if !opts.RecordRedirectChainSet {
 		opts.RecordRedirectChain = true
 	}
+	// An http page that does not lead to https says nothing about the https
+	// side, which is often another application (a default server page on 80, the
+	// product on 443). Asked only for those hosts; see probe_extras.go.
+	if !opts.ProbeBothSchemesSet {
+		opts.ProbeBothSchemes = true
+	}
 	// A host list is full of apex -> www and http -> https hops that are the
 	// same application, while a hop to a different registrable domain is a
 	// different party whose pages would otherwise be attributed to the target
@@ -680,5 +692,43 @@ func applyProbeOnlyDefaults(opts *types.Options) {
 	// Reactive back-off after an actual WAF block is untouched and still applies.
 	if !opts.NoWafPacingSet {
 		opts.NoWafPacing = true
+	}
+}
+
+const (
+	// probeSweepConcurrency is a standalone sweep's default worker count. A
+	// sweep sends one request per host, so its workers mostly wait, and a silent
+	// host holds one for the whole --timeout. In a lab run of 1000 live and 300
+	// silent hosts 256 workers took 32s and 512 took 18s, in the same memory.
+	// What must not grow with the pool is bounded elsewhere: connects without an
+	// answer (network.SweepConnects), lookups in flight, and the request rate.
+	probeSweepConcurrency = 512
+	// probeProxiedConcurrency is the same behind a proxy, which takes every
+	// connection itself.
+	probeProxiedConcurrency = 100
+)
+
+// applyProbeOnlyPace raises a standalone host sweep's worker count to its own
+// default when nobody chose one: not -c, not a profile or strategy, not a
+// config. The shipped config file spells the built-in default out, so that value
+// is no choice.
+//
+// Part of ApplyScanPace, which the CLI, the REST API and the launcher all run.
+func applyProbeOnlyPace(pace *config.ScanningPaceConfig, opts *types.Options) {
+	if !IsProbeOnlyRun(opts) || opts.ConcurrencyExplicitlySet || opts.ConcurrencyCeiling > 0 ||
+		opts.Concurrency != types.DefaultConcurrency {
+		return
+	}
+	n := probeSweepConcurrency
+	if proxyenv.FromEnvironment(opts.ProxyURL).Any() {
+		n = probeProxiedConcurrency
+	}
+	// Each worker holds one connection; the rest of the process needs some too.
+	if limit, known := diagnostics.OpenFileLimit(); known {
+		n = min(n, max(int(min(limit, 1<<20)/2), types.DefaultConcurrency))
+	}
+	opts.Concurrency = n
+	if pace != nil {
+		pace.Concurrency = n
 	}
 }

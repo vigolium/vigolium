@@ -572,7 +572,7 @@ var runExamples = FormatExamples(
 	"# Read the sweep back: probe rows are labelled 'probe'",
 	"vigolium traffic --source probe",
 	"# ...or rank the hosts worth a real scan by attack surface",
-	"vigolium db ls --min-surface 50 --sort surface_score",
+	"vigolium traffic --source probe --sort surface_score --unique",
 	"# Aliases: probing, httpx, alive, sweep",
 	"vigolium run sweep -T hosts.txt",
 	"",

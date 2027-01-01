@@ -77,6 +77,12 @@ func splitSweepTarget(raw string) (host, port, pathAndRest string, ok bool) {
 // answer back, so each name is looked up once.
 func resolveSweepScheme(ctx context.Context, host, port, rest string) sweepScheme {
 	a, aaaa, _ := sweepLookup(ctx, host)
+	return resolveSchemeAt(ctx, host, port, rest, a, aaaa, nil)
+}
+
+// resolveSchemeAt is resolveSweepScheme for a name already looked up. known,
+// when set, is what the sweep has learned about ports so far.
+func resolveSchemeAt(ctx context.Context, host, port, rest string, a, aaaa []string, known *portsweep.PortMemo) sweepScheme {
 	var addrs []string
 	if len(a) > 0 {
 		addrs = append(addrs, a[0])
@@ -87,7 +93,7 @@ func resolveSweepScheme(ctx context.Context, host, port, rest string) sweepSchem
 	if len(addrs) == 0 {
 		return sweepScheme{outcome: sweepUnresolved}
 	}
-	res := portsweep.ResolveScheme(ctx, host, port, rest, portsweep.SchemeOptions{Addrs: addrs})
+	res := portsweep.ResolveScheme(ctx, host, port, rest, portsweep.SchemeOptions{Addrs: addrs, Known: known})
 	switch {
 	case res.Reachable:
 		return sweepScheme{url: res.URL, outcome: sweepOpen}

@@ -79,6 +79,7 @@ type inspectRecordOut struct {
 	IsAuthenticated bool                  `json:"is_authenticated,omitempty"`
 	Source          string                `json:"source,omitempty"`
 	SurfaceScore    int                   `json:"surface_score,omitempty"`
+	SurfaceReasons  []string              `json:"surface_reasons,omitempty"`
 	Technology      []string              `json:"technology,omitempty"`
 	Headers         map[string]string     `json:"request_headers,omitempty"`
 	RawRequest      string                `json:"raw_request,omitempty"`
@@ -173,6 +174,7 @@ func (i *inspectRecordTool) Execute(ctx context.Context, args map[string]any, _ 
 		IsAuthenticated: rec.IsAuthenticated,
 		Source:          rec.Source,
 		SurfaceScore:    rec.SurfaceScore,
+		SurfaceReasons:  rec.SurfaceReasons,
 		Technology:      rec.Technology,
 		Headers:         headers,
 		RawRequest:      rawReq,

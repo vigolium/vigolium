@@ -683,7 +683,9 @@ candidates, scoped to the current project.
 ## Host facts
 
 `vigolium hosts` reads what runs stored about hosts rather than requests — DNS
-(`vigolium dns`), the TLS certificate (`fingerprint`, `run probe --tls-probe`),
+(`vigolium dns`), the CDN, web firewall or cloud in front of the host (`cdn_name`, `cdn_type`),
+the TLS certificate and `http2` (`fingerprint`, `run probe --tls-probe`), the
+hosts its Content-Security-Policy names (`csp`, `run probe`),
 the icon hash (`fingerprint`, `run probe --favicon`; `favicon_mmh3`, and
 `favicon` with `url`/`mmh3`/`md5`), the fingerprint report and the not-found
 baseline. `vigolium schema storage` describes the database's tables and which
@@ -1238,7 +1240,8 @@ mis-schemed target is an error instead of a clean-looking empty scan:
   `unreachable: [{target, code, detail}]`; `scan.finished` carries
   `targets_reached` and `targets_unreachable` when the check ran.
 - `--skip preflight` turns the GET off. It is skipped for `run probe` (the
-  sweep has its own reachability accounting), plans that never reach the
+  sweep asks every target itself, and ends the same way, exit `1` with
+  `no_targets_reachable`, when none answers), plans that never reach the
   target (`run external-harvest`), scan-on-receive, and input that is not a
   target list (`-i`, `--all-records`).
 - **The `scan-url`/`scan-request` direct path** sends nothing extra: the

@@ -1,22 +1,26 @@
 package surface_scoring
 
 import (
+	"bytes"
 	"math/bits"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/vigolium/vigolium/pkg/authsig"
 	"github.com/vigolium/vigolium/pkg/httpmsg"
 	"github.com/vigolium/vigolium/pkg/modules/infra"
 	"github.com/vigolium/vigolium/pkg/modules/infra/dashboardsig"
 	"github.com/vigolium/vigolium/pkg/modules/modkit"
+	"github.com/vigolium/vigolium/pkg/needleset"
+	"github.com/vigolium/vigolium/pkg/storagesig"
 )
 
-// Signal is one bit of attack-surface evidence. The score is the popcount of the
-// set bits scaled onto 0-100, so every signal is worth the same and the score is
-// reproducible from the record alone.
-type Signal uint32
+// Signal is a set of attack-surface facts about one record, one bit each. What
+// each bit is worth is in signalTable; the score is computed from the set alone,
+// so it is reproducible from the record.
+type Signal uint64
 
 const (
 	// -- Input surface: can an active module act on this record at all? --
@@ -111,36 +115,167 @@ const (
 	// or an OpenAPI/Swagger/GraphiQL document.
 	SignalAPISurface
 
-	// signalSentinel must stay LAST: it is the bit after the final signal, which
-	// is what lets allSignalBits and signalCount derive themselves.
+	// -- Page kind: what is it? Set by the tables in pages.go. --
+
+	// SignalConsole - an admin tool or infrastructure product: the
+	// dashboardsig catalog, plus the management UIs in pages.go.
+	SignalConsole
+	// SignalOpenConsole - SignalConsole, answering 200 with content and no sign
+	// of a login. A single-page-app shell does not earn it: the same shell is
+	// served to everyone and the login is behind it.
+	SignalOpenConsole
+	// SignalDebugError - a stack trace, or a framework's debug page.
+	SignalDebugError
+	// SignalDirListing - a generated directory or bucket listing.
+	SignalDirListing
+	// SignalSensitiveListing - SignalDirListing that names a dump, a backup, a
+	// key or a credentials file.
+	SignalSensitiveListing
+	// SignalSensitiveFile - the body is a file that should not be served: a
+	// .git/config, an env file, a private key, a database dump.
+	SignalSensitiveFile
+	// SignalDiagnostics - phpinfo, Spring actuator, server-status, metrics, pprof.
+	SignalDiagnostics
+	// SignalAPIDocs - an API description document, its UI, or a GraphQL IDE.
+	SignalAPIDocs
+	// SignalRemoteAccess - a VPN, remote desktop or webmail gateway.
+	SignalRemoteAccess
+	// SignalDevice - the panel of a printer, camera, router, NAS or BMC.
+	SignalDevice
+	// SignalUnclaimed - a hosting provider saying the name behind this host is
+	// not claimed.
+	SignalUnclaimed
+	// SignalFrameworkError - an application server's own error page: the
+	// application is up and has no route here.
+	SignalFrameworkError
+	// SignalAdminHint - the hostname, the path or the title names an
+	// administrative or non-production place.
+	SignalAdminHint
+
+	// -- Sinks: nothing here to look at. These cap the score. --
+
+	// SignalEdgeBlock - a WAF or CDN block, challenge, or "origin unreachable".
+	SignalEdgeBlock
+	// SignalParked - a parked or for-sale domain.
+	SignalParked
+	// SignalDefaultPage - a web server's untouched welcome page.
+	SignalDefaultPage
+	// SignalMaintenance - a maintenance or coming-soon page.
+	SignalMaintenance
+	// SignalNotFound - a 404 or 410, or a page titled as one.
+	SignalNotFound
+	// SignalErrorPage - any other error status with nothing to read in it.
+	SignalErrorPage
+	// SignalEmpty - a success with no body.
+	SignalEmpty
+	// SignalStaticAsset - a script, style, image, font or archive.
+	SignalStaticAsset
+
+	// signalSentinel must stay LAST: it is the bit after the final signal.
 	signalSentinel
 )
 
 // allSignalBits has every defined signal bit set.
-const allSignalBits = Signal(signalSentinel - 1)
+const allSignalBits = signalSentinel - 1
 
-// signalCount is how many signals the set defines, derived from the const block
-// so that adding a signal cannot leave the scale behind. It used to be a
-// hand-written 16 that a test compared against a hand-written slice, which is
-// two places to update and one of them silently wrong if forgotten.
-var signalCount = bits.OnesCount32(uint32(allSignalBits))
+// signalRow is what one signal is worth and what it is called.
+type signalRow struct {
+	bit    Signal
+	points int
+	reason string
+}
 
-// maxScore is the top of the stored scale, matching the 0-100 range documented
-// on database.HTTPRecord.SurfaceScore and assumed by every consumer threshold
-// (--min-surface, the REST filter, `traffic --sort surface_score`).
+// signalTable is the whole scoring model. The score is the sum of the points of
+// the signals present, at most maxScore, then lowered by sinkTable.
+//
+// How the points were chosen. A sweep sends one bare GET per host, so what the
+// page IS decides its place: 25 points and up. A scan's records carry input,
+// which is worth more than any shape: SignalHasInput alone outweighs everything
+// an ordinary page can earn, so an endpoint that takes parameters is ahead of
+// one that does not. Everything else separates pages of the same kind.
+//
+// The order is the order reasons are listed in: what matters most first.
+// TestArchetypeOrder holds the outcomes this table is meant to have.
+var signalTable = []signalRow{
+	{SignalDebugError, 55, "debug-error"},
+	{SignalSensitiveFile, 55, "sensitive-file"},
+	{SignalDiagnostics, 45, "diagnostics"},
+	{SignalAPIDocs, 35, "api-docs"},
+	{SignalRemoteAccess, 35, "remote-access"},
+	{SignalOpenConsole, 32, "open-console"}, // on top of admin-console
+	{SignalSensitiveListing, 30, "sensitive-files-listed"},
+	{SignalHasInput, 30, "input"},
+	{SignalUnclaimed, 30, "unclaimed-resource"},
+	{SignalConsole, 25, "admin-console"},
+	{SignalDirListing, 25, "directory-listing"},
+	{SignalDevice, 25, "device-panel"},
+	{SignalAuthSurface, 20, "login"},
+	{SignalUpload, 20, "file-upload"},
+	{SignalStateChanging, 15, "state-changing"},
+	{SignalFrameworkError, 12, "app-server-error"},
+	{SignalAdminHint, 12, "admin-hint"},
+	{SignalAPISurface, 10, "api"},
+	{SignalJSON, 10, "json"},
+	{SignalResponsive, 8, "answers"},
+	{SignalLegacyStack, 6, "legacy-handler"},
+	{SignalSPA, 6, "spa"},
+	{SignalAuthBearing, 5, "session"},
+	{SignalAdvertisedInput, 5, "form-or-method"},
+	{SignalLeakedInternals, 5, "leaked-internals"},
+	{SignalNonStandardPort, 4, "nonstandard-port"},
+	{SignalPermissiveCORS, 4, "open-cors"},
+	{SignalTechStack, 3, "known-stack"},
+	{SignalRichHTML, 3, "links-or-inputs"},
+	{SignalDynamic, 2, "dynamic"},
+}
+
+// sinkRow caps the score of a record that has nothing to look at.
+type sinkRow struct {
+	bit    Signal
+	reason string
+	cap    int
+	// inputCap is the cap for a request that carried input: the response is
+	// poor, but the endpoint takes parameters. maxScore means no cap.
+	inputCap int
+	// unless lists the signals that make the cap wrong: a debug page is a 404
+	// or a 500 too.
+	unless Signal
+}
+
 const maxScore = 100
+
+// findings are the signals that make a page worth opening whatever its status.
+const findings = SignalConsole | SignalDebugError | SignalDirListing | SignalSensitiveFile |
+	SignalDiagnostics | SignalAPIDocs | SignalRemoteAccess | SignalDevice | SignalUnclaimed | SignalFrameworkError
+
+var sinkTable = []sinkRow{
+	{SignalEdgeBlock, "edge-block", 2, 20, 0},
+	{SignalParked, "parked", 3, 3, 0},
+	{SignalEmpty, "empty", 4, maxScore, findings | SignalAuthSurface},
+	{SignalNotFound, "not-found", 5, 20, findings | SignalAuthSurface | SignalJSON},
+	{SignalDefaultPage, "default-page", 6, 6, findings},
+	{SignalErrorPage, "error-page", 7, maxScore, findings | SignalAuthSurface | SignalJSON},
+	{SignalMaintenance, "maintenance", 8, 20, findings},
+	{SignalStaticAsset, "static-asset", 10, 15, findings},
+}
+
+// anySink has every sink bit set.
+const anySink = SignalEdgeBlock | SignalParked | SignalDefaultPage | SignalMaintenance |
+	SignalNotFound | SignalErrorPage | SignalEmpty | SignalStaticAsset
 
 // richHTMLMinAnchors is how many <a > tags an HTML document needs to count as
 // navigationally rich when it carries no form inputs. A single "back to home"
 // link is not surface; a nav bar is.
 const richHTMLMinAnchors = 5
 
-// apiDocPrefixBytes bounds the raw-body scan for OpenAPI/Swagger markers on JSON
-// responses. A spec document names itself in its first object key, so a prefix
-// is enough - and the JSON path deliberately never takes a full lowercase copy
-// of the body, which for a large API response is the most expensive thing this
-// module could do.
-const apiDocPrefixBytes = 2048
+// Body windows. A page says what it is in its head, so a large body is read at
+// its two ends: the head, and a tail for what sits last (a source map comment,
+// a form under a long page). A JSON document names itself in its first keys.
+const (
+	bodyHeadBytes = 96 << 10
+	bodyTailBytes = 16 << 10
+	jsonHeadBytes = 4 << 10
+)
 
 // legacyHandlerExtensions are path extensions that name a server-executed
 // handler from an older application generation. Deliberately NOT included:
@@ -202,18 +337,14 @@ var apiHeaderPrefixes = []string{
 // asset paths often enough to be noise.
 var apiPathMarkers = []string{"/api/", "/graphql", "/odata", "/jsonrpc", "/rest/"}
 
-// apiDocMarkers name an interface description document or explorer UI.
-var apiDocMarkers = []string{`"openapi"`, `"swagger"`, "swagger-ui", "graphiql", "redoc"}
+// apiDocMarkers show that a page or a JSON document refers to an interface
+// description. SignalAPIDocs, which says it is one, asks for more.
+var apiDocMarkers = []string{`"openapi"`, `"swagger"`, "swagger-ui"}
 
 // dirListingHints are the cheap pre-gate for a directory listing: enough to
 // decide whether modkit.DetectDirectoryListingServer's fuller (and pricier)
 // analysis is worth running on this body.
 var dirListingHints = []string{"index of ", "directory listing for ", "<title>directory:"}
-
-// cacheHitHeaders carry an explicit cache hit/miss status. Mirrors the names
-// infra.CacheState treats as hit indicators, so the two agree about what a hit
-// is; see isCacheHitHeader for why this module answers the question itself.
-var cacheHitHeaders = []string{"X-Cache", "CF-Cache-Status", "X-Cache-Status"}
 
 // passwordInputMarkers are the three ways a password field is written in the
 // wild, mirroring hasFileInput's quoting variants.
@@ -221,17 +352,68 @@ var passwordInputMarkers = []string{
 	`type="password"`, "type='password'", "type=password",
 }
 
-// Score converts a signal bitmask to the stored surface score.
-//
-// The scale is "percent of signal classes present" rather than a flat points-per
-// -signal: at 16 signals no whole number of points divides 100, and a 10-point
-// scheme clamped at the ceiling would score every record with ten or more
-// signals as 100, flattening exactly the top band that ranking exists to
-// separate. Truncating division keeps the mapping monotonic - more signals is
-// never a lower score - and a full house scores exactly maxScore.
+// Score converts a signal set to the stored surface score.
 func (s Signal) Score() int {
-	return bits.OnesCount32(uint32(s)) * maxScore / signalCount
+	sum := 0
+	for rest := uint64(s); rest != 0; rest &= rest - 1 {
+		sum += signalPoints[bits.TrailingZeros64(rest)]
+	}
+	sum = min(sum, maxScore)
+	if s&anySink != 0 {
+		for i := range sinkTable {
+			sum = min(sum, sinkTable[i].limit(s))
+		}
+	}
+	return sum
 }
+
+// limit is the most a record with these signals can score because of this sink.
+func (r *sinkRow) limit(s Signal) int {
+	switch {
+	case s&r.bit == 0 || s&r.unless != 0:
+		return maxScore
+	case s&(SignalHasInput|SignalStateChanging) != 0:
+		return r.inputCap
+	}
+	return r.cap
+}
+
+// signalPoints is signalTable's points by bit number.
+var signalPoints = func() (out [64]int) {
+	for _, r := range signalTable {
+		out[bits.TrailingZeros64(uint64(r.bit))] = r.points
+	}
+	return out
+}()
+
+// Reasons names the signals behind Score: the sinks that capped it, then what
+// earned points, most points first. The slice is shared between callers and must
+// not be modified.
+func (s Signal) Reasons() []string {
+	if s == 0 {
+		return nil
+	}
+	if v, ok := reasonsMemo.Load(s); ok {
+		return v.([]string)
+	}
+	out := make([]string, 0, bits.OnesCount64(uint64(s)))
+	for i := range sinkTable {
+		if r := &sinkTable[i]; r.limit(s) < maxScore {
+			out = append(out, r.reason)
+		}
+	}
+	for _, r := range signalTable {
+		if s&r.bit != 0 {
+			out = append(out, r.reason)
+		}
+	}
+	reasonsMemo.Store(s, out)
+	return out
+}
+
+// reasonsMemo keeps one slice per distinct signal set. A scan of any size has a
+// few hundred.
+var reasonsMemo sync.Map // Signal -> []string
 
 // recordSignals computes the signals derivable from the record itself. The
 // host-scoped SignalTechStack is deliberately NOT computed here: under
@@ -248,13 +430,14 @@ func recordSignals(item *httpmsg.HttpRequestResponse, host string, scanCtx *modk
 	})
 }
 
-// IngestScore is the record-scoped surface score computed at ingest, before
-// any module ran: the record writer stamps it so a fresh scan's
+// IngestScore is the record-scoped surface score and its reasons computed at
+// ingest, before any module ran: the record writer stamps them so a fresh scan's
 // assessment order (risk_score DESC, surface_score DESC) is not merely
-// chronological. The passive module re-scores at flush with the host-scoped
-// tech signal added, which can only raise it.
-func IngestScore(item *httpmsg.HttpRequestResponse) int {
-	return RecordSignals(item, nil).Score()
+// chronological. The passive module re-scores at flush with the host-scoped tech
+// signal added, which can only raise it.
+func IngestScore(item *httpmsg.HttpRequestResponse) (int, []string) {
+	s := RecordSignals(item, nil)
+	return s.Score(), s.Reasons()
 }
 
 // RecordSignals is the pure record-scoped signal computation. hostClass, when
@@ -270,22 +453,21 @@ func RecordSignals(item *httpmsg.HttpRequestResponse, hostClass func() modkit.Co
 		return 0
 	}
 
+	// -- request --
+
+	// Path() includes any query string. Go's ToLower returns the input unchanged
+	// for an all-lowercase ASCII string, so the common case costs nothing.
+	path, query, _ := strings.Cut(strings.ToLower(req.Path()), "?")
+	getOnly := !isStateChanging(req.Method())
+
 	var out Signal
-
-	// -- request-derived (cheap, no body work) --
-
-	// Path() includes any query string and is used by two predicates; lowered
-	// once here rather than inside each. Go's ToLower returns the input unchanged
-	// for an all-lowercase ASCII string, so the common case still costs nothing.
-	lowerPath := strings.ToLower(req.Path())
-
-	if hasClientInput(req) {
+	if query != "" || len(req.Body()) > 0 {
 		out |= SignalHasInput
 	}
-	if isStateChanging(req.Method()) {
+	if !getOnly {
 		out |= SignalStateChanging
 	}
-	if hasLegacyHandlerExtension(lowerPath) {
+	if hasLegacyHandlerExtension(path) {
 		out |= SignalLegacyStack
 	}
 	if isMultipartRequest(req) {
@@ -294,118 +476,203 @@ func RecordSignals(item *httpmsg.HttpRequestResponse, hostClass func() modkit.Co
 	if isNonStandardPort(req) {
 		out |= SignalNonStandardPort
 	}
+	if hostNamesAdmin(req) || pathNamesAdmin(path) {
+		out |= SignalAdminHint
+	}
 
-	// -- response headers (cheap, still no body work) --
+	// -- response head --
 	//
-	// Every predicate here reads only the head, so they run before the
-	// content-class branch and apply equally to a JSON API, an HTML page and a
-	// binary download.
-	//
-	// Headers() itself is memoized and free; what costs is walking it. scanHeaders
-	// answers the three whole-slice questions (API markers, debug/internal
-	// headers, cache layer) in ONE pass, because each was independently walking
-	// every header and lowercasing every name - 54 of the 55 allocations this
-	// block used to make. Everything below it reads a single named header.
-	headers := resp.Headers()
-	hdr := scanHeaders(headers)
-
-	if isResponsive(resp) {
-		out |= SignalResponsive
-	}
-	if advertisesMutatingMethod(resp) {
-		out |= SignalAdvertisedInput
-	}
-	if isDynamicOrigin(resp, hdr) {
-		out |= SignalDynamic
-	}
-	if hasPermissiveCORS(resp) {
-		out |= SignalPermissiveCORS
-	}
-	if hdr.debugHeader || serverBannerLeaks(resp) {
-		out |= SignalLeakedInternals
-	}
-	if hdr.apiHeader || hasAPIPath(lowerPath) {
+	// One walk over the headers answers every question about them.
+	status := resp.StatusCode()
+	hdr := scanHeaders(resp.Headers())
+	out |= hdr.signals
+	if hasAPIPath(path) {
 		out |= SignalAPISurface
 	}
-	if isAuthBearing(req, headers) {
+	if out&SignalAuthBearing == 0 && (req.Header("Authorization") != "" || hasSessionCookieHeader(req.Header("Cookie"))) {
 		out |= SignalAuthBearing
 	}
-	if headersAdvertiseAuth(resp) {
+	if hdr.location != "" && locationIsLogin(hdr.location) {
 		out |= SignalAuthSurface
 	}
 
-	class := modkit.ResponseContentClass(item)
-	if class == modkit.ContentClassUnknown {
+	class := modkit.ClassifyContentType(hdr.contentType)
+	if class == modkit.ContentClassUnknown && hostClass != nil {
 		// The record's own Content-Type is indeterminate - fall back to the host's
 		// root class, the same two-tier resolution the executor's content-class
-		// gate uses (see Executor.passesContentClassFilter). Resolved here rather
-		// than by the caller because it is an LRU lookup under a lock and this
-		// branch is the minority: most records carry a usable Content-Type.
-		if hostClass != nil {
-			class = hostClass()
-		}
+		// gate uses (see Executor.passesContentClassFilter).
+		class = hostClass()
 	}
 
-	if class == modkit.ContentClassJSON {
+	// -- body --
+
+	body := resp.Body()
+	var buf [maxWords]uint64
+	view := pageView{
+		hits:   buf[:pages.set.Words()],
+		status: status,
+		html:   class == modkit.ContentClassHTML,
+		size:   len(body),
+	}
+	script := isScriptOrStyle(hdr.contentType)
+	switch {
+	case class == modkit.ContentClassBinary:
+	case script:
+		// A bundle quotes markup without rendering it. Its one fact of its own is
+		// the source map comment on its last line.
+		var tail [maxWords]uint64
+		hits := needleset.Hits(tail[:pages.set.Words()])
+		pages.set.Scan(body[max(0, len(body)-bodyTailBytes/4):], hits)
+		if hits.Has(pages.sourceMap) {
+			out |= SignalLeakedInternals
+		}
+	case class == modkit.ContentClassJSON:
+		pages.set.Scan(body[:min(len(body), jsonHeadBytes)], view.hits)
 		out |= SignalJSON
-		// A spec document is JSON that describes an API, which is more than the
-		// JSON bit already says. Scanned over a bounded raw prefix so the JSON
-		// path keeps its promise of never taking a full lowercase body copy.
-		if out&SignalAPISurface == 0 && bodyPrefixHasAPIDoc(resp) {
-			out |= SignalAPISurface
+	default:
+		view.links = scanPage(body, view.hits)
+		view.html = view.html || view.hits.Any(pages.document)
+		if view.html && view.hits.Has(pages.title) {
+			view.title = pageTitle(body)
 		}
-		return out
+		view.prose = view.hits.Any(pages.prose)
+		out |= shapeSignals(&view, class)
 	}
-
-	// Every remaining signal reads markup, so a confirmed binary body can skip
-	// the body work entirely - including BodyLowerString, whose lowered copy is a
-	// second full-body allocation that nothing else would have asked for on an
-	// image, font or PDF record.
-	if class == modkit.ContentClassBinary {
-		return out
-	}
-
-	// BodyLowerString is memoized on the response, so the body predicates below
-	// share one lowercase copy rather than each making their own.
-	lowerBody := resp.BodyLowerString()
-
-	if class == modkit.ContentClassHTML && isRichHTML(lowerBody) {
-		out |= SignalRichHTML
-	}
-	if dashboardsig.LooksLikeSPAShellLower(lowerBody) {
-		out |= SignalSPA
-	}
-
-	// The remaining body signals share one shape: skip the scan if the bit is
-	// already set, otherwise pay for a full-body pass. A table rather than five
-	// hand-written stanzas so the guarded bit and the assigned bit cannot drift
-	// apart - they were two separate mentions of the same constant, five times.
-	//
-	// The guards are load-bearing, not cosmetic: setting an already-set bit is a
-	// no-op, but skipping the scan is the point. Ordered cheapest-first.
-	for _, c := range bodySignals {
-		if out&c.bit == 0 && c.match(lowerBody) {
-			out |= c.bit
+	if hdr.location != "" {
+		// A gateway answers "/" with nothing but the path of its login page.
+		var loc [maxWords]uint64
+		hits := needleset.Hits(loc[:pages.set.Words()])
+		pages.set.Scan([]byte(hdr.location), hits)
+		if hits.Any(pages.remote) {
+			out |= SignalRemoteAccess
 		}
 	}
-	// Directory listings need the response, not just the lowered body, so they
-	// sit outside the table.
-	if out&SignalLeakedInternals == 0 && bodyLeaksInternals(resp, lowerBody) {
-		out |= SignalLeakedInternals
+
+	// -- page kind --
+
+	if view.hits.Any(pages.apiDoc) {
+		out |= SignalAPISurface
+	}
+	out |= pages.recognize(&view)
+	if out&SignalAPIDocs != 0 {
+		out |= SignalAPISurface
+	}
+	out |= listingSignals(resp, &view)
+	if status >= 400 && out&SignalDebugError == 0 && view.hits.Any(pages.stack) &&
+		modkit.BodyHasStackTrace(resp.BodyToString()) {
+		out |= SignalDebugError
+	}
+	if out&SignalAdminHint == 0 && !view.prose && titleNamesAdmin(view.title) {
+		out |= SignalAdminHint
+	}
+	if out&SignalConsole != 0 {
+		if out&SignalAuthSurface == 0 && (view.hits.Any(pages.login) || pathIsLogin(path)) {
+			out |= SignalAuthSurface
+		}
+		if status == 200 && len(body) > 0 && out&(SignalAuthSurface|SignalSPA|SignalDefaultPage) == 0 {
+			out |= SignalOpenConsole
+		}
 	}
 
+	// -- did the application answer? --
+
+	switch {
+	case isEdgeAnswer(resp, status, hdr, &view):
+		out |= SignalEdgeBlock
+	case status >= 200 && status < 400:
+		if len(body) > 0 || hdr.location != "" && out&SignalAuthSurface != 0 {
+			out |= SignalResponsive
+		}
+	case out&SignalDebugError != 0, status == 401 && hdr.signals&SignalAuthSurface != 0:
+		// An error that prints its stack, or a challenge, is the application
+		// talking.
+		out |= SignalResponsive
+	}
+	switch {
+	case status == 404 || status == 410:
+		out |= SignalNotFound
+	case status >= 400 && status != 401:
+		out |= SignalErrorPage
+	case status >= 200 && status < 300 && len(bytes.TrimSpace(body[:min(len(body), 64)])) == 0 && len(body) <= 64:
+		out |= SignalEmpty
+	}
+	if getOnly && class != modkit.ContentClassHTML && (script || modkit.HasStaticAssetExtension(path)) {
+		out |= SignalStaticAsset
+	}
 	return out
 }
 
-// bodySignals pairs each body-derived signal with the predicate that sets it.
-var bodySignals = []struct {
-	bit   Signal
-	match func(lowerBody string) bool
-}{
-	{SignalAdvertisedInput, hasFormMarkup},
-	{SignalUpload, hasFileInput},
-	{SignalAuthSurface, hasPasswordInput},
-	{SignalAPISurface, func(b string) bool { return containsAny(b, apiDocMarkers) }},
+// scanPage finds every literal in a page and returns how many links it has. A
+// body longer than the two windows is read at its ends only.
+func scanPage(body []byte, hits needleset.Hits) int {
+	if len(body) <= bodyHeadBytes+bodyTailBytes {
+		return pages.set.Scan(body, hits)
+	}
+	return pages.set.Scan(body[:bodyHeadBytes], hits) + pages.set.Scan(body[len(body)-bodyTailBytes:], hits)
+}
+
+// shapeSignals reads the signals about a page's markup.
+func shapeSignals(v *pageView, class modkit.ContentClass) Signal {
+	var out Signal
+	if class == modkit.ContentClassHTML && isRichHTML(v) {
+		out |= SignalRichHTML
+	}
+	if v.hits.Any(pages.spa) && v.hits.Any(pages.spaDocument) {
+		out |= SignalSPA
+	}
+	if v.hits.Has(pages.form) {
+		out |= SignalAdvertisedInput
+	}
+	if v.hits.Any(pages.file) {
+		out |= SignalUpload
+	}
+	if v.hits.Any(pages.password) {
+		out |= SignalAuthSurface
+	}
+	if v.hits.Has(pages.sourceMap) {
+		out |= SignalLeakedInternals
+	}
+	return out
+}
+
+// listingSignals recognizes a directory or bucket listing. The detectors are the
+// shared ones behind the listing modules: they know each server's format and
+// reject a content page merely titled "Index of X". Both lowercase the whole
+// body, so they run only on a page that carries one of their markers.
+func listingSignals(resp *httpmsg.HttpResponse, v *pageView) Signal {
+	if v.status >= 400 {
+		return 0
+	}
+	listing := v.hits.Any(pages.listing) && modkit.DetectDirectoryListingServer(resp.BodyToString()) != ""
+	if !listing && v.hits.Any(pages.bucket) {
+		_, listing = storagesig.StrongListing(resp.BodyToString())
+	}
+	switch {
+	case !listing:
+		return 0
+	case v.hits.Any(pages.sensitive):
+		return SignalDirListing | SignalSensitiveListing
+	}
+	return SignalDirListing
+}
+
+// isEdgeAnswer reports whether the CDN or WAF answered rather than the
+// application. The classifier behind modkit.IsEdgeBlockedResponse walks its whole
+// table, so a success status asks it only when the response carries something a
+// success-status row of that table looks for.
+func isEdgeAnswer(resp *httpmsg.HttpResponse, status int, hdr headerScan, v *pageView) bool {
+	if status >= 520 && status <= 530 {
+		return true // Cloudflare could not reach the origin
+	}
+	if status < 400 && !pages.wafUngated && !hdr.wafHeader && !v.hits.Any(pages.wafAny) {
+		return false
+	}
+	return modkit.IsEdgeBlockedResponse(resp)
+}
+
+// isScriptOrStyle reports whether a Content-Type names a script or a style sheet.
+func isScriptOrStyle(contentType string) bool {
+	return containsFold(contentType, "javascript") || containsFold(contentType, "ecmascript") || containsFold(contentType, "text/css")
 }
 
 // containsAny reports whether haystack contains any of the needles. The needles
@@ -417,55 +684,6 @@ func containsAny(haystack string, needles []string) bool {
 		}
 	}
 	return false
-}
-
-// hasClientInput reports whether the request carries anything an active module
-// could inject into.
-//
-// Two families of position are deliberately not counted, both for the same
-// reason - a signal that is true for nearly every record adds a constant and
-// changes no ordering, which is the defect that makes a host-wide tech tag
-// useless for ranking within a host:
-//
-//   - headers and cookies: every request has headers;
-//   - path folder / path filename: an insertion-point analysis synthesizes these
-//     from the path itself, so any URL with a segment has them. Counting them
-//     made this signal fire on 100% of records in the module's own tests.
-//
-// What remains - a query string, or a body - is answerable from the request
-// directly. It deliberately does NOT go through ScanContext.GetInsertionPoints:
-// that cache keys shallow analyses separately from the nested ones every active
-// module asks for, so this module would never hit a warm entry, would pay a full
-// CreateAllInsertionPoints (including a raw-request clone) per record, and would
-// insert 290k shallow entries that evict the nested ones the active fleet reuses.
-func hasClientInput(req *httpmsg.HttpRequest) bool {
-	if len(req.Body()) > 0 {
-		return true
-	}
-	u, err := req.URL()
-	return err == nil && u != nil && u.RawQuery != ""
-}
-
-// advertisesMutatingMethod reports whether the response says the endpoint
-// accepts a method that carries a body, even though the observed request did
-// not use one. Allow answers it for a plain endpoint; CORS preflight metadata
-// answers it for an API that publishes its own method list.
-func advertisesMutatingMethod(resp *httpmsg.HttpResponse) bool {
-	allow := resp.Header("Allow")
-	if cors := resp.Header("Access-Control-Allow-Methods"); cors != "" {
-		allow += "," + cors
-	}
-	if allow == "" {
-		return false
-	}
-	allow = strings.ToLower(allow)
-	return containsAny(allow, mutatingMethods)
-}
-
-// hasFormMarkup reports whether the body contains a form, which is input surface
-// regardless of the method it submits with. lowerBody must already be lowercased.
-func hasFormMarkup(lowerBody string) bool {
-	return strings.Contains(lowerBody, "<form")
 }
 
 // isStateChanging reports whether the method mutates server state. GET and HEAD
@@ -481,46 +699,12 @@ func isStateChanging(method string) bool {
 // hasLegacyHandlerExtension reports whether the path names a server-executed
 // handler of an older generation.
 //
-// Path() returns the request target from the request line, which INCLUDES any
-// query string, so that is trimmed first - otherwise /x.php?next=/a.jsp would be
-// judged on the query. The second check catches PATH_INFO routing
+// lowerPath must be lowercased and hold no query string, or /x.php?next=/a.jsp
+// would be judged on the query. The second check catches PATH_INFO routing
 // (/index.php/users/1), which is itself a legacy shape worth the point.
-func hasLegacyHandlerExtension(path string) bool {
-	p := strings.ToLower(path)
-	if i := strings.IndexByte(p, '?'); i >= 0 {
-		p = p[:i]
-	}
+func hasLegacyHandlerExtension(lowerPath string) bool {
 	for i, ext := range legacyHandlerExtensions {
-		if strings.HasSuffix(p, ext) || strings.Contains(p, legacyHandlerPathInfoPrefixes[i]) {
-			return true
-		}
-	}
-	return false
-}
-
-// isAuthBearing reports whether the exchange carries identity: an Authorization
-// header, or a session cookie sent or set.
-//
-// The cookie test goes through infra.IsSessionCookieName rather than accepting
-// any cookie. Bot-management and analytics cookies (__cf_bm, _ga, AWSALB) are
-// set by infrastructure on responses that have no session behind them at all, so
-// crediting them marked most of a CDN-fronted corpus as authenticated.
-// The response half walks the header slice the caller already holds rather than
-// calling resp.Cookies(). Cookies() is uncached and, before parsing anything,
-// renders EVERY header to a "Name: Value" string - 888 bytes and 20 allocations
-// per record, paid on the majority of records that have no session at all.
-func isAuthBearing(req *httpmsg.HttpRequest, headers []httpmsg.HttpHeader) bool {
-	if req.Header("Authorization") != "" {
-		return true
-	}
-	if hasSessionCookieHeader(req.Header("Cookie")) {
-		return true
-	}
-	for _, h := range headers {
-		if !strings.EqualFold(h.Name, "Set-Cookie") {
-			continue
-		}
-		if name, _, ok := strings.Cut(h.Value, "="); ok && infra.IsSessionCookieName(name) {
+		if strings.HasSuffix(lowerPath, ext) || strings.Contains(lowerPath, legacyHandlerPathInfoPrefixes[i]) {
 			return true
 		}
 	}
@@ -540,151 +724,6 @@ func hasSessionCookieHeader(header string) bool {
 		}
 		if infra.IsSessionCookieName(name) {
 			return true
-		}
-	}
-	return false
-}
-
-// headersAdvertiseAuth reports whether the response head announces an
-// authentication boundary: a challenge, or a redirect into a login / SSO flow.
-//
-// The redirect test goes through authsig, which owns the repo's login/IdP URL
-// vocabulary and matches an identity provider on the parsed hostname with a
-// suffix anchor. A local substring table would have matched the whole Location
-// string, so `https://evil.example/?next=https://okta.com` would have counted as
-// an SSO redirect.
-func headersAdvertiseAuth(resp *httpmsg.HttpResponse) bool {
-	if resp.Header("WWW-Authenticate") != "" {
-		return true
-	}
-	loc := resp.Header("Location")
-	if loc == "" {
-		return false
-	}
-	u, err := url.Parse(loc)
-	return err == nil && authsig.LooksLikeLoginURL(u)
-}
-
-// hasPasswordInput reports whether the body renders a password field.
-// lowerBody must already be lowercased.
-func hasPasswordInput(lowerBody string) bool {
-	return containsAny(lowerBody, passwordInputMarkers)
-}
-
-// isNonStandardPort reports whether the endpoint answers somewhere other than
-// the two ports a browser reaches by default. An explicit :443 on https (or :80
-// on http) is the default written out and does not count.
-func isNonStandardPort(req *httpmsg.HttpRequest) bool {
-	u, err := req.URL()
-	if err != nil || u == nil {
-		return false
-	}
-	port := u.Port()
-	if port == "" {
-		return false
-	}
-	// Scheme-aware via the shared resolver, so http://host:443/ and
-	// https://host:80/ both count. A bare `port != "80" && port != "443"` test
-	// would call each of those standard, which is the opposite of true.
-	n, err := strconv.Atoi(port)
-	return err != nil || n != httpmsg.GetDefaultPort(u.Scheme)
-}
-
-// isDynamicOrigin reports whether the response is per-request rather than an
-// artifact handed back by an edge cache.
-//
-// Positive evidence only, and a cache hit vetoes: on a host list this is what
-// separates "CDN asset host" from "application", and it is one of the few such
-// distinctions a single unauthenticated GET can actually make.
-// The evidence is tested BEFORE the cache-hit veto. The veto can only change the
-// answer when the evidence fired, which is the minority of records, so consulting
-// it first spent a header scan on every record to reach the same result.
-func isDynamicOrigin(resp *httpmsg.HttpResponse, hdr headerScan) bool {
-	cc := strings.ToLower(resp.Header("Cache-Control"))
-	dynamic := strings.Contains(cc, "no-store") || strings.Contains(cc, "private") ||
-		strings.Contains(cc, "no-cache")
-	if !dynamic {
-		vary := strings.ToLower(resp.Header("Vary"))
-		dynamic = strings.Contains(vary, "cookie") || strings.Contains(vary, "authorization")
-	}
-	return dynamic && !hdr.cacheHit
-}
-
-// hasPermissiveCORS reports whether the response lets an origin it does not
-// control read its body.
-//
-// A concrete allowlisted origin with no credentials is ordinary configuration
-// and earns nothing; a wildcard, a "null" origin, or credentials attached to any
-// allowed origin is the shape worth ranking on. Reflection of an attacker origin
-// cannot be observed here, because the probe never sends an Origin header.
-func hasPermissiveCORS(resp *httpmsg.HttpResponse) bool {
-	acao := strings.TrimSpace(resp.Header("Access-Control-Allow-Origin"))
-	if acao == "" {
-		return false
-	}
-	if strings.EqualFold(strings.TrimSpace(resp.Header("Access-Control-Allow-Credentials")), "true") {
-		return true
-	}
-	return acao == "*" || strings.EqualFold(acao, "null")
-}
-
-// headerScan is what one walk over the response headers answers.
-type headerScan struct {
-	// apiHeader: a rate-limit or API-gateway header is present.
-	apiHeader bool
-	// debugHeader: a debug/version header is present.
-	debugHeader bool
-	// cacheHit: the response was served from a shared cache.
-	cacheHit bool
-}
-
-// scanHeaders answers every whole-slice header question in one pass.
-//
-// Each question used to walk all headers itself, and two of them lowercased
-// every header name to do it - 54 of the 55 allocations the header block made
-// per record, on a function that runs on every record in a scan. Header names
-// are canonical mixed-case, so ToLower's no-uppercase fast path never fired.
-//
-// The first-byte test is what makes the prefix checks cheap: every entry in
-// apiHeaderPrefixes and debugHeaders starts with 'x' or 'r', which skips the
-// bulk of a typical response's headers on one byte compare.
-func scanHeaders(headers []httpmsg.HttpHeader) headerScan {
-	var out headerScan
-	for _, h := range headers {
-		if h.Name == "" {
-			continue
-		}
-		if !out.cacheHit && isCacheHitHeader(h) {
-			out.cacheHit = true
-		}
-		switch h.Name[0] | 0x20 {
-		case 'x', 'r':
-		default:
-			continue
-		}
-		if !out.apiHeader && hasAnyPrefixFold(h.Name, apiHeaderPrefixes) {
-			out.apiHeader = true
-		}
-		if !out.debugHeader && equalsAnyFold(h.Name, debugHeaders) {
-			out.debugHeader = true
-		}
-	}
-	return out
-}
-
-// isCacheHitHeader reports whether one header says the response came from a
-// shared cache. Mirrors infra.CacheState's hit rules (an explicit HIT marker, or
-// a non-zero Age) for the single question this module asks, so the module can
-// answer it inside its own header walk instead of paying a second one that also
-// lowercases every name.
-func isCacheHitHeader(h httpmsg.HttpHeader) bool {
-	if strings.EqualFold(h.Name, "Age") {
-		n, err := strconv.Atoi(strings.TrimSpace(h.Value))
-		return err == nil && n > 0
-	}
-	for _, name := range cacheHitHeaders {
-		if strings.EqualFold(h.Name, name) {
-			return strings.Contains(strings.ToUpper(h.Value), "HIT")
 		}
 	}
 	return false
@@ -711,54 +750,10 @@ func equalsAnyFold(s string, names []string) bool {
 	return false
 }
 
-// serverBannerLeaks reports whether the Server header names an application or
-// development server, meaning the response came from an origin rather than a CDN
-// or hardened reverse proxy.
-func serverBannerLeaks(resp *httpmsg.HttpResponse) bool {
-	server := resp.Header("Server")
-	return server != "" && containsAny(strings.ToLower(server), originServerBanners)
-}
-
-// bodyLeaksInternals reports whether the body exposes the origin's own files or
-// directory layout. lowerBody must already be lowercased.
-//
-// The directory-listing half defers to modkit.DetectDirectoryListingServer, the
-// shared detector behind the active and passive directory-listing modules: it
-// knows the Jetty/IIS/Apache/nginx variants and is FP-hardened against a content
-// page merely titled "Index of X", which a bare substring test is not. It is
-// gated behind a cheap marker first because it lowercases the whole body itself,
-// and paying that on every HTML record would cost more than every other body
-// scan here combined.
-func bodyLeaksInternals(resp *httpmsg.HttpResponse, lowerBody string) bool {
-	if strings.Contains(lowerBody, "sourcemappingurl=") {
-		return true
-	}
-	if !containsAny(lowerBody, dirListingHints) {
-		return false
-	}
-	return modkit.DetectDirectoryListingServer(resp.BodyToString()) != ""
-}
-
 // hasAPIPath reports whether the request path names an API route. lowerPath must
-// already be lowercased. It includes any query string, which is harmless here:
-// the markers are path shapes that a query cannot plausibly fake.
+// already be lowercased and hold no query string.
 func hasAPIPath(lowerPath string) bool {
 	return containsAny(lowerPath, apiPathMarkers) || strings.HasSuffix(lowerPath, "/api")
-}
-
-// bodyPrefixHasAPIDoc reports whether a JSON body opens like an interface
-// description document. Bounded to apiDocPrefixBytes: a spec names itself in its
-// first object key, and the JSON path must not pay for a full lowercase copy of
-// what can be a multi-megabyte response.
-func bodyPrefixHasAPIDoc(resp *httpmsg.HttpResponse) bool {
-	body := resp.Body()
-	if len(body) > apiDocPrefixBytes {
-		body = body[:apiDocPrefixBytes]
-	}
-	if len(body) == 0 {
-		return false
-	}
-	return containsAny(strings.ToLower(string(body)), apiDocMarkers)
 }
 
 // isMultipartRequest reports whether the request itself is a file upload. Split
@@ -768,67 +763,273 @@ func isMultipartRequest(req *httpmsg.HttpRequest) bool {
 	return ct != "" && strings.Contains(strings.ToLower(ct), "multipart/form-data")
 }
 
-// hasFileInput reports whether the response offers a file upload. lowerBody must
-// already be lowercased.
-func hasFileInput(lowerBody string) bool {
-	return strings.Contains(lowerBody, `type="file"`) ||
-		strings.Contains(lowerBody, "type='file'") ||
-		strings.Contains(lowerBody, "type=file")
-}
-
 // isRichHTML reports whether an HTML body carries interactive or navigational
-// substance. lowerBody must already be lowercased.
+// substance: form inputs, or a real set of links.
 //
 // It deliberately does not use body size: an HTML document whose bulk is an
-// inline JS bundle is large and thin at the same time, and crediting it would
-// make the signal a proxy for page weight. Form inputs and links are what a
-// scanner can actually act on.
-func isRichHTML(lowerBody string) bool {
-	if lowerBody == "" {
-		return false
-	}
-	// Confirm it really is a document. A JSON or plain-text error page served as
-	// text/html reaches here with class HTML and would otherwise be judged on
-	// substring counts that mean nothing outside markup.
-	if !strings.Contains(lowerBody, "<html") &&
-		!strings.Contains(lowerBody, "<!doctype html") &&
-		!strings.Contains(lowerBody, "<body") {
-		return false
-	}
-	if strings.Contains(lowerBody, "<input") ||
-		strings.Contains(lowerBody, "<textarea") ||
-		strings.Contains(lowerBody, "<select") {
-		return true
-	}
-	return strings.Count(lowerBody, "<a ") >= richHTMLMinAnchors
+// inline JS bundle is large and thin at the same time. A JSON or plain-text error
+// served as text/html is not a document and earns nothing.
+func isRichHTML(v *pageView) bool {
+	return v.hits.Any(pages.document) && (v.hits.Any(pages.input) || v.links >= richHTMLMinAnchors)
 }
 
-// isResponsive reports whether the application answered. An edge block or
-// challenge is the CDN talking, not the app, and an error status is normally not
-// surface worth prioritizing.
+// isNonStandardPort reports whether the endpoint answers somewhere other than
+// its scheme's default port, so http on 443 and https on 80 both count.
+func isNonStandardPort(req *httpmsg.HttpRequest) bool {
+	svc := req.Service()
+	return svc != nil && svc.Port() != 0 && svc.Port() != httpmsg.GetDefaultPort(svc.Protocol())
+}
+
+// locationIsLogin reports whether a redirect goes into a login or SSO flow.
 //
-// The exception is an error that leaks a stack trace. A 500 dumping file paths
-// and frame lines is the application talking, verbosely - the most interesting
-// thing a target can do - so excluding it as "an error" would score the single
-// most attackable response in a corpus the same as a blank 404. That case is
-// folded in here rather than taking a signal of its own, because it is the same
-// question ("did the app answer?") with a better answer.
-//
-// A 4xx without a trace stays neutral rather than penalized: the score floor is
-// 0, so a protected 401/403 endpoint simply does not earn this signal while
-// still earning the auth-bearing, JSON and tech-stack ones.
-func isResponsive(resp *httpmsg.HttpResponse) bool {
-	if resp == nil {
+// It asks authsig, which owns the repo's login/IdP URL vocabulary and matches an
+// identity provider on the parsed hostname, so a provider named in a query
+// string does not count.
+func locationIsLogin(location string) bool {
+	u, err := url.Parse(location)
+	return err == nil && authsig.LooksLikeLoginURL(u)
+}
+
+// headerScan is what one walk over the response headers answers.
+type headerScan struct {
+	signals     Signal
+	contentType string
+	location    string
+	// wafHeader: a header of a success-status row of the WAF table is present.
+	wafHeader bool
+}
+
+// scanHeaders reads every response header once. The switch is on the name's
+// length, which is what tells the names apart cheapest.
+func scanHeaders(headers []httpmsg.HttpHeader) headerScan {
+	var out headerScan
+	var acao, acac string
+	var dynamic, cacheHit bool
+	for i := range headers {
+		name, value := headers[i].Name, headers[i].Value
+		if name == "" {
+			continue
+		}
+		switch len(name) {
+		case 3:
+			if strings.EqualFold(name, "Age") {
+				n, err := strconv.Atoi(strings.TrimSpace(value))
+				cacheHit = cacheHit || err == nil && n > 0
+			}
+		case 4:
+			if strings.EqualFold(name, "Vary") {
+				dynamic = dynamic || containsFold(value, "cookie") || containsFold(value, "authorization")
+			}
+		case 5:
+			if strings.EqualFold(name, "Allow") {
+				out.signals |= mutatingMethodSignal(value)
+			}
+		case 6:
+			if strings.EqualFold(name, "Server") {
+				out.signals |= serverSignals(value)
+			}
+		case 7, 14, 15:
+			if strings.EqualFold(name, "X-Cache") || strings.EqualFold(name, "X-Cache-Status") || strings.EqualFold(name, "CF-Cache-Status") {
+				cacheHit = cacheHit || containsFold(value, "hit")
+			}
+		case 8:
+			if out.location == "" && strings.EqualFold(name, "Location") {
+				out.location = value
+			}
+		case 10:
+			if strings.EqualFold(name, "Set-Cookie") {
+				if cookie, _, ok := strings.Cut(value, "="); ok && infra.IsSessionCookieName(cookie) {
+					out.signals |= SignalAuthBearing
+				}
+			}
+		case 12:
+			if out.contentType == "" && strings.EqualFold(name, "Content-Type") {
+				out.contentType = value
+			}
+		case 13:
+			if strings.EqualFold(name, "Cache-Control") {
+				dynamic = dynamic || containsFold(value, "no-store") || containsFold(value, "private") || containsFold(value, "no-cache")
+			}
+		case 16:
+			if value != "" && strings.EqualFold(name, "WWW-Authenticate") {
+				out.signals |= SignalAuthSurface
+			}
+		case 27:
+			if strings.EqualFold(name, "Access-Control-Allow-Origin") {
+				acao = strings.TrimSpace(value)
+			}
+		case 28:
+			if strings.EqualFold(name, "Access-Control-Allow-Methods") {
+				out.signals |= mutatingMethodSignal(value)
+			}
+		case 32:
+			if strings.EqualFold(name, "Access-Control-Allow-Credentials") {
+				acac = strings.TrimSpace(value)
+			}
+		}
+		switch name[0] | 0x20 {
+		case 'x', 'r':
+			if hasAnyPrefixFold(name, apiHeaderPrefixes) {
+				out.signals |= SignalAPISurface
+			}
+			if equalsAnyFold(name, debugHeaders) {
+				out.signals |= SignalLeakedInternals
+			}
+		}
+		if pages.consoles.MatchHeader(name, value) {
+			out.signals |= SignalConsole
+		}
+		if !out.wafHeader && equalsAnyFold(name, pages.wafHeaders) {
+			out.wafHeader = true
+		}
+	}
+	// A cache hit vetoes: the edge is handing back an artifact.
+	if dynamic && !cacheHit {
+		out.signals |= SignalDynamic
+	}
+	// One allowlisted origin without credentials is ordinary configuration.
+	if acao != "" && (strings.EqualFold(acac, "true") || acao == "*" || strings.EqualFold(acao, "null")) {
+		out.signals |= SignalPermissiveCORS
+	}
+	return out
+}
+
+// mutatingMethodSignal reads a method list: one that names a method with a body
+// means the endpoint takes input the observed request did not send.
+func mutatingMethodSignal(methods string) Signal {
+	for _, m := range mutatingMethods {
+		if containsFold(methods, m) {
+			return SignalAdvertisedInput
+		}
+	}
+	return 0
+}
+
+// serverSignals reads the Server header: an application or development server
+// answering directly, or a device's embedded web server.
+func serverSignals(value string) Signal {
+	var out Signal
+	for _, b := range originServerBanners {
+		if containsFold(value, b) {
+			out |= SignalLeakedInternals
+			break
+		}
+	}
+	for _, b := range deviceServerBanners {
+		if containsFold(value, b) {
+			return out | SignalDevice
+		}
+	}
+	return out
+}
+
+// deviceServerBanners are Server values of web servers embedded in printers,
+// cameras, routers and management controllers. Lowercase substrings.
+var deviceServerBanners = []string{
+	"goahead", "boa/", "mini_httpd", "rompager", "dnvrs-webs", "hikvision", "app-webs", "uc-httpd",
+	"hp http server", "hp-chaisoe", "virata-emweb", "allegro-software", "epson", "canon http",
+	"kyocera", "debut/", "km-mfp-http", "mikrotik", "hp-ilo", "ivi-httpd", "netbox",
+}
+
+// containsFold reports whether s contains the lowercase ASCII needle in any case.
+func containsFold(s, lower string) bool {
+	first := lower[0]
+	for i := 0; i+len(lower) <= len(s); i++ {
+		if c := s[i]; (c == first || c|0x20 == first) && strings.EqualFold(s[i:i+len(lower)], lower) {
+			return true
+		}
+	}
+	return false
+}
+
+// adminNames are the words that name an administrative, internal or
+// non-production place when they are a whole label of a hostname or a whole
+// segment of a path.
+var adminNames = map[string]bool{
+	"admin": true, "adm": true, "administrator": true, "administration": true, "backoffice": true,
+	"backend": true, "cpanel": true, "console": true, "manage": true, "manager": true, "management": true,
+	"internal": true, "intranet": true, "corp": true, "private": true, "vpn": true, "remote": true,
+	"staging": true, "stage": true, "stg": true, "dev": true, "develop": true, "development": true,
+	"test": true, "testing": true, "uat": true, "qa": true, "preprod": true, "sandbox": true, "debug": true,
+	"jenkins": true, "gitlab": true, "git": true, "ci": true, "jira": true, "confluence": true, "sonar": true,
+	"nexus": true, "grafana": true, "kibana": true, "prometheus": true, "phpmyadmin": true, "pma": true,
+	"db": true, "database": true, "backup": true, "backups": true, "actuator": true, "wp-admin": true,
+}
+
+// hostNamesAdmin reports whether a label of the hostname, or a dash-separated
+// word of one, is an admin name. The registered domain does not count: test.com
+// is a company. "admin2" and "dev01" do.
+func hostNamesAdmin(req *httpmsg.HttpRequest) bool {
+	svc := req.Service()
+	if svc == nil {
 		return false
 	}
-	if modkit.IsEdgeBlockedResponse(resp) {
+	host := strings.ToLower(svc.Host())
+	for dots := strings.Count(host, "."); dots != 1; dots-- {
+		label, rest, _ := strings.Cut(host, ".")
+		for word := range strings.SplitSeq(label, "-") {
+			if word = strings.TrimRight(word, "0123456789"); adminNames[word] {
+				return true
+			}
+		}
+		if rest == "" {
+			return false
+		}
+		host = rest
+	}
+	return false
+}
+
+// pathNamesAdmin reports whether one of the first three segments of a lowercase
+// path is an admin name.
+func pathNamesAdmin(path string) bool {
+	for range 3 {
+		path = strings.TrimPrefix(path, "/")
+		segment, rest, more := strings.Cut(path, "/")
+		if adminNames[segment] {
+			return true
+		}
+		if !more {
+			return false
+		}
+		path = rest
+	}
+	return false
+}
+
+// titleNamesAdmin reports whether one part of a page title names an
+// administration UI: "Acme Admin", "Admin login", "Control panel | Acme".
+func titleNamesAdmin(title string) bool {
+	if !strings.Contains(title, "admin") && !strings.Contains(title, "intranet") &&
+		!strings.Contains(title, "backoffice") && !strings.Contains(title, "control panel") {
 		return false
 	}
-	if len(resp.Body()) == 0 {
-		return false
-	}
-	if code := resp.StatusCode(); code >= 200 && code < 400 {
+	found := false
+	dashboardsig.TitleParts(title, func(part string) bool {
+		if strings.Count(part, " ") > 2 {
+			return true // a sentence
+		}
+		first, _, _ := strings.Cut(part, " ")
+		last := part[strings.LastIndexByte(part, ' ')+1:]
+		switch {
+		case strings.Contains(" "+part+" ", " admin "), first == "administration",
+			first == "intranet", last == "intranet", first == "backoffice", last == "backoffice",
+			strings.HasSuffix(part, "admin panel"), strings.HasSuffix(part, "control panel"):
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// pathIsLogin reports whether the last segment of a lowercase path, less its
+// extension, is a login route.
+func pathIsLogin(path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	base, _, _ := strings.Cut(path[strings.LastIndexByte(path, '/')+1:], ".")
+	switch base {
+	case "login", "signin", "sign-in", "sign_in", "log-in", "logon":
 		return true
 	}
-	return modkit.BodyHasStackTrace(resp.BodyToString())
+	return false
 }
