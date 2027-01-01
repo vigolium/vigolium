@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -269,18 +268,6 @@ func TestListeningSharedAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ln.Close() }()
-	var accepted atomic.Int64
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			accepted.Add(1)
-			_ = c.Close()
-		}
-	}()
 	old := sweepLookup
 	sweepLookup = func(context.Context, string) (a, aaaa, cname []string) { return []string{"127.0.0.1"}, nil, nil }
 	defer func() { sweepLookup = old }()
@@ -293,9 +280,7 @@ func TestListeningSharedAddress(t *testing.T) {
 		if !r.listening(t.Context(), infra, gate, ports, "https://"+name+".test:"+port) {
 			t.Errorf("%s.test: port reported closed", name)
 		}
-	}
-	if n := accepted.Load(); n != 1 {
-		t.Errorf("%d connects for one address and port, want 1", n)
+		_ = ln.Close() // only the first name may need a connect
 	}
 }
 
