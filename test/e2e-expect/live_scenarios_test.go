@@ -359,28 +359,8 @@ func vampiSpec(t *testing.T, base string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "testdata", "sample-inputs", "vampi-openapi3.yml"))
 	require.NoError(t, err)
-	return writeVampiSpec(t, string(raw), base)
-}
-
-// vampiScanSpec is vampiSpec without /createdb. That operation drops and
-// recreates every table, so a scan that fuzzes it makes the other endpoints
-// answer "no such table" at random, and real findings come and go with it.
-// startLive has already seeded the database.
-func vampiScanSpec(t *testing.T, base string) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "sample-inputs", "vampi-openapi3.yml"))
-	require.NoError(t, err)
-	before, rest, ok := strings.Cut(string(raw), "  /createdb:\n")
-	require.True(t, ok, "the spec no longer has /createdb")
-	_, after, ok := strings.Cut(rest, "\n  /")
-	require.True(t, ok, "/createdb is the spec's last path")
-	return writeVampiSpec(t, before+"  /"+after, base)
-}
-
-func writeVampiSpec(t *testing.T, spec, base string) string {
-	t.Helper()
 	p := filepath.Join(t.TempDir(), "vampi.yml")
-	require.NoError(t, os.WriteFile(p, []byte(strings.ReplaceAll(spec, "http://localhost:5000", base)), 0o600))
+	require.NoError(t, os.WriteFile(p, []byte(strings.ReplaceAll(string(raw), "http://localhost:5000", base)), 0o600))
 	return p
 }
 
@@ -414,8 +394,11 @@ var vampiModules = []string{"sqli-error-based", "sqli-boolean-blind"}
 func TestLive_VAmPI_SpecScanWithModules(t *testing.T) {
 	app := startLive(t, vampi)
 	c := newCLI(t)
-	r := c.run(t, 5*time.Minute, "scan", "-i", vampiScanSpec(t, app.Base), "-I", "openapi", "--spec-url",
-		"--only", "dynamic-assessment", "-m", strings.Join(vampiModules, ","), "-j")
+	r := c.run(t, 5*time.Minute, "scan", "-i", vampiSpec(t, app.Base), "-I", "openapi", "--spec-url",
+		"--only", "dynamic-assessment", "-m", strings.Join(vampiModules, ","), "-j",
+		// /createdb drops and recreates every table: a scan that requests it makes
+		// the other endpoints answer "no such table" at random. startLive seeded it.
+		"--set", "scope.path.exclude=[/createdb]")
 	requireDoc(t, r)
 
 	s := openStore(t, c.db)
