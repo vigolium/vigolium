@@ -134,8 +134,8 @@ Everything else is hand-written prose. Two rules keep it useful:
 
 ## Docs
 
-- Install & usage guide: [`docs/agentic-scan/using-vigolium-in-agent.md`](../../docs/agentic-scan/using-vigolium-in-agent.md)
-- Driving vigolium from an agent: [`docs/coding-agent.md`](../../docs/coding-agent.md)
+- Install & usage guide: [`docs/agentic-scan/using-vigolium-in-agent.md`](https://github.com/vigolium/vigolium/blob/main/docs/agentic-scan/using-vigolium-in-agent.md)
+- Driving vigolium from an agent: [`docs/coding-agent.md`](https://github.com/vigolium/vigolium/blob/main/docs/coding-agent.md)
 - Full documentation: [docs.vigolium.com](https://docs.vigolium.com/)
 - Cheat sheet: [docs.vigolium.com/getting-started/cheat-sheet](https://docs.vigolium.com/getting-started/cheat-sheet)
 - Skills repository: [github.com/vigolium/skills](https://github.com/vigolium/skills)

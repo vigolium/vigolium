@@ -199,7 +199,7 @@ Combine freely; duplicates are dropped in first-seen order.
 --suffix .php,.bak              # also each payload + each suffix, appended literally (ffuf -e)
 ```
 
-**Classes** (`pkg/payloads`, the same catalog behind the JS `vigolium.payloads()`
+**Classes** (the same catalog behind the JS `vigolium.payloads()`
 API): `cmdi`, `crlf`, `lfi`, `open_redirect`, `path_traversal`, `sqli`, `ssrf`,
 `ssti`, `xss`, `xxe`. Aliases resolve: `traversal`/`path` → `path_traversal`,
 `cmd`/`command`/`rce` → `cmdi`, `redirect`/`openredirect` → `open_redirect`,

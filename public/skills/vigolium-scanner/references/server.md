@@ -197,7 +197,7 @@ Burp/proxy traffic as files in real time (`ls`/`grep`/`jq`).
 - **Owner-only, atomic**: files are written 0600 through a temp file and rename (a reader never sees a half-written file), directories 0700.
 - **Bounded, never silent**: a background goroutine does all disk I/O. When its buffer is full a save waits up to 2s, then the job is dropped (the database is unaffected), counted in `/server-info` as `mirror_dropped`, and logged at most once a minute.
 - **Resumes across restarts**: per-host id numbering continues from the highest existing `.req`/`.md` file (or index entry); a torn last index line from a crash is trimmed.
-- **Server-ingestion-only**: wired via the repository's `OnRecordSaved`/`OnFindingSaved` callbacks, which fire only on genuinely new inserts (deduplicated saves do not). CLI scans and other repo users are unaffected. Setup is best-effort — a failure logs a warning and the server continues without it.
+- **Server-ingestion-only**: only genuinely new inserts are mirrored (deduplicated saves are not). CLI scans are unaffected. Setup is best-effort — a failure logs a warning and the server continues without it.
 
 ## REST API Endpoints
 

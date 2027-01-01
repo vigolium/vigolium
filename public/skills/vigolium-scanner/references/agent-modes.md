@@ -38,7 +38,7 @@ envelope with the result in `items[0]`; `agent triage` a mutation document;
 read envelopes. A run stopped by `--max-duration` (`timed_out`), a budget
 (`budget_exhausted`) or failed audit drivers (`completed_with_errors`) exits
 **5** after its document. `provider_missing` / `preflight_failed` (exit 1)
-mean nothing ran. Full contract: docs/coding-agent.md, "AI / agentic scans".
+mean nothing ran. Full contract: [loop-handoff.md](loop-handoff.md#agentic-scans).
 
 ## Table of Contents
 

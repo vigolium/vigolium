@@ -166,10 +166,6 @@ the storage column is `hostname`. Go by the error's list, not by the schema.
 
 ### Worth knowing
 
-- **An unknown `--fields` name is a usage error** (exit 2) listing the valid
-  set for that view and the nearest match, so a typo fails loudly instead of
-  returning rows with the key quietly missing. `--fields` composes with
-  `--with-records`; shape the nested records with `--record-fields` / `--record-limit`.
 - **`--fields` takes one vocabulary everywhere.** `status`, `code`, `length`,
   `size`, `words`, `time`, `content_type`, `title`, `id` and `headers` resolve on
   every view that carries the concept (`traffic`, `fuzz`, `replay`, `endpoints`,
@@ -187,13 +183,9 @@ the storage column is `hostname`. Go by the error's list, not by the schema.
 - **`--usage` on any command** (`vigolium fuzz --usage`) prints its flags one per line (local
   flags described, globals named) — a fraction of `--help`; `--usage -j` is the
   `schema flags` document.
-- **A gzip body over 1 MiB comes back as a prefix** flagged `decoder_capped:
-  true`, with `body_size`/`body_sha256` describing the whole body. Do not
-  conclude a string is absent; pull it whole with `traffic body --uuid <uuid>
-  -o resp.body` (above).
-- **Read one record by identity with `traffic --uuid <uuid>`**, applied before
-  pagination. A UUID as the positional term searches text, not identity. To
-  select by URL use `--url` (exact equality, repeatable); the positional term
+- **Read one record by identity with `traffic --uuid <uuid>`** (also on
+  `db ls`, repeatable/comma-separated), applied before pagination. A UUID as
+  the positional term searches text, not identity. To select by URL use `--url` (exact equality, repeatable); the positional term
   is a substring search.
 - **`--header` and `--body` search only their own half of the message**, and
   `--search` spans the whole exchange. Every search term is **literal**: `%`
@@ -202,33 +194,16 @@ the storage column is `hostname`. Go by the error's list, not by the schema.
 
 ## Gotchas
 
-- `-S` means `--stateless` **everywhere**, and is accepted as a harmless no-op on
-  commands where it has no meaning. On `server`/`ingest` it is a usage error
-  that names `--scan-on-receive`; type that flag long.
-- `$VIGOLIUM_DB_PATH` pointing at a path that can never hold a database (a
-  directory, an uncreatable parent) is a hard error, not a silent fall-through to
-  the shared default. A path that simply does not exist yet is created. Read
-  `db_path` off any `-j` envelope to confirm which store you actually got.
+- `-S` is a scoping mode, not a read-only one, and a `$VIGOLIUM_DB_PATH` that
+  can never hold a database is a hard error. Pass `--read-only` when the source
+  is evidence. Rules: [stateless](invariants.md#stateless-runs-isolation-and-fan-out),
+  [which database](invariants.md#which-database-a-command-opens),
+  [opening a database](invariants.md#opening-a-database).
 - `vigolium log <uuid> | cat` terminates even when the scan row still says
   `running` (a deadline or SIGKILL leaves it that way). Auto-follow is off for a
   non-TTY stdout and for a stale row; pass `--follow` to force it, and use
   `scan status` (`effective_status: abandoned`) to tell a dead scan from a slow one.
 - `--json` (one compact object) ≠ `--format jsonl` (bulk, one line per row).
-- **Fetch one record by UUID with `traffic --uuid <uuid>`** (also on `db ls`,
-  repeatable/comma-separated). It is an exact equality match applied **before**
-  pagination, so `-n`/`--offset` can never hide a match. A UUID passed as the
-  *positional* term still matches 0 rows — that searches URL/path/body, not
-  identity, so use the flag.
-- **`-S`/`--stateless` is a scoping mode, not a read-only one.** A command that
-  writes opens the database read-write: `mkdir -p` on the parent, a
-  `journal_mode` PRAGMA (a header rewrite) and a WAL checkpoint. A pure read
-  opens it `query_only` and never *creates* a store at a pinned path that has
-  none (see the exit-code table), but it may leave a `-shm` sibling beside
-  one that is there. Pass **`--read-only`** when the source is
-  evidence — it skips all three, leaves the file's SHA-256 unchanged, leaves no
-  `-wal`/`-shm` siblings behind, and reads a `chmod 444` file fine. It is
-  accepted on the read commands and refused (exit 2) on anything that writes, and
-  it cannot migrate an old store (that fails with a schema error instead).
 - `db export --uuid` works on every format including `--format fs`, and is
   applied in SQL before paging, so a record outside the current page is found
   rather than reported missing.

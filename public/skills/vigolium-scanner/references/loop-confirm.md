@@ -34,9 +34,7 @@ Passive findings are re-analyzed on the stored record without a request
 finding matches, after the envelope is written. Full reference:
 [data.md → finding verify](data.md#finding-verify).
 
-`vigolium replay` re-sends **one** request and diffs it against the stored
-baseline. It is the CLI surface of the in-process `replay_request` tool, and it
-is the way to inspect a finding's evidence by hand before reporting it.
+**Replay by hand**, to inspect a finding's evidence before reporting it:
 
 ```bash
 # Re-send the request behind a stored record.

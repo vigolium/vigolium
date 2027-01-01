@@ -98,13 +98,8 @@ vigolium kit cookies app.target.example --clone-profile ./agent-profile
 const ctx = await chromium.launchPersistentContext('./agent-profile', { headless: false });
 ```
 
-The clone is scoped to the origins asked for — every other site's cookies and
-storage are deleted from it and the stores compacted — and it rewrites two
-things so a launched browser can use it: cookie values become plaintext (an
-automation launch has no OS keyring key and **deletes** rows it cannot decrypt)
-and session cookies get a 12h expiry (a browser discards cookies with no expiry
-at startup). Both are reported. sessionStorage still needs the init script: a
-launch starts fresh per-tab namespaces.
+The clone holds only the origins asked for, but its cookie values are plaintext:
+treat the directory as a credential. sessionStorage still needs the init script.
 
 Pick by where the session lives: `--as playwright` for cookies and
 localStorage, which is most apps and the lighter artifact; `--clone-profile`

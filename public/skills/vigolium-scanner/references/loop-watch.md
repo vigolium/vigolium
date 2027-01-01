@@ -63,16 +63,8 @@ What each type is for:
 | `auth.session_suspect` | A session's responses (or its proactive probe) look logged out: `session`, `gen` (credential generation), `detail` (`status`/`redirect`/`body`/`interval`). The `check.url` probe confirms before any re-login. |
 | `auth.relogin` | A re-login cycle ended: `session`, `gen` (new generation when `ok`), `ok`, `count` (logins tried), `message` on failure. `ok: false` means the session is lost: phases go partial with `auth_lost`. |
 
-### Reserved types and fields
-
-These are in the event vocabulary (`scanevents.Types`, `vigolium schema event`)
-but **nothing emits them yet**. Until then the type never appears and the field
-is absent; code against them and ignore them while they are missing.
-
-| Type or field | On | Carries |
-|---|---|---|
-| `records_basis` | `scan.finished` | Absent: `records_written` counts records stamped with this scan. `time_window`: records created since the scan started (approximate on a shared DB). |
-| `exports` | `scan.finished` | `[{format, path}]` for every file the scan wrote. |
+Ignore types and fields you do not know: `vigolium schema event` also lists
+reserved names that nothing emits yet.
 
 ### Terminal `status` values
 
