@@ -13,9 +13,12 @@ curl -fsSL https://vigolium.com/install.sh | bash
 
 The installer:
 
-- resolves the latest release, downloads the matching binary, and **verifies
-  it** before installing: npm tarballs against the registry's sha512
-  `dist.integrity`, CDN archives against the SHA-256 in `checksums.txt` (and,
+- resolves the latest release on npm, or the latest
+  [GitHub release](https://github.com/vigolium/vigolium/releases/latest) when npm
+  fails (`VIGOLIUM_INSTALL_MODE=github` skips npm);
+- downloads the binary for your OS and architecture, and **verifies it** before
+  installing: npm tarballs against the registry's sha512
+  `dist.integrity`, GitHub archives against the SHA-256 in `checksums.txt` (and,
   when [`minisign`](https://jedisct1.github.io/minisign/) is installed, that
   file's release signature). A missing digest aborts the install;
 - installs to `~/.local/bin/vigolium`;
@@ -187,7 +190,7 @@ vigolium update --install-dir ~/.local/bin   # install a copy there instead
 
 The update runs inside the binary (no shell or curl). It reads `metadata.json`,
 `checksums.txt` and `checksums.txt.minisig` from one release prefix
-(`https://cdn.vigolium.com/vigolium-release`, or `$VIGOLIUM_UPDATE_BASE_URL`),
+(`https://github.com/vigolium/vigolium/releases/latest/download`, or `$VIGOLIUM_UPDATE_BASE_URL`),
 verifies the [minisign](https://jedisct1.github.io/minisign/) signature
 against the release keys built into the binary, checks the archive's SHA-256,
 confirms the new binary's `version --json`, and only then renames it over the

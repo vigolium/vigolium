@@ -55,6 +55,7 @@ All notable changes to this project will be documented in this file.
 - Workbench and HTML reports: tabs, menus, panels, tooltips, copy buttons and the theme switch animate, and follow `prefers-reduced-motion` (#79).
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each. `-h` prints at most 10 examples and points to `vigolium man` for the rest (#73).
 - `skills install --agent claude --scope global` honors `$CLAUDE_CONFIG_DIR` (#73).
+- `install.sh` falls back to the latest GitHub release when npm fails, and `vigolium update` reads GitHub releases. Neither uses `cdn.vigolium.com` any more.
 - Go modules, the workbench and the Docker base images are on their latest versions, except a few ProjectDiscovery modules (#75).
 
 ### Performance

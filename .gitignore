@@ -125,7 +125,6 @@ build/dist-npm/
 build/dist-npm-audit/
 build/dist-packages/
 build/packaging/__pycache__/
-build/public-install.sh
 
 # Local planning documents
 /docs/planning/

@@ -2,47 +2,45 @@
 set -euo pipefail
 
 # Vigolium CLI Installation Script
-# By default, resolves the latest @vigolium/vigolium release from the npm
-# registry and downloads the matching per-platform tarball (no npm/node
-# required). When INSTALL_MODE is stamped to "cdn" by `make public-release`
-# or VIGOLIUM_INSTALL_MODE=cdn is set, it installs from the public CDN release
-# artifacts.
+# Installs the latest @vigolium/vigolium release from the npm registry (no
+# npm/node required). If that fails for any reason, it installs the latest
+# GitHub release instead. Both sources are asked for their latest version at
+# run time, so this script does not change from release to release.
+#
+# VIGOLIUM_INSTALL_MODE=github skips npm and installs from GitHub directly.
 
 # Configuration
 VIGOLIUM_HOME="${VIGOLIUM_HOME:-$HOME/.vigolium}"
 BIN_DIR="$HOME/.local/bin"
 INSTALL_MODE="${VIGOLIUM_INSTALL_MODE:-npm}"
-BASE_URL="https://cdn.vigolium.com/vigolium-release"
-BASE_URL="${VIGOLIUM_INSTALL_BASE_URL:-$BASE_URL}"
+GITHUB_RELEASES="https://github.com/vigolium/vigolium/releases"
+# Where the GitHub install reads its files. Empty resolves the release on GitHub;
+# a mirror must hold metadata.json, checksums.txt and the archives side by side.
+BASE_URL="${VIGOLIUM_INSTALL_BASE_URL:-}"
 NPM_REGISTRY="${VIGOLIUM_NPM_REGISTRY:-https://registry.npmjs.org}"
 NPM_PKG="@vigolium/vigolium"
 NPM_PKG_ENC="@vigolium%2Fvigolium"   # URL-encoded scoped name
 NPM_DIST_TAG="${VIGOLIUM_NPM_TAG:-latest}"  # which dist-tag to install
-VERSION="${VIGOLIUM_VERSION:-}"  # npm base version or CDN metadata version
+VERSION="${VIGOLIUM_VERSION:-}"  # GitHub installs only: pin a release instead of the latest
+PLATFORM=""       # detected platform, e.g. darwin_arm64
 PLATFORM_TAG=""   # npm platform tag, e.g. darwin-arm64
 TARBALL_URL=""    # resolved per-platform tarball URL
 TARBALL_FILENAME=""
 TARBALL_INTEGRITY="" # dist.integrity (SRI sha512) from the registry
-TARBALL_SHA256="" # sha256 from CDN checksums.txt
+TARBALL_SHA256="" # sha256 from the release checksums.txt
 
-# Release signing key (minisign) for CDN installs: checksums.txt is signed by
-# `make release-sign` and its signature is checked when `minisign` is on PATH.
-# Release signing public key (PUBLIC by design, safe to publish: it only verifies
-# signatures). It is the second line of vigolium.pub, the same key as
-# slot 0 of pkg/selfupdate/keys.go. If empty, the signature check is skipped
-# (the sha256 check against checksums.txt still runs and still fails closed).
-MINISIGN_PUBKEY="RWRFygL+4hNxGBX7o1N8ye9P76suTEmA/5TAoowxAPqN10HTS7maI6cQ"
-MINISIGN_PUBKEY="${VIGOLIUM_MINISIGN_PUBKEY:-$MINISIGN_PUBKEY}"
+# Public minisign key that signs each release's checksums.txt (slot 0 of
+# pkg/selfupdate/keys.go). GitHub installs check the signature when `minisign`
+# is on PATH; the sha256 check against checksums.txt always runs.
+MINISIGN_PUBKEY="${VIGOLIUM_MINISIGN_PUBKEY:-RWRFygL+4hNxGBX7o1N8ye9P76suTEmA/5TAoowxAPqN10HTS7maI6cQ}"
+
+TARBALL_PATH="$VIGOLIUM_HOME/vigolium-install-tarball.tgz"
+EXTRACT_DIR="$VIGOLIUM_HOME/vigolium-install-extract"
+STAGED_BINARY="$BIN_DIR/vigolium.new"
 
 # Retry configuration
 MAX_RETRIES=6
 INITIAL_RETRY_DELAY=2  # seconds
-
-# Fallback CDN installer — used if the primary npm-based install fails for any
-# reason (registry unreachable, platform package missing, download failure, …).
-# Set VIGOLIUM_FROM_CDN_FALLBACK=1 to disable, and to prevent recursion when
-# this very script is the one served from the CDN.
-CDN_INSTALL_URL="${VIGOLIUM_CDN_INSTALL_URL:-https://cdn.vigolium.com/vigolium-release/install.sh}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -55,7 +53,7 @@ NC='\033[0m' # No Color
 # Cleanup on interrupt
 cleanup() {
 	echo -e "\n${YELLOW}Installation interrupted...${NC}"
-	rm -f "$VIGOLIUM_HOME/vigolium-install-"* 2>/dev/null || true
+	rm -rf "$VIGOLIUM_HOME/vigolium-install-"* 2>/dev/null || true
 	exit 1
 }
 
@@ -91,8 +89,6 @@ need_cmd() {
 }
 
 JQ=""
-SHA512_CMD=""
-SHA256_CMD=""
 B64_DECODE=""
 
 # Check all prerequisite commands upfront
@@ -101,15 +97,27 @@ check_prereqs() {
 		need_cmd "$cmd"
 	done
 
-	# npm tarballs are verified against the registry's dist.integrity, an SRI
-	# "sha512-<base64>" digest (dist.shasum is SHA-1, too weak to rely on).
-	if command_exists shasum; then
-		SHA512_CMD="shasum -a 512"
-	elif command_exists sha512sum; then
-		SHA512_CMD="sha512sum"
-	elif [[ "$INSTALL_MODE" != "cdn" ]]; then
-		error "need 'shasum' or 'sha512sum' (command not found)"
+	command_exists shasum || { need_cmd sha256sum; need_cmd sha512sum; }
+
+	# jq is optional: used when present for robust JSON parsing, otherwise a
+	# grep/sed fallback handles the small flat registry documents we fetch.
+	if command_exists jq; then
+		JQ="$(command -v jq)"
 	fi
+}
+
+# Print a file's SHA digest in hex. $1 = 256 or 512, $2 = file
+sha_hex() {
+	if command_exists shasum; then
+		shasum -a "$1" "$2"
+	else
+		"sha${1}sum" "$2"
+	fi | cut -d' ' -f1
+}
+
+# Find a way to decode the base64 digests npm publishes (npm installs only).
+find_base64_decoder() {
+	need_cmd od
 	if printf 'QQ==' | base64 --decode >/dev/null 2>&1; then
 		B64_DECODE="base64 --decode"
 	elif printf 'QQ==' | base64 -d >/dev/null 2>&1; then
@@ -118,24 +126,8 @@ check_prereqs() {
 		B64_DECODE="base64 -D"
 	elif command_exists openssl; then
 		B64_DECODE="openssl base64 -d -A"
-	elif [[ "$INSTALL_MODE" != "cdn" ]]; then
+	else
 		error "need 'base64' or 'openssl' to check the npm integrity digest (command not found)"
-	fi
-	need_cmd od
-
-	# CDN release artifacts are verified against checksums.txt SHA-256 values.
-	if command_exists shasum; then
-		SHA256_CMD="shasum -a 256"
-	elif command_exists sha256sum; then
-		SHA256_CMD="sha256sum"
-	elif [[ "$INSTALL_MODE" == "cdn" ]]; then
-		error "need 'shasum' or 'sha256sum' (command not found)"
-	fi
-
-	# jq is optional: used when present for robust JSON parsing, otherwise a
-	# grep/sed fallback handles the small flat registry documents we fetch.
-	if command_exists jq; then
-		JQ="$(command -v jq)"
 	fi
 }
 
@@ -276,40 +268,22 @@ json_field() {
 	fi
 }
 
-cache_busted_url() {
-	local url="$1"
-	local key="${2:-}"
-
-	if [[ -z "$key" ]]; then
-		key="$(date +%s)"
-	fi
-
-	if [[ "$url" == *\?* ]]; then
-		echo "${url}&cache_key=${key}"
-	else
-		echo "${url}?cache_key=${key}"
-	fi
-}
-
-# Resolve the base version that the requested dist-tag points to.
+# Set VERSION from the "version" field of a JSON document.
+#   $1 = url, $2 = what is being resolved, for messages
 fetch_latest_version() {
-	local tag="$1"
-	local manifest_url="${NPM_REGISTRY}/${NPM_PKG_ENC}/${tag}?t=$(date +%s)"
-	local tmp_manifest
-	tmp_manifest=$(mktemp)
+	local url="$1" source="$2"
+	local tmp_json
+	tmp_json=$(mktemp)
 
-	log "Resolving ${NPM_PKG}@${tag} from npm registry..."
-	downloader "$manifest_url" "$tmp_manifest"
-
-	VERSION=$(json_field "$tmp_manifest" '.version' 'version')
-	rm -f "$tmp_manifest"
+	log "Resolving ${source}..."
+	downloader "$url" "$tmp_json"
+	VERSION=$(json_field "$tmp_json" '.version' 'version')
+	rm -f "$tmp_json"
 
 	if [[ -z "$VERSION" ]]; then
-		return 1
+		error "Failed to resolve ${source} from ${url}"
 	fi
-
 	log "Latest version: ${LIGHT_GREEN}${VERSION}${NC}"
-	return 0
 }
 
 # Resolve the per-platform tarball URL + SRI integrity for VERSION/PLATFORM_TAG.
@@ -331,34 +305,18 @@ fetch_platform_manifest() {
 	fi
 }
 
-# Resolve the latest public CDN version from metadata.json. The public release
-# Makefile writes a leading-v version here, matching pkg/cli/version.go.
-resolve_cdn_version() {
-	if [[ -n "$VERSION" ]]; then
-		log "Using pinned version: ${LIGHT_GREEN}${VERSION}${NC} (VIGOLIUM_VERSION override)"
-		return 0
-	fi
-
-	local manifest_url="${BASE_URL}/metadata.json?t=$(date +%s)"
-	local tmp_manifest
-	tmp_manifest=$(mktemp)
-
-	log "Resolving latest public release from ${BASE_URL}/metadata.json..."
-	downloader "$manifest_url" "$tmp_manifest"
-
-	VERSION=$(json_field "$tmp_manifest" '.version' 'version')
-	rm -f "$tmp_manifest"
-
+# Resolve the GitHub release to install and point BASE_URL at its files. Only
+# metadata.json is read through releases/latest; everything after it comes from
+# that version's own tag, so a release published mid-install cannot mix files.
+resolve_github_release() {
 	if [[ -z "$VERSION" ]]; then
-		error "Failed to resolve latest public release from ${BASE_URL}/metadata.json"
+		fetch_latest_version "${BASE_URL:-${GITHUB_RELEASES}/latest/download}/metadata.json" "the latest release"
+	else
+		log "Using pinned version: ${LIGHT_GREEN}${VERSION}${NC} (VIGOLIUM_VERSION override)"
 	fi
 
-	log "Latest public release: ${LIGHT_GREEN}${VERSION}${NC}"
-}
-
-build_cdn_tarball_url() {
-	local ver_no_v="${VERSION#v}"
-	TARBALL_FILENAME="vigolium_${ver_no_v}_${PLATFORM_TAG}.tar.gz"
+	BASE_URL="${BASE_URL:-${GITHUB_RELEASES}/download/v${VERSION#v}}"
+	TARBALL_FILENAME="vigolium_${VERSION#v}_${PLATFORM}.tar.gz"
 	TARBALL_URL="${BASE_URL}/${TARBALL_FILENAME}"
 }
 
@@ -369,9 +327,6 @@ build_cdn_tarball_url() {
 verify_checksums_signature() {
 	local checksums_file="$1"
 
-	if [[ -z "$MINISIGN_PUBKEY" ]]; then
-		return 0
-	fi
 	if ! command_exists minisign; then
 		warn "minisign not found; checksums.txt signature not verified (install minisign to verify releases end to end)"
 		return 0
@@ -379,7 +334,7 @@ verify_checksums_signature() {
 
 	local sig_file="${checksums_file}.minisig"
 	log "Verifying checksums.txt signature (minisign)..."
-	downloader "${BASE_URL}/checksums.txt.minisig?t=$(date +%s)" "$sig_file"
+	downloader "${BASE_URL}/checksums.txt.minisig" "$sig_file"
 
 	local trusted=""
 	if ! trusted=$(minisign -V -Q -P "$MINISIGN_PUBKEY" -m "$checksums_file" -x "$sig_file" 2>/dev/null); then
@@ -394,8 +349,8 @@ verify_checksums_signature() {
 	success "checksums.txt signature verified"
 }
 
-fetch_cdn_checksum() {
-	local checksum_url="${BASE_URL}/checksums.txt?t=$(date +%s)"
+fetch_release_checksum() {
+	local checksum_url="${BASE_URL}/checksums.txt"
 	local tmp_checksums
 	tmp_checksums=$(mktemp)
 
@@ -411,29 +366,6 @@ fetch_cdn_checksum() {
 	if [[ -z "$TARBALL_SHA256" ]]; then
 		error "Checksum for ${TARBALL_FILENAME} not found in checksums.txt"
 	fi
-}
-
-# Download file with progress
-download_file() {
-	local url="$1"
-	local output_file="$2"
-	local version="${3:-}"
-
-	if [[ -n "$version" ]]; then
-		log "Downloading $(basename "$output_file") (${LIGHT_GREEN}${version}${NC})..."
-	else
-		log "Downloading $(basename "$output_file")..."
-	fi
-
-	# Use secure temporary file
-	local temp_file
-	temp_file=$(mktemp "$(dirname "$output_file")/tmp.XXXXXX")
-
-	# Download to temp file first, then atomic move. The tarball is the large
-	# download, so show a progress bar — other callers (the small registry
-	# JSON manifests) keep using the default silent mode of downloader.
-	downloader "$url" "$temp_file" 1
-	mv "$temp_file" "$output_file"
 }
 
 # Verify the tarball against the registry's dist.integrity (SRI). Only the
@@ -458,7 +390,7 @@ verify_integrity() {
 
 	local expected_checksum actual_checksum
 	expected_checksum=$(printf '%s' "$token" | $B64_DECODE 2>/dev/null | od -An -vtx1 | tr -d ' \n' || true)
-	actual_checksum=$($SHA512_CMD "$file" | cut -d' ' -f1)
+	actual_checksum=$(sha_hex 512 "$file")
 
 	if [[ ${#expected_checksum} -ne 128 || "$actual_checksum" != "$expected_checksum" ]]; then
 		error "Integrity verification failed!\nExpected: sha512-${token}\nActual (hex): $actual_checksum"
@@ -467,24 +399,33 @@ verify_integrity() {
 	success "Integrity verified"
 }
 
-verify_cdn_checksum() {
+verify_checksum() {
 	local file="$1"
 	local expected_checksum="$2"
-
-	if [[ -z "$expected_checksum" ]]; then
-		error "No SHA-256 checksum available for ${TARBALL_FILENAME}"
-	fi
 
 	log "Verifying checksum (SHA-256)..."
 
 	local actual_checksum
-	actual_checksum=$($SHA256_CMD "$file" | cut -d' ' -f1)
+	actual_checksum=$(sha_hex 256 "$file")
 
 	if [[ "$actual_checksum" != "$expected_checksum" ]]; then
 		error "Checksum verification failed!\nExpected: $expected_checksum\nActual: $actual_checksum"
 	fi
 
 	success "Checksum verified"
+}
+
+# Print the version, build and commit a vigolium binary reports.
+#   $1 = binary, $2 = heading, $3 = color
+show_binary_info() {
+	local info line
+	info=$("$1" version 2>/dev/null | grep -E 'Version:|Build:|Commit:' || true)
+	if [[ -n "$info" ]]; then
+		log "$2"
+		while IFS= read -r line; do
+			echo -e "  ${3}${line}${NC}"
+		done <<< "$info"
+	fi
 }
 
 # Check for existing vigolium installation
@@ -503,156 +444,78 @@ check_existing_installation() {
 	if [[ -n "$existing_binary" ]]; then
 		warn "Detected existing vigolium installation at $existing_binary"
 
-		# Try to get current version info
-		local version_output
-		version_output=$("$existing_binary" version 2>/dev/null || true)
-		if [[ -n "$version_output" ]]; then
-			local old_version old_build old_commit
-			old_version=$(echo "$version_output" | grep 'Version:' || true)
-			old_build=$(echo "$version_output" | grep 'Build:' || true)
-			old_commit=$(echo "$version_output" | grep 'Commit:' || true)
-			if [[ -n "$old_version" || -n "$old_build" || -n "$old_commit" ]]; then
-				log "Existing binary info:"
-				[[ -n "$old_version" ]] && echo -e "  ${YELLOW}${old_version}${NC}"
-				[[ -n "$old_build" ]] && echo -e "  ${YELLOW}${old_build}${NC}"
-				[[ -n "$old_commit" ]] && echo -e "  ${YELLOW}${old_commit}${NC}"
-			fi
-		fi
-
+		show_binary_info "$existing_binary" "Existing binary info:" "$YELLOW"
 		log "Will replace with the new version..."
 	fi
 }
 
-# Install Vigolium CLI binary from the resolved npm tarball
-install_vigolium_binary() {
-	local binary_name="vigolium"
+# Download TARBALL_URL, verify it, unpack it and print the path of one file in it.
+#   $1 = verify function, $2 = expected digest, $3 = file name to find
+fetch_from_tarball() {
+	local verify="$1" digest="$2" name="$3"
 
-	# Check for existing installation before proceeding
-	check_existing_installation
+	rm -rf "$EXTRACT_DIR" "$STAGED_BINARY"
+	mkdir -p "$EXTRACT_DIR" "$BIN_DIR" || error "Could not create $EXTRACT_DIR and $BIN_DIR"
 
-	# Resolve the per-platform tarball + checksum from the registry
-	fetch_platform_manifest
+	log "Downloading vigolium ${LIGHT_GREEN}${VERSION}${NC} (${PLATFORM})..."
+	downloader "$TARBALL_URL" "$TARBALL_PATH" 1
+	"$verify" "$TARBALL_PATH" "$digest"
 
-	log "Installing version: ${LIGHT_GREEN}${VERSION}${NC} (${PLATFORM_TAG})"
-
-	local tarball_path="$VIGOLIUM_HOME/vigolium-install-tarball.tgz"
-	local extract_dir="$VIGOLIUM_HOME/vigolium-install-extract"
-
-	# Ensure directories exist
-	mkdir -p "$VIGOLIUM_HOME"
-	mkdir -p "$BIN_DIR"
-	rm -rf "$extract_dir"
-	mkdir -p "$extract_dir"
-
-	# Download tarball
-	download_file "$TARBALL_URL" "$tarball_path" "$VERSION"
-
-	# Verify against the registry's dist.integrity (sha512)
-	verify_integrity "$tarball_path" "$TARBALL_INTEGRITY"
-
-	# Extract tarball (npm tarballs nest everything under package/)
 	log "Extracting tarball..."
-	tar -xzf "$tarball_path" -C "$extract_dir"
+	tar -xzf "$TARBALL_PATH" -C "$EXTRACT_DIR" || error "Could not extract $TARBALL_PATH"
 
-	# The npm platform package ships the binary gzipped at
-	# package/vendor/<tag>/vigolium.gz — decompress it into BIN_DIR.
-	local binary_path="$BIN_DIR/$binary_name"
-	local gz_path
-	gz_path=$(find "$extract_dir" -type f -name "${binary_name}.gz" -print 2>/dev/null | head -1)
-	if [[ -z "$gz_path" ]]; then
-		error "Could not find '${binary_name}.gz' in the npm tarball"
+	local path
+	path=$(find "$EXTRACT_DIR" -type f -name "$name" -print 2>/dev/null | head -1)
+	if [[ -z "$path" ]]; then
+		error "Could not find '$name' in the tarball"
 	fi
-
-	# Stage the new binary on the same filesystem as the target, then atomic
-	# rename. Writing directly to $binary_path would fail with ETXTBSY when
-	# `vigolium update` runs the installer — the parent vigolium process
-	# still has the executable mapped, and the kernel forbids overwriting
-	# the in-use binary. rename(2) only swaps the directory entry, so the
-	# running process keeps using the old (now unlinked) inode.
-	local staged="${binary_path}.new"
-	rm -f "$staged"
-	log "Decompressing binary..."
-	gzip -dc "$gz_path" > "$staged"
-	chmod +x "$staged"
-	mv "$staged" "$binary_path"
-
-	# Clean up
-	rm -f "$tarball_path"
-	rm -rf "$extract_dir"
-
-	success "Vigolium CLI binary installed to ${LIGHT_GREEN}${binary_path}${NC}"
-
-	# Show build info from the installed binary
-	local version_output
-	version_output=$("$binary_path" version 2>/dev/null || true)
-	if [[ -n "$version_output" ]]; then
-		local build_info commit_info
-		build_info=$(echo "$version_output" | grep 'Build:' || true)
-		commit_info=$(echo "$version_output" | grep 'Commit:' || true)
-		if [[ -n "$build_info" || -n "$commit_info" ]]; then
-			log "Installed binary info:"
-			[[ -n "$build_info" ]] && echo -e "  ${LIGHT_GREEN}${build_info}${NC}"
-			[[ -n "$commit_info" ]] && echo -e "  ${LIGHT_GREEN}${commit_info}${NC}"
-		fi
-	fi
+	echo "$path"
 }
 
-# Install Vigolium CLI binary from the public CDN tarball produced by
-# `make public-release`.
-install_vigolium_binary_from_cdn() {
-	local binary_name="vigolium"
+# Move STAGED_BINARY into place, clean up and show what was installed.
+#
+# The binary is staged beside its target, then renamed over it. Writing to the
+# target directly fails with ETXTBSY while vigolium is running; rename(2) only
+# swaps the directory entry, so a running process keeps its old inode.
+activate_binary() {
+	local binary_path="$BIN_DIR/vigolium"
 
-	check_existing_installation
+	chmod +x "$STAGED_BINARY" && mv "$STAGED_BINARY" "$binary_path" || error "Could not install $binary_path"
 
-	build_cdn_tarball_url
-	fetch_cdn_checksum
-
-	log "Installing version: ${LIGHT_GREEN}${VERSION}${NC} (${PLATFORM_TAG})"
-
-	local tarball_path="$VIGOLIUM_HOME/vigolium-install-tarball.tgz"
-	local extract_dir="$VIGOLIUM_HOME/vigolium-install-extract"
-
-	mkdir -p "$VIGOLIUM_HOME"
-	mkdir -p "$BIN_DIR"
-	rm -rf "$extract_dir"
-	mkdir -p "$extract_dir"
-
-	download_file "$(cache_busted_url "$TARBALL_URL" "$TARBALL_SHA256")" "$tarball_path" "$VERSION"
-	verify_cdn_checksum "$tarball_path" "$TARBALL_SHA256"
-
-	log "Extracting tarball..."
-	tar -xzf "$tarball_path" -C "$extract_dir"
-
-	local binary_path="$BIN_DIR/$binary_name"
-	local extracted_binary
-	extracted_binary=$(find "$extract_dir" -type f -name "${binary_name}" -print 2>/dev/null | head -1)
-	if [[ -z "$extracted_binary" ]]; then
-		error "Could not find '${binary_name}' binary in the tarball"
-	fi
-
-	local staged="${binary_path}.new"
-	rm -f "$staged"
-	mv "$extracted_binary" "$staged"
-	chmod +x "$staged"
-	mv "$staged" "$binary_path"
-
-	rm -f "$tarball_path"
-	rm -rf "$extract_dir"
+	rm -f "$TARBALL_PATH"
+	rm -rf "$EXTRACT_DIR"
 
 	success "Vigolium CLI binary installed to ${LIGHT_GREEN}${binary_path}${NC}"
+	show_binary_info "$binary_path" "Installed binary info:" "$LIGHT_GREEN"
+}
 
-	local version_output
-	version_output=$("$binary_path" version 2>/dev/null || true)
-	if [[ -n "$version_output" ]]; then
-		local build_info commit_info
-		build_info=$(echo "$version_output" | grep 'Build:' || true)
-		commit_info=$(echo "$version_output" | grep 'Commit:' || true)
-		if [[ -n "$build_info" || -n "$commit_info" ]]; then
-			log "Installed binary info:"
-			[[ -n "$build_info" ]] && echo -e "  ${LIGHT_GREEN}${build_info}${NC}"
-			[[ -n "$commit_info" ]] && echo -e "  ${LIGHT_GREEN}${commit_info}${NC}"
-		fi
-	fi
+# The two installers below run with errexit off (they are called from `if`), so
+# every step that can fail has to stop the install itself.
+
+# Install the binary from the per-platform npm package.
+install_from_npm() {
+	find_base64_decoder
+	fetch_latest_version "${NPM_REGISTRY}/${NPM_PKG_ENC}/${NPM_DIST_TAG}?t=$(date +%s)" "${NPM_PKG}@${NPM_DIST_TAG} on npm"
+	PLATFORM_TAG=$(npm_platform_tag "$PLATFORM") || exit 1
+	fetch_platform_manifest
+
+	# The package ships the binary gzipped at package/vendor/<tag>/vigolium.gz.
+	local gz_path
+	gz_path=$(fetch_from_tarball verify_integrity "$TARBALL_INTEGRITY" vigolium.gz) || exit 1
+	log "Decompressing binary..."
+	gzip -dc "$gz_path" > "$STAGED_BINARY" || error "Could not decompress $gz_path"
+	activate_binary
+}
+
+# Install the binary from the latest (or pinned) GitHub release archive.
+install_from_github() {
+	resolve_github_release
+	fetch_release_checksum
+
+	local extracted_binary
+	extracted_binary=$(fetch_from_tarball verify_checksum "$TARBALL_SHA256" vigolium) || exit 1
+	mv "$extracted_binary" "$STAGED_BINARY" || error "Could not stage $STAGED_BINARY"
+	activate_binary
 }
 
 # Update PATH in shell profile
@@ -726,107 +589,13 @@ update_shell_profile() {
 	fi
 }
 
-# Fall back to the CDN-hosted installer when the npm-based path fails. Skipped
-# if we are already running as the CDN fallback (env-guard prevents recursion).
-fallback_to_cdn() {
-	if [[ "${VIGOLIUM_FROM_CDN_FALLBACK:-0}" == "1" ]]; then
-		error "CDN fallback installer also failed. Please install manually from https://github.com/vigolium/vigolium#install"
-	fi
-
-	warn "Primary install failed; falling back to CDN installer at ${CDN_INSTALL_URL}"
-
-	local installer_tmp
-	installer_tmp=$(mktemp) || error "Failed to create temp file for CDN installer"
-
-	local fetched=0
-	if command_exists curl; then
-		if curl -fsSL "$CDN_INSTALL_URL" -o "$installer_tmp"; then
-			fetched=1
-		fi
-	fi
-	if [[ $fetched -eq 0 ]] && command_exists wget; then
-		if wget -qO "$installer_tmp" "$CDN_INSTALL_URL"; then
-			fetched=1
-		fi
-	fi
-
-	if [[ $fetched -eq 0 ]]; then
-		rm -f "$installer_tmp"
-		error "Failed to download CDN installer from $CDN_INSTALL_URL"
-	fi
-
-	log "Running CDN installer..."
-	VIGOLIUM_FROM_CDN_FALLBACK=1 VIGOLIUM_INSTALL_MODE=cdn VIGOLIUM_INSTALL_BASE_URL="$BASE_URL" bash "$installer_tmp"
-	local rc=$?
-	rm -f "$installer_tmp"
-	exit $rc
-}
-
-main_cdn() {
-	log "Starting Vigolium CLI public CDN installation..."
-	log "Source: ${LIGHT_GREEN}${BASE_URL}${NC}"
-
-	check_prereqs
-	resolve_cdn_version
-
-	local platform
-	platform=$(detect_platform)
-	PLATFORM_TAG="$platform"
-	log "Detected platform: ${PLATFORM_TAG}"
-
-	local bin_dir_was_in_path=0
-	if echo "$PATH" | tr ':' '\n' | grep -qx "$BIN_DIR"; then
-		bin_dir_was_in_path=1
-	fi
-
-	install_vigolium_binary_from_cdn
-	update_shell_profile
-	export PATH="$BIN_DIR:$PATH"
-
-	echo ""
-	success "Vigolium CLI installed successfully!"
-	if [[ $bin_dir_was_in_path -eq 0 ]]; then
-		warn "${LIGHT_GREEN}${BIN_DIR}${NC} was not in your PATH before this installation"
-		log "Run this to use vigolium immediately without restarting your shell:"
-		echo -e "  ${LIGHT_GREEN}export PATH=\"$BIN_DIR:\$PATH\" && vigolium doctor${NC}"
-	else
-		log "Run ${LIGHT_GREEN}vigolium doctor${NC} to validate your setup"
-	fi
-
-	echo ""
-	log "Visit ${LIGHT_GREEN}https://docs.vigolium.com${NC} for more details"
-	log "Or check out the cloud version at ${LIGHT_GREEN}https://console.vigolium.com${NC}"
-}
-
 # Main installation
 main() {
-	case "$INSTALL_MODE" in
-		cdn)
-			main_cdn "$@"
-			return
-			;;
-		npm | "")
-			;;
-		*)
-			error "Unsupported VIGOLIUM_INSTALL_MODE: $INSTALL_MODE"
-			;;
-	esac
-
 	log "Starting Vigolium CLI installation..."
 
-	# Check prerequisites
 	check_prereqs
-
-	# Resolve the base version from the requested npm dist-tag
-	if ! fetch_latest_version "$NPM_DIST_TAG"; then
-		error "Failed to resolve ${NPM_PKG}@${NPM_DIST_TAG} from the npm registry"
-	fi
-
-	# Detect platform and map to the npm platform tag
-	local platform
-	platform=$(detect_platform)
-	PLATFORM_TAG=$(npm_platform_tag "$platform")
-	log "Detected platform: $platform (npm: $PLATFORM_TAG)"
+	PLATFORM=$(detect_platform) || exit 1
+	log "Detected platform: ${PLATFORM}"
 
 	# Check if BIN_DIR was already in PATH before installation
 	local bin_dir_was_in_path=0
@@ -834,8 +603,25 @@ main() {
 		bin_dir_was_in_path=1
 	fi
 
-	# Install binary
-	install_vigolium_binary
+	check_existing_installation
+
+	# Each source runs in a subshell, so a fatal `error` in the npm install ends
+	# only that attempt and the GitHub install still gets its turn.
+	case "$INSTALL_MODE" in
+		npm)
+			if ! ( install_from_npm ); then
+				warn "npm install failed; falling back to the latest GitHub release"
+				INSTALL_MODE="github"
+			fi
+			;;
+		github | cdn) INSTALL_MODE="github" ;; # cdn: the old name for the non-npm source
+		*)
+			error "Unsupported VIGOLIUM_INSTALL_MODE: $INSTALL_MODE (use npm or github)"
+			;;
+	esac
+	if [[ "$INSTALL_MODE" == "github" ]] && ! ( install_from_github ); then
+		error "Installation failed. Download a release manually from ${GITHUB_RELEASES}/latest"
+	fi
 
 	# Update shell profile
 	update_shell_profile
@@ -855,11 +641,7 @@ main() {
 
 	echo ""
 	log "Visit ${LIGHT_GREEN}https://docs.vigolium.com${NC} for more details"
-	log "Or check out the cloud version at ${LIGHT_GREEN}https://console.vigolium.com${NC}"
+	log "Or check out the cloud version at ${LIGHT_GREEN}https://demo.vigolium.com${NC}"
 }
 
-# Run the install in a subshell so a fatal `error` exit doesn't kill us —
-# we want to catch any failure and fall back to the CDN installer.
-if ! ( main "$@" ); then
-	fallback_to_cdn
-fi
+main "$@"

@@ -1,4 +1,4 @@
-# Production image: installs the published Vigolium CLI from the CDN, then
+# Production image: installs the published Vigolium CLI with install.sh, then
 # runs `vigolium doctor --fix` to bake in every runtime dependency. No Go
 # toolchain, no source tree — just the released binary plus its host tools.
 #

@@ -93,7 +93,7 @@ Higher-precedence sources override lower ones. Within the config file, environme
 | `VIGOLIUM_STATE_DIR` | Root of everything the binary writes. Set, what `~/.vigolium` holds (config, default database, presets, projects, `active-project`, `native-sessions/`, replay jars) lives directly under it, with `cache/` (Chrome for Testing and other caches), `nuclei-templates/` and `lib/` (the embedded nuclei/uncover libraries' config dirs) beside it, and nothing is written under `HOME` |
 | `VIGOLIUM_DISABLE_UPDATE_CHECK` | Set truthy to disable the periodic "new version available" check entirely |
 | `VIGOLIUM_AUTO_UPDATE` | Set truthy to update the binary in place and re-exec it when a newer release is detected (interactive terminals only; see [Update check](#update-check)) |
-| `VIGOLIUM_UPDATE_BASE_URL` | Release prefix `vigolium update` reads `metadata.json`, `checksums.txt` and its `.minisig` from (default `https://cdn.vigolium.com/vigolium-release`; https only). Signatures are still required |
+| `VIGOLIUM_UPDATE_BASE_URL` | Release prefix `vigolium update` reads `metadata.json`, `checksums.txt` and its `.minisig` from (default `https://github.com/vigolium/vigolium/releases/latest/download`; https only). Signatures are still required |
 
 `vigolium config env` lists every `VIGOLIUM_*` variable the binary reads, with its current state. The less common ones:
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Gate a release dist directory BEFORE anything is uploaded to the CDN.
+# Gate a release dist directory BEFORE anything is published.
 #
-# `make public-release` calls this between building and the
-# first `mc cp`. It is entirely local (no network) and fails on any miss, so a
-# half-built or stale dist dir never reaches R2. The installers resolve the
+# `make public-release` calls this after building and before signing. It is
+# entirely local (no network) and fails on any miss, so a half-built or stale
+# dist dir never becomes a GitHub release. Installers and `vigolium update` resolve the
 # version from metadata.json first, then download that version's archive and
 # look its digest up in checksums.txt, so every one of those three must agree
-# before the upload starts.
+# before the release is published.
 #
 # Checks:
 #   1. exactly one archive per release target, named
@@ -18,7 +18,6 @@
 #      exists in the dir
 #   4. `sha256 -c checksums.txt` passes
 #   5. metadata.json "version" == the release version
-#   6. any extra required upload files exist (REQUIRE)
 #
 # Usage (normally via `make release-verify`):
 #   release-verify.sh <dist-dir>
@@ -26,13 +25,11 @@
 # Env / make vars:
 #   VERSION  = release version as stamped in metadata.json (e.g. v0.5.2)
 #   TARGETS  = space-separated goos/goarch list (Makefile PUBLIC_TARGETS)
-#   REQUIRE  = extra files that must exist before upload (optional)
 set -euo pipefail
 
 dist="${1:?usage: release-verify.sh <dist-dir>}"
 VERSION="${VERSION:?VERSION is required (e.g. v0.5.2)}"
 TARGETS="${TARGETS:?TARGETS is required (e.g. \"linux/amd64 darwin/arm64\")}"
-REQUIRE="${REQUIRE:-}"
 
 ver_no_v="${VERSION#v}"
 errors=0
@@ -111,13 +108,8 @@ else
   fi
 fi
 
-# --- 6. extra upload files ------------------------------------------------------
-for f in $REQUIRE; do
-  [ -s "$f" ] || fail "missing required upload artifact: $f"
-done
-
 if [ "$errors" -gt 0 ]; then
-  printf '\033[31m[!] release-verify: %d problem(s) in %s; nothing was uploaded.\033[0m\n' "$errors" "$dist" >&2
+  printf '\033[31m[!] release-verify: %d problem(s) in %s; nothing was published.\033[0m\n' "$errors" "$dist" >&2
   exit 1
 fi
 info "$dist OK: ${#expected[@]} archives for $VERSION, checksums verified, metadata.json matches"

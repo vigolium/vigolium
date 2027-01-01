@@ -1,4 +1,4 @@
-.PHONY: build build-full build-prof build-embedded build-all snapshot public public-release github-release prepare-public-scripts clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race fuzz test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs release-verify release-sign bump-version npm-build npm-pack npm-publish
+.PHONY: build build-full build-prof build-embedded build-all snapshot public public-release github-release cdn-bridge clean test test-unit test-integration test-spitolas-browser test-browser-conformance test-e2e test-e2e-api test-e2e-rest-scan test-e2e-postgres test-canary sanity-check test-e2e-vampi test-e2e-dvwa test-e2e-juiceshop test-e2e-browser-fallback test-e2e-piolium test-benchmark test-benchmark-whitebox test-benchmark-blackbox test-benchmark-all test-benchmark-crapi test-benchmark-vuln-java test-benchmark-vuln-nginx test-benchmark-coverage bench-diff test-agent-benchmark test-agent-parsing test-agent-quality test-agent-handoff test-agent-benchmark-e2e benchmark-agent-generate test-coverage coverage-gate coverage-combined test-coverage-check test-race fuzz test-ci test-xbow test-xbow-ssti test-xbow-xss test-xbow-sqli test-xbow-lfi test-xbow-cmdi test-xbow-ssrf test-xbow-xxe xbow-build lint verify-generated fmt tidy deps deps-chrome deps-chrome-update install install-gotestsum swagger help postgres-up postgres-down postgres-logs postgres-status crapi-up crapi-down crapi-logs crapi-status juiceshop-up juiceshop-down juiceshop-logs juiceshop-status vampi-up vampi-down vampi-logs vampi-status vulnerable-java-up vulnerable-java-down vulnerable-java-logs vulnerable-java-status vulnerable-nginx-up vulnerable-nginx-down vulnerable-nginx-logs vulnerable-nginx-status apps-up apps-down docker docker-build docker-build-prod docker-run docker-push docker-buildx-setup docker-publish update-jstangle ensure-jstangle sync-audit update-audit ensure-audit ensure-audit-dist build-audit update-ui ssh-testbed-keygen ssh-testbed-up ssh-testbed-down ssh-testbed-status ssh-testbed-logs release-verify release-sign bump-version npm-build npm-pack npm-publish
 # Phony targets defined in their own sections below (declared here so a stray
 # same-named file can never shadow them).
 .PHONY: all build-linux build-darwin build-windows deps-chrome-cft sync-platform sync-skills \
@@ -80,10 +80,7 @@ SLIM_TAGS=nomsgpack
 GO_TAGS ?=
 BUILD_TAGS=-tags "$(strip $(SLIM_TAGS) $(GO_TAGS))"
 
-# R2 CDN prefix for `make public-release` — public/stable release uploads. Served
-# at cdn.vigolium.com/vigolium-release/ via build/scripts/install.sh.
-R2_PUBLIC_PREFIX=vigolium-release
-PUBLIC_INSTALL_BASE_URL=https://cdn.vigolium.com/$(R2_PUBLIC_PREFIX)
+# Output of `make public-release`, published by `make github-release`.
 PUBLIC_DIST_DIR=build/dist-public
 # windows/arm64 is intentionally absent: the embedded vigolium-audit and
 # jstangle helpers are Bun-compiled and Bun has no bun-windows-arm64 target.
@@ -1406,23 +1403,13 @@ snapshot: ensure-jstangle-dist
 bump-version:
 	@PART="$(PART)" LABEL="$(LABEL)" SET="$(SET)" DRY_RUN="$(DRY_RUN)" bash build/scripts/bump-version.sh
 
-# Stamp a public CDN installer copy with the public/stable R2 prefix so the
-# uploaded copy at cdn.vigolium.com/vigolium-release/install.sh resolves
-# binaries from the matching prefix without mutating the source npm installer.
-prepare-public-scripts:
-	@echo "$(PREFIX) Updating public release scripts..."
-	@cp build/scripts/install.sh build/public-install.sh
-	@perl -0pi -e 's|^BASE_URL="[^"]*"|BASE_URL="$(PUBLIC_INSTALL_BASE_URL)"|m; s|^INSTALL_MODE="[^"]*"|INSTALL_MODE="\$${VIGOLIUM_INSTALL_MODE:-cdn}"|m' build/public-install.sh
-	@chmod +x build/public-install.sh
-	@echo "$(PREFIX) Public release scripts updated for $(PUBLIC_INSTALL_BASE_URL)"
-
 # Gate a dist dir before any upload: one correctly-versioned archive per
 # PUBLIC_TARGETS entry (goreleaser builds the same set; see .goreleaser.yaml),
 # checksums.txt complete and verifying, metadata.json pointing at $(VERSION).
 # Local only, no network. Usage: make release-verify [DIST=build/dist-public]
 RELEASE_DIST?=$(PUBLIC_DIST_DIR)
 release-verify:
-	@VERSION="$(VERSION)" TARGETS="$(PUBLIC_TARGETS)" REQUIRE="$(RELEASE_REQUIRE)" \
+	@VERSION="$(VERSION)" TARGETS="$(PUBLIC_TARGETS)" \
 		bash build/scripts/release-verify.sh "$(or $(DIST),$(RELEASE_DIST))"
 
 # Sign a dist dir's checksums.txt with the offline minisign release key,
@@ -1461,15 +1448,15 @@ release-sign:
 			echo "$(PREFIX) Signature verified with $(MINISIGN_PUB)"; \
 		fi
 
-# Build cross-platform binaries, tar, checksum, and upload to the public/stable
-# R2 prefix (cdn.vigolium.com/vigolium-release/). Uses its own
-# output dir so it does not stomp on the goreleaser snapshot in build/dist.
 public:
-	@echo "\033[31m[!] Use 'make public-release' for public release uploads.\033[0m"
+	@echo "\033[31m[!] Use 'make github-release' to build and publish a release, 'make public-release' to only build one.\033[0m"
 	@exit 1
 
-# The unit suite runs first: a red tree never ships.
-public-release: test-unit prepare-public-scripts audit-npm-verify ensure-jstangle-dist
+# Build, verify and sign the cross-platform release archives in $(PUBLIC_DIST_DIR)
+# (not build/dist, which holds the goreleaser snapshot). Nothing is uploaded.
+# `make github-release` runs this itself before publishing, so run it alone only to
+# check a release build. The unit suite runs first: a red tree never ships.
+public-release: test-unit audit-npm-verify ensure-jstangle-dist
 	@echo "$(PREFIX) Building public artifacts for: $(PUBLIC_TARGETS)"
 	@rm -rf $(PUBLIC_DIST_DIR)
 	@mkdir -p $(PUBLIC_DIST_DIR)
@@ -1501,20 +1488,23 @@ public-release: test-unit prepare-public-scripts audit-npm-verify ensure-jstangl
 	@echo "$(PREFIX) Writing metadata.json..."
 	@printf '{\n  "version": "%s",\n  "commit": "%s",\n  "build_time": "%s"\n}\n' \
 		"$(VERSION)" "$(COMMIT_HASH)" "$(BUILD_TIME)" > $(PUBLIC_DIST_DIR)/metadata.json
-	@$(MAKE) release-verify DIST=$(PUBLIC_DIST_DIR) RELEASE_REQUIRE="build/public-install.sh"
+	@$(MAKE) release-verify DIST=$(PUBLIC_DIST_DIR)
 	@$(MAKE) release-sign DIST=$(PUBLIC_DIST_DIR)
-	# Retain older versioned archives for installed package recipes and rollbacks.
-	# Archives first, version pointer (metadata.json) last: installers resolve the
-	# version from it, so they keep serving the previous release until it flips.
-	@echo "$(PREFIX) Uploading public artifacts to R2 (archives first, version pointer last)..."
-	mc cp $(PUBLIC_DIST_DIR)/*.tar.gz $(PUBLIC_DIST_DIR)/*.zip r2/vigolium-dist/$(R2_PUBLIC_PREFIX)/
-	mc cp $(PUBLIC_DIST_DIR)/checksums.txt $(PUBLIC_DIST_DIR)/checksums.txt.minisig r2/vigolium-dist/$(R2_PUBLIC_PREFIX)/
-	mc cp build/public-install.sh r2/vigolium-dist/$(R2_PUBLIC_PREFIX)/install.sh
-	mc cp $(PUBLIC_DIST_DIR)/metadata.json r2/vigolium-dist/$(R2_PUBLIC_PREFIX)/
-	@echo "$(PREFIX) Public release uploaded to $(PUBLIC_INSTALL_BASE_URL)/"
+	@echo "$(PREFIX) Release $(VERSION) built in $(PUBLIC_DIST_DIR)/ (not published; 'make github-release' builds and publishes)"
 
-# Run the normal public release (build cross-platform tarballs + upload to R2),
-# then publish those same artifacts to a GitHub release via
+# One-time step for v0.6.2, run after `make github-release`; then delete this
+# target. `vigolium update` in v0.5.3-v0.6.1 only looks at the old R2 prefix, while
+# v0.6.2 and later read GitHub releases. Uploading v0.6.2 there lets those installs
+# move to a version that finds every later release by itself. metadata.json goes
+# last: it is the version pointer, so nothing resolves v0.6.2 before it is complete.
+CDN_BRIDGE_DEST=cdn-vigolium/vigolium-dist/vigolium-release/
+cdn-bridge:
+	@$(MAKE) release-verify DIST=$(PUBLIC_DIST_DIR)
+	mc cp $(PUBLIC_DIST_DIR)/*.tar.gz $(PUBLIC_DIST_DIR)/*.zip $(CDN_BRIDGE_DEST)
+	mc cp $(PUBLIC_DIST_DIR)/checksums.txt $(PUBLIC_DIST_DIR)/checksums.txt.minisig $(CDN_BRIDGE_DEST)
+	mc cp $(PUBLIC_DIST_DIR)/metadata.json $(CDN_BRIDGE_DEST)
+
+# Build the public release, then publish those artifacts to a GitHub release via
 # build/scripts/github-release.sh. The release tag/title is the current version
 # ($(VERSION)) — the script creates + pushes that git tag if it does not exist —
 # and the body is that version's section pulled from CHANGELOG.md. Existing
@@ -1900,8 +1890,8 @@ help:
 	@echo ""
 	@echo "\033[33m  RELEASE\033[0m"
 	@echo "    make snapshot         Build local snapshot release (no publish)"
-	@echo "    make public-release   Build cross-platform tarballs and upload to the public/stable R2 prefix (cdn.vigolium.com/vigolium-release/)"
-	@echo "    make github-release   Publish a new version to R2 and GitHub (existing GitHub releases are never replaced)"
+	@echo "    make public-release   Build, verify and sign the release archives in $(PUBLIC_DIST_DIR)/ (no upload)"
+	@echo "    make github-release   public-release + publish it as a GitHub release (existing releases are never replaced)"
 	@echo "    make packages         Verify public archives and generate AUR, DEB/RPM, Scoop, WinGet, Nix, and Snap recipes"
 	@echo "    make packages-linux   Build DEB/RPM packages from generated recipes (requires nFPM)"
 	@echo "    make packages-test    Run package generation and release protection tests"

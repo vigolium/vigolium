@@ -1,8 +1,9 @@
 // Package selfupdate replaces the running vigolium binary with a newer signed
 // release, in process: no shell, no curl, no install script.
 //
-// Every file comes from one base URL (the CDN release prefix), so the version
-// pointer, the checksums and the archive cannot skew against each other:
+// Every file comes from one base URL, by default the latest GitHub release. If a
+// new release is published mid-update, the remaining files no longer match the
+// version already resolved and the update stops; running it again picks it up:
 //
 //  1. metadata.json names the target version;
 //  2. checksums.txt and checksums.txt.minisig are fetched and the signature is
@@ -46,10 +47,10 @@ import (
 )
 
 const (
-	// DefaultBaseURL is the public release prefix on the CDN; `make
-	// public-release` uploads metadata.json, checksums.txt, its .minisig and
-	// the archives there.
-	DefaultBaseURL = "https://cdn.vigolium.com/vigolium-release"
+	// DefaultBaseURL serves the files of the latest GitHub release; `make
+	// github-release` attaches metadata.json, checksums.txt, its .minisig and
+	// the archives to each one.
+	DefaultBaseURL = "https://github.com/vigolium/vigolium/releases/latest/download"
 
 	// EnvBaseURL overrides the release prefix (for example a mirror).
 	// Signatures are still required, so pointing it elsewhere cannot install an unsigned build.
@@ -480,7 +481,7 @@ func (u *updater) get(ctx context.Context, name string, limit int64, bust bool) 
 	return data, nil
 }
 
-// open GETs base/name. bust appends a cache-busting query so a CDN edge never
+// open GETs base/name. bust appends a cache-busting query so a caching mirror never
 // pairs a fresh metadata.json with a stale checksums.txt.
 func (u *updater) open(ctx context.Context, name string, bust bool) (*http.Response, error) {
 	target := u.base + "/" + name
