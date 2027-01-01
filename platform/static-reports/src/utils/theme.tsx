@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useLayoutEffect, type ReactNode } from "react";
+import { themeWipe } from "../motion";
 
 export type Theme = "light" | "dark";
 
@@ -25,7 +26,8 @@ function readInitial(): Theme {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(readInitial);
 
-  useEffect(() => {
+  // Layout effect: the wipe photographs the page as soon as this commits.
+  useLayoutEffect(() => {
     // Design uses the presence of data-theme="light" to switch from the
     // default dark palette. Our light is :root default, so we write the
     // attribute explicitly for clarity + persistence.
@@ -36,7 +38,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   const toggle = useCallback(() => {
-    setTheme((t) => (t === "light" ? "dark" : "light"));
+    themeWipe(() => setTheme((t) => (t === "light" ? "dark" : "light")));
   }, []);
 
   return (

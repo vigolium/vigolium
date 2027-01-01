@@ -382,6 +382,34 @@ pre.evidence {
   background: var(--charcoal-light);
 }
 
+/* Micro-interactions. All CSS: this page ships without scripts. */
+body { font-variant-numeric: tabular-nums; }
+.back-to-top { transition: background-color 150ms ease, transform 150ms ease; }
+.back-to-top:active { transform: scale(0.97); }
+.toc a { text-decoration: underline transparent; text-underline-offset: 3px; transition: color 150ms ease, text-decoration-color 150ms ease; }
+.toc a:hover { text-decoration-color: currentColor; }
+.toc a:focus-visible, .back-to-top:focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; border-radius: 3px; }
+.module-table tbody td { transition: background-color 150ms ease; }
+.module-table tbody tr:hover td { background: rgba(227,78,28,0.07); }
+.finding, .section { scroll-margin-top: 16px; }
+.finding:target { border-color: var(--terracotta); }
+@media screen and (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  /* Rings the finding a contents link just jumped to. */
+  .finding:target { animation: target-ring 300ms ease-out 250ms backwards; }
+  @keyframes target-ring {
+    from { box-shadow: 0 0 0 0 rgba(227,78,28,0.5); }
+    to { box-shadow: 0 0 0 8px rgba(227,78,28,0); }
+  }
+}
+/* Back to top appears once there is something to go back to. */
+@supports (animation-timeline: scroll()) {
+  @media screen {
+    .back-to-top { animation: back-to-top-in linear both; animation-timeline: scroll(root); animation-range: 160px 360px; }
+    @keyframes back-to-top-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
+  }
+}
+
 /* Print styles */
 @page { margin: 0; size: A4; }
 @media print {

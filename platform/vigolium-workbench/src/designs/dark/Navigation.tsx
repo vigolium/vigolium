@@ -22,6 +22,7 @@ import { isStaticBuild } from '@/lib/buildMode';
 import { useHiddenPages } from '@/lib/nav-settings';
 import { useCurrentUser } from '@/api/hooks';
 import { useToast } from '@/contexts/ToastContext';
+import { TabGroup } from '@/components/motion';
 
 const DEMO_DISABLED_PATHS = new Set(['/billing', '/settings']);
 const DEMO_FORCE_SHOW = new Set(['/modules', '/extensions']);
@@ -117,7 +118,7 @@ export default function Navigation() {
   if (isStaticBuild) {
     return (
       <nav className="border-b" style={{ borderColor: 'var(--v-border)', backgroundColor: 'var(--v-bg)' }}>
-        <div className="px-2 md:px-4 min-h-7 py-1 flex flex-wrap items-center text-xs leading-tight gap-y-1">
+        <TabGroup memoryKey="nav" className="px-2 md:px-4 min-h-7 py-1 flex flex-wrap items-center text-xs leading-tight gap-y-1">
           <span style={{ color: 'var(--v-border)' }} className="mr-2 hidden md:inline">&gt;</span>
           {STATIC_NAV_ITEMS.map((item, i) => {
             const isActive = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
@@ -134,6 +135,7 @@ export default function Navigation() {
                     color: colorVar,
                     backgroundColor: `color-mix(in srgb, ${colorVar} 10%, transparent)`,
                   } : undefined}
+                  data-active={isActive}
                   title={item.label}
                 >
                   <item.icon className="w-3 h-3" />
@@ -142,14 +144,14 @@ export default function Navigation() {
               </span>
             );
           })}
-        </div>
+        </TabGroup>
       </nav>
     );
   }
 
   return (
     <nav className="border-b" style={{ borderColor: 'var(--v-border)', backgroundColor: 'var(--v-bg)' }}>
-      <div className="px-2 md:px-4 min-h-7 py-1 flex flex-wrap items-center text-xs leading-tight gap-y-1">
+      <TabGroup memoryKey="nav" className="px-2 md:px-4 min-h-7 py-1 flex flex-wrap items-center text-xs leading-tight gap-y-1">
         {filteredGroups.map((group, gi) => (
           <div key={group.label} className="flex items-center">
             {gi > 0 && <span style={{ color: 'var(--v-border)' }} className="mx-2 md:mx-3 hidden md:inline">|</span>}
@@ -170,6 +172,7 @@ export default function Navigation() {
                       color: colorVar,
                       backgroundColor: `color-mix(in srgb, ${colorVar} 10%, transparent)`,
                     } : undefined}
+                    data-active={isActive}
                     title={isBlocked ? `${item.label} is disabled in demo mode` : item.label}
                     aria-disabled={isBlocked}
                   >
@@ -189,7 +192,7 @@ export default function Navigation() {
             </div>
           </div>
         ))}
-      </div>
+      </TabGroup>
     </nav>
   );
 }

@@ -17,6 +17,7 @@ import PageShell from './PageShell';
 import OASTInteractionDetailPanel from './OASTInteractionDetailPanel';
 import Dropdown from './Dropdown';
 import { TableSkeleton } from '@/components/shared/Skeletons';
+import { HoldButton } from '@/components/motion';
 
 registerAgGrid();
 
@@ -35,6 +36,8 @@ function ProtocolRenderer({ value }: { value: string }) {
 function DateRenderer({ value }: { value: string }) {
   return <span className="text-xs text-[#918175]">{formatDate(value)}</span>;
 }
+
+const rowId = ({ data }: { data: { id: number } }) => String(data.id);
 
 export default function OASTInteractionsPage({ initialId }: { initialId?: number | null }) {
   const [params, setParams] = useState<OASTInteractionsQueryParams>({
@@ -211,15 +214,16 @@ export default function OASTInteractionsPage({ initialId }: { initialId?: number
 
           {/* Action toolbar */}
           {selectedRows.length > 0 && (
-            <div className="px-3 py-1.5 border-b border-[#2e2b26] bg-[#272520] flex items-center gap-3 text-xs">
+            <div className="v-fade-in px-3 py-1.5 border-b border-[#2e2b26] bg-[#272520] flex items-center gap-3 text-xs">
               <span className="text-[#fce8c3]">{selectedRows.length} selected</span>
-              <button
-                onClick={handleDeleteSelected}
+              <HoldButton
+                onHold={handleDeleteSelected}
+                title={`Hold for 2 seconds to delete ${selectedRows.length} selected`}
                 disabled={deleteInteraction.isPending}
                 className="px-2 py-0.5 border border-[#ef2f27]/50 text-[#ef2f27] hover:bg-[#ef2f27]/10 disabled:opacity-50 transition-colors"
               >
-                {deleteInteraction.isPending ? 'deleting...' : '[DELETE SELECTED]'}
-              </button>
+                [DELETE SELECTED]
+              </HoldButton>
             </div>
           )}
 
@@ -237,6 +241,7 @@ export default function OASTInteractionsPage({ initialId }: { initialId?: number
                 loading={isLoading}
                 suppressCellFocus
                 animateRows
+                getRowId={rowId}
                 domLayout="normal"
                 onRowClicked={onRowClicked}
                 rowSelection={{ mode: 'multiRow', headerCheckbox: true, checkboxes: true, enableClickSelection: false }}
@@ -262,7 +267,7 @@ export default function OASTInteractionsPage({ initialId }: { initialId?: number
 
         {/* Detail panel */}
         {selectedId !== null && (
-          <div className="w-1/2">
+          <div className="w-1/2 v-panel-enter">
             <OASTInteractionDetailPanel
               id={selectedId}
               onClose={() => navigateToInteraction(null)}

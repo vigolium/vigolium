@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Finding } from '@/api/types';
 import { CONFIDENCE_COLORS, CHART_COLORS } from './theme';
+import { blockBar } from '@/lib/chartBar';
 
 interface Props {
   findings?: Finding[];
@@ -124,7 +125,6 @@ export default function FindingsChart({ findings }: Props) {
       .slice(0, 8);
   }, [findings]);
 
-  const maxBarWidth = 16;
   const loading = findings === undefined;
   const hasData = (findings?.length ?? 0) > 0;
 
@@ -145,13 +145,12 @@ export default function FindingsChart({ findings }: Props) {
                   const max = Math.max(...confidenceData.map((d) => d[1]), 1);
                   const total = confidenceData.reduce((s, d) => s + d[1], 0);
                   const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-                  const barLen = Math.round((count / max) * maxBarWidth);
-                  const bar = '\u2588'.repeat(barLen);
+                  const bar = blockBar(count / max, 72);
                   const color = CONFIDENCE_COLORS[label] || '#708e8e';
                   return (
                     <div key={label} className="flex items-center gap-2 overflow-hidden">
                       <span className="text-[#708e8e] w-[72px] shrink-0 text-right truncate">{label}</span>
-                      <span style={{ color }} className="whitespace-pre">{bar || '\u2591'}</span>
+                      <span style={{ color, width: bar.width }} className="whitespace-pre overflow-hidden shrink-0">{bar.text}</span>
                       <span className="text-[#004d57] shrink-0">{count}</span>
                       <span className="text-[#708e8e] shrink-0">({pct}%)</span>
                     </div>
@@ -171,13 +170,12 @@ export default function FindingsChart({ findings }: Props) {
                   const max = Math.max(...moduleData.map((d) => d[1]), 1);
                   const total = moduleData.reduce((s, d) => s + d[1], 0);
                   const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-                  const barLen = Math.round((count / max) * maxBarWidth);
-                  const bar = '\u2588'.repeat(barLen);
+                  const bar = blockBar(count / max, 90);
                   const color = CHART_COLORS[i % CHART_COLORS.length];
                   return (
                     <div key={label} className="flex items-center gap-2 overflow-hidden">
                       <span className="text-[#708e8e] w-[90px] shrink-0 text-right truncate" title={label}>{label}</span>
-                      <span style={{ color }} className="whitespace-pre">{bar || '\u2591'}</span>
+                      <span style={{ color, width: bar.width }} className="whitespace-pre overflow-hidden shrink-0">{bar.text}</span>
                       <span className="text-[#004d57] shrink-0">{count}</span>
                       <span className="text-[#708e8e] shrink-0">({pct}%)</span>
                     </div>

@@ -19,6 +19,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Workbench: deleting selected findings, HTTP records or OAST rows, or a project, takes a two second hold instead of a click. Edits and single deletes show at once and roll back if the server refuses.
+- Workbench and HTML reports: tabs, menus, panels, tooltips, copy buttons and the theme switch animate, and follow `prefers-reduced-motion`.
 - `recon subs` asks every source about a list of domains independently, so a slow source no longer holds up the others. `--max-time` now bounds one source on one domain.
 - `recon urls` covers the listed names below another listed domain with that domain's archive query, starts reading archived files while the index is still arriving, and stops once `max_urls` are kept (reported in `limits`).
 - `vigolium -h` names the tools vigolium can replace (`ffuf`, `nuclei`, `katana`, ...) in one short section instead of listing a command for each.

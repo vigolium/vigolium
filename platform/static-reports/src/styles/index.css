@@ -1,5 +1,6 @@
 @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap");
 @import "tailwindcss";
+@import "./motion.css";
 
 /* ════════════════════════════════════════════════════════════════
    Design-system palette (--v-*) — single source of truth
@@ -278,10 +279,10 @@ a:hover {
 .topbar .date {
   color: var(--v-text-muted);
 }
-.topbar nav {
+.topbar nav { margin: 0 auto; }
+.topbar nav > div {
   display: flex;
   gap: 4px;
-  margin: 0 auto;
 }
 .topbar nav button {
   background: none;
@@ -333,7 +334,7 @@ a:hover {
 }
 @media (max-width: 640px) {
   .topbar-in { padding: 6px 12px; gap: 8px; }
-  .topbar nav { gap: 0; }
+  .topbar nav > div { gap: 0; }
   .topbar .right { display: none; }
   .brand { font-size: 15px; }
 }
@@ -1507,36 +1508,6 @@ code.chip.r {
 .ag-theme-quartz .ag-paging-panel {
   color: var(--v-text-muted);
   border-top: 1px solid var(--v-border);
-}
-
-/* ════════════════════════════════════════════════════════════════
-   Tooltip
-   ════════════════════════════════════════════════════════════════ */
-
-[data-tooltip] {
-  position: relative;
-}
-[data-tooltip]::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%) translateY(4px);
-  background: var(--v-text);
-  color: var(--v-bg);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  padding: 3px 8px;
-  border-radius: var(--r-sm);
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.15s;
-  z-index: 9999;
-}
-[data-tooltip]:hover::after {
-  opacity: 1;
 }
 
 /* ════════════════════════════════════════════════════════════════

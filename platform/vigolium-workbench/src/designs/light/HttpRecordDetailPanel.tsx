@@ -4,8 +4,9 @@ import { useHttpRecord } from '@/api/hooks';
 import { formatDate, formatBytes } from '@/lib/formatters';
 import { rawRequestToCurl } from '@/lib/curl';
 import { METHOD_COLORS, STATUS_COLORS } from './theme';
-import { Copy, Check, Filter } from 'lucide-react';
+import { Filter } from 'lucide-react';
 import { useState, useCallback } from 'react';
+import { CopyIcon } from '@/components/motion';
 
 interface Props {
   uuid: string;
@@ -35,7 +36,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-[#bbc3c4] text-[#708e8e] hover:text-[#0078c8] hover:border-[#0078c8]/50 transition-colors text-xs"
       title={`Copy ${label}`}
     >
-      {copied ? <Check className="w-3 h-3 text-[#00b368]" /> : <Copy className="w-3 h-3" />}
+      <CopyIcon copied={copied} />
       {copied ? 'copied' : label}
     </button>
   );

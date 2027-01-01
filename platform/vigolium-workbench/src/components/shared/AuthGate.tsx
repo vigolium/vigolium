@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { KeyRound, User, LogIn, Loader2 } from 'lucide-react';
 import { getToken, setToken, clearAuth, checkServerInfo, getBaseUrl, onAuthRequired, login, fetchUserInfo } from '@/api/client';
 import { getScheme, applySchemeVars, DEFAULT_DARK_SCHEME } from '@/lib/colorSchemes';
 import KrakenOrb from '@/components/shared/KrakenOrb';
+import { CopyIcon, TabGroup } from '@/components/motion';
 
 interface AuthGateProps {
   children: ReactNode;
@@ -21,6 +22,16 @@ export default function AuthGate({ children }: AuthGateProps) {
   const [showApiKey, setShowApiKey] = useState(false);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Shake on every failed attempt, including the same error twice in a row.
+  useEffect(() => {
+    const form = formRef.current;
+    if (!error || !form) return;
+    form.classList.remove('v-shake');
+    void form.offsetWidth;
+    form.classList.add('v-shake');
+  }, [error]);
 
   // Apply default dark theme vars immediately so the login page has proper colors
   // (ThemeProvider is a child of AuthGate and hasn't mounted yet)
@@ -193,10 +204,11 @@ export default function AuthGate({ children }: AuthGateProps) {
             style={{ backgroundColor: 'var(--v-surface)', borderColor: 'var(--v-border)' }}
           >
             {/* Tabs */}
-            <div className="flex border-b" style={{ borderColor: 'var(--v-border)' }}>
+            <TabGroup className="flex border-b" style={{ borderColor: 'var(--v-border)' }}>
               <button
                 type="button"
                 onClick={() => { setAuthTab('api_key'); setError(''); }}
+                data-active={authTab === 'api_key'}
                 className={`flex-1 px-4 py-2.5 text-xs font-semibold transition-colors ${authTab === 'api_key' ? 'border-b' : ''}`}
                 style={authTab === 'api_key'
                   ? { color: 'var(--v-accent)', borderBottomColor: 'var(--v-accent)' }
@@ -207,6 +219,7 @@ export default function AuthGate({ children }: AuthGateProps) {
               <button
                 type="button"
                 onClick={() => { setAuthTab('credentials'); setError(''); }}
+                data-active={authTab === 'credentials'}
                 className={`flex-1 px-4 py-2.5 text-xs font-semibold transition-colors ${authTab === 'credentials' ? 'border-b' : ''}`}
                 style={authTab === 'credentials'
                   ? { color: 'var(--v-accent)', borderBottomColor: 'var(--v-accent)' }
@@ -214,10 +227,10 @@ export default function AuthGate({ children }: AuthGateProps) {
               >
                 CREDENTIALS
               </button>
-            </div>
+            </TabGroup>
 
             <div key={authTab} className="login-card-swap p-5 text-left">
-              <form onSubmit={handleSubmit} className="space-y-2">
+              <form ref={formRef} onSubmit={handleSubmit} className="space-y-2">
                 {authTab === 'api_key' ? (
                   <>
                     <p className="text-xs mb-3 text-center" style={{ color: 'var(--v-text-muted)' }}>Authenticate with your Vigolium API key</p>
@@ -229,7 +242,7 @@ export default function AuthGate({ children }: AuthGateProps) {
                         onChange={(e) => setApiKeyInput(e.target.value)}
                         placeholder="vgl_..."
                         autoComplete="off"
-                        className="w-full border text-xs pl-8 pr-14 py-2.5 focus:outline-none bg-transparent"
+                        className={`w-full border text-xs pl-8 pr-14 py-2.5 focus:outline-none bg-transparent ${error ? 'v-field-error' : ''}`}
                         style={{ borderColor: 'var(--v-border)', color: 'var(--v-text)' }}
                       />
                       <button
@@ -252,7 +265,7 @@ export default function AuthGate({ children }: AuthGateProps) {
                     >
                       <span className="flex items-center justify-between text-[10px]" style={{ color: 'var(--v-text-muted)' }}>
                         <span>run this to view your api key:</span>
-                        <span style={{ color: copied ? 'var(--v-accent)' : 'var(--v-text-muted)' }}>{copied ? 'copied!' : 'click to copy'}</span>
+                        <span style={{ color: copied ? 'var(--v-accent)' : 'var(--v-text-muted)' }}><CopyIcon copied={copied} className="w-2.5 h-2.5 mr-1" />{copied ? 'copied!' : 'click to copy'}</span>
                       </span>
                       <code className="block text-xs mt-1 font-semibold" style={{ color: 'var(--v-accent)' }}>$ vigolium config view server.auth_api_key --force</code>
                     </button>
@@ -268,7 +281,7 @@ export default function AuthGate({ children }: AuthGateProps) {
                         onChange={(e) => setUsernameInput(e.target.value)}
                         placeholder="username"
                         autoComplete="username"
-                        className="w-full border text-xs pl-8 pr-3 py-2.5 focus:outline-none bg-transparent"
+                        className={`w-full border text-xs pl-8 pr-3 py-2.5 focus:outline-none bg-transparent ${error ? 'v-field-error' : ''}`}
                         style={{ borderColor: 'var(--v-border)', color: 'var(--v-text)' }}
                       />
                     </div>
@@ -280,7 +293,7 @@ export default function AuthGate({ children }: AuthGateProps) {
                         onChange={(e) => setAccessCodeInput(e.target.value)}
                         placeholder="access code"
                         autoComplete="current-password"
-                        className="w-full border text-xs pl-8 pr-14 py-2.5 focus:outline-none bg-transparent"
+                        className={`w-full border text-xs pl-8 pr-14 py-2.5 focus:outline-none bg-transparent ${error ? 'v-field-error' : ''}`}
                         style={{ borderColor: 'var(--v-border)', color: 'var(--v-text)' }}
                       />
                       <button
@@ -315,7 +328,7 @@ export default function AuthGate({ children }: AuthGateProps) {
                 </button>
 
                 {error && (
-                  <p className="text-[10px] mt-2" style={{ color: 'var(--v-error)' }}>{error}</p>
+                  <p role="alert" className="text-[10px] mt-2" style={{ color: 'var(--v-error)' }}>{error}</p>
                 )}
               </form>
             </div>

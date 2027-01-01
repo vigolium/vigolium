@@ -33,8 +33,8 @@ export default function OASTInteractionDetailPanel({ id, onClose, onDelete, isDe
             <button onClick={() => setConfirmDel(true)} className="text-[#918175] hover:text-[#ef2f27] text-xs px-1" disabled={isDeleting}>[del]</button>
           ) : (
             <>
-              <button onClick={() => { onDelete(id); setConfirmDel(false); }} className="text-[#ef2f27] hover:underline text-xs px-1" disabled={isDeleting}>{isDeleting ? '...' : '[confirm]'}</button>
-              <button onClick={() => setConfirmDel(false)} className="text-[#918175] hover:underline text-xs px-1">[cancel]</button>
+              <button onClick={() => { onDelete(id); setConfirmDel(false); }} className="text-[#ef2f27] v-swap-in hover:underline text-xs px-1" disabled={isDeleting}>{isDeleting ? '...' : '[confirm]'}</button>
+              <button onClick={() => setConfirmDel(false)} className="text-[#918175] v-swap-in hover:underline text-xs px-1">[cancel]</button>
             </>
           )}
           <button onClick={onClose} className="text-[#918175] hover:text-[#ef2f27] text-xs px-1">[x]</button>

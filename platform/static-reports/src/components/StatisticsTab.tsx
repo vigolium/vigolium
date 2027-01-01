@@ -154,7 +154,7 @@ export default function StatisticsTab({ data, scanDuration, generatedAt, reportT
         ]}
       />
 
-      <div className="stats-grid">
+      <div className="stats-grid v-stagger">
         {/* Donut + legend + severity bar */}
         <div className="card span-6">
           <h3>Severity distribution</h3>

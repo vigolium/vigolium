@@ -10,6 +10,7 @@ import FindingsTable from "./components/FindingsTable";
 import FileDropZone from "./components/FileDropZone";
 import ReportView from "./components/ReportView";
 import BackToTop from "./components/BackToTop";
+import { TooltipLayer } from "./motion";
 
 import rawData from "./data.json";
 
@@ -160,6 +161,7 @@ export default function App() {
           )}
           <FileDropZone onDataLoad={handleDataLoad} />
         </main>
+        <TooltipLayer />
       </Layout>
     );
   }
@@ -213,6 +215,7 @@ export default function App() {
         <Footer vigoliumVersion={initial.vigoliumVersion} generatedAt={initial.generatedAt} />
       )}
       <BackToTop />
+      <TooltipLayer />
     </Layout>
   );
 }
